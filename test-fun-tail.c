@@ -1,7 +1,7 @@
 // test-fun-tail.c — tailcall (T nn findex): gcd is self-tail; fib is a loop
 //
-// return f(...); emits T (args staged in the fixed proxy band), not call+X.
-// gcd exercises self-tail. fib is iterative on purpose (no T) as a control.
+// return gcd(...); self-call emits T nn vec (same arg setup as a normal call).
+// gcd: self-tail. fib: iterative (no T) as a control.
 
 #include <stdio.h>
 

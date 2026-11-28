@@ -1109,14 +1109,13 @@ static uchar *run_production(uchar *p) {
         }
       } else switch (e) {
 
-      // \v - create CALL opcode
+      // \v - call: same function as current => T nn vec (self-tail for now)
       case HIDIR('v'):
-        if (cur.func_vec >= 128) {
-          extern void emit_tailcall(uchar target);
-          emit_tailcall(cur.func_vec);   /* 128+fidx or plain */
-          break;
-        }
-        emitop(0xC0 | (cur.func_vec & 0x3f));
+        if (cur.func_vec != 0xff && cur.func_vec == last_func_vec) {
+          extern void emit_self_tail(uchar vec);
+          emit_self_tail(cur.func_vec);
+        } else
+          emitop(0xC0 | (cur.func_vec & 0x3f));
         break;
 
       // \t: new temp slot, emit it, remember it as a capture
@@ -1636,37 +1635,7 @@ static uchar match_ident(void) {
     // being declared, "struct pt *q" in its params is an \i too)
     cur.func_vec = s->address;
 
-    // TODO: bullshit added?
-
-    // Tail: func_vec = 128+fidx. arg_slot/
-    // \k already stage on __RECURSE.
-    // _RECURSE => self.
-    // ... return f( => look back for the keyword return.
-
-    if (!strcmp(id_buf, "__RECURSE")) {
-      if (last_func_vec == 0xff) FAIL("__RECURSE outside a function");
-      cur.func_vec = (uchar)(128 + last_func_vec);
-    } else if (c == '(') {
-
-      // TODO: wtf who writes this knod of code??? wtf
-      //   we have a parser - let's do it right... LOL
-
-      // return f(...): look back in line_buf for token "return"
-      word lp;
-      if (start_abs >= line_abs)
-        lp = (word)(start_abs - line_abs);
-      else
-        lp = line_pos; /* best effort after commit */
-      while (lp > 0 && is_ws(line_buf[lp - 1])) lp--;
-      if (lp >= 6) {
-        word r = (word)(lp - 6);
-        if (line_buf[r]=='r' && line_buf[r+1]=='e' && line_buf[r+2]=='t'
-            && line_buf[r+3]=='u' && line_buf[r+4]=='r' && line_buf[r+5]=='n'
-            && (r == 0 || (!isalnum(line_buf[r - 1]) && line_buf[r - 1] != '_')))
-          cur.func_vec = (uchar)(128 + s->address);
-      }
-    }
-    cur.rec = (uchar)(i + 1);         // the ret value: its struct, mk()->x
+        cur.rec = (uchar)(i + 1);         // the ret value: its struct, mk()->x
     slot = s->ret_slot;
 
   } else {

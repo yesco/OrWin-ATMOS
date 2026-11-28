@@ -91,7 +91,7 @@ static const uchar ivm_optab[96] = {
   //  H    I    J    K    L    M    N    O
   _S1, _S1, _S1, _A0, _S1, _S1, _A0, _D1,
   //  P    Q    R    S    T    U    V    W
-  _A0, _A0, _SP, _S1, _SP, _S2, _S3, _S1,
+  _A0, _A0, _SP, _S1, _D2, _S2, _S3, _S1,  // T nn vec
   //  X    Y    Z    [   bsl   ]    ^    _
   _A0, _S1, _S1, _S2, _SP, _S2, _S1, _SP,
   //  `    a    b    c    d    e    f    g

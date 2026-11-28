@@ -87,8 +87,6 @@ uchar nvector;
 
 // Fixed proxy frame for T (private; packed at end of var band).
 // Runtime finds it as constidx - (4 + MAX_PARAMS). Not an op operand.
-uchar recurse_vec;  // tail proxy vector (entry 0), 0xff = none
-uchar tail_targets[MAX_VECTORS]; // 1 if any T-style edge to v
 
 // -O frame packing: frames of functions never active at the same time
 // share cells. Callees are compiled before callers, so when a call is
@@ -670,82 +668,21 @@ void params_end(uchar v) {
 }
 
 // slot for argument b of a call to v (the last argument stays in ACC)
-static void recurse_ensure(void);
 
 uchar arg_slot(uchar v, uchar b) {
-  // 128+fidx: tailcall to fidx — stage params on the __RECURSE frame 
-  if (v >= 128) {
-    recurse_ensure();
-    v = recurse_vec;
-  }
   if ((word)(b + 1) >= frame_nparams[v]) IVM_GEN_FAIL("too many arguments");
-  return frame_base[v] + 4 + b; // TODO: 4 what,use a constant w comment!
+  return frame_base[v] + 4 + b;
 }
 
-// __RECURSE: one vector, entry offset 1 (sentinel). Frame stages tail args.
-// TODO: this should just be an assign init to the array?
-//   no need waste code?
-static void recurse_ensure(void) {
-  if (recurse_vec != 0xff) return;
-  if (nvector >= MAX_VECTORS) IVM_GEN_FAIL("out of vectors (__RECURSE)");
-  if (optimize && next_slot < FRAME_BASE)
-    next_slot = FRAME_BASE;
-  if ((word)next_slot + 4 + MAX_PARAMS >= CONST_TOP)
-    IVM_GEN_FAIL("out of slots (__RECURSE)");
-  recurse_vec = nvector;
-  frame_base[recurse_vec] = next_slot;
-  frame_nparams[recurse_vec] = MAX_PARAMS;
-  fneed[recurse_vec] = 0;
-  func_live[recurse_vec] = 1;
-  vectors[recurse_vec] = 0xFFFF; // mark; call table stores 0 (see build_blob)
-  next_slot = (uchar)(next_slot + 4 + MAX_PARAMS);
-  nvector++;
+// Self-tail: args already staged like a normal call (\k + ACC).
+// Emit T nn vec instead of 0xC0|vec.
+void emit_self_tail(uchar vec) {
+  uchar nn = (vec < nvector) ? frame_nparams[vec] : 0;
+  emit('T');
+  emit(nn);
+  emit(vec);
 }
 
-// Args staged via arg_slot(128+fidx) on the __RECURSE frame. Last in ACC:
-// park it, load target, normal call to recurse_vec.
-
-// TODO: why not emit T nn <vec>  ????? This is strange...
-
-void emit_tailcall(uchar target) {
-  uchar nn;
-
-  target &= 0x80; // remove hibit indicatora
-  if (target >= nvector) IVM_GEN_FAIL("tailcall: bad target");
-
-  tail_targets[target] = 1;
-
-  recurse_ensure();
-
-  // "simulate a function call"
-  // S acc   L const(funix)    (vcall)
-  nn = frame_nparams[target];
-  if (nn) {
-    // last user arg is in ACC — park it in the proxy frame 
-    emitop2('S', (uchar)(frame_base[recurse_vec] + 3)); // FR_ACC
-  }
-
-  // ACC = target vector index (a small int const)
-  {
-    int k = as_addr(lit_addr((word)target));
-    if (k < 0) IVM_GEN_FAIL("tailcall: const");
-    emitop2('L', (uchar)k);
-  }
-  emitop((uchar)(0xC0 | (recurse_vec & 0x3f)));
-
-  // packing: target may be self or earlier;
-  // recurse frame is exclusive in gen_pack
-
-  // TODO: just set a flag so it will nto reuse during packing?
-  //   this seems to complicated
-  if (cur_func < nvector && target < nvector && target != recurse_vec) {
-    uchar n;
-    if (target < cur_func) {
-      n = fneed[target] + frame_base[target + 1] - frame_base[target];
-      if (n > fneed[cur_func]) fneed[cur_func] = n;
-    }
-  }
-}
 
 
 // global init "dest = value of const slot src", as code, now:
@@ -794,8 +731,6 @@ void gen_reset(void) {
   ginit_acc = 0xff;
   cur_func = 0xff;
   memset(fneed, 0, sizeof(fneed));
-  recurse_vec = 0xff;
-  memset(tail_targets, 0, sizeof(tail_targets));
   memset(func_live, 1, sizeof(func_live)); // optimistic until drop_unused
   memset(static_slot, 0, sizeof(static_slot));
 
@@ -1039,8 +974,7 @@ static void gen_squeeze(void) {
 
   // (a count from 0 per vector: nvector * code length bit tests)
   for (k = 0; k < nvector; k++)
-    if (vectors[k] != 0xFFFF)
-      vectors[k] -= gen_dels(0, vectors[k]);
+    vectors[k] -= gen_dels(0, vectors[k]);
   main_offset -= gen_dels(0, main_offset);
 
   // compact: DEL bits are only set on ops, so a byte loop is enough
@@ -1074,7 +1008,7 @@ static void gen_drop_unused(void) {
 
   // body [starts[v], ends[v]): next higher function entry, or bin_ptr
   for (v = 0; v < nvector; v++)
-    starts[v] = (vectors[v] == 0xFFFF) ? (word)bin_ptr : vectors[v];
+    starts[v] = vectors[v];
   for (v = 0; v < nvector; v++) {
     word e = (word)bin_ptr;
     for (c = 0; c < nvector; c++)
@@ -1095,12 +1029,6 @@ static void gen_drop_unused(void) {
       }
   }
 
-  // tails: emit_tailcall marks tail_targets[] (call goes via proxy)
-  for (v = 0; v < nvector; v++)
-    if (tail_targets[v] && !func_live[v]) {
-      func_live[v] = 1;
-      stack[sp++] = v;
-    }
 
   // DFS over the call DAG (0xC0|vec sites only; no indirect calls)
   while (sp) {
@@ -1241,8 +1169,7 @@ static void gen_fixipc(void) {
   }
 
   for (k = 0; k < nvector; k++)
-    if (vectors[k] != 0xFFFF)
-      vectors[k] = fix_map(vectors[k]);
+    vectors[k] = fix_map(vectors[k]);
   main_offset = fix_map(main_offset);
 
   // spread: from the end, a DEL before each fix_ins[] op
@@ -1578,13 +1505,9 @@ static uchar gen_pack(uchar *map) {
   top = f0;
 
   // frame of v starts fneed[v] cells above f0 (dead functions: no cells)
-  // __RECURSE is staged separately at the top — it must not share with a
-  // caller (emitop only tracks callees with c < cur_func; recurse is late).
   for (v = 0; v < nvector; v++) {
     b = frame_base[v];
     e = (v + 1 < nvector) ? frame_base[v + 1] : next_slot;
-    if (recurse_vec != 0xff && v == recurse_vec)
-      continue; /* exclusive band after the loop */
     if (!func_live[v]) {
       // still give map entries (any residual refs) but share one dummy cell
       for (s = b; s < e; s++)
@@ -1602,13 +1525,6 @@ static uchar gen_pack(uchar *map) {
   for (s = FRAME_BASE; s < e; s++)
     map[s] = top++;
 
-  // __RECURSE frame: private cells at the end of the var band
-  if (recurse_vec != 0xff) {
-    b = frame_base[recurse_vec];
-    e = (recurse_vec + 1 < nvector) ? frame_base[recurse_vec + 1] : next_slot;
-    for (s = b; s < e; s++)
-      map[s] = top++;
-  }
 
   return top;
 }
@@ -1892,18 +1808,9 @@ uchar *build_blob(int *out_len) {
   h.magic[3] = IVM_MARK3;
   h.len = p - body;
 
-  // Call vectors: blob-relative code entry. __RECURSE is 0 (not code+0 —
-  // host keeps relative offsets; VM treats entry 0 as tail proxy).
-
-  // TODO: explain? all others is +1, slot 0 in vector is tail -proxy?
-  //   thismeans we can only have 63 funcs including main?
-
-  for (i = 0; i < nv; i++) {
-    if (recurse_vec != 0xff && i == recurse_vec)
-      ((word *)(body + h.call))[i] = 0;
-    else
-      ((word *)(body + h.call))[i] = (word)(vectors[i] + h.code);
-  }
+  // set call vectors offset relative to blob start
+  for (i = 0; i < nv; i++)
+    ((word *)(body + h.call))[i] = (word)(vectors[i] + h.code);
 
   // String const words were data-relative; convert to blob-relative so the
   // single reloc walk (while *v) { *v += base }) works for vectors + strings.
