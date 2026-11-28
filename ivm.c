@@ -166,7 +166,10 @@
 //  Q - "Quit" local function == return 0;
 //? R - recurse (save current frame, malloc?)
 //  S - store ACC in variable "Svv"
-//? T - type #ACCc chars from arg (or reverse), or Tailcall: Tvv
+//  T - tailcall "T nn findex": ACC = last arg; earlier args staged in
+//      the fixed proxy band (proxy = constidx - (4+MAX_PARAMS)).
+//      Serial copy into target frame (fp table); keep FR_RET/FR_PREV;
+//      jump; no link. nn is compile-time (not a size table in the .ivm).
 //  U - Unified op: ACC= var2 += var2
 //  V - moVe "Vddsszz": memmove(dd, ss, zz), ACC = dd (memcpy too)
 //  W - write var as number (unsigned) "Wvv"
@@ -1766,28 +1769,71 @@ L(op_hibit)
         goto xnext;
       }
 
-      // vectorised JSR
+      // vectorised JSR (__RECURSE call-entry 0: ACC = target vec)
       {
         char v = op & 0x3f;
-        char nfp;
+        char nfp, tfp, i;
         word *callv;
+        uchar target;
+
         #ifdef IVM_ABS
-          nfp = ((uchar *)(unsigned)zp.hdr.fp)[v];
           callv = (word *)(unsigned)zp.hdr.call;
+          nfp = ((uchar *)(unsigned)zp.hdr.fp)[v];
+        #else
+          callv = (word *)(g_loaded + zp.hdr.call);
+          nfp = g_loaded[zp.hdr.fp + v];
+        #endif
+
+        // __RECURSE: call-table entry 0 (not a code address).
+        // Host keeps relative offsets;
+        // 6502 reloc stops at 0 so put __RECURSE last.
+        // ACC = target vec; params already staged in nfp.
+
+        // TODO: whey this one knowss about recursion, shoudl be emitting
+        //   a 'T' operator, not having run-time decision!
+
+        if (callv[v] == 0) {
+          // This SHIT is all added!
+          word ret, prev;
+
+          target = (uchar)zp.acc;
+
+          #ifdef IVM_ABS
+            tfp = ((uchar *)(unsigned)zp.hdr.fp)[target];
+          #else
+            tfp = g_loaded[zp.hdr.fp + target];
+          #endif
+
+          ret  = zp.mem[(uchar)zp.fp + FR_RET];
+          prev = zp.mem[(uchar)zp.fp + FR_PREV];
+
+          for (i = 0; i < 4; i++)
+            zp.mem[tfp + FR_ACC + i] = zp.mem[nfp + FR_ACC + i];
+
+          zp.mem[tfp + FR_RET]  = ret;
+          zp.mem[tfp + FR_PREV] = prev;
+          zp.fp = (char)tfp;
+          #ifdef IVM_ABS
+            zp.ipc = (uchar *)(unsigned)callv[target];
+          #else
+            zp.ipc = g_loaded + callv[target];
+          #endif
+          goto xnext;
+        }
+
+        #ifdef IVM_ABS
           zp.mem[nfp + FR_PREV] = zp.fp;
           zp.mem[nfp + FR_RET] = (unsigned int)zp.ipc;
           zp.mem[nfp + FR_ACC] = zp.acc;
           zp.fp = nfp;
           zp.ipc = (uchar *)(unsigned)callv[v];
         #else
-          nfp = g_loaded[zp.hdr.fp + v];
-          callv = (word *)(g_loaded + zp.hdr.call);
           zp.mem[nfp + FR_PREV] = zp.fp;
           zp.mem[nfp + FR_RET] = (unsigned int)(zp.ipc - g_loaded);
           zp.mem[nfp + FR_ACC] = zp.acc;
           zp.fp = nfp;
           zp.ipc = g_loaded + callv[v];
-      #endif
+        #endif
       }
       goto xnext;
     }

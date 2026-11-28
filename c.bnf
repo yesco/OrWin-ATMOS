@@ -245,6 +245,11 @@ K=$Y
 |memset(\i,\d,$E);[m\1\2]
 
 # - Return
+#   return f(...);  — if f is a call, match_ident sets func_vec=128+fidx
+#   (tail). \k/arg_slot stage on the __RECURSE frame; \v emits a normal
+#   call to that vector (entry 0). Or write return __RECURSE(...); for self.
+#   Must be before return $E or the call becomes call+X.
+|return \i($Z);[\v]
 |return $E;[X]
 |return;[Q]
 
