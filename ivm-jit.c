@@ -2275,8 +2275,8 @@ static word ivm_jit1(const uchar *code, word code_len,
     lc_op = op; lc_bc = bc_pc; lc_acc_said = 0;
 
     // element cache: drop it at joins, calls ($C0+), jumps (n B k),
-    // sys calls (x y z), returns (q X ; Q), loop heads
-    if (is_label(bc_pc) || op >= 0xC0 || strchr("nBkxyzqX;Q", op) ||
+    // sys calls (x y z), returns (q X ; Q), tail calls (T), loop heads
+    if (is_label(bc_pc) || op >= 0xC0 || strchr("nBkxyzqXT;Q", op) ||
         (IS_LOOP(op) && is_loop_head(bc_pc)))
       ai_drop();
 
@@ -2776,6 +2776,54 @@ static word ivm_jit1(const uchar *code, word code_len,
         }
       }
       jit_rule(op, p - 2);                         // byte by byte
+      break;
+    }
+
+    // T nn fi pv: args (\k) already staged on the proxy frame pv's
+    // param slots (frame_base[pv]+FR_ACC+1+i, same as a normal call
+    // there); the last one still in AX. nn/fi/pv are bytecode-literal,
+    // so frame_base[fi]/[pv] and fi's entry are all known right now —
+    // no runtime frame-pointer bookkeeping needed, unlike the
+    // interpreters' op_T (source of truth for the semantics; this is
+    // its JIT-time equivalent). Self-tail only for now, so fi is
+    // always the function being compiled and its entry was already
+    // patched into lc_vecmark by the time we get here.
+    //
+    // Copy pv's (nn-1) earlier params into fi's real ones — stashing
+    // AX in the proxy's own (otherwise unused for this) FR_ACC cell
+    // first, since the copy loop needs AX as scratch — then AX back
+    // to fi's FR_ACC (same as a normal call's entry prologue), and
+    // JMP (not JSR: no new native stack frame either) to fi's entry.
+    case 'T': {
+      uchar nn = PAR, fi = PAR, pv = PAR, k, stash;
+
+      acc_need();                      // the last arg must really be in AX
+      if (nn > 1 && frame_base) {
+        uchar dbase = (uchar)(frame_base[fi] + FR_ACC + 1);
+        uchar sbase = (uchar)(frame_base[pv] + FR_ACC + 1);
+        stash = (uchar)(frame_base[pv] + FR_ACC);
+        emit_store_slot(stash);
+        for (k = 0; (uchar)(k + 1) < nn; k++) {
+          emit_load_slot((uchar)(sbase + k));
+          emit_store_slot((uchar)(dbase + k));
+        }
+        emit_load_slot(stash);
+      }
+      if (frame_base)
+        emit_store_slot((uchar)(frame_base[fi] + FR_ACC));
+
+      if (fi < lc_ncall) {
+        word dest = 0;
+        if (lc_vecmark + fi * 2 + 1 < lc_max)
+          dest = (word)(lc_out[lc_vecmark + fi * 2]
+                     | (lc_out[lc_vecmark + fi * 2 + 1] << 8));
+        if (!dest)
+          printf("%%JIT: T to vec %u before definition\n", fi);
+        ema(JMP, dest);
+      } else
+        printf("%%JIT: T to bad vec %u\n", fi);
+
+      acc_lost();
       break;
     }
 

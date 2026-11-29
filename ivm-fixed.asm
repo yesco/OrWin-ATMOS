@@ -45,6 +45,14 @@ swpb:   .res 1
 swpi:   .res 1          ; op_A: the ii slot, held while jj's elem_adr runs
 savey:  .res 1          ; still used by a few multi-byte / flow ops
 
+tail_nn:  .res 1         ; op_T: nn, fi, pv (its 3 operand bytes)
+tail_fi:  .res 1
+tail_nfp: .res 1         ; = fptab[fi]
+tail_pfp: .res 1         ; = fptab[pv] (only when nn > 1)
+tail_src: .res 1         ; proxy-frame copy cursor (pfp + FR_ACC+1 + i)
+tail_dst: .res 1         ; real-frame copy cursor (nfp + FR_ACC+1 + i)
+tail_cnt: .res 1         ; nn - 1 (words left to copy)
+
 .code
 .export _IVM_ASM_START
 _IVM_ASM_START:
@@ -1360,7 +1368,7 @@ op_y:           ; call with 2 args
 op_colon:
 op_D:
 op_R:
-op_T:
+                ; op_T: real impl below, before op_del
 op_W:
 op_bslash:
 op__:
@@ -1375,6 +1383,127 @@ op_o:
 op_p:
 op_z:
         jmp     op_bad
+
+;;; T nn fi pv: args (\k) already staged on the proxy frame pv (same
+;;; arg_slot as a normal call to it); the last one still in ACC. Copy
+;;; pv's (nn-1) earlier params into fi's real ones (self-tail: fi's
+;;; frame IS the live one, so they couldn't be written there directly —
+;;; see ivm-gen.c recurse_vec), propagate RET/PREV if fi isn't the live
+;;; frame, ACC -> FR_ACC, jump to fi's entry. No new link. See op_T in
+;;; ivm.c (source of truth) / ivm-vm.asm's op_T (same idea, (mem),Y
+;;; instead of absolute,X). fptab/callv stay zp-indirect either way, so
+;;; this still needs Y for them — FIXIPC first, to free Y from the ipc
+;;; offset it's otherwise kept in throughout this file.
+op_T:
+        FIXIPC                  ; ipc -> nn fi pv ; Y = 0
+        lda     (_ivm_ipc),y    ; nn
+        sta     tail_nn
+        iny
+        lda     (_ivm_ipc),y    ; fi
+        sta     tail_fi
+        tay
+        lda     (_ivm_fptab),y  ; nfp = fptab[fi]
+        sta     tail_nfp
+
+        lda     tail_nn
+        cmp     #2
+        bcc     t_nocopy        ; nn < 2: only the ACC arg, nothing to copy
+
+        ldy     #2
+        lda     (_ivm_ipc),y    ; pv
+        tay
+        lda     (_ivm_fptab),y  ; pfp = fptab[pv]
+        sta     tail_pfp
+
+        lda     tail_nfp
+        clc
+        adc     #FR_ACC+1
+        sta     tail_dst
+        lda     tail_pfp
+        clc
+        adc     #FR_ACC+1
+        sta     tail_src
+
+        lda     tail_nn
+        sec
+        sbc     #1
+        sta     tail_cnt
+
+t_cploop:
+        ldx     tail_src
+        lda     MEM_LO_BASE,x
+        sta     tmp_lo
+        lda     MEM_HI_BASE,x
+        sta     tmp_hi
+        ldx     tail_dst
+        lda     tmp_lo
+        sta     MEM_LO_BASE,x
+        lda     tmp_hi
+        sta     MEM_HI_BASE,x
+
+        inc     tail_src
+        inc     tail_dst
+        dec     tail_cnt
+        bne     t_cploop
+
+t_nocopy:
+        ;; if fp != nfp: propagate the return link (self-tail: always ==)
+        lda     _ivm_fp
+        cmp     tail_nfp
+        beq     t_sameframe
+
+        ldx     _ivm_fp         ; + FR_RET (0)
+        lda     MEM_LO_BASE,x
+        sta     tmp_lo
+        lda     MEM_HI_BASE,x
+        sta     tmp_hi
+        ldx     tail_nfp
+        lda     tmp_lo
+        sta     MEM_LO_BASE,x
+        lda     tmp_hi
+        sta     MEM_HI_BASE,x
+
+        lda     _ivm_fp
+        clc
+        adc     #FR_PREV
+        tax
+        lda     MEM_LO_BASE,x
+        sta     tmp_lo
+        lda     MEM_HI_BASE,x
+        sta     tmp_hi
+        lda     tail_nfp
+        clc
+        adc     #FR_PREV
+        tax
+        lda     tmp_lo
+        sta     MEM_LO_BASE,x
+        lda     tmp_hi
+        sta     MEM_HI_BASE,x
+
+t_sameframe:
+        lda     tail_nfp
+        clc
+        adc     #FR_ACC
+        tax
+        lda     _ivm_acc
+        sta     MEM_LO_BASE,x
+        lda     _ivm_acc+1
+        sta     MEM_HI_BASE,x
+
+        lda     tail_nfp
+        sta     _ivm_fp
+
+        lda     tail_fi
+        asl     a
+        tay
+        lda     (_ivm_callv),y
+        sta     _ivm_ipc
+        iny
+        lda     (_ivm_callv),y
+        sta     _ivm_ipc+1
+
+        ldy     #0
+        NEXT
 
 ;;; DEL (127): FIX, re-base ipc (compiler puts one every FIX_RUN bytes)
 op_del:

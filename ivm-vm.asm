@@ -58,7 +58,15 @@ savey:  .res 1
 swp2:   .res 2                  ; op_A: &base[j]   a b: hi plane
 swpb:   .res 1                  ; op_A: base slot
 swpi:   .res 1                  ; op_A: i slot
-        
+
+tail_nn:  .res 1                ; op_T: nn, fi, pv (its 3 operand bytes)
+tail_fi:  .res 1
+tail_nfp: .res 1                ; = fptab[fi]
+tail_pfp: .res 1                ; = fptab[pv] (only when nn > 1)
+tail_src: .res 1                ; proxy-frame copy cursor (pfp + FR_ACC+1 + i)
+tail_dst: .res 1                ; real-frame copy cursor (nfp + FR_ACC+1 + i)
+tail_cnt: .res 1                ; nn - 1 (words left to copy)
+
 
 ;;; CODESIZE: (- _IVM_ASM_END _IVM_ASM_START)
 ;;; =========================================
@@ -602,6 +610,123 @@ op_Z:   USEY
         sta     (_ivm_memhi),y
 
         jmp     pnext
+
+;;; T nn fi pv: args (\k) already staged on the proxy frame pv (same
+;;; arg_slot as a normal call to it); the last one still in ACC. Copy
+;;; pv's (nn-1) earlier params into fi's real ones (self-tail: fi's
+;;; frame IS the live one, so they couldn't be written there directly —
+;;; see ivm-gen.c recurse_vec), propagate RET/PREV if fi isn't the live
+;;; frame, ACC -> FR_ACC, jump to fi's entry. No new link. See op_T
+;;; in ivm.c (source of truth).
+op_T:   FIXIPC                  ; ipc -> nn fi pv ; Y = 0
+        lda     (_ivm_ipc),y    ; nn
+        sta     tail_nn
+        iny
+        lda     (_ivm_ipc),y    ; fi
+        sta     tail_fi
+        tay
+        lda     (_ivm_fptab),y  ; nfp = fptab[fi]
+        sta     tail_nfp
+
+        lda     tail_nn
+        cmp     #2
+        bcc     t_nocopy        ; nn < 2: only the ACC arg, nothing to copy
+
+        ldy     #2
+        lda     (_ivm_ipc),y    ; pv
+        tay
+        lda     (_ivm_fptab),y  ; pfp = fptab[pv]
+        sta     tail_pfp
+
+        lda     tail_nfp
+        clc
+        adc     #FR_ACC+1
+        sta     tail_dst
+        lda     tail_pfp
+        clc
+        adc     #FR_ACC+1
+        sta     tail_src
+
+        lda     tail_nn
+        sec
+        sbc     #1
+        sta     tail_cnt
+
+t_cploop:
+        ldy     tail_src
+        lda     (_ivm_memlo),y
+        sta     tmp_lo
+        lda     (_ivm_memhi),y
+        sta     tmp_hi
+        ldy     tail_dst
+        lda     tmp_lo
+        sta     (_ivm_memlo),y
+        lda     tmp_hi
+        sta     (_ivm_memhi),y
+
+        inc     tail_src
+        inc     tail_dst
+        dec     tail_cnt
+        bne     t_cploop
+
+t_nocopy:
+        ;; if fp != nfp: propagate the return link (self-tail: always ==)
+        lda     _ivm_fp
+        cmp     tail_nfp
+        beq     t_sameframe
+
+        ldy     _ivm_fp         ; + FR_RET (0)
+        lda     (_ivm_memlo),y
+        sta     tmp_lo
+        lda     (_ivm_memhi),y
+        sta     tmp_hi
+        ldy     tail_nfp
+        lda     tmp_lo
+        sta     (_ivm_memlo),y
+        lda     tmp_hi
+        sta     (_ivm_memhi),y
+
+        lda     _ivm_fp
+        clc
+        adc     #FR_PREV
+        tay
+        lda     (_ivm_memlo),y
+        sta     tmp_lo
+        lda     (_ivm_memhi),y
+        sta     tmp_hi
+        lda     tail_nfp
+        clc
+        adc     #FR_PREV
+        tay
+        lda     tmp_lo
+        sta     (_ivm_memlo),y
+        lda     tmp_hi
+        sta     (_ivm_memhi),y
+
+t_sameframe:
+        lda     tail_nfp
+        clc
+        adc     #FR_ACC
+        tay
+        lda     _ivm_acc
+        sta     (_ivm_memlo),y
+        lda     _ivm_acc+1
+        sta     (_ivm_memhi),y
+
+        lda     tail_nfp
+        sta     _ivm_fp
+
+        lda     tail_fi
+        asl     a
+        tay
+        lda     (_ivm_callv),y
+        sta     _ivm_ipc
+        iny
+        lda     (_ivm_callv),y
+        sta     _ivm_ipc+1
+
+        ldy     #0
+        jmp     xnext
 
 ;;; Y vv — mem[vv] = 1 (yes: a flag)
 op_Y:   USEY
@@ -2112,7 +2237,7 @@ op_D:
 
 
 op_R:
-op_T:
+                                        ;; op_T: real impl above, by op_Z
 
 .if ALTCODE=0
 op_V:                                   ;; (not done: ALTCODE=1 only)
