@@ -417,6 +417,22 @@ static void *xrealloc(void *p, word n) {
 #include <assert.h>
 #include <string.h>
 
+// IVM_PEVAL: calls without side effects, with constant arguments, are run
+// by the compiler. Host with -DRUN (./pc): it has the VM
+#if defined(RUN) && !defined(__CC65__) && !defined(OSCAR64) && \
+    !defined(IVM_NO_PEVAL)
+  #define IVM_PEVAL
+#endif
+
+#ifdef IVM_PEVAL
+// slots of globals and statics: such a run must not see them
+static uchar shared_slot[256 / 8];
+#define IS_SHARED(a) (shared_slot[(a) >> 3] & (1 << ((a) & 7)))
+
+// a property of each function: 0 not known yet, 1 pure, 2 not
+static uchar fun_pure[MAX_VECTORS];
+#endif
+
 // Save bytes for poor on-device 6502 cc65
 #ifdef RUN
   #include "ivm.c"
@@ -992,12 +1008,176 @@ static word force_addr(uchar n) {
 
 
 // ------------------------------------------------------------
+// COMPILE TIME CALLS
+
+#ifdef IVM_PEVAL
+
+#define PEVAL_STEPS 100000L
+
+// ops without side effects: no I/O, pointers, heap, library calls
+#define PURE_OPS " LlSsZYCIJijHU+-*/%&|^{}<=>?~09GBtuvnXQ;"
+
+static word fold_from;           // the expression's code: functions end there
+
+static uchar pure_fun(uchar v);
+
+// Is the code [pc, end[ free of side effects and of outside values?
+//
+// - in function self: slots are numbers, or not shared (params, locals)
+// - an expression (self 0xff): numbers, and slots it stored itself: temps
+//   (tmp ..) and parameters (not the current function's: "f(x = 1)")
+static uchar pure_code(word pc, word end, uchar self, uchar tmp) {
+  const uchar *p, *q;
+  word n;
+  uchar op, a, v, ok;
+  uchar set[256 / 8];            // slots the expression has stored
+
+  memset(set, 0, sizeof(set));
+  for (; pc < end; pc += n) {
+    p = bin + pc;
+    op = *p;
+    if (!(n = ivm_oplen(p))) return 0;
+
+    // itself: "T nn vec", "R nn vec size", adds nothing new
+    if (op == 'T' || op == 'R') {
+      if (self == 0xff || p[2] != self) return 0;
+      continue;
+    }
+
+    // call: only to an earlier pure one (asks it: once, then known)
+    if (op >= 0xC0) {
+      v = op & 0x3f;
+      if (v >= (self != 0xff ? self : scope_depth ? cur_func : nvector) ||
+          !pure_fun(v)) return 0;
+      continue;
+    }
+
+    if (op >= 32 && !strchr(PURE_OPS, op)) return 0;
+
+    // its slots (op < 32: a one byte load)
+    ok = 1;
+    q = p;
+    a = op < 32 ? op : 0;
+#define PURE_SLOT(a)                                              \
+    if (isconst(a)) ok &= !const_is_reloc[CONST_TOP - (a)];       \
+    else if (self != 0xff) ok &= !IS_SHARED(a);                   \
+    else if (op >= 32 && strchr("SsZY", op)) {                    \
+      ok &= (a) >= tmp || (!IS_SHARED(a) &&                       \
+            (!scope_depth || (a) < frame_base[cur_func]));        \
+      set[(a) >> 3] |= (uchar)(1 << ((a) & 7));                   \
+    } else ok &= (set[(a) >> 3] >> ((a) & 7)) & 1
+    if (op < 32) { PURE_SLOT(a); }
+    else IVM_EACH_SLOT(p, q, { a = *q; PURE_SLOT(a); });
+#undef PURE_SLOT
+    if (!ok) return 0;
+  }
+  return 1;
+}
+
+// the property of (finished) function v: scanned once
+static uchar pure_fun(uchar v) {
+  word start = vectors[v], end;
+  uchar w = (uchar)(v + 1);
+
+  // - 0xffff: the tail proxy (recurse_vec), it has no code
+  while (w < nvector && vectors[w] == 0xFFFF) w++;
+  end = w < nvector ? vectors[w] : fold_from;
+
+  if (!fun_pure[v])
+    fun_pure[v] = start != 0xFFFF && end > start &&
+                  pure_code(start, end, v, 0) ? 1 : 2;
+  return fun_pure[v] == 1;
+}
+
+// Run the expression code [from, bin_ptr[ on the VM: pure only. A const
+// slot with the value, the code dropped; else -1 (also: too many steps)
+static int fold_call(word from, uchar tmp) {
+  word start = from, code = (word)(nvector * 3), len, i, val;
+  uchar *img;
+  Process *p;
+  int k = -1;
+
+  // as gen_fold: main's global inits are not ours
+  if (main_vec != 0xff && main_offset == from) from += ginit_len;
+
+  fold_from = from;
+  if (!pure_code(from, (word)bin_ptr, 0xff, tmp)) return -1;
+
+  // a small image: call words, frame bases, the code, q
+  len = (word)(code + bin_ptr + 1);
+  img = calloc(1, len);
+  p = calloc(1, sizeof(ProcessHead) + 256 * sizeof(ivmvar));
+  if (!img || !p) FAIL("out of memory (compile time call)");
+
+  for (i = 0; i < nvector; i++) {
+    ((word *)img)[i] = (word)(code + vectors[i]);
+    img[2 * nvector + i] = frame_base[i];
+  }
+  memcpy(img + code, bin, bin_ptr);
+  img[len - 1] = 'q';
+
+  // its process: the consts in mem[]
+  p->h.hdr.len = p->h.hdr.data = len;
+  p->h.hdr.fp = (word)(2 * nvector);
+  p->h.hdr.code = code;
+  p->h.hdr.main = (word)(code + from);
+  p->h.hdr.memsz = 256;
+  p->h.ipc = img + p->h.hdr.main;
+  p->h.hdr.pvec = recurse_vec;       // T, R: args staged there
+  p->h.fp = FP_MAIN;
+  p->h.mem = p->mem;
+  for (i = 0; i < nconst; i++) p->mem[CONST_TOP - i] = const_pool[i];
+#ifdef SOFT_HEAP
+  soft_top = SOFT_BASE;
+#endif
+
+  // run
+  ivm_steps = PEVAL_STEPS;
+  val = run_ivm(p);
+
+  // stopped inside a recursion: drop its saved frames
+  while (recurse_stack) {
+    ivm_rframe *rf = recurse_stack;
+    recurse_stack = rf->prev;
+    free(rf);
+  }
+
+  // finished: the value replaces the code
+  if (ivm_steps) {
+    k = as_addr(lit_addr(val));
+    bin_ptr = start;
+    if (from != start) pending_func_entry = main_vec;
+    acc_invalidate();
+  }
+  ivm_steps = 0;
+
+  free(img);
+  free(p);
+  return k;
+}
+
+// "return f(...);" has its own rule: here the call is just emitted
+static void fold_return(word from, uchar tmp) {
+  int k = fold_call(from, tmp);
+  if (k >= 0) emitop2('L', (uchar)k);
+}
+
+#endif // IVM_PEVAL
+
+// ------------------------------------------------------------
 // CONSTANT FOLDING
 
 // \== \=!: the E just matched (the last capture), its code from \m
 // (gen_fold in ivm-gen.c). must: '!', a number or fail
 static uchar fold_expr(uchar must) {
-  int k = gen_fold(cur.mark, cur.slot_save);
+  // no \m (a call, rule R: \m would stop value numbering): the alt's code
+  word from = cur.mark ? cur.mark : cur.code_save;
+  int k = gen_fold(from, cur.slot_save);
+
+#ifdef IVM_PEVAL
+  // not straight-line: calls, ?: && ||
+  if (k < 0) k = fold_call(from, cur.slot_save);
+#endif
 
   // E's own result isn't reliable: set it
   cur.result = VAL_ACC;
@@ -1125,8 +1305,12 @@ static uchar *run_production(uchar *p) {
             extern void emit_self_recurse(uchar vec);
             emit_self_recurse(cur.func_vec);
           }
-        } else
+        } else {
           emitop(0xC0 | (cur.func_vec & 0x3f));
+#ifdef IVM_PEVAL
+          if (p[1] == 'X') fold_return(cur.code_save, cur.slot_save);
+#endif
+        }
         break;
 
       // \t: new temp slot, emit it, remember it as a capture
@@ -1691,6 +1875,9 @@ static uchar match_ident_decl(void) {
         slot = alloc_register_slot();
       else
         slot = alloc_global_slot();
+#ifdef IVM_PEVAL
+      shared_slot[slot >> 3] |= (uchar)(1 << (slot & 7));
+#endif
     } else
       slot = alloc_slot();
     set_decl_type(sym_add(id_buf, SYM_VAR, slot));
@@ -1725,6 +1912,10 @@ static uchar array_sym(word cnt, uchar k) {
     if (slot < FRAME_BASE)                     // (a static: not kept)
       static_slot[slot >> 3] &= (uchar)~(1 << (slot & 7));
   } else if (next_slot == slot + 1) next_slot--;
+
+#ifdef IVM_PEVAL
+  shared_slot[slot >> 3] &= (uchar)~(1 << (slot & 7));  // given back
+#endif
 
   s->nelem = cnt;
   s->is_ptr = 1;
@@ -2968,6 +3159,10 @@ static void init(char *src_path) {
   next_slot = 0;
   pending_register = 0;
   gen_reset();
+#ifdef IVM_PEVAL
+  memset(shared_slot, 0, sizeof(shared_slot));
+  memset(fun_pure, 0, sizeof(fun_pure));
+#endif
 #ifndef IVM_NO_VN
   vn_reset();
 #endif

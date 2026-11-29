@@ -1,0 +1,2 @@
+git worktree add ../ref 70f11aa
+./ptest-host -ref=../ref

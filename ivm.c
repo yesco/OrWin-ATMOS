@@ -562,7 +562,7 @@ void ivm_free(ivmvar p) {
 #define FR_VAL  1
 #define FR_PREV 2
 #define FR_ACC  3
-#define FP_MAIN ((char)0xFF)
+#define FP_MAIN ((uchar)0xFF)
 
 // a stored header/table value -> a real pointer.
 // IVM_ABS keeps real pointers everywhere, so just cast; the other
@@ -665,7 +665,7 @@ typedef struct BlobHeader {
 typedef struct ProcessHead {
   BlobHeader hdr;
   uchar     *ipc;
-  char       fp;
+  uchar      fp;
   ivmvar    *mem;
   ivmvar     acc;
 } ProcessHead;
@@ -726,8 +726,8 @@ static int ivm_check(Process *proc, const uchar *ipc) {
     why = "ipc is outside the loaded blob";
   else if ((unsigned)(ipc - g_loaded) < h->code || (unsigned)(ipc - g_loaded) >= end)
     why = "ipc is outside the code section";
-  else if ((uchar)zp.fp != (uchar)FP_MAIN && (unsigned)(uchar)zp.fp + FR_ACC >= h->memsz)
-    why = "fp is beyond mem[] (FP_MAIN excepted; plain char is unsigned on arm64)";
+  else if (zp.fp != FP_MAIN && (unsigned)zp.fp + FR_ACC >= h->memsz)
+    why = "fp is beyond mem[] (FP_MAIN excepted)";
   else if (zp.mem != proc->h.mem)
     why = "zp.mem != proc->h.mem";
   else if (memcmp(&zp.hdr, h, sizeof(*h)) != 0)
@@ -1018,7 +1018,7 @@ static void recurse_return(void) {
     zp.mem[rf->dest + i] = rf->data[i];
 
   zp.ipc = rf->resume;
-  zp.fp = (char)rf->dest;
+  zp.fp = rf->dest;
 
   recurse_stack = rf->prev;
   free(rf);
@@ -1051,7 +1051,7 @@ static void call_stage(uchar nfp, uchar nn) {
 static void call_enter(uchar fi, uchar nfp) {
   word *callv = (word *)VADDR(zp.hdr.call);
 
-  zp.fp = (char)nfp;
+  zp.fp = nfp;
   zp.ipc = VADDR(callv[fi]);
 }
 
@@ -1329,7 +1329,7 @@ ivmvar run_ivm(Process *p) {
 #endif
 
 uchar *ivm_ipc;
-char   ivm_fp;
+uchar  ivm_fp;
 ivmvar ivm_acc;
 uchar  ivm_op;
 uchar *ivm_memlo;
@@ -1441,7 +1441,7 @@ void recurse_push(void) {
   slice_lo[nfp + FR_RET] = (uchar)RECURSE_RET;
   slice_hi[nfp + FR_RET] = (uchar)(RECURSE_RET >> 8);
 
-  ivm_fp  = (char)nfp;
+  ivm_fp  = nfp;
   ivm_ipc = (uchar *)(unsigned)ivm_callv[fi];
 }
 
@@ -1457,7 +1457,7 @@ void recurse_pop(void) {
   }
 
   ivm_ipc = rf->resume;
-  ivm_fp  = (char)rf->dest;
+  ivm_fp  = rf->dest;
 
   recurse_stack = rf->prev;
   free(rf);
@@ -1507,6 +1507,11 @@ ivmvar run_ivm(Process *p) {
 
 
 
+#ifdef IVM_PEVAL
+// compile time calls (parse.c): ops left, 0 no limit. Ran out: ends at 0
+static long ivm_steps;
+#endif
+
 ivmvar run_ivm(Process *p) {
   // - parameter ops use PAR then goto pnext
   // - zero-arg ops goto xnext
@@ -1547,6 +1552,10 @@ ivmvar run_ivm(Process *p) {
 
 
  xnext:
+#ifdef IVM_PEVAL
+  if (ivm_steps && !--ivm_steps) goto done;
+#endif
+
   TRACE(p, zp.ipc);
 
   op = *zp.ipc++;
@@ -1615,7 +1624,7 @@ op_X:    Z('X')
     }
 
     zp.ipc = VADDR(zp.mem[zp.fp + FR_RET]);
-    zp.fp = (char)zp.mem[zp.fp + FR_PREV];
+    zp.fp = (uchar)zp.mem[zp.fp + FR_PREV];
     goto xnext;
 
 // Local/parameters access 1..7, 8=last!
@@ -1981,9 +1990,9 @@ ZL(op_T,   'T')  {
         call_stage(nfp, nn);
 
         // propagate the return link if vec isn't the live frame
-        if ((uchar)zp.fp != nfp) {
-          zp.mem[nfp + FR_RET]  = zp.mem[(uchar)zp.fp + FR_RET];
-          zp.mem[nfp + FR_PREV] = zp.mem[(uchar)zp.fp + FR_PREV];
+        if (zp.fp != nfp) {
+          zp.mem[nfp + FR_RET]  = zp.mem[zp.fp + FR_RET];
+          zp.mem[nfp + FR_PREV] = zp.mem[zp.fp + FR_PREV];
         }
 
         call_enter(fi, nfp);
@@ -2066,15 +2075,15 @@ L(op_hibit)
 
       // vectorised JSR
       {
-        char v = op & 0x3f;
-        char nfp = VADDR(zp.hdr.fp)[(uchar)v];
+        uchar v = op & 0x3f;
+        uchar nfp = VADDR(zp.hdr.fp)[v];
         word *callv = (word *)VADDR(zp.hdr.call);
 
         zp.mem[nfp + FR_PREV] = zp.fp;
         zp.mem[nfp + FR_RET] = VWORD(zp.ipc);
         zp.mem[nfp + FR_ACC] = zp.acc;
         zp.fp = nfp;
-        zp.ipc = VADDR(callv[(uchar)v]);
+        zp.ipc = VADDR(callv[v]);
       }
       goto xnext;
 

@@ -291,3 +291,19 @@ relevant to this feature specifically)
     relevant here - R was already pre-approved and is wired in
     everywhere that matters; just don't reach for another new letter
     without checking first if some future idea seems to need one).
+------ from peval:
+
+Next thing you'll hit: ./ivm-jit test-peval will print 0 instead of 720 under "not const". The JIT has no R (recursion) yet, as RECURSE.INSTRUCTION notes. fac(v) isn't constant, so it runs on the JIT. The other recursive calls are already folded, and the JIT image matched everything else.
+For the same reason, test-fun-recurse can look correct on the JIT with folding on, because its calls all become constants. Build with -DIVM_NO_PEVAL when you test R in the JIT.
+Your PARSE.INSTRUCTIONS still says the zero page starts at $02, so that line needs updating too. My cc65 is newer than yours and rejects *((int*)p)++ in disasm.c; I patched only my test copy.
+
+
+
+Ha, yes: my "never finishes" trap caught Oscar's optimizer too. spin (line 34) is a deliberately empty infinite loop, there to check that ./pc gives up on compile-time calls.
+I looked in Oscar64's source (NativeCodeGenerator.cpp):
+It repeats each optimizer pass until nothing changes.
+Step 30, ShortcutBranchSequence, keeps reporting a change.
+After 190 rounds it prints Oops 30 each time, and after 200 it gives up with warning 2007. That gives your 11 lines.
+So both compilers have a step limit, but Oscar complains louder. It's only a warning, and spin(1) sits behind if (v) with v=0, so it never runs.
+If the noise bothers you in ptest, you can delete spin and its printf line. down and dive still test the give-up case with endless recursion, though I haven't tried how Oscar handles those on their own.
+

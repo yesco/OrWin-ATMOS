@@ -933,8 +933,9 @@ static void gen_peephole(void) {
   }
   // function entries are called, not jumped to: targets too (an empty
   // function is a lone X right after the previous function's X)
+  // - 0xffff: the tail proxy (recurse_vec), no code to mark
   for (n = 0; n < nvector; n++)
-    SETBIT(gen_tgt, vectors[n]);
+    if (vectors[n] != 0xFFFF) SETBIT(gen_tgt, vectors[n]);
   SETBIT(gen_tgt, main_offset);
 
   // patterns
@@ -1527,7 +1528,9 @@ static int gen_swap(void) {
     t = ivm_jump(a, pc);
     if (t < (word)bin_ptr) SETBIT(gen_tgt, t);
   }
-  for (n = 0; n < nvector; n++) SETBIT(gen_tgt, vectors[n]);
+  // - 0xffff: the tail proxy (recurse_vec), no code to mark
+  for (n = 0; n < nvector; n++)
+    if (vectors[n] != 0xFFFF) SETBIT(gen_tgt, vectors[n]);
   SETBIT(gen_tgt, main_offset);
 
   for (pc = 0; pc < (word)bin_ptr; pc += n) {

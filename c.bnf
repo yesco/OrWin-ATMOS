@@ -740,7 +740,9 @@ R=getchar()[K]
 |memchr($E[S\j],$E[S\j],$E)[y\#14\2\4]
 |strcpy($E[S\j],$E)[x\#15\2]
 |strncpy($E[S\j],$E[S\j],$E)[y\#16\2\4]
-|\i($Z)[\v]$x
+# a call: \== runs it in the compiler if it can (pure, constant arguments),
+#   then \l2 loads the value, the call is gone
+|\i($Z)[\v]\==[\l2]$x
 
 # - a[i].f (an array of structs, SoA): word i of f's array (\&)
 #   captures: 1=a 2=i 3=f / its lo   (a[expr].f: 2=expr 3=f 4=temp)
