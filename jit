@@ -10,7 +10,16 @@ fi
 
 # -o: an image for the target (-t sim6502|atmos), ivm-lib from mklib's .bin
 #   ./jit test-swap -z -otest-swap.sim      ./jit test-swap -tatmos -ox.tap
-if stale ivm-lib-sim6502.bin ivm-lib.asm mklib; then ./mklib || exit 1; fi
+#
+# Both targets' .bin need checking, not just sim6502's: ./mklib builds
+# both in one go, but a one-target-only rebuild (./mklib sim6502, done
+# while iterating on just that target) leaves the other stale with no
+# further sign of it - the next run here would see sim6502 fresh and
+# skip rebuilding atmos too.
+if stale ivm-lib-sim6502.bin ivm-lib.asm mklib ||
+   stale ivm-lib-atmos.bin ivm-lib.asm mklib; then
+  ./mklib || exit 1
+fi
 
 time ./ivm-jit.x -tsim6502 -z -o$name.sim $name.ivm $*
 time ./ivm-jit.x -tatmos   -z -o$name.tap $name.ivm $*

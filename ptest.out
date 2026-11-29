@@ -14,7 +14,7 @@
 = 239,102 cycles (  341 bytes) - fix   - test-addr  DIFFERS 6/6
 =         ./ivm-fix TMP/test-addr
 =  18,355 cycles ( 1009 bytes) - zpjit - test-addr  2.96 B/BC
-=   norun cycles ( 1006 bytes) - ztap  - test-addr  2.95 B/BC
+=   norun cycles (  994 bytes) - ztap  - test-addr  2.91 B/BC
 =   1,746 cycles (  995 bytes) - hjit  - test-addr  2.92 B/BC
 =  78,573 cycles ( 1616 bytes) - cc65  - test-addr  4.74 B/BC
 =   9,676 cycles (  810 bytes) - oscar - test-addr  2.38 B/BC
@@ -23,32 +23,25 @@
 = 489,458 cycles (  569 bytes) - asm   - test-array
 = 485,682 cycles (  569 bytes) - fix   - test-array
 =  70,886 cycles ( 1421 bytes) - zpjit - test-array  2.50 B/BC
-=   norun cycles ( 1418 bytes) - ztap  - test-array  2.49 B/BC
+=   norun cycles ( 1406 bytes) - ztap  - test-array  2.47 B/BC
 =   3,268 cycles ( 1237 bytes) - hjit  - test-array  2.17 B/BC
 = 215,311 cycles ( 1985 bytes) - cc65  - test-array  3.49 B/BC
 =  57,475 cycles ( 1178 bytes) - oscar - test-array  2.07 B/BC
 === ./ptest arrayinit
-= 364,230 cycles (  480 bytes) - ivm   - test-arrayinit  DIFFERS 16/18
-=         ./ivm TMP/test-arrayinit
-= 439,499 cycles (  480 bytes) - asm   - test-arrayinit  DIFFERS 16/18
-=         ./ivm-asm TMP/test-arrayinit
-= 436,793 cycles (  480 bytes) - fix   - test-arrayinit  DIFFERS 16/18
-=         ./ivm-fix TMP/test-arrayinit
-=  34,387 cycles (  940 bytes) - zpjit - test-arrayinit  DIFFERS 16/18  1.96 B/BC
-=         ./ivm-jit.x -z -tsim6502 -oTMP/test-arrayinit.jit.sim TMP/test-arrayinit.ivm && sim65 -c TMP/test-arrayinit.jit.sim
-=   norun cycles (  937 bytes) - ztap  - test-arrayinit  1.95 B/BC
-=     972 cycles (  732 bytes) - hjit  - test-arrayinit  DIFFERS 16/18  1.52 B/BC
-=         ./ivm-jit.x TMP/test-arrayinit.ivm
-= 171,633 cycles ( 1402 bytes) - cc65  - test-arrayinit  DIFFERS 16/18  2.92 B/BC
-=         cl65 -Dxputz=puts -Iptest-include -t sim6502 -Cl -Os -o TMP/test-arrayinit.sim TMP/test-arrayinit.c putn.c && sim65 -c TMP/test-arrayinit.sim
-=  28,636 cycles (  985 bytes) - oscar - test-arrayinit  DIFFERS 16/18  2.05 B/BC
-=         ./oscar -O3 -Dxputz=puts -Os -ep putn.c TMP/test-arrayinit.c
+= 364,056 cycles (  471 bytes) - ivm   - test-arrayinit
+= 439,507 cycles (  471 bytes) - asm   - test-arrayinit
+= 436,801 cycles (  471 bytes) - fix   - test-arrayinit
+=  34,387 cycles (  940 bytes) - zpjit - test-arrayinit  2.00 B/BC
+=   norun cycles (  925 bytes) - ztap  - test-arrayinit  1.96 B/BC
+=     972 cycles (  732 bytes) - hjit  - test-arrayinit  1.55 B/BC
+= 171,660 cycles ( 1402 bytes) - cc65  - test-arrayinit  2.98 B/BC
+=  28,610 cycles ( 1100 bytes) - oscar - test-arrayinit  2.34 B/BC
 === ./ptest bench-striped-struct
 = 29,756,907 cycles (  197 bytes) - ivm   - test-bench-striped-struct
 = 10,635,877 cycles (  197 bytes) - asm   - test-bench-striped-struct
 =  9,619,209 cycles (  197 bytes) - fix   - test-bench-striped-struct
 =  2,838,890 cycles ( 1113 bytes) - zpjit - test-bench-striped-struct  5.65 B/BC
-=      norun cycles ( 1110 bytes) - ztap  - test-bench-striped-struct  5.63 B/BC
+=      norun cycles ( 1098 bytes) - ztap  - test-bench-striped-struct  5.57 B/BC
 =  2,979,815 cycles (  855 bytes) - hjit  - test-bench-striped-struct  4.34 B/BC
 =  6,538,292 cycles ( 1666 bytes) - cc65  - test-bench-striped-struct  8.46 B/BC
 =    908,069 cycles (  662 bytes) - oscar - test-bench-striped-struct  3.36 B/BC
@@ -57,7 +50,7 @@
 = 747,468 cycles (  583 bytes) - asm   - test-break
 = 733,873 cycles (  583 bytes) - fix   - test-break
 =  66,884 cycles ( 2167 bytes) - zpjit - test-break  3.72 B/BC
-=   norun cycles ( 2164 bytes) - ztap  - test-break  3.71 B/BC
+=   norun cycles ( 2152 bytes) - ztap  - test-break  3.69 B/BC
 =  10,689 cycles ( 2105 bytes) - hjit  - test-break  3.61 B/BC
 = 282,801 cycles ( 2644 bytes) - cc65  - test-break  4.54 B/BC
 =  35,316 cycles ( 1322 bytes) - oscar - test-break  2.27 B/BC
@@ -66,7 +59,7 @@
 =   642,829,062 cycles (  245 bytes) - asm   - test-bubble
 =   530,936,761 cycles (  245 bytes) - fix   - test-bubble
 =   104,070,767 cycles ( 1131 bytes) - zpjit - test-bubble  4.62 B/BC
-=         norun cycles ( 1128 bytes) - ztap  - test-bubble  4.60 B/BC
+=         norun cycles ( 1116 bytes) - ztap  - test-bubble  4.56 B/BC
 =   115,713,169 cycles (  796 bytes) - hjit  - test-bubble  3.25 B/BC
 =   393,504,456 cycles ( 2211 bytes) - cc65  - test-bubble  DIFFERS 1/1  9.02 B/BC
 =               cl65 -Dxputz=puts -Iptest-include -t sim6502 -Cl -Os -o TMP/test-bubble.sim TMP/test-bubble.c putn.c && sim65 -c TMP/test-bubble.sim
@@ -77,7 +70,7 @@
 = 252,881 cycles (  159 bytes) - asm   - test-char
 = 250,799 cycles (  159 bytes) - fix   - test-char
 =   7,809 cycles (  440 bytes) - zpjit - test-char  2.77 B/BC
-=   norun cycles (  437 bytes) - ztap  - test-char  2.75 B/BC
+=   norun cycles (  425 bytes) - ztap  - test-char  2.67 B/BC
 =   1,056 cycles (  213 bytes) - hjit  - test-char  1.34 B/BC
 =  38,604 cycles ( 1017 bytes) - cc65  - test-char  6.40 B/BC
 =   5,235 cycles (  599 bytes) - oscar - test-char  3.77 B/BC
@@ -95,7 +88,7 @@
 = 539,168 cycles (  493 bytes) - asm   - test-constexpr
 = 536,245 cycles (  493 bytes) - fix   - test-constexpr
 = 122,662 cycles (  966 bytes) - zpjit - test-constexpr  1.96 B/BC
-=   norun cycles (  963 bytes) - ztap  - test-constexpr  1.95 B/BC
+=   norun cycles (  951 bytes) - ztap  - test-constexpr  1.93 B/BC
 =     882 cycles (  777 bytes) - hjit  - test-constexpr  1.58 B/BC
 = 288,480 cycles ( 1439 bytes) - cc65  - test-constexpr  2.92 B/BC
 =  32,994 cycles ( 1053 bytes) - oscar - test-constexpr  2.14 B/BC
@@ -104,7 +97,7 @@
 = 370,041 cycles (  383 bytes) - asm   - test-cse
 = 367,067 cycles (  383 bytes) - fix   - test-cse
 =  30,638 cycles ( 1389 bytes) - zpjit - test-cse  3.63 B/BC
-=   norun cycles ( 1386 bytes) - ztap  - test-cse  3.62 B/BC
+=   norun cycles ( 1374 bytes) - ztap  - test-cse  3.59 B/BC
 =   2,840 cycles ( 1104 bytes) - hjit  - test-cse  2.88 B/BC
 = 132,831 cycles ( 2482 bytes) - cc65  - test-cse  6.48 B/BC
 =  21,748 cycles ( 1162 bytes) - oscar - test-cse  3.03 B/BC
@@ -153,7 +146,7 @@
 =           ./ivm-fix TMP/test-dispatch-switch-ifif
 =   816,597 cycles ( 1272 bytes) - zpjit - test-dispatch-switch-ifif  DIFFERS 139/139  3.20 B/BC
 =           ./ivm-jit.x -z -tsim6502 -oTMP/test-dispatch-switch-ifif.jit.sim TMP/test-dispatch-switch-ifif.ivm && sim65 -c TMP/test-dispatch-switch-ifif.jit.sim
-=     norun cycles ( 1269 bytes) - ztap  - test-dispatch-switch-ifif  3.20 B/BC
+=     norun cycles ( 1257 bytes) - ztap  - test-dispatch-switch-ifif  3.17 B/BC
 =   145,724 cycles ( 1298 bytes) - hjit  - test-dispatch-switch-ifif  DIFFERS 256/256  3.27 B/BC
 =           ./ivm-jit.x TMP/test-dispatch-switch-ifif.ivm
 = 3,075,406 cycles ( 1689 bytes) - cc65  - test-dispatch-switch-ifif  DIFFERS 139/139  4.25 B/BC
@@ -194,7 +187,7 @@
 =         ./ivm-fix TMP/test-entry
 =  15,724 cycles (  599 bytes) - zpjit - test-entry  DIFFERS 2/4  3.14 B/BC
 =         ./ivm-jit.x -z -tsim6502 -oTMP/test-entry.jit.sim TMP/test-entry.ivm && sim65 -c TMP/test-entry.jit.sim
-=   norun cycles (  596 bytes) - ztap  - test-entry  3.12 B/BC
+=   norun cycles (  584 bytes) - ztap  - test-entry  3.06 B/BC
 =     345 cycles (  286 bytes) - hjit  - test-entry  DIFFERS 2/4  1.50 B/BC
 =         ./ivm-jit.x TMP/test-entry.ivm
 =  73,828 cycles (  974 bytes) - cc65  - test-entry  DIFFERS 2/4  5.10 B/BC
@@ -206,7 +199,7 @@
 = 1,234,625 cycles (  132 bytes) - asm   - test-expr
 = 1,214,297 cycles (  132 bytes) - fix   - test-expr
 =   194,258 cycles (  403 bytes) - zpjit - test-expr  3.05 B/BC
-=     norun cycles (  400 bytes) - ztap  - test-expr  3.03 B/BC
+=     norun cycles (  388 bytes) - ztap  - test-expr  2.94 B/BC
 =    10,454 cycles (  202 bytes) - hjit  - test-expr  1.53 B/BC
 =   975,051 cycles ( 1023 bytes) - cc65  - test-expr  7.75 B/BC
 =   159,747 cycles (  608 bytes) - oscar - test-expr  4.61 B/BC
@@ -215,7 +208,7 @@
 = 350,457 cycles (  266 bytes) - asm   - test-exprinc
 = 347,057 cycles (  266 bytes) - fix   - test-exprinc
 =  19,675 cycles (  875 bytes) - zpjit - test-exprinc  3.29 B/BC
-=   norun cycles (  872 bytes) - ztap  - test-exprinc  3.28 B/BC
+=   norun cycles (  860 bytes) - ztap  - test-exprinc  3.23 B/BC
 =   1,401 cycles (  772 bytes) - hjit  - test-exprinc  2.90 B/BC
 =  85,444 cycles ( 1343 bytes) - cc65  - test-exprinc  5.05 B/BC
 =  10,495 cycles (  590 bytes) - oscar - test-exprinc  2.22 B/BC
@@ -224,7 +217,7 @@
 = 350,859 cycles (  976 bytes) - asm   - test-fixipc-op
 = 327,566 cycles (  976 bytes) - fix   - test-fixipc-op
 =  23,731 cycles ( 2971 bytes) - zpjit - test-fixipc-op  3.04 B/BC
-=   norun cycles ( 2968 bytes) - ztap  - test-fixipc-op  3.04 B/BC
+=   norun cycles ( 2956 bytes) - ztap  - test-fixipc-op  3.03 B/BC
 =  18,438 cycles ( 3795 bytes) - hjit  - test-fixipc-op  3.89 B/BC
 =  60,170 cycles ( 5317 bytes) - cc65  - test-fixipc-op  5.45 B/BC
 =  14,935 cycles (  783 bytes) - oscar - test-fixipc-op  0.80 B/BC
@@ -237,7 +230,7 @@
 =         ./ivm-fix TMP/test-fun-nested-call-bug
 =   2,754 cycles (  316 bytes) - zpjit - test-fun-nested-call-bug  DIFFERS 1/2  4.05 B/BC
 =         ./ivm-jit.x -z -tsim6502 -oTMP/test-fun-nested-call-bug.jit.sim TMP/test-fun-nested-call-bug.ivm && sim65 -c TMP/test-fun-nested-call-bug.jit.sim
-=   norun cycles (  313 bytes) - ztap  - test-fun-nested-call-bug  4.01 B/BC
+=   norun cycles (  301 bytes) - ztap  - test-fun-nested-call-bug  3.86 B/BC
 =     209 cycles (  107 bytes) - hjit  - test-fun-nested-call-bug  DIFFERS 1/2  1.37 B/BC
 =         ./ivm-jit.x TMP/test-fun-nested-call-bug.ivm
 =  13,094 cycles (  845 bytes) - cc65  - test-fun-nested-call-bug  10.83 B/BC
@@ -247,7 +240,7 @@
 = 19,343,108 cycles (   69 bytes) - asm   - test-fun-tail-loop-norec
 = 17,507,089 cycles (   69 bytes) - fix   - test-fun-tail-loop-norec
 =  2,560,177 cycles (  316 bytes) - zpjit - test-fun-tail-loop-norec  4.58 B/BC
-=      norun cycles (  313 bytes) - ztap  - test-fun-tail-loop-norec  4.54 B/BC
+=      norun cycles (  301 bytes) - ztap  - test-fun-tail-loop-norec  4.36 B/BC
 =  2,951,477 cycles (  106 bytes) - hjit  - test-fun-tail-loop-norec  1.54 B/BC
 =  4,926,701 cycles (  839 bytes) - cc65  - test-fun-tail-loop-norec  12.16 B/BC
 =      1,705 cycles (  279 bytes) - oscar - test-fun-tail-loop-norec  4.04 B/BC
@@ -256,7 +249,7 @@
 = 25,437,210 cycles (   74 bytes) - asm   - test-fun-tail-loop
 = 21,965,142 cycles (   74 bytes) - fix   - test-fun-tail-loop
 =  2,231,981 cycles (  307 bytes) - zpjit - test-fun-tail-loop  4.15 B/BC
-=      norun cycles (  304 bytes) - ztap  - test-fun-tail-loop  4.11 B/BC
+=      norun cycles (  292 bytes) - ztap  - test-fun-tail-loop  3.95 B/BC
 =  2,688,819 cycles (   98 bytes) - hjit  - test-fun-tail-loop  1.32 B/BC
 =          - FAILED                - cc65  - test-fun-tail-loop
 =            cl65 -Dxputz=puts -Iptest-include -t sim6502 -Cl -Os -o TMP/test-fun-tail-loop.sim TMP/test-fun-tail-loop.c putn.c && sim65 -c TMP/test-fun-tail-loop.sim
@@ -267,7 +260,7 @@
 = 436,599 cycles (  312 bytes) - asm   - test-fun-tail
 = 423,366 cycles (  312 bytes) - fix   - test-fun-tail
 =  37,085 cycles (  918 bytes) - zpjit - test-fun-tail  2.94 B/BC
-=   norun cycles (  915 bytes) - ztap  - test-fun-tail  2.93 B/BC
+=   norun cycles (  903 bytes) - ztap  - test-fun-tail  2.89 B/BC
 =  12,433 cycles (  671 bytes) - hjit  - test-fun-tail  2.15 B/BC
 = 123,858 cycles ( 1338 bytes) - cc65  - test-fun-tail  4.29 B/BC
 =  16,611 cycles (  709 bytes) - oscar - test-fun-tail  2.27 B/BC
@@ -276,7 +269,7 @@
 = 258,309 cycles (  159 bytes) - asm   - test-fun-unused
 = 256,714 cycles (  159 bytes) - fix   - test-fun-unused
 =   7,752 cycles (  479 bytes) - zpjit - test-fun-unused  3.01 B/BC
-=   norun cycles (  476 bytes) - ztap  - test-fun-unused  2.99 B/BC
+=   norun cycles (  464 bytes) - ztap  - test-fun-unused  2.92 B/BC
 =     615 cycles (  296 bytes) - hjit  - test-fun-unused  1.86 B/BC
 =  38,592 cycles ( 1538 bytes) - cc65  - test-fun-unused  9.67 B/BC
 =   6,816 cycles (  559 bytes) - oscar - test-fun-unused  3.52 B/BC
@@ -285,7 +278,7 @@
 = 230,088 cycles (  539 bytes) - asm   - test-getchar
 = 229,158 cycles (  539 bytes) - fix   - test-getchar
 =   3,024 cycles ( 1616 bytes) - zpjit - test-getchar  3.00 B/BC
-=   norun cycles ( 1611 bytes) - ztap  - test-getchar  2.99 B/BC
+=   norun cycles ( 1599 bytes) - ztap  - test-getchar  2.97 B/BC
 =     138 cycles ( 1263 bytes) - hjit  - test-getchar  2.34 B/BC
 =  15,794 cycles ( 2215 bytes) - cc65  - test-getchar  4.11 B/BC
 =   2,309 cycles ( 1253 bytes) - oscar - test-getchar  2.32 B/BC
@@ -294,7 +287,7 @@
 = 193,451 cycles (   49 bytes) - asm   - test-hello
 = 192,774 cycles (   49 bytes) - fix   - test-hello
 =   1,462 cycles (  210 bytes) - zpjit - test-hello  4.29 B/BC
-=   norun cycles (  207 bytes) - ztap  - test-hello  4.22 B/BC
+=   norun cycles (  193 bytes) - ztap  - test-hello  3.94 B/BC
 =      49 cycles (   41 bytes) - hjit  - test-hello  0.84 B/BC
 =     816 cycles (  433 bytes) - cc65  - test-hello  8.84 B/BC
 =     562 cycles (  216 bytes) - oscar - test-hello  4.41 B/BC
@@ -303,7 +296,7 @@
 = 308,614 cycles (  232 bytes) - asm   - test-ifdef
 = 307,050 cycles (  232 bytes) - fix   - test-ifdef
 =  17,334 cycles (  554 bytes) - zpjit - test-ifdef  2.39 B/BC
-=   norun cycles (  551 bytes) - ztap  - test-ifdef  2.38 B/BC
+=   norun cycles (  539 bytes) - ztap  - test-ifdef  2.32 B/BC
 =     405 cycles (  355 bytes) - hjit  - test-ifdef  1.53 B/BC
 =  76,421 cycles ( 1062 bytes) - cc65  - test-ifdef  DIFFERS 1/10  4.58 B/BC
 =         cl65 -Dxputz=puts -Iptest-include -t sim6502 -Cl -Os -o TMP/test-ifdef.sim TMP/test-ifdef.c putn.c && sim65 -c TMP/test-ifdef.sim
@@ -318,7 +311,7 @@
 =           ./ivm-fix TMP/test-ifeq
 =    84,850 cycles ( 2102 bytes) - zpjit - test-ifeq  DIFFERS 2/7  3.61 B/BC
 =           ./ivm-jit.x -z -tsim6502 -oTMP/test-ifeq.jit.sim TMP/test-ifeq.ivm && sim65 -c TMP/test-ifeq.jit.sim
-=     norun cycles ( 2099 bytes) - ztap  - test-ifeq  3.61 B/BC
+=     norun cycles ( 2087 bytes) - ztap  - test-ifeq  3.59 B/BC
 =    33,392 cycles ( 1974 bytes) - hjit  - test-ifeq  DIFFERS 2/7  3.39 B/BC
 =           ./ivm-jit.x TMP/test-ifeq.ivm
 =   238,252 cycles ( 2221 bytes) - cc65  - test-ifeq  DIFFERS 2/7  3.82 B/BC
@@ -331,7 +324,7 @@
 = 668,210 cycles (  873 bytes) - asm   - test-incdec
 = 661,174 cycles (  873 bytes) - fix   - test-incdec
 =  84,473 cycles ( 2221 bytes) - zpjit - test-incdec  2.54 B/BC
-=   norun cycles ( 2218 bytes) - ztap  - test-incdec  2.54 B/BC
+=   norun cycles ( 2206 bytes) - ztap  - test-incdec  2.53 B/BC
 =   5,139 cycles ( 2250 bytes) - hjit  - test-incdec  2.58 B/BC
 = 387,959 cycles ( 3149 bytes) - cc65  - test-incdec  3.61 B/BC
 =  61,928 cycles ( 1613 bytes) - oscar - test-incdec  1.85 B/BC
@@ -340,7 +333,7 @@
 = 362,470 cycles (  423 bytes) - asm   - test-logic
 = 359,231 cycles (  423 bytes) - fix   - test-logic
 =  18,554 cycles ( 1999 bytes) - zpjit - test-logic  4.73 B/BC
-=   norun cycles ( 1996 bytes) - ztap  - test-logic  4.72 B/BC
+=   norun cycles ( 1984 bytes) - ztap  - test-logic  4.69 B/BC
 =   2,809 cycles ( 1899 bytes) - hjit  - test-logic  4.49 B/BC
 =  76,960 cycles ( 1915 bytes) - cc65  - test-logic  4.53 B/BC
 =   9,226 cycles (  677 bytes) - oscar - test-logic  1.60 B/BC
@@ -349,7 +342,7 @@
 =  2,236,263 cycles (   69 bytes) - asm   - test-loop-count
 =  2,015,549 cycles (   69 bytes) - fix   - test-loop-count
 =    284,522 cycles (  303 bytes) - zpjit - test-loop-count  4.39 B/BC
-=      norun cycles (  300 bytes) - ztap  - test-loop-count  4.35 B/BC
+=      norun cycles (  288 bytes) - ztap  - test-loop-count  4.17 B/BC
 =    310,580 cycles (   94 bytes) - hjit  - test-loop-count  1.36 B/BC
 =    679,062 cycles (  877 bytes) - cc65  - test-loop-count  12.71 B/BC
 =      3,639 cycles (  466 bytes) - oscar - test-loop-count  6.75 B/BC
@@ -358,7 +351,7 @@
 =  3,605,997 cycles (   73 bytes) - asm   - test-loop-down
 =  2,865,096 cycles (   73 bytes) - fix   - test-loop-down
 =    463,698 cycles (  318 bytes) - zpjit - test-loop-down  4.36 B/BC
-=      norun cycles (  315 bytes) - ztap  - test-loop-down  4.32 B/BC
+=      norun cycles (  303 bytes) - ztap  - test-loop-down  4.15 B/BC
 =    550,408 cycles (  114 bytes) - hjit  - test-loop-down  1.56 B/BC
 =    606,123 cycles (  867 bytes) - cc65  - test-loop-down  11.88 B/BC
 =    402,936 cycles (  499 bytes) - oscar - test-loop-down  6.84 B/BC
@@ -367,7 +360,7 @@
 =  2,559,437 cycles (   76 bytes) - asm   - test-loop-for-acc
 =  2,308,679 cycles (   76 bytes) - fix   - test-loop-for-acc
 =    394,580 cycles (  320 bytes) - zpjit - test-loop-for-acc  4.21 B/BC
-=      norun cycles (  317 bytes) - ztap  - test-loop-for-acc  4.17 B/BC
+=      norun cycles (  305 bytes) - ztap  - test-loop-for-acc  4.01 B/BC
 =    480,397 cycles (  115 bytes) - hjit  - test-loop-for-acc  1.51 B/BC
 =    710,152 cycles (  883 bytes) - cc65  - test-loop-for-acc  11.62 B/BC
 =    283,922 cycles (  499 bytes) - oscar - test-loop-for-acc  6.57 B/BC
@@ -376,7 +369,7 @@
 =  2,563,541 cycles (   88 bytes) - asm   - test-loop-for-le-expr
 =  2,312,729 cycles (   88 bytes) - fix   - test-loop-for-le-expr
 =    454,906 cycles (  333 bytes) - zpjit - test-loop-for-le-expr  3.78 B/BC
-=      norun cycles (  330 bytes) - ztap  - test-loop-for-le-expr  3.75 B/BC
+=      norun cycles (  318 bytes) - ztap  - test-loop-for-le-expr  3.61 B/BC
 =    550,365 cycles (  132 bytes) - hjit  - test-loop-for-le-expr  1.50 B/BC
 =    712,316 cycles (  887 bytes) - cc65  - test-loop-for-le-expr  10.08 B/BC
 =    344,417 cycles (  510 bytes) - oscar - test-loop-for-le-expr  5.80 B/BC
@@ -385,7 +378,7 @@
 =  2,558,952 cycles (   75 bytes) - asm   - test-loop-for-le
 =  2,308,204 cycles (   75 bytes) - fix   - test-loop-for-le
 =    404,491 cycles (  319 bytes) - zpjit - test-loop-for-le  4.25 B/BC
-=      norun cycles (  316 bytes) - ztap  - test-loop-for-le  4.21 B/BC
+=      norun cycles (  304 bytes) - ztap  - test-loop-for-le  4.05 B/BC
 =    480,397 cycles (  114 bytes) - hjit  - test-loop-for-le  1.52 B/BC
 =    709,611 cycles (  882 bytes) - cc65  - test-loop-for-le  11.76 B/BC
 =    344,027 cycles (  505 bytes) - oscar - test-loop-for-le  6.73 B/BC
@@ -394,7 +387,7 @@
 =  2,558,963 cycles (   75 bytes) - asm   - test-loop-for-lt
 =  2,308,205 cycles (   75 bytes) - fix   - test-loop-for-lt
 =    404,491 cycles (  319 bytes) - zpjit - test-loop-for-lt  4.25 B/BC
-=      norun cycles (  316 bytes) - ztap  - test-loop-for-lt  4.21 B/BC
+=      norun cycles (  304 bytes) - ztap  - test-loop-for-lt  4.05 B/BC
 =    480,397 cycles (  114 bytes) - hjit  - test-loop-for-lt  1.52 B/BC
 =    709,611 cycles (  882 bytes) - cc65  - test-loop-for-lt  11.76 B/BC
 =    324,011 cycles (  501 bytes) - oscar - test-loop-for-lt  6.68 B/BC
@@ -403,7 +396,7 @@
 =  2,560,845 cycles (   79 bytes) - asm   - test-loop-for-pluseq
 =  2,310,087 cycles (   79 bytes) - fix   - test-loop-for-pluseq
 =    394,847 cycles (  323 bytes) - zpjit - test-loop-for-pluseq  4.09 B/BC
-=      norun cycles (  320 bytes) - ztap  - test-loop-for-pluseq  4.05 B/BC
+=      norun cycles (  308 bytes) - ztap  - test-loop-for-pluseq  3.90 B/BC
 =    480,397 cycles (  118 bytes) - hjit  - test-loop-for-pluseq  1.49 B/BC
 =    711,775 cycles (  886 bytes) - cc65  - test-loop-for-pluseq  11.22 B/BC
 =    324,323 cycles (  505 bytes) - oscar - test-loop-for-pluseq  6.39 B/BC
@@ -412,7 +405,7 @@
 =  2,559,535 cycles (   79 bytes) - asm   - test-loop-for-var
 =  2,308,763 cycles (   79 bytes) - fix   - test-loop-for-var
 =    434,526 cycles (  326 bytes) - zpjit - test-loop-for-var  4.13 B/BC
-=      norun cycles (  323 bytes) - ztap  - test-loop-for-var  4.09 B/BC
+=      norun cycles (  311 bytes) - ztap  - test-loop-for-var  3.94 B/BC
 =    530,363 cycles (  125 bytes) - hjit  - test-loop-for-var  1.58 B/BC
 =    750,167 cycles (  895 bytes) - cc65  - test-loop-for-var  11.33 B/BC
 =    324,089 cycles (  502 bytes) - oscar - test-loop-for-var  6.35 B/BC
@@ -421,7 +414,7 @@
 =  3,799,177 cycles (   82 bytes) - asm   - test-loop-postdec
 =  3,088,234 cycles (   82 bytes) - fix   - test-loop-postdec
 =    524,625 cycles (  347 bytes) - zpjit - test-loop-postdec  4.23 B/BC
-=      norun cycles (  344 bytes) - ztap  - test-loop-postdec  4.20 B/BC
+=      norun cycles (  332 bytes) - ztap  - test-loop-postdec  4.05 B/BC
 =    620,443 cycles (  146 bytes) - hjit  - test-loop-postdec  1.78 B/BC
 =    760,183 cycles (  887 bytes) - cc65  - test-loop-postdec  10.82 B/BC
 =    513,816 cycles (  513 bytes) - oscar - test-loop-postdec  6.26 B/BC
@@ -430,7 +423,7 @@
 =  3,449,079 cycles (   77 bytes) - asm   - test-loop-while-count
 =  2,667,772 cycles (   77 bytes) - fix   - test-loop-while-count
 =    275,056 cycles (  309 bytes) - zpjit - test-loop-while-count  4.01 B/BC
-=      norun cycles (  306 bytes) - ztap  - test-loop-while-count  3.97 B/BC
+=      norun cycles (  294 bytes) - ztap  - test-loop-while-count  3.82 B/BC
 =    310,580 cycles (  100 bytes) - hjit  - test-loop-while-count  1.30 B/BC
 =    662,310 cycles (  883 bytes) - cc65  - test-loop-while-count  11.47 B/BC
 =      4,107 cycles (  472 bytes) - oscar - test-loop-while-count  6.13 B/BC
@@ -439,7 +432,7 @@
 =  4,971,530 cycles (   86 bytes) - asm   - test-loop-while-expr
 =  4,140,595 cycles (   86 bytes) - fix   - test-loop-while-expr
 =    584,799 cycles (  331 bytes) - zpjit - test-loop-while-expr  3.85 B/BC
-=      norun cycles (  328 bytes) - ztap  - test-loop-while-expr  3.81 B/BC
+=      norun cycles (  316 bytes) - ztap  - test-loop-while-expr  3.67 B/BC
 =    670,349 cycles (  126 bytes) - hjit  - test-loop-while-expr  1.47 B/BC
 =    781,825 cycles (  893 bytes) - cc65  - test-loop-while-expr  10.38 B/BC
 =    584,263 cycles (  524 bytes) - oscar - test-loop-while-expr  6.09 B/BC
@@ -448,7 +441,7 @@
 =  3,768,510 cycles (   76 bytes) - asm   - test-loop-while
 =  2,957,159 cycles (   76 bytes) - fix   - test-loop-while
 =    404,402 cycles (  318 bytes) - zpjit - test-loop-while  4.18 B/BC
-=      norun cycles (  315 bytes) - ztap  - test-loop-while  4.14 B/BC
+=      norun cycles (  303 bytes) - ztap  - test-loop-while  3.99 B/BC
 =    480,397 cycles (  113 bytes) - hjit  - test-loop-while  1.49 B/BC
 =    689,072 cycles (  881 bytes) - cc65  - test-loop-while  11.59 B/BC
 =    323,933 cycles (  500 bytes) - oscar - test-loop-while  6.58 B/BC
@@ -461,7 +454,7 @@
 =           ./ivm-fix TMP/test-loops
 =   270,734 cycles ( 3608 bytes) - zpjit - test-loops  DIFFERS 4/19  3.37 B/BC
 =           ./ivm-jit.x -z -tsim6502 -oTMP/test-loops.jit.sim TMP/test-loops.ivm && sim65 -c TMP/test-loops.jit.sim
-=     norun cycles ( 3605 bytes) - ztap  - test-loops  3.37 B/BC
+=     norun cycles ( 3593 bytes) - ztap  - test-loops  3.35 B/BC
 =   179,418 cycles ( 3773 bytes) - hjit  - test-loops  DIFFERS 4/19  3.52 B/BC
 =           ./ivm-jit.x TMP/test-loops.ivm
 =   791,393 cycles ( 5109 bytes) - cc65  - test-loops  DIFFERS 4/19  4.77 B/BC
@@ -473,7 +466,7 @@
 =  4,805,170 cycles (  414 bytes) - asm   - test-memset
 =  3,761,727 cycles (  414 bytes) - fix   - test-memset
 =    729,679 cycles ( 1422 bytes) - zpjit - test-memset  3.43 B/BC
-=      norun cycles ( 1419 bytes) - ztap  - test-memset  3.43 B/BC
+=      norun cycles ( 1407 bytes) - ztap  - test-memset  3.40 B/BC
 =    683,577 cycles ( 1168 bytes) - hjit  - test-memset  2.82 B/BC
 =  2,203,930 cycles ( 2287 bytes) - cc65  - test-memset  5.52 B/BC
 =    474,665 cycles ( 1401 bytes) - oscar - test-memset  3.38 B/BC
@@ -482,7 +475,7 @@
 = 195,628 cycles (   50 bytes) - asm   - test-nullread
 = 194,941 cycles (   50 bytes) - fix   - test-nullread
 =   1,734 cycles (  271 bytes) - zpjit - test-nullread  5.42 B/BC
-=   norun cycles (  268 bytes) - ztap  - test-nullread  5.36 B/BC
+=   norun cycles (  256 bytes) - ztap  - test-nullread  5.12 B/BC
 =      95 cycles (   66 bytes) - hjit  - test-nullread  1.32 B/BC
 =  16,257 cycles (  809 bytes) - cc65  - test-nullread  DIFFERS 1/2  16.18 B/BC
 =         cl65 -Dxputz=puts -Iptest-include -t sim6502 -Cl -Os -o TMP/test-nullread.sim TMP/test-nullread.c putn.c && sim65 -c TMP/test-nullread.sim
@@ -493,7 +486,7 @@
 = 294,740 cycles (  143 bytes) - asm   - test-nums
 = 292,793 cycles (  143 bytes) - fix   - test-nums
 =  21,743 cycles (  471 bytes) - zpjit - test-nums  3.29 B/BC
-=   norun cycles (  468 bytes) - ztap  - test-nums  3.27 B/BC
+=   norun cycles (  456 bytes) - ztap  - test-nums  3.19 B/BC
 =     323 cycles (  254 bytes) - hjit  - test-nums  1.78 B/BC
 =  99,284 cycles (  936 bytes) - cc65  - test-nums  6.55 B/BC
 =  18,021 cycles (  647 bytes) - oscar - test-nums  4.52 B/BC
@@ -506,7 +499,7 @@
 =            ./ivm-fix TMP/test-opts
 =  1,425,896 cycles ( 1321 bytes) - zpjit - test-opts  DIFFERS 12/14  3.49 B/BC
 =            ./ivm-jit.x -z -tsim6502 -oTMP/test-opts.jit.sim TMP/test-opts.ivm && sim65 -c TMP/test-opts.jit.sim
-=      norun cycles ( 1318 bytes) - ztap  - test-opts  3.49 B/BC
+=      norun cycles ( 1306 bytes) - ztap  - test-opts  3.46 B/BC
 =  1,542,158 cycles ( 1044 bytes) - hjit  - test-opts  DIFFERS 12/14  2.76 B/BC
 =            ./ivm-jit.x TMP/test-opts.ivm
 =  3,125,353 cycles ( 2959 bytes) - cc65  - test-opts  DIFFERS 12/14  7.83 B/BC
@@ -518,7 +511,7 @@
 = 268,026 cycles (  204 bytes) - asm   - test-peekpoke
 = 266,540 cycles (  204 bytes) - fix   - test-peekpoke
 =  11,567 cycles (  754 bytes) - zpjit - test-peekpoke  3.70 B/BC
-=   norun cycles (  751 bytes) - ztap  - test-peekpoke  3.68 B/BC
+=   norun cycles (  739 bytes) - ztap  - test-peekpoke  3.62 B/BC
 =     573 cycles (  451 bytes) - hjit  - test-peekpoke  2.21 B/BC
 =  57,200 cycles ( 1414 bytes) - cc65  - test-peekpoke  6.93 B/BC
 =       - FAILED                - oscar - test-peekpoke
@@ -528,7 +521,7 @@
 = 367,071 cycles (  427 bytes) - asm   - test-pluseq
 = 364,028 cycles (  427 bytes) - fix   - test-pluseq
 =  27,011 cycles ( 1329 bytes) - zpjit - test-pluseq  3.11 B/BC
-=   norun cycles ( 1326 bytes) - ztap  - test-pluseq  3.11 B/BC
+=   norun cycles ( 1314 bytes) - ztap  - test-pluseq  3.08 B/BC
 =   1,544 cycles ( 1162 bytes) - hjit  - test-pluseq  2.72 B/BC
 = 126,631 cycles ( 1963 bytes) - cc65  - test-pluseq  4.60 B/BC
 =  21,096 cycles ( 1041 bytes) - oscar - test-pluseq  2.44 B/BC
@@ -544,7 +537,7 @@
 = 571,163 cycles (  774 bytes) - asm   - test-precedence
 = 566,172 cycles (  774 bytes) - fix   - test-precedence
 =  63,697 cycles ( 2304 bytes) - zpjit - test-precedence  2.98 B/BC
-=   norun cycles ( 2301 bytes) - ztap  - test-precedence  2.97 B/BC
+=   norun cycles ( 2289 bytes) - ztap  - test-precedence  2.96 B/BC
 =   3,318 cycles ( 2275 bytes) - hjit  - test-precedence  2.94 B/BC
 = 276,568 cycles ( 3220 bytes) - cc65  - test-precedence  4.16 B/BC
 =  42,205 cycles ( 1053 bytes) - oscar - test-precedence  1.36 B/BC
@@ -563,7 +556,7 @@
 = 159,456,383 cycles (  404 bytes) - asm   - test-qsort
 = 135,164,318 cycles (  404 bytes) - fix   - test-qsort
 =  35,254,993 cycles ( 1948 bytes) - zpjit - test-qsort  4.82 B/BC
-=       norun cycles ( 1945 bytes) - ztap  - test-qsort  4.81 B/BC
+=       norun cycles ( 1933 bytes) - ztap  - test-qsort  4.78 B/BC
 =  38,680,714 cycles ( 1782 bytes) - hjit  - test-qsort  4.41 B/BC
 = 125,887,204 cycles ( 3284 bytes) - cc65  - test-qsort  DIFFERS 1/1  8.13 B/BC
 =             cl65 -Dxputz=puts -Iptest-include -t sim6502 -Cl -Os -o TMP/test-qsort.sim TMP/test-qsort.c putn.c && sim65 -c TMP/test-qsort.sim
@@ -585,7 +578,7 @@
 =         ./ivm-fix TMP/test-shiftrules
 =  28,922 cycles (  662 bytes) - zpjit - test-shiftrules  DIFFERS 8/10  2.36 B/BC
 =         ./ivm-jit.x -z -tsim6502 -oTMP/test-shiftrules.jit.sim TMP/test-shiftrules.ivm && sim65 -c TMP/test-shiftrules.jit.sim
-=   norun cycles (  659 bytes) - ztap  - test-shiftrules  2.35 B/BC
+=   norun cycles (  647 bytes) - ztap  - test-shiftrules  2.31 B/BC
 =     817 cycles (  471 bytes) - hjit  - test-shiftrules  DIFFERS 8/10  1.68 B/BC
 =         ./ivm-jit.x TMP/test-shiftrules.ivm
 = 144,389 cycles ( 1264 bytes) - cc65  - test-shiftrules  DIFFERS 8/10  4.51 B/BC
@@ -598,7 +591,7 @@
 = 1,055,082 cycles ( 1219 bytes) - asm   - test-shifts
 = 1,043,116 cycles ( 1219 bytes) - fix   - test-shifts
 =   175,499 cycles ( 2791 bytes) - zpjit - test-shifts  2.29 B/BC
-=     norun cycles ( 2788 bytes) - ztap  - test-shifts  2.29 B/BC
+=     norun cycles ( 2776 bytes) - ztap  - test-shifts  2.28 B/BC
 =     5,378 cycles ( 2902 bytes) - hjit  - test-shifts  2.38 B/BC
 =   995,395 cycles ( 3852 bytes) - cc65  - test-shifts  DIFFERS 7/18  3.16 B/BC
 =           cl65 -Dxputz=puts -Iptest-include -t sim6502 -Cl -Os -o TMP/test-shifts.sim TMP/test-shifts.c putn.c && sim65 -c TMP/test-shifts.sim
@@ -609,7 +602,7 @@
 = 286,810 cycles (  184 bytes) - asm   - test-static
 = 284,594 cycles (  184 bytes) - fix   - test-static
 =  11,501 cycles (  588 bytes) - zpjit - test-static  3.20 B/BC
-=   norun cycles (  585 bytes) - ztap  - test-static  3.18 B/BC
+=   norun cycles (  573 bytes) - ztap  - test-static  3.11 B/BC
 =   1,005 cycles (  397 bytes) - hjit  - test-static  2.16 B/BC
 =  48,674 cycles ( 1075 bytes) - cc65  - test-static  5.84 B/BC
 =   6,403 cycles (  627 bytes) - oscar - test-static  3.41 B/BC
@@ -622,7 +615,7 @@
 =         ./ivm-fix TMP/test-string
 =  30,671 cycles ( 2068 bytes) - zpjit - test-string  DIFFERS 2/5  4.76 B/BC
 =         ./ivm-jit.x -z -tsim6502 -oTMP/test-string.jit.sim TMP/test-string.ivm && sim65 -c TMP/test-string.jit.sim
-=   norun cycles ( 2061 bytes) - ztap  - test-string  4.75 B/BC
+=   norun cycles ( 2049 bytes) - ztap  - test-string  4.72 B/BC
 =   2,077 cycles ( 1156 bytes) - hjit  - test-string  DIFFERS 2/5  2.66 B/BC
 =         ./ivm-jit.x TMP/test-string.ivm
 =  87,925 cycles ( 2093 bytes) - cc65  - test-string  DIFFERS 2/5  4.82 B/BC
@@ -647,7 +640,7 @@
 = 379,634 cycles (  402 bytes) - asm   - test-swap
 = 376,209 cycles (  402 bytes) - fix   - test-swap
 =  33,007 cycles ( 1598 bytes) - zpjit - test-swap  3.98 B/BC
-=   norun cycles ( 1595 bytes) - ztap  - test-swap  3.97 B/BC
+=   norun cycles ( 1583 bytes) - ztap  - test-swap  3.94 B/BC
 =   3,761 cycles ( 1382 bytes) - hjit  - test-swap  3.44 B/BC
 = 143,528 cycles ( 2894 bytes) - cc65  - test-swap  7.20 B/BC
 =  23,206 cycles ( 1204 bytes) - oscar - test-swap  3.00 B/BC
@@ -656,7 +649,7 @@
 = 315,741 cycles (  396 bytes) - asm   - test-ternary
 = 313,019 cycles (  396 bytes) - fix   - test-ternary
 =  11,334 cycles ( 1271 bytes) - zpjit - test-ternary  3.21 B/BC
-=   norun cycles ( 1268 bytes) - ztap  - test-ternary  3.20 B/BC
+=   norun cycles ( 1256 bytes) - ztap  - test-ternary  3.17 B/BC
 =   1,327 cycles ( 1193 bytes) - hjit  - test-ternary  3.01 B/BC
 =  47,034 cycles ( 1419 bytes) - cc65  - test-ternary  3.58 B/BC
 =   5,352 cycles (  572 bytes) - oscar - test-ternary  1.44 B/BC
@@ -669,7 +662,7 @@
 =         ./ivm-fix TMP/test-vnalias
 =   9,227 cycles (  843 bytes) - zpjit - test-vnalias  DIFFERS 2/2  6.11 B/BC
 =         ./ivm-jit.x -z -tsim6502 -oTMP/test-vnalias.jit.sim TMP/test-vnalias.ivm && sim65 -c TMP/test-vnalias.jit.sim
-=   norun cycles (  840 bytes) - ztap  - test-vnalias  6.09 B/BC
+=   norun cycles (  828 bytes) - ztap  - test-vnalias  6.00 B/BC
 =   1,782 cycles (  486 bytes) - hjit  - test-vnalias  DIFFERS 2/2  3.52 B/BC
 =         ./ivm-jit.x TMP/test-vnalias.ivm
 =  25,859 cycles ( 1541 bytes) - cc65  - test-vnalias  DIFFERS 2/2  11.17 B/BC
@@ -697,7 +690,7 @@
 = 193,265 cycles (   51 bytes) - asm   - test-rax-02-hello-world
 = 192,620 cycles (   51 bytes) - fix   - test-rax-02-hello-world
 =   1,831 cycles (  209 bytes) - zpjit - test-rax-02-hello-world  4.10 B/BC
-=   norun cycles (  206 bytes) - ztap  - test-rax-02-hello-world  4.04 B/BC
+=   norun cycles (  192 bytes) - ztap  - test-rax-02-hello-world  3.76 B/BC
 =      41 cycles (   40 bytes) - hjit  - test-rax-02-hello-world  0.78 B/BC
 =  11,161 cycles (  533 bytes) - cc65  - test-rax-02-hello-world  10.45 B/BC
 =     897 cycles (  213 bytes) - oscar - test-rax-02-hello-world  4.18 B/BC
@@ -721,7 +714,7 @@
 = 219,823 cycles (  156 bytes) - asm   - test-rax-05-0xcafe
 = 218,664 cycles (  156 bytes) - fix   - test-rax-05-0xcafe
 =   2,362 cycles (  423 bytes) - zpjit - test-rax-05-0xcafe  2.71 B/BC
-=   norun cycles (  420 bytes) - ztap  - test-rax-05-0xcafe  2.69 B/BC
+=   norun cycles (  406 bytes) - ztap  - test-rax-05-0xcafe  2.60 B/BC
 =     331 cycles (  255 bytes) - hjit  - test-rax-05-0xcafe  1.63 B/BC
 =  12,241 cycles (  702 bytes) - cc65  - test-rax-05-0xcafe  4.50 B/BC
 =   1,499 cycles (  311 bytes) - oscar - test-rax-05-0xcafe  1.99 B/BC
@@ -763,7 +756,7 @@
 =  32,435,564 cycles (  706 bytes) - asm   - test-rax-12-bubble-sort
 =  28,245,802 cycles (  706 bytes) - fix   - test-rax-12-bubble-sort
 =   7,036,928 cycles ( 1431 bytes) - zpjit - test-rax-12-bubble-sort  2.03 B/BC
-=       norun cycles ( 1428 bytes) - ztap  - test-rax-12-bubble-sort  2.02 B/BC
+=       norun cycles ( 1416 bytes) - ztap  - test-rax-12-bubble-sort  2.01 B/BC
 =   6,427,900 cycles (  655 bytes) - hjit  - test-rax-12-bubble-sort  0.93 B/BC
 =  26,967,998 cycles ( 2015 bytes) - cc65  - test-rax-12-bubble-sort  2.85 B/BC
 =   3,801,476 cycles ( 1333 bytes) - oscar - test-rax-12-bubble-sort  1.89 B/BC
@@ -772,7 +765,7 @@
 = 21,954,042 cycles (  727 bytes) - asm   - test-rax-13-selection-sort
 = 19,645,696 cycles (  727 bytes) - fix   - test-rax-13-selection-sort
 =  6,322,640 cycles ( 1507 bytes) - zpjit - test-rax-13-selection-sort  2.07 B/BC
-=      norun cycles ( 1504 bytes) - ztap  - test-rax-13-selection-sort  2.07 B/BC
+=      norun cycles ( 1492 bytes) - ztap  - test-rax-13-selection-sort  2.05 B/BC
 =  5,609,419 cycles (  778 bytes) - hjit  - test-rax-13-selection-sort  1.07 B/BC
 = 17,428,245 cycles ( 1990 bytes) - cc65  - test-rax-13-selection-sort  2.74 B/BC
 =  3,636,847 cycles ( 1401 bytes) - oscar - test-rax-13-selection-sort  1.93 B/BC
@@ -785,7 +778,7 @@
 =            ./ivm-fix TMP/test-rax-14-insertion-sort
 =          - FAILED                - zpjit - test-rax-14-insertion-sort
 =            ./ivm-jit.x -z -tsim6502 -oTMP/test-rax-14-insertion-sort.jit.sim TMP/test-rax-14-insertion-sort.ivm && sim65 -c TMP/test-rax-14-insertion-sort.jit.sim
-=      norun cycles ( 1516 bytes) - ztap  - test-rax-14-insertion-sort  2.13 B/BC
+=      norun cycles ( 1504 bytes) - ztap  - test-rax-14-insertion-sort  2.11 B/BC
 =  4,274,908 cycles (  750 bytes) - hjit  - test-rax-14-insertion-sort  1.05 B/BC
 = 11,254,158 cycles ( 1953 bytes) - cc65  - test-rax-14-insertion-sort  2.74 B/BC
 =          - FAILED                - oscar - test-rax-14-insertion-sort
@@ -805,7 +798,7 @@
 =           ./ivm-fix TMP/test-rax-16-quick-sort
 = 1,514,036 cycles ( 1732 bytes) - zpjit - test-rax-16-quick-sort  DIFFERS 1/1  2.20 B/BC
 =           ./ivm-jit.x -z -tsim6502 -oTMP/test-rax-16-quick-sort.jit.sim TMP/test-rax-16-quick-sort.ivm && sim65 -c TMP/test-rax-16-quick-sort.jit.sim
-=     norun cycles ( 1729 bytes) - ztap  - test-rax-16-quick-sort  2.20 B/BC
+=     norun cycles ( 1717 bytes) - ztap  - test-rax-16-quick-sort  2.18 B/BC
 =         - FAILED                - hjit  - test-rax-16-quick-sort
 =           ./ivm-jit.x TMP/test-rax-16-quick-sort.ivm
 = 3,968,391 cycles ( 2253 bytes) - cc65  - test-rax-16-quick-sort  2.87 B/BC
@@ -834,7 +827,7 @@
 =           ./ivm-fix TMP/test-rax-20-heap-sort
 =         - FAILED                - zpjit - test-rax-20-heap-sort
 =           ./ivm-jit.x -z -tsim6502 -oTMP/test-rax-20-heap-sort.jit.sim TMP/test-rax-20-heap-sort.ivm && sim65 -c TMP/test-rax-20-heap-sort.jit.sim
-=     norun cycles ( 1895 bytes) - ztap  - test-rax-20-heap-sort  2.26 B/BC
+=     norun cycles ( 1883 bytes) - ztap  - test-rax-20-heap-sort  2.24 B/BC
 =         - FAILED                - hjit  - test-rax-20-heap-sort
 =           ./ivm-jit.x TMP/test-rax-20-heap-sort.ivm
 = 5,046,920 cycles ( 2345 bytes) - cc65  - test-rax-20-heap-sort  2.79 B/BC
@@ -856,7 +849,7 @@
 = test-42                            108,934        185,830        185,185            155              0*            35            230             91              - 
 = test-addr                          256,989        268,199*       239,102*        18,355              0*         1,746         78,573          9,676              - 
 = test-array                         426,290        489,458        485,682         70,886              0*         3,268        215,311         57,475              - 
-= test-arrayinit                     364,230*       439,499*       436,793*        34,387*             0*           972*       171,633*        28,636*             - 
+= test-arrayinit                     364,056        439,507        436,801         34,387              0*           972        171,660         28,610              - 
 = test-bench-striped-struct       29,756,907     10,635,877      9,619,209      2,838,890              0*     2,979,815      6,538,292        908,069              - 
 = test-break                         824,751        747,468        733,873         66,884              0*        10,689        282,801         35,316              - 
 = test-bubble                  1,923,313,441    642,829,062    530,936,761    104,070,767              0*   115,713,169    393,504,456*    64,928,414*             - 
@@ -952,7 +945,7 @@
 = test-42                      474x   808x   805x 0.674x 0.000x 0.152x 1.000x 0.396x    -
 = test-addr                  3.271x 3.413x 3.043x 0.234x 0.000x 0.022x 1.000x 0.123x    -
 = test-array                 1.980x 2.273x 2.256x 0.329x 0.000x 0.015x 1.000x 0.267x    -
-= test-arrayinit             2.122x 2.561x 2.545x 0.200x 0.000x 0.006x 1.000x 0.167x    -
+= test-arrayinit             2.121x 2.560x 2.545x 0.200x 0.000x 0.006x 1.000x 0.167x    -
 = test-bench-striped-struct  4.551x 1.627x 1.471x 0.434x 0.000x 0.456x 1.000x 0.139x    -
 = test-break                 2.916x 2.643x 2.595x 0.237x 0.000x 0.038x 1.000x 0.125x    -
 = test-bubble                4.888x 1.634x 1.349x 0.264x 0.000x 0.294x 1.000x 0.165x    -
@@ -1044,93 +1037,93 @@
 === BYTES
 = test                          ivm    asm    fix  zpjit   ztap   hjit   cc65  oscar    lib
 = test-42                        33     33     33     68     69     19    195    139      -
-= test-addr                     341    341    341  1,009  1,006    995  1,616    810      -
-= test-array                    569    569    569  1,421  1,418  1,237  1,985  1,178      -
-= test-arrayinit                480    480    480    940    937    732  1,402    985      -
-= test-bench-striped-struct     197    197    197  1,113  1,110    855  1,666    662      -
-= test-break                    583    583    583  2,167  2,164  2,105  2,644  1,322      -
-= test-bubble                   245    245    245  1,131  1,128    796  2,211  1,321      -
-= test-char                     159    159    159    440    437    213  1,017    599      -
+= test-addr                     341    341    341  1,009    994    995  1,616    810      -
+= test-array                    569    569    569  1,421  1,406  1,237  1,985  1,178      -
+= test-arrayinit                471    471    471    940    925    732  1,402  1,100      -
+= test-bench-striped-struct     197    197    197  1,113  1,098    855  1,666    662      -
+= test-break                    583    583    583  2,167  2,152  2,105  2,644  1,322      -
+= test-bubble                   245    245    245  1,131  1,116    796  2,211  1,321      -
+= test-char                     159    159    159    440    425    213  1,017    599      -
 = test-const                     57     57     57     82     83     19    207    139      -
-= test-constexpr                493    493    493    966    963    777  1,439  1,053      -
-= test-cse                      383    383    383  1,389  1,386  1,104  2,482  1,162      -
+= test-constexpr                493    493    493    966    951    777  1,439  1,053      -
+= test-cse                      383    383    383  1,389  1,374  1,104  2,482  1,162      -
 = test-dispatch-fun             151    151    151    418    419    358    544    164      -
 = test-dispatch-inc             247    247    247    703    704    849  2,043    164      -
 = test-dispatch-loop           FAIL    136    136    415    416    419    660    164      -
 = test-dispatch-pon             146    146    146    100    101     46    237    164      -
-= test-dispatch-switch-ifif     397    397    397  1,272  1,269  1,298  1,689   FAIL      -
+= test-dispatch-switch-ifif     397    397    397  1,272  1,257  1,298  1,689   FAIL      -
 = test-dispatch-switch            -      -      -      -      -      -   FAIL   FAIL      -
 = test-dispatch                 147    147    147     97     98     56    227    139      -
 = test-empty                     30     30     30     64     65     15    191    137      -
-= test-entry                    191    191    191    599    596    286    974    582      -
-= test-expr                     132    132    132    403    400    202  1,023    608      -
-= test-exprinc                  266    266    266    875    872    772  1,343    590      -
-= test-fixipc-op                976    976    976  2,971  2,968  3,795  5,317    783      -
-= test-fun-nested-call-bug       78     78     78    316    313    107    845    461      -
-= test-fun-tail-loop-norec       69     69     69    316    313    106    839    279      -
-= test-fun-tail-loop             74     74     74    307    304     98   FAIL   FAIL      -
-= test-fun-tail                 312    312    312    918    915    671  1,338    709      -
-= test-fun-unused               159    159    159    479    476    296  1,538    559      -
-= test-getchar                  539    539    539  1,616  1,611  1,263  2,215  1,253      -
-= test-hello                     49     49     49    210    207     41    433    216      -
-= test-ifdef                    232    232    232    554    551    355  1,062    675      -
-= test-ifeq                     582    582    582  2,102  2,099  1,974  2,221    883      -
-= test-incdec                   873    873    873  2,221  2,218  2,250  3,149  1,613      -
-= test-logic                    423    423    423  1,999  1,996  1,899  1,915    677      -
-= test-loop-count                69     69     69    303    300     94    877    466      -
-= test-loop-down                 73     73     73    318    315    114    867    499      -
-= test-loop-for-acc              76     76     76    320    317    115    883    499      -
-= test-loop-for-le-expr          88     88     88    333    330    132    887    510      -
-= test-loop-for-le               75     75     75    319    316    114    882    505      -
-= test-loop-for-lt               75     75     75    319    316    114    882    501      -
-= test-loop-for-pluseq           79     79     79    323    320    118    886    505      -
-= test-loop-for-var              79     79     79    326    323    125    895    502      -
-= test-loop-postdec              82     82     82    347    344    146    887    513      -
-= test-loop-while-count          77     77     77    309    306    100    883    472      -
-= test-loop-while-expr           86     86     86    331    328    126    893    524      -
-= test-loop-while                76     76     76    318    315    113    881    500      -
-= test-loops                  1,071  1,071  1,071  3,608  3,605  3,773  5,109  2,207      -
-= test-memset                   414    414    414  1,422  1,419  1,168  2,287  1,401      -
-= test-nullread                  50     50     50    271    268     66    809    461      -
-= test-nums                     143    143    143    471    468    254    936    647      -
-= test-opts                     378    378    378  1,321  1,318  1,044  2,959  1,275      -
-= test-peekpoke                 204    204    204    754    751    451  1,414   FAIL      -
-= test-pluseq                   427    427    427  1,329  1,326  1,162  1,963  1,041      -
+= test-entry                    191    191    191    599    584    286    974    582      -
+= test-expr                     132    132    132    403    388    202  1,023    608      -
+= test-exprinc                  266    266    266    875    860    772  1,343    590      -
+= test-fixipc-op                976    976    976  2,971  2,956  3,795  5,317    783      -
+= test-fun-nested-call-bug       78     78     78    316    301    107    845    461      -
+= test-fun-tail-loop-norec       69     69     69    316    301    106    839    279      -
+= test-fun-tail-loop             74     74     74    307    292     98   FAIL   FAIL      -
+= test-fun-tail                 312    312    312    918    903    671  1,338    709      -
+= test-fun-unused               159    159    159    479    464    296  1,538    559      -
+= test-getchar                  539    539    539  1,616  1,599  1,263  2,215  1,253      -
+= test-hello                     49     49     49    210    193     41    433    216      -
+= test-ifdef                    232    232    232    554    539    355  1,062    675      -
+= test-ifeq                     582    582    582  2,102  2,087  1,974  2,221    883      -
+= test-incdec                   873    873    873  2,221  2,206  2,250  3,149  1,613      -
+= test-logic                    423    423    423  1,999  1,984  1,899  1,915    677      -
+= test-loop-count                69     69     69    303    288     94    877    466      -
+= test-loop-down                 73     73     73    318    303    114    867    499      -
+= test-loop-for-acc              76     76     76    320    305    115    883    499      -
+= test-loop-for-le-expr          88     88     88    333    318    132    887    510      -
+= test-loop-for-le               75     75     75    319    304    114    882    505      -
+= test-loop-for-lt               75     75     75    319    304    114    882    501      -
+= test-loop-for-pluseq           79     79     79    323    308    118    886    505      -
+= test-loop-for-var              79     79     79    326    311    125    895    502      -
+= test-loop-postdec              82     82     82    347    332    146    887    513      -
+= test-loop-while-count          77     77     77    309    294    100    883    472      -
+= test-loop-while-expr           86     86     86    331    316    126    893    524      -
+= test-loop-while                76     76     76    318    303    113    881    500      -
+= test-loops                  1,071  1,071  1,071  3,608  3,593  3,773  5,109  2,207      -
+= test-memset                   414    414    414  1,422  1,407  1,168  2,287  1,401      -
+= test-nullread                  50     50     50    271    256     66    809    461      -
+= test-nums                     143    143    143    471    456    254    936    647      -
+= test-opts                     378    378    378  1,321  1,306  1,044  2,959  1,275      -
+= test-peekpoke                 204    204    204    754    739    451  1,414   FAIL      -
+= test-pluseq                   427    427    427  1,329  1,314  1,162  1,963  1,041      -
 = test-precedence-err             -      -      -      -      -      -   FAIL   FAIL      -
-= test-precedence               774    774    774  2,304  2,301  2,275  3,220  1,053      -
+= test-precedence               774    774    774  2,304  2,289  2,275  3,220  1,053      -
 = test-printf-asm                 -      -      -      -      -      -      -      -   FAIL
 = test-printf                     -      -      -      -      -      -   FAIL   FAIL      -
-= test-qsort                    404    404    404  1,948  1,945  1,782  3,284  1,845      -
+= test-qsort                    404    404    404  1,948  1,933  1,782  3,284  1,845      -
 = test-recover-err                -      -      -      -      -      -   FAIL   FAIL      -
-= test-shiftrules               280    280    280    662    659    471  1,264    714      -
-= test-shifts                 1,219  1,219  1,219  2,791  2,788  2,902  3,852  1,515      -
-= test-static                   184    184    184    588    585    397  1,075    627      -
-= test-string                   434    434    434  2,068  2,061  1,156  2,093   FAIL      -
+= test-shiftrules               280    280    280    662    647    471  1,264    714      -
+= test-shifts                 1,219  1,219  1,219  2,791  2,776  2,902  3,852  1,515      -
+= test-static                   184    184    184    588    573    397  1,075    627      -
+= test-string                   434    434    434  2,068  2,049  1,156  2,093   FAIL      -
 = test-struct-err                 -      -      -      -      -      -   FAIL   FAIL      -
 = test-struct                     -      -      -      -      -      -  4,315   FAIL      -
-= test-swap                     402    402    402  1,598  1,595  1,382  2,894  1,204      -
-= test-ternary                  396    396    396  1,271  1,268  1,193  1,419    572      -
-= test-vnalias                  138    138    138    843    840    486  1,541    726      -
+= test-swap                     402    402    402  1,598  1,583  1,382  2,894  1,204      -
+= test-ternary                  396    396    396  1,271  1,256  1,193  1,419    572      -
+= test-vnalias                  138    138    138    843    828    486  1,541    726      -
 = test-rax-00-type-sizes          -      -      -      -      -      -   FAIL   FAIL      -
 = test-rax-01-dummy              31     31     31     67     68     18    507    137      -
-= test-rax-02-hello-world        51     51     51    209    206     40    533    213      -
+= test-rax-02-hello-world        51     51     51    209    192     40    533    213      -
 = test-rax-03-bytecpy             -      -      -      -      -      -    513    143      -
 = test-rax-04-memcopy          FAIL     56     56    119    120     76    586    178      -
-= test-rax-05-0xcafe            156    156    156    423    420    255    702    311      -
+= test-rax-05-0xcafe            156    156    156    423    406    255    702    311      -
 = test-rax-06-sieve               -      -      -      -      -      -  1,534  1,057      -
 = test-rax-07-aes256              -      -      -      -      -      -  6,540   FAIL      -
 = test-rax-08-mandelbrot          -      -      -      -      -      -  1,603    774      -
 = test-rax-09-frogmove            -      -      -      -      -      -   FAIL  1,721      -
 = test-rax-10-pi                  -      -      -      -      -      -  1,936  1,501      -
 = test-rax-11-shuffle             -      -      -      -      -      -  2,300  1,635      -
-= test-rax-12-bubble-sort       706    706    706  1,431  1,428    655  2,015  1,333      -
-= test-rax-13-selection-sort    727    727    727  1,507  1,504    778  1,990  1,401      -
-= test-rax-14-insertion-sort   FAIL   FAIL   FAIL   FAIL  1,516    750  1,953   FAIL      -
+= test-rax-12-bubble-sort       706    706    706  1,431  1,416    655  2,015  1,333      -
+= test-rax-13-selection-sort    727    727    727  1,507  1,492    778  1,990  1,401      -
+= test-rax-14-insertion-sort   FAIL   FAIL   FAIL   FAIL  1,504    750  1,953   FAIL      -
 = test-rax-15-merge-sort          -      -      -      -      -      -  2,778  2,145      -
-= test-rax-16-quick-sort        786    786    786  1,732  1,729   FAIL  2,253  1,707      -
+= test-rax-16-quick-sort        786    786    786  1,732  1,717   FAIL  2,253  1,707      -
 = test-rax-17-counting-sort       -      -      -      -      -      -  2,465  1,649      -
 = test-rax-18-radix-sort          -      -      -      -      -      -  2,940  1,817      -
 = test-rax-19-shell-sort          -      -      -      -      -      -  2,037  1,405      -
-= test-rax-20-heap-sort        FAIL   FAIL   FAIL   FAIL  1,895   FAIL  2,345  1,839      -
+= test-rax-20-heap-sort        FAIL   FAIL   FAIL   FAIL  1,883   FAIL  2,345  1,839      -
 = test-rax-21-eight-queens        -      -      -      -      -      -   FAIL   FAIL      -
 = test-rax-22-qrcode              -      -      -      -      -      - 19,266 10,796      -
