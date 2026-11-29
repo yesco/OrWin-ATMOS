@@ -1340,6 +1340,11 @@ word  *ivm_callv; // call vectors (abs on cc65 after relocate)
 uchar  ivm_pvec;  // the proxy vector (T uses it; see h.pvec). A plain
                    // small index, same either way: no relocation.
 
+// op_R's own operand bytes and its resume address, staged by the asm
+// side just before JSR _recurse_push. See recurse_push below.
+uchar  ivm_rnn, ivm_rfi, ivm_rfsz;
+uchar *ivm_rresume;
+
 #ifdef __CC65__
 #pragma bss-name (pop)
 #endif
@@ -1383,6 +1388,79 @@ static void unpivot(void) {
 
   for (i = 0; i < live_n; i++)
     live_mem[i] = (ivmvar)slice_lo[i] | ((ivmvar)slice_hi[i] << 8);
+}
+
+// recurse_push/recurse_pop — op_R / return support for the 6502 asm
+// interpreters (ivm-vm.asm, ivm-fixed.asm). Same job as
+// call_stage/call_enter/recurse_return above, but mem[] here is
+// slice_lo/slice_hi (byte planes, live during run_ivm_asm() — see
+// pivot/unpivot) and fp/ipc/acc/fptab/callv/pvec are the ivm_*
+// globals, not zp.*.
+//
+// Share ivm_rframe/recurse_stack with the plain interpreter: never
+// both built into the same binary, so there's one real owner either
+// way.
+//
+// recurse_push is JSR'd with ivm_rnn/ivm_rfi/ivm_rfsz/ivm_rresume
+// already staged by op_R; recurse_pop is JSR'd from op_X once it
+// sees FR_RET == RECURSE_RET.
+void recurse_push(void) {
+  uchar nn = ivm_rnn, fi = ivm_rfi, fsz = ivm_rfsz;
+  uchar nfp = ivm_fptab[fi];
+  uchar pfp, i;
+  ivm_rframe *rf;
+
+  if (fsz > FR_ACC + RFRAME_MAX_PARAMS) {
+    printf("\n[IVM] R: frame too big to save (%u)\n", fsz);
+    fsz = FR_ACC + RFRAME_MAX_PARAMS;
+  }
+
+  rf = (ivm_rframe *)malloc(sizeof(ivm_rframe));
+  if (!rf) { printf("\n[IVM] R: out of memory\n"); return; }
+  rf->dest = nfp;
+  rf->size = fsz;
+  rf->resume = ivm_rresume;
+  for (i = 0; i < fsz; i++)
+    rf->data[i] = (word)slice_lo[nfp + i] | ((word)slice_hi[nfp + i] << 8);
+  rf->prev = recurse_stack;
+  recurse_stack = rf;
+
+  // nn <= 1: nothing staged on the proxy either way (see call_stage)
+  if (nn > 1) {
+    pfp = ivm_fptab[ivm_pvec];
+    for (i = 0; (uchar)(i + 1) < nn; i++) {
+      slice_lo[nfp + FR_ACC + 1 + i] = slice_lo[pfp + FR_ACC + 1 + i];
+      slice_hi[nfp + FR_ACC + 1 + i] = slice_hi[pfp + FR_ACC + 1 + i];
+    }
+  }
+  slice_lo[nfp + FR_ACC] = (uchar)ivm_acc;
+  slice_hi[nfp + FR_ACC] = (uchar)(ivm_acc >> 8);
+
+  // this frame's own return now means "pop and restore", not a
+  // bytecode address — see recurse_pop
+  slice_lo[nfp + FR_RET] = (uchar)RECURSE_RET;
+  slice_hi[nfp + FR_RET] = (uchar)(RECURSE_RET >> 8);
+
+  ivm_fp  = (char)nfp;
+  ivm_ipc = (uchar *)(unsigned)ivm_callv[fi];
+}
+
+void recurse_pop(void) {
+  ivm_rframe *rf = recurse_stack;
+  uchar i;
+
+  if (!rf) { printf("\n[IVM] R: return with no recurse frame\n"); return; }
+
+  for (i = 0; i < rf->size; i++) {
+    slice_lo[rf->dest + i] = (uchar)rf->data[i];
+    slice_hi[rf->dest + i] = (uchar)(rf->data[i] >> 8);
+  }
+
+  ivm_ipc = rf->resume;
+  ivm_fp  = (char)rf->dest;
+
+  recurse_stack = rf->prev;
+  free(rf);
 }
 
 extern ivmvar run_ivm_asm(void);

@@ -32,6 +32,8 @@ ALTCODE=1
 .import         pushax, _memmove, _strlen
 .import         _strcmp, _strncmp, _memcmp, _strchr, _memchr, _strcpy, _strncpy
 .importzp       _ivm_fptab, _ivm_callv, _ivm_pvec
+.importzp       _ivm_rnn, _ivm_rfi, _ivm_rfsz, _ivm_rresume
+.import         _recurse_push, _recurse_pop
 
 .import         _opmul, _opdiv, _opmod, _opputnum
 .import         _putchar, _getchar
@@ -518,14 +520,28 @@ op_X:   FIXIPC
 	;; -- linear load
 	;; (/ (- 2752774 2713089) 2752774.0) 1.4% ;; ALTCODE= 0 TOTAL
 
-        ;; restore IPC from FR_RET:0
+        ;; restore IPC from FR_RET:0 — 0xFFFF here means this is a
+        ;; real-recursion frame (op_R): pop recurse_stack and really
+        ;; return, instead of using it as a bytecode address. See
+        ;; RECURSE_RET in ivm.c.
         ldy     _ivm_fp
         lda     (_ivm_memlo),y
         sta     _ivm_ipc
-
+        sta     tmp_lo
         lda     (_ivm_memhi),y
         sta     _ivm_ipc+1
 
+        cmp     #$ff
+        bne     x_normal
+        lda     tmp_lo
+        cmp     #$ff
+        bne     x_normal
+
+        jsr     _recurse_pop
+        ldy     #0
+        jmp     xnext
+
+x_normal:
         ;; restore FP from FR_PREV
         iny
         iny
@@ -755,6 +771,44 @@ t_sameframe:
         iny
         lda     (_ivm_callv),y
         sta     _ivm_ipc+1
+
+        ldy     #0
+        jmp     xnext
+
+;;; R nn fidx fsz — real recursion (see op_R in ivm.c for the full
+;;; semantics: save the live frame, stage args like T, mark FR_RET,
+;;; enter fidx; the matching pop happens at op_X).
+;;;
+;;; All of that runs in C (recurse_push, JSR'd below) over the same
+;;; slice_lo/slice_hi this file reads through _ivm_memlo/_ivm_memhi —
+;;; recursion is already far slower than a straight call, so there's
+;;; nothing to gain hand-rolling it here the way T's copy loop is.
+;;;
+;;; This stub just stages the operand bytes and the resume address
+;;; (ipc past all three) into the ivm_r* globals recurse_push reads.
+op_R:
+        ;; ipc -> nn fidx fsz, Y = 0
+        FIXIPC
+
+        lda     (_ivm_ipc),y
+        sta     _ivm_rnn
+        iny
+        lda     (_ivm_ipc),y
+        sta     _ivm_rfi
+        iny
+        lda     (_ivm_ipc),y
+        sta     _ivm_rfsz
+
+        ;; resume = ipc + 3 (past nn, fidx, fsz)
+        lda     _ivm_ipc
+        clc
+        adc     #3
+        sta     _ivm_rresume
+        lda     _ivm_ipc+1
+        adc     #0
+        sta     _ivm_rresume+1
+
+        jsr     _recurse_push
 
         ldy     #0
         jmp     xnext
@@ -2266,9 +2320,7 @@ op_colon:
 
 op_D:
 
-
-op_R:
-                                        ;; op_T: real impl above, by op_Z
+                                        ;; op_R, op_T: real impl above, by op_Z
 
 .if ALTCODE=0
 op_V:                                   ;; (not done: ALTCODE=1 only)

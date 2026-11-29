@@ -1,0 +1,293 @@
+RECURSE.INSTRUCTION - handoff for resuming the 'R' (real recursion)
+feature. Paste this as the first message of a new session, attach
+ivm.c, ivm-vm.asm, ivm-fixed.asm, ivm-jit.c, ivm-lib.asm, ivm-gen.c,
+ivm-walk.c, test-fun-recurse.c/.out. Read PARSE.INSTRUCTIONS first for
+the project's general rules (comment style, file layout, build/test).
+===========================================================================
+
+STATUS
+  Done, verified (./ptest -v fun-recurse clean on these):
+    - ivm.c            the plain C interpreter - the design's source
+                        of truth
+    - ivm-vm.asm        the 6502 asm interpreter
+    - ivm-fixed.asm     the 6502 asm interpreter, fixed mem[] layout
+  Not done:
+    - ivm-jit.c         JIT to native 6502 (zpjit, hjit). Still
+                        DIFFERS 2/4 on test-fun-recurse. See "JIT: NOT
+                        DONE" below - a fork was mid-flight on this
+                        when the session ended; check for it (agent
+                        a3272031a0fa8c583, subagent_type fork) before
+                        redoing the work - it may have already landed
+                        a design or a diff worth reading first.
+  test-fun-tail / test-fun-nested-call-bug unaffected by any of this
+  (re-verify with ./ptest -v fun-tail and -v fun-nested-call-bug
+  anyway after touching shared code like op_X/the return path).
+
+THE FEATURE
+  Self-recursion (a function calling itself, NOT in tail position, so
+  it must really return and resume its own body with the result) -
+  test-fun-recurse.c: factorial (single self-recursion), fib (naive
+  double self-recursion, exercising a nested call's result held in a
+  temp across the second call). Expected output: test-fun-recurse.out.
+
+  Companion to T (self-tail-call, already done everywhere before this
+  feature started) - R shares almost all of T's machinery (staging
+  args through the proxy vector) and only adds: save the live frame
+  before reusing it, and arrange for the eventual return to restore it.
+
+BYTECODE
+  T nn vec        tailcall. nn = vec's param count. Never returns here.
+  R nn fidx fsz   real recursion. nn = fidx's param count. fidx = the
+                  function being called (today always self - see
+                  "FUTURE" below). fsz = this frame's real extent to
+                  save/restore (header + params + locals/temps live
+                  across the call - see emit_self_recurse in
+                  ivm-gen.c). Never returns here directly, but THE
+                  FUNCTION later does return here, via the sentinel
+                  below, once its own body reaches the end of this
+                  call's frame of reference.
+  Both operands are bytecode-literal bytes (ivm-walk.c: T is _D2, R is
+  _D3 - "R nn fidx fsz; T nn vec").
+
+  pvec (the proxy vector staging earlier args, see recurse_vec in
+  ivm-gen.c) is NOT an operand of either op. It's one constant for the
+  whole program, in the blob header (h.pvec / BlobHeader.pvec /
+  GenBlobHeader.pvec) - every backend reads it once, not per call.
+
+THE DESIGN (ivm.c - read this first, it's the spec)
+  ivm_rframe          malloc'd node: prev, resume (uchar*: NOT FR_RET -
+                      see below), dest (uchar: mem[] address to
+                      restore into), size (uchar), data[FR_ACC +
+                      RFRAME_MAX_PARAMS] (word[]).
+  recurse_stack       linked list of ivm_rframe, one per live
+                      recursion level. Linked list (not a growing-down
+                      arena) on purpose - leaves room for real
+                      closures/objects later that might outlive their
+                      call. Malloc/free (not ivm_zalloc/ivm_free -
+                      that one's free() is a no-op, wrong for
+                      something pushed/popped this often).
+  RECURSE_RET         (word)0xFFFF. Written into a recursed frame's
+                      FR_RET. The shared return path (op_X, see below)
+                      checks for it instead of treating FR_RET as a
+                      bytecode address.
+  call_stage(nfp, nn) shared by op_T and op_R: nn<=1 -> nothing from
+                      the proxy (nn==1: that one param IS the last
+                      one, already in ACC); nn>1 -> copy (nn-1) words
+                      from the proxy into nfp's real params, then ACC
+                      into nfp's FR_ACC.
+  call_enter(fi, nfp) shared by op_T and op_R: fp = nfp, ipc =
+                      callv[fi].
+  op_T                call_stage, propagate FR_RET/FR_PREV if vec !=
+                      the live frame, call_enter.
+  op_R                malloc an ivm_rframe, resume = ipc + 3 (past its
+                      own 3 operand bytes - NOT the frame's FR_RET:
+                      FR_RET means "where the whole function
+                      eventually returns", resume means "where THIS
+                      call's own body resumes to use the result", a
+                      different address since R reuses the live frame
+                      instead of getting a fresh one), save fsz words
+                      of the live frame into it, push onto
+                      recurse_stack, call_stage, mem[nfp+FR_RET] =
+                      RECURSE_RET, call_enter.
+  op_X (the shared ';'/'X'/'Q' return path)
+                      if mem[fp+FR_RET] == RECURSE_RET: recurse_return
+                      (pop recurse_stack, restore its data[] into
+                      mem[], ipc = its resume, fp = its dest, free it)
+                      instead of the normal FR_RET/FR_PREV-based pop.
+
+  Scope today: self-recursion only (fidx is always the function being
+  compiled, same restriction T already had). See "FUTURE" below for
+  what's deliberately deferred, with TODOs already in the code at the
+  relevant spots (ivm.c op_R's comment, grep "TODO: future" and "TODO:
+  fidx").
+
+PORTING TO ivm-vm.asm / ivm-fixed.asm
+  Those two interpreters do NOT use ivm.c's run_ivm/zp.mem[] at all -
+  they dispatch through run_ivm_asm() (pure 6502, in the matching
+  .asm file) over slice_lo[]/slice_hi[] (mem[] as two byte planes,
+  live only during run_ivm_asm() - see pivot()/unpivot() in ivm.c),
+  addressed either via (_ivm_memlo),y / (_ivm_memhi),y indirect
+  (ivm-vm.asm) or MEM_LO_BASE,x / MEM_HI_BASE,x absolute (ivm-fixed.asm,
+  where MEM_LO_BASE/MEM_HI_BASE are just aliases for the same C-side
+  slice_lo/slice_hi - `MEM_LO_BASE = _slice_lo`). ivm.c's
+  ivm_rframe/recurse_stack/RECURSE_RET/RFRAME_MAX_PARAMS are reused
+  as-is (never both built into the same binary, so there's one real
+  owner either way); two NEW C functions mirror call_stage/call_enter/
+  recurse_return over slice_lo/slice_hi and the ivm_fp/ivm_ipc/ivm_acc/
+  ivm_fptab/ivm_callv/ivm_pvec globals instead of zp.*:
+
+    recurse_push()   JSR'd from op_R's asm stub, with the 3 operand
+                      bytes and the resume address already staged by
+                      that stub into new C-exposed zp globals
+                      ivm_rnn/ivm_rfi/ivm_rfsz/ivm_rresume (same
+                      pattern as ivm_pvec: a C global, plain, in
+                      ivm.c's "Single ZP block for importzp", read by
+                      C, written by asm). Does the whole job of op_R:
+                      malloc an ivm_rframe, save the frame, call_stage,
+                      mark FR_RET, set ivm_fp/ivm_ipc.
+    recurse_pop()     JSR'd from op_X's asm, once it sees FR_RET ==
+                      RECURSE_RET. Mirrors recurse_return().
+
+  Both .asm files' op_R stub: FIXIPC, read nn/fidx/fsz into
+  ivm_rnn/ivm_rfi/ivm_rfsz, resume = ipc+3 into ivm_rresume, JSR
+  _recurse_push, ldy #0, jmp xnext / NEXT. (op_R used to be grouped as
+  an alias of the undefined-opcode handler in both files - pulled out,
+  real impl placed right after op_T, same spot the removed alias used
+  to point at.)
+
+  Both .asm files' op_X: after loading FR_RET into ipc (as before),
+  stash its lo byte (tmp_lo) before overwriting it with the hi byte
+  load, then check both bytes == $ff; if so JSR _recurse_pop and
+  jmp/NEXT without the normal FR_PREV restore; else fall through to
+  the unchanged normal path.
+
+  Malloc/free/printf are already linked into these builds regardless
+  (ivm.c's other code already uses them, e.g. the blob loader) - no
+  new linkage work was needed, unlike for JIT below.
+
+JIT: NOT DONE - why it's a different problem, not just a port
+  ivm-jit.c compiles IVM bytecode straight to native 6502 (em()/em2()/
+  ema()/emop2(): a hand-rolled in-C 6502 assembler). Two run modes
+  share the file: "zpjit" emits a real 6502 binary and hands it to
+  sim65; "hjit" runs the SAME emitted bytes through an in-process 6502
+  simulator (cpu6502.c, sim_run_blob()) instead.
+
+  Constraint (stated at the top of both ivm-jit.c and ivm-lib.asm):
+  generated code may call ONLY ivm-lib.asm's own routines (+ zp),
+  never malloc/free/cc65 lib. ivm-lib.asm is pre-assembled separately
+  (see its own header comment for the cl65 invocation) into
+  ivm-lib-sim6502.bin / ivm-lib-atmos.bin and linked/loaded at a fixed
+  address; JIT-emitted JSRs target those fixed addresses via a vector
+  table in ivm-jit.c (grep "ivm-lib routines: trap addresses"). For
+  hjit, those same addresses are NOT simulated as real 6502 code -
+  cpu6502.c's trap mechanism (cpu_trap, sim_trap, SIM_opputnum,
+  sim_traps) intercepts a JSR to one of them and calls an equivalent C
+  function directly (0 simulated cycles). Anything new added to
+  ivm-lib.asm needs a matching C trap wired into that same dispatch,
+  or hjit executes garbage.
+
+  ivm-lib.asm DOES have _opmalloc/_opfree already (a bump allocator,
+  calloc-like, free is a documented no-op - see its own comment:
+  "TODO: make it reuse, lol"). That's unsuitable for R as-is: R
+  pushes/pops once per recursive call, and a no-op free would leak the
+  bump heap on every call - fine for a handful of allocations over a
+  program's life, not for recursion.
+
+  But R's own usage pattern is strict LIFO (push on call, pop on
+  return, net zero over a balanced call tree) - it does NOT need
+  ivm_rframe's general malloc'd-linked-list design (that design is
+  general on purpose, to leave room for future closures/objects
+  outliving their call - not a requirement for self-recursion). A
+  dedicated, fixed-size LIFO save area with a running stack-top
+  pointer is enough for the JIT specifically, and avoids the
+  opfree-no-op leak entirely. This is a deliberate, scoped JIT-only
+  divergence from the ivm_rframe design used everywhere else - same
+  flavor of "the JIT owns the CPU, so it gets to do its own thing"
+  already established for JIT_TAIL_PHA (grep ivm-jit.c for it: an
+  experimental alternate T calling convention, PHA-based, JIT-only,
+  documented inside its own #ifdef).
+
+  Two concrete design problems to solve, neither solved yet:
+
+  1. Where the save/restore machinery lives. fsz is a bytecode-literal
+     known at JIT-compile-time at R's own call site, but mem[] in
+     JIT-compiled code is addressed via compile-time-baked absolute
+     addresses (see emit_load_slot/emit_store_slot, slotlo()/
+     slothi()) that differ per compiled program - so a truly generic,
+     pre-assembled ivm-lib.asm routine can only do the copy if the
+     frame's address and size are passed to it as runtime values via
+     zp (the way opmul takes its operands via JT/AX), not assumed
+     known ahead of time. The alternative precedent in this file:
+     emit_tail_unstack() (JIT_TAIL_PHA only) - a shared subroutine
+     EMITTED ONCE into the compiled output itself (not in ivm-lib.asm
+     at all), its own address captured in a word (lc_tail_sub) and
+     JSR'd from each call site. Decide between a new ivm-lib.asm
+     routine (needs the .bin rebuild + a new C trap) and a JIT-emitted
+     shared subroutine (no rebuild, but has to be re-emitted, once,
+     per compiled program) - read both existing patterns before
+     choosing; nothing commits to either yet.
+  2. Where the "resume" address comes from at pop time. Same meaning
+     as ivm.c's resume (see above): the point where THIS call's own
+     body continues, which is wherever the JIT places the code right
+     after R's whole emitted sequence (push + stage-args + jump-to-
+     fidx) - not knowable until the JIT has finished emitting that
+     sequence. Likely needs a backpatch (there should be a forward-
+     patch mechanism already in this file for branches/jumps - find
+     it, likely something like R_PATCH or an lc_at-relative delta,
+     used by emit_tail_unstack or wherever forward conditional
+     branches are emitted) rather than a new mechanism.
+
+  Also: case 'R' needs to do everything case 'T' already does for
+  "stage args, jump to fidx" (on top of the push/pop machinery) -
+  look hard at factoring/sharing that emission code between the two
+  cases instead of duplicating it. (This exact complaint - "R cannot
+  fall into T, they are so similar" - was raised and fixed in ivm.c
+  already via call_stage/call_enter; don't reintroduce the duplication
+  in the JIT.)
+
+  Return-path hook: wherever ivm-jit.c compiles ';'/'Q' (the return,
+  matching ivm.c's op_X), add the same RECURSE_RET check added to
+  ivm-vm.asm/ivm-fixed.asm's op_X (grep those two files for
+  "RECURSE_RET" - a few extra instructions each).
+
+  A fork (agent a3272031a0fa8c583) was mid-flight on exactly this when
+  the session ended - check whether it finished and what it produced
+  before starting over; its brief (same scope as this section, in more
+  detail, plus validation/scope boundaries) is in the parent session's
+  transcript if that's recoverable, but this section alone should be
+  enough to redo the brief from scratch if not.
+
+HOW TO TEST
+  ./ptest -v fun-recurse     the feature itself - factorial/fib.
+                             Currently: ivm/asm/fix clean, zpjit/hjit
+                             DIFFERS 2/4 (JIT not done).
+  ./ptest -v fun-tail        T, unaffected - must stay clean (op_X is
+                             shared code; a mistake there breaks this
+                             too).
+  ./ptest -v fun-nested-call-bug
+                             an unrelated, pre-existing, documented bug
+                             (nested same-function calls as arguments
+                             corrupt shared-frame params) - DIFFERS
+                             1/2 everywhere is EXPECTED, not a
+                             regression from this work.
+  ./ptest (full, ~3-5 min)   run once after finishing JIT, to catch any
+                             regression in shared code (op_X's return
+                             path is hit by every single test).
+  Build scripts: ./ivm-asm NAME, ./ivm-fix NAME (cl65 -DIVMASM /
+  -DFIXED, link ivm.c with the matching .asm file - see those two
+  scripts for the exact cl65 invocation). JIT: ivm-jit.x, built
+  however the project's build script does it (check for one before
+  assuming cl65 directly - ivm-lib.asm's own .bin files are a separate
+  pre-assembly step, see its header comment).
+
+FUTURE (not needed now, deliberately deferred - TODOs already in
+ivm.c at the relevant spots)
+  - fidx targeting a function other than the one being compiled (R/T
+    both self-only today). Needs marking the target reachable for
+    gen_drop_unused - there was a first cut at this kind of liveness
+    marking for T once (tail_targets[] / an older recurse_vec scheme),
+    removed when T's design changed; worth checking ivm-gen.c's git
+    history around recurse_vec before redoing it rather than
+    reinventing from nothing.
+  - Function pointers: fidx is a compile-time literal today. Later,
+    looking it up through a couple of in-memory tables instead (one
+    for frame_base-like state, one for call targets) is basically
+    what frame_base/callv already are - likely little new machinery,
+    mostly wiring.
+
+CODE STYLE (see PARSE.INSTRUCTIONS for the full rules - the ones most
+relevant to this feature specifically)
+  - No long trailing comments. Full lines before the thing they
+    describe, blank line before, blank line between paragraphs.
+  - Extract shared helpers rather than duplicate near-identical logic
+    (call_stage/call_enter exist BECAUSE op_T and op_R were first
+    written as two near-copies and got called out for it - don't let
+    the JIT repeat that mistake).
+  - A repeated #ifdef-driven conditional (e.g. an address-adjustment
+    pattern) becomes a macro with the two variants as its arguments,
+    not copy-pasted at each use site (see VADDR/VWORD in ivm.c for the
+    template - introduced for exactly this reason).
+  - Never take/define a new IVM op letter without asking first (not
+    relevant here - R was already pre-approved and is wired in
+    everywhere that matters; just don't reach for another new letter
+    without checking first if some future idea seems to need one).
