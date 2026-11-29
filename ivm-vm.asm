@@ -31,7 +31,7 @@ ALTCODE=1
 .importzp       _ivm_memlo, _ivm_memhi, _ivm_par
 .import         pushax, _memmove, _strlen
 .import         _strcmp, _strncmp, _memcmp, _strchr, _memchr, _strcpy, _strncpy
-.importzp       _ivm_fptab, _ivm_callv
+.importzp       _ivm_fptab, _ivm_callv, _ivm_pvec
 
 .import         _opmul, _opdiv, _opmod, _opputnum
 .import         _putchar, _getchar
@@ -618,23 +618,25 @@ op_Z:   USEY
 
         jmp     pnext
 
-;;; T nn fi pv — tailcall.
-;;; Copies proxy frame pv's earlier params into fi's real ones.
+;;; T nn fi — tailcall.
+;;; Copies the proxy's earlier params into fi's real ones.
 ;;; Jumps to fi's entry, reusing the current frame.
 ;;;
 ;;;   nn  parameter count of fi
 ;;;   fi  target function's vector
-;;;   pv  proxy vector holding its (nn-1) earlier args; ACC holds the last
+;;;
+;;; ACC holds the last arg. The proxy vector isn't an operand: it's
+;;; one constant for the whole program (_ivm_pvec, from h.pvec).
 ;;;
 ;;; Never falls through: control goes to fi's entry.
 ;;;
 ;;; Self-tail only for now: fi is always the live frame already, so
 ;;; its own params can't be written there directly — a later arg may
 ;;; still need an earlier one's old value, which is why \k stages them
-;;; on the proxy pv instead (see recurse_vec in ivm-gen.c). Source of
+;;; on the proxy instead (see recurse_vec in ivm-gen.c). Source of
 ;;; truth for the semantics: op_T in ivm.c.
 op_T:
-        ;; ipc -> nn fi pv, Y = 0
+        ;; ipc -> nn fi, Y = 0
         FIXIPC
 
         ;; tail_nn = nn
@@ -654,10 +656,8 @@ op_T:
         cmp     #2
         bcc     t_nocopy
 
-        ;; tail_pfp = fptab[pv]
-        ldy     #2
-        lda     (_ivm_ipc),y
-        tay
+        ;; tail_pfp = fptab[pvec]
+        ldy     _ivm_pvec
         lda     (_ivm_fptab),y
         sta     tail_pfp
 

@@ -86,19 +86,28 @@ uchar frame_nparams[MAX_VECTORS]; // parameters of function v (set by params_end
 uchar nvector;
 
 // recurse_vec — the shared tail-call proxy vector.
+;;
 // A vector like any other (frame_base/frame_nparams, packed/remapped
 // the same way), but never actually called.
 //
 // 0xff: not yet needed by this program. See recurse_ensure().
 //
+
+// TODO: rewrite as less dense. sequence of ops? Pseudocode?
+
 // vectors[recurse_vec] is 0xFFFF so it gets no code entry and
-// build_blob/gen_* skip it. A self-tail call (\v, see emit_self_tail)
-// stages its args here (\k, same arg_slot() as a normal call) instead
-// of the live callee frame, since that frame is the caller's own and
-// a later arg may still need an earlier param's old value. op_T in
-// ivm.c copies proxy -> real params at the T itself, then jumps. One
-// proxy, shared by every self-tail call site (sequential bytecode:
-// never more than one in flight), sized for the worst case (MAX_PARAMS).
+// build_blob/gen_* skip it. A self-tail or self-recurse call (\v, see
+// emit_self_tail/emit_self_recurse) stages its args here (\k, same
+// arg_slot() as a normal call) instead of the live callee frame,
+// since that frame is the caller's own and a later arg may still
+// need an earlier param's old value. op_T/op_R in ivm.c copy
+// proxy -> real params (call_stage), then jump/call. One proxy,
+// shared by every such call site in the program (sequential
+// bytecode: never more than one in flight), sized for the worst case
+// (MAX_PARAMS).
+//
+// Not an operand anywhere: it's one constant for the whole program,
+// so it rides in the blob header (h.pvec) instead — see build_blob.
 uchar recurse_vec;
 
 // -O frame packing: frames of functions never active at the same time
@@ -717,15 +726,16 @@ uchar arg_slot(uchar v, uchar b) {
 // as a normal call to it; the last one is still in ACC. T itself
 // copies the proxy's params into vec's real ones, then jumps — see
 // op_T in ivm.c.
+//
+// recurse_vec itself isn't an operand: it's one constant for the
+// whole program (see recurse_ensure), so it rides in the blob header
+// (h.pvec) instead, read straight from there at the one place
+// (op_T/op_R) that needs it.
 void emit_self_tail(uchar vec) {
   uchar nn = (vec < nvector) ? frame_nparams[vec] : 0;
   emit('T');
   emit(nn);
   emit(vec);
-
-  // pv: 0xff when there's nothing to copy (vec has 0 or 1 params, so
-  // the only arg is the one already in ACC)
-  emit((nn > 1) ? recurse_vec : (uchar)0xff);
 }
 
 // emit_self_recurse — emit R for a genuine (non-tail) self-recursive
@@ -740,25 +750,20 @@ void emit_self_tail(uchar vec) {
 // Args (\k) are staged on the proxy frame (recurse_vec) exactly like
 // a self-tail call; see emit_self_tail. R additionally saves/restores
 // the live frame itself (malloc'd — see ivm.c's op_R; "assembly
-// later" per Jonas).
+// later" per Jonas): its 3rd byte is that frame's real extent —
+// header + params + any locals/temps allocated so far, right up to
+// this call site — for op_R to know how much to save/restore.
 //
-// Its 3rd byte is pv when nn > 1 (same as T: the proxy to copy the
-// earlier args from) — but when nn <= 1 there's no proxy copy to do
-// (the one arg is already in ACC), so it's reused for next_slot -
-// frame_base[vec] instead: how much of this frame — header + params
-// + any locals/temps allocated so far, right up to this call site —
-// R should actually save/restore (op_R falls back to just header +
-// params, the old fixed FR_ACC+nn, when nn > 1, since there's no
-// spare byte for both; see ivm_oplen/ivm-walk.c, capped at 3 operand
-// bytes). TODO: >1 param AND locals/temps live across the same
-// recursive call needs a real 4th operand byte (or OPI_NARGS widened
-// past 2 bits) once that combination actually comes up.
+// TODO: locals/temps allocated *after* this call site, in code not
+// parsed yet (e.g. in a later sibling block), aren't counted — they
+// get whatever this call leaves them as, which is fine only because
+// nothing has read or written them yet at this point in the body.
 void emit_self_recurse(uchar vec) {
   uchar nn = (vec < nvector) ? frame_nparams[vec] : 0;
   emit('R');
   emit(nn);
   emit(vec);
-  emit((nn > 1) ? recurse_vec : (uchar)(next_slot - frame_base[vec]));
+  emit((uchar)(next_slot - frame_base[vec]));
 }
 
 
@@ -1662,6 +1667,7 @@ uchar *build_blob(int *out_len) {
     word len;
     word memsz;
     word constidx;
+    word pvec;    // the one tail/recurse-proxy vector (T/R); 0xff: unused
     word main;
     word code;
     word call;
@@ -1895,6 +1901,7 @@ uchar *build_blob(int *out_len) {
   h.memsz = constidx + nconst; // vars + consts, no gap
 
   h.constidx = constidx;
+  h.pvec = recurse_vec;
 
   // magic header put first
   h.magic[0] = 'I';

@@ -206,10 +206,10 @@ static void hl_mm_head(void) {
 
 int host_image(uchar *blob, const char *target, uchar zp, uchar zp_at,
                word org, const char *outfile) {
-  // header: magic[4] len memsz constidx main code call fp con data
+  // header: magic[4] len memsz constidx pvec main code call fp con data
   #define HW(i) ((word)(blob[4 + 2 * (i)] | (blob[5 + 2 * (i)] << 8)))
-  word len = HW(0), memsz = HW(1), cidx = HW(2), hmain = HW(3);
-  word hcode = HW(4), hcall = HW(5), hfp = HW(6), hcon = HW(7), hdata = HW(8);
+  word len = HW(0), memsz = HW(1), cidx = HW(2), hpvec = HW(3), hmain = HW(4);
+  word hcode = HW(5), hcall = HW(6), hfp = HW(7), hcon = HW(8), hdata = HW(9);
   #undef HW
   const JitTarget *tg = NULL;
   word datalen = hdata ? (word)(len - hdata) : 0;
@@ -293,7 +293,7 @@ int host_image(uchar *blob, const char *target, uchar zp, uchar zp_at,
     lc_initmem = img;              // _start's global inits fold into it
     lc_kcut = kcut;
     size = ivm_jit(blob + hcode, code_len, out, 8192, map, code_len,
-                   mem_base, at, vec_bc, blob + hfp, ncall);
+                   mem_base, at, vec_bc, blob + hfp, ncall, (uchar)hpvec);
     if (!size) { printf("--- JIT: compilation failed ---\n"); goto done; }
     if (lc_kread && !kkeep) { kkeep = 1; continue; }
     w = hl_cut(lc_libtop, floor);

@@ -471,6 +471,7 @@ static word  lc_out_org;      // absolute base of out[]
 static uchar lc_ncall;
 static uchar lc_cur_frame;    // frame_base of function being compiled
 static const uchar *lc_fbase; // frame_base[v]
+static uchar lc_pvec;         // the proxy vector (T uses it; see h.pvec)
 static const word  *lc_vec_bc;// bytecode entry pc per vector
 
 
@@ -2158,7 +2159,7 @@ static word ivm_jit1(const uchar *code, word code_len,
   word *map, word map_n,
   word mem_base,
   word out_org,
-  const word *vec_bc, const uchar *frame_base, uchar ncall)
+  const word *vec_bc, const uchar *frame_base, uchar ncall, uchar pvec)
 {
   const uchar *p, *end;
   word i, bc_pc;
@@ -2190,6 +2191,7 @@ static word ivm_jit1(const uchar *code, word code_len,
   lc_ifold = 0;
   lc_ncall = ncall;
   lc_fbase = frame_base;
+  lc_pvec = pvec;
   lc_vec_bc = vec_bc;
   lc_cur_frame = frame_base ? frame_base[0] : 0;
   lc_main_vec = lc_initmem ? main_once() : 0xff;
@@ -2848,20 +2850,24 @@ static word ivm_jit1(const uchar *code, word code_len,
       break;
     }
 
-    // T nn fi pv — tailcall.
-    // Copies proxy frame pv's earlier params into fi's real ones.
+    // T nn fi — tailcall.
+    // Copies the proxy's earlier params into fi's real ones.
     // Emits a JMP (not JSR) to fi's entry: no new native stack frame.
     //
     //   nn  parameter count of fi
     //   fi  target function's vector
-    //   pv  proxy vector holding its (nn-1) earlier args; AX holds the last
+    //
+    // AX holds the last arg. The proxy vector isn't an operand — it's
+    // one constant for the whole program (lc_pvec, read from the
+    // blob header's h.pvec).
     //
     // Self-tail only for now, so fi is always the function being
     // compiled, and its entry was already patched into lc_vecmark by
-    // the time we get here. nn/fi/pv are bytecode-literal, so unlike
-    // the interpreters' op_T (source of truth for the semantics; this
-    // is its JIT-time equivalent), frame_base[fi]/[pv] and fi's entry
-    // are all known right now — no runtime frame-pointer bookkeeping.
+    // the time we get here. nn/fi are bytecode-literal, so unlike the
+    // interpreters' op_T (source of truth for the semantics; this is
+    // its JIT-time equivalent), frame_base[fi]/[lc_pvec] and fi's
+    // entry are all known right now — no runtime frame-pointer
+    // bookkeeping.
     //
     // Two conventions, #ifdef JIT_TAIL_PHA picks which:
     // - default: an unrolled LDA/STA per earlier param.
@@ -2894,7 +2900,7 @@ static word ivm_jit1(const uchar *code, word code_len,
     // refine this path if that turns out to matter more than the
     // size cost once it's used for more than self-tail calls.
     case 'T': {
-      uchar nn = PAR, fi = PAR, pv = PAR, k;
+      uchar nn = PAR, fi = PAR, pv = lc_pvec, k;
       word pdst, dest;
 
       // the last arg must really be in AX
@@ -2954,7 +2960,7 @@ static word ivm_jit1(const uchar *code, word code_len,
     }
 #else
     case 'T': {
-      uchar nn = PAR, fi = PAR, pv = PAR, k, stash;
+      uchar nn = PAR, fi = PAR, pv = lc_pvec, k, stash;
 
       // the last arg must really be in AX
       acc_need();
@@ -3095,7 +3101,7 @@ word ivm_jit(const uchar *code, word code_len,
   word *map, word map_n,
   word mem_base,
   word out_org,
-  const word *vec_bc, const uchar *frame_base, uchar ncall)
+  const word *vec_bc, const uchar *frame_base, uchar ncall, uchar pvec)
 {
   word r;
   uchar n = 0;
@@ -3104,7 +3110,7 @@ word ivm_jit(const uchar *code, word code_len,
   do {
     lc_retry = 0;
     r = ivm_jit1(code, code_len, out, out_max, map, map_n, mem_base,
-                 out_org, vec_bc, frame_base, ncall);
+                 out_org, vec_bc, frame_base, ncall, pvec);
     if (lc_retry) printf("%%JIT: again (short branch too far / loop align)\n");
   } while (lc_retry && r && ++n < 8);
   free(lc_long);
@@ -3427,10 +3433,10 @@ static int sim_trap(Cpu6502 *c) {
 // JIT-compile and run an un-relocated blob (as load_blob reads it on the
 // host). zp: -z (zp_at 0 = top down), org: -a (0 = $1000). Returns AX.
 word sim_run_blob(uchar *blob, uchar zp, uchar zp_at, word org) {
-  // header: magic[4] len memsz constidx main code call fp con data
+  // header: magic[4] len memsz constidx pvec main code call fp con data
   #define HW(i) ((word)(blob[4 + 2 * (i)] | (blob[5 + 2 * (i)] << 8)))
-  word len = HW(0), memsz = HW(1), cidx = HW(2), hmain = HW(3);
-  word hcode = HW(4), hcall = HW(5), hfp = HW(6), hcon = HW(7), hdata = HW(8);
+  word len = HW(0), memsz = HW(1), cidx = HW(2), hpvec = HW(3), hmain = HW(4);
+  word hcode = HW(5), hcall = HW(6), hfp = HW(7), hcon = HW(8), hdata = HW(9);
   #undef HW
   // mem[] without the consts (immediates; lc_kcut checks)
   word membytes = (word)((cidx < memsz ? cidx : memsz) * 2);
@@ -3498,7 +3504,7 @@ word sim_run_blob(uchar *blob, uchar zp, uchar zp_at, word org) {
   lc_initmem = img;
   lc_kcut = (uchar)(cidx < memsz ? cidx : 0xff);
   size = ivm_jit(blob + hcode, code_len, out, 8192, map, code_len,
-                 mem_base, org, vec_bc, blob + hfp, ncall);
+                 mem_base, org, vec_bc, blob + hfp, ncall, (uchar)hpvec);
   for (i = 0; i < membytes / 2; i++) SIM_SETW(mem_base + 2 * i, img[i]);
   if (lc_kread) {
     printf("%%SIM: JIT code reads a const from mem[]\n");
