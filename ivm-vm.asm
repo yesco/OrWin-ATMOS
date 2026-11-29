@@ -58,7 +58,22 @@ savey:  .res 1
 swp2:   .res 2                  ; op_A: &base[j]   a b: hi plane
 swpb:   .res 1                  ; op_A: base slot
 swpi:   .res 1                  ; op_A: i slot
-        
+
+;;; op_T scratch: its 3 operand bytes, and the copy-loop state.
+;;;
+;;;   tail_nfp  fptab[fi]
+;;;   tail_pfp  fptab[pv]            (only when nn > 1)
+;;;   tail_src  pfp + FR_ACC+1 + i   (proxy copy cursor)
+;;;   tail_dst  nfp + FR_ACC+1 + i   (real-frame copy cursor)
+;;;   tail_cnt  nn - 1               (words left to copy)
+tail_nn:  .res 1
+tail_fi:  .res 1
+tail_nfp: .res 1
+tail_pfp: .res 1
+tail_src: .res 1
+tail_dst: .res 1
+tail_cnt: .res 1
+
 
 ;;; CODESIZE: (- _IVM_ASM_END _IVM_ASM_START)
 ;;; =========================================
@@ -602,6 +617,147 @@ op_Z:   USEY
         sta     (_ivm_memhi),y
 
         jmp     pnext
+
+;;; T nn fi pv — tailcall.
+;;; Copies proxy frame pv's earlier params into fi's real ones.
+;;; Jumps to fi's entry, reusing the current frame.
+;;;
+;;;   nn  parameter count of fi
+;;;   fi  target function's vector
+;;;   pv  proxy vector holding its (nn-1) earlier args; ACC holds the last
+;;;
+;;; Never falls through: control goes to fi's entry.
+;;;
+;;; Self-tail only for now: fi is always the live frame already, so
+;;; its own params can't be written there directly — a later arg may
+;;; still need an earlier one's old value, which is why \k stages them
+;;; on the proxy pv instead (see recurse_vec in ivm-gen.c). Source of
+;;; truth for the semantics: op_T in ivm.c.
+op_T:
+        ;; ipc -> nn fi pv, Y = 0
+        FIXIPC
+
+        ;; tail_nn = nn
+        lda     (_ivm_ipc),y
+        sta     tail_nn
+
+        ;; tail_fi = fi; tail_nfp = fptab[fi]
+        iny
+        lda     (_ivm_ipc),y
+        sta     tail_fi
+        tay
+        lda     (_ivm_fptab),y
+        sta     tail_nfp
+
+        ;; nn < 2: only the ACC arg, nothing to copy
+        lda     tail_nn
+        cmp     #2
+        bcc     t_nocopy
+
+        ;; tail_pfp = fptab[pv]
+        ldy     #2
+        lda     (_ivm_ipc),y
+        tay
+        lda     (_ivm_fptab),y
+        sta     tail_pfp
+
+        ;; tail_dst = nfp + FR_ACC+1, tail_src = pfp + FR_ACC+1
+        lda     tail_nfp
+        clc
+        adc     #FR_ACC+1
+        sta     tail_dst
+        lda     tail_pfp
+        clc
+        adc     #FR_ACC+1
+        sta     tail_src
+
+        ;; tail_cnt = nn - 1 (words left to copy)
+        lda     tail_nn
+        sec
+        sbc     #1
+        sta     tail_cnt
+
+        ;; mem[dst++] = mem[src++], tail_cnt times
+t_cploop:
+        ldy     tail_src
+        lda     (_ivm_memlo),y
+        sta     tmp_lo
+        lda     (_ivm_memhi),y
+        sta     tmp_hi
+        ldy     tail_dst
+        lda     tmp_lo
+        sta     (_ivm_memlo),y
+        lda     tmp_hi
+        sta     (_ivm_memhi),y
+
+        inc     tail_src
+        inc     tail_dst
+        dec     tail_cnt
+        bne     t_cploop
+
+t_nocopy:
+        ;; fp == nfp (self-tail): no return link to propagate
+        lda     _ivm_fp
+        cmp     tail_nfp
+        beq     t_sameframe
+
+        ;; mem[nfp+FR_RET] = mem[fp+FR_RET]
+        ldy     _ivm_fp
+        lda     (_ivm_memlo),y
+        sta     tmp_lo
+        lda     (_ivm_memhi),y
+        sta     tmp_hi
+        ldy     tail_nfp
+        lda     tmp_lo
+        sta     (_ivm_memlo),y
+        lda     tmp_hi
+        sta     (_ivm_memhi),y
+
+        ;; mem[nfp+FR_PREV] = mem[fp+FR_PREV]
+        lda     _ivm_fp
+        clc
+        adc     #FR_PREV
+        tay
+        lda     (_ivm_memlo),y
+        sta     tmp_lo
+        lda     (_ivm_memhi),y
+        sta     tmp_hi
+        lda     tail_nfp
+        clc
+        adc     #FR_PREV
+        tay
+        lda     tmp_lo
+        sta     (_ivm_memlo),y
+        lda     tmp_hi
+        sta     (_ivm_memhi),y
+
+t_sameframe:
+        ;; mem[nfp+FR_ACC] = ACC (the last arg)
+        lda     tail_nfp
+        clc
+        adc     #FR_ACC
+        tay
+        lda     _ivm_acc
+        sta     (_ivm_memlo),y
+        lda     _ivm_acc+1
+        sta     (_ivm_memhi),y
+
+        ;; fp = nfp
+        lda     tail_nfp
+        sta     _ivm_fp
+
+        ;; ipc = callv[fi]
+        lda     tail_fi
+        asl     a
+        tay
+        lda     (_ivm_callv),y
+        sta     _ivm_ipc
+        iny
+        lda     (_ivm_callv),y
+        sta     _ivm_ipc+1
+
+        ldy     #0
+        jmp     xnext
 
 ;;; Y vv — mem[vv] = 1 (yes: a flag)
 op_Y:   USEY
@@ -2112,7 +2268,7 @@ op_D:
 
 
 op_R:
-op_T:
+                                        ;; op_T: real impl above, by op_Z
 
 .if ALTCODE=0
 op_V:                                   ;; (not done: ALTCODE=1 only)

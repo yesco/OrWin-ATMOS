@@ -821,6 +821,53 @@ static void emit_load_slot(uchar s) {
 static void emit_store_slot(uchar s) { TPL(_STA RLO1 _STX RHI1, &s); }
 static void emit_load0(void) { em2(LDAN, 0); em(TAX); }
 
+#ifdef JIT_TAIL_PHA
+// emit_tail_unstack — emit the shared T-tailcall argument unstacker.
+// Pops nn pushed words off the hardware stack into nn consecutive
+// mem[] slots, from the last pushed down to the first.
+//
+// Returns: its own address (out_org-relative), for the JSR at each
+// call site.
+//
+// Entry (set by the caller, see case 'T'): tmp1/tmp2 = address of the
+// first destination slot; Y = 2*nn-1 (the last slot's hi-byte offset).
+// Each push was lo then hi (PHA; TXA; PHA), so pops come back hi
+// first, in reverse order — matching Y counting down by 2 per slot.
+//
+// JSR itself pushed a return address on top of the caller's pushed
+// args (lo on top, then hi): stash it first so the pops below see
+// the real args, and restore it (hi then lo, so RTS finds lo on top
+// again) right before returning. arrayindexing's cells: free here,
+// never live across a tailcall.
+static word emit_tail_unstack(void) {
+  word at = (word)(lc_out_org + lc_at), loop_at, b;
+  uchar r1 = arrayindexing, r2 = (uchar)(arrayindexing + 1);
+
+  em(PLA);
+  em2(STAZ, r1);
+  em(PLA);
+  em2(STAZ, r2);
+
+  loop_at = lc_at;
+  em(PLA);
+  em2(STAIY, tmp1);
+  em(DEY);
+  em(PLA);
+  em2(STAIY, tmp1);
+  em(DEY);
+  b = lc_at;
+  em(BPL);
+  em((uchar)(loop_at - b - 2));
+
+  em2(LDAZ, r2);
+  em(PHA);
+  em2(LDAZ, r1);
+  em(PHA);
+  em(RTS);
+  return at;
+}
+#endif
+
 // abs opcode → immediate form, 0 if none. Column D: imm = abs - 4
 // (not STA); LDY CPY CPX (AC CC EC): - 12; LDX: LDXN
 static uchar immop(uchar ins) {
@@ -1268,6 +1315,9 @@ static int jit_rule_k(uchar rop, uchar op, const uchar *p);
 static uchar lc_rn;            // the rules' shift count (0xff: a variable)
 static uchar lc_rskip;         // bytecode bytes a rule ate after its op
 static word  lc_libtop;        // the highest lib routine a JSR went to
+#ifdef JIT_TAIL_PHA
+static word  lc_tail_sub;      // the shared tail-unstack routine; 0xffff: unused
+#endif
 // main's global inits done at JIT time (init_fold): into lc_initmem,
 // the mem[] the program starts with (the -o image, the simulator's); 0: not
 static word *lc_initmem;
@@ -2133,6 +2183,9 @@ static word ivm_jit1(const uchar *code, word code_len,
   ai_drop(); lc_plus_src = 0xff;
   lc_out_org = out_org;
   lc_libtop = 0;
+  #ifdef JIT_TAIL_PHA
+  lc_tail_sub = 0xffff;
+  #endif
   lc_kread = 0;
   lc_ifold = 0;
   lc_ncall = ncall;
@@ -2209,6 +2262,22 @@ static word ivm_jit1(const uchar *code, word code_len,
     em(0); em(0); // patched at function entry
   }
 
+  // the shared T-tailcall unstacker, right here: reached only by JSR
+  // (nothing before it falls through), so no skip-jump needed. Not
+  // emitted at all if this program has no T op.
+  #ifdef JIT_TAIL_PHA
+  {
+    word si, sn;
+    uchar tail_used = 0;
+    for (si = 0; si < code_len; si += sn) {
+      sn = ivm_oplen(code + si);
+      if (!sn) sn = 1;
+      if (code[si] == 'T') { tail_used = 1; break; }
+    }
+    if (tail_used) lc_tail_sub = emit_tail_unstack();
+  }
+  #endif
+
   p = code;
   end = code + code_len;
 
@@ -2275,8 +2344,8 @@ static word ivm_jit1(const uchar *code, word code_len,
     lc_op = op; lc_bc = bc_pc; lc_acc_said = 0;
 
     // element cache: drop it at joins, calls ($C0+), jumps (n B k),
-    // sys calls (x y z), returns (q X ; Q), loop heads
-    if (is_label(bc_pc) || op >= 0xC0 || strchr("nBkxyzqX;Q", op) ||
+    // sys calls (x y z), returns (q X ; Q), tail calls (T), loop heads
+    if (is_label(bc_pc) || op >= 0xC0 || strchr("nBkxyzqXT;Q", op) ||
         (IS_LOOP(op) && is_loop_head(bc_pc)))
       ai_drop();
 
@@ -2778,6 +2847,153 @@ static word ivm_jit1(const uchar *code, word code_len,
       jit_rule(op, p - 2);                         // byte by byte
       break;
     }
+
+    // T nn fi pv — tailcall.
+    // Copies proxy frame pv's earlier params into fi's real ones.
+    // Emits a JMP (not JSR) to fi's entry: no new native stack frame.
+    //
+    //   nn  parameter count of fi
+    //   fi  target function's vector
+    //   pv  proxy vector holding its (nn-1) earlier args; AX holds the last
+    //
+    // Self-tail only for now, so fi is always the function being
+    // compiled, and its entry was already patched into lc_vecmark by
+    // the time we get here. nn/fi/pv are bytecode-literal, so unlike
+    // the interpreters' op_T (source of truth for the semantics; this
+    // is its JIT-time equivalent), frame_base[fi]/[pv] and fi's entry
+    // are all known right now — no runtime frame-pointer bookkeeping.
+    //
+    // Two conventions, #ifdef JIT_TAIL_PHA picks which:
+    // - default: an unrolled LDA/STA per earlier param.
+    // - JIT_TAIL_PHA: push every param onto the real hardware stack
+    //   (PHA lo; TXA; PHA hi — only sound because the JIT owns the
+    //   CPU), then one shared JSR unstacks them all into fi's real
+    //   params (emit_tail_unstack, emitted once, above). See its
+    //   cost/benefit notes just below.
+#ifdef JIT_TAIL_PHA
+    // Measured (2026-11-29, test-fun-tail*.c): only pays off once
+    // there's enough to amortize.
+    //
+    // The shared subroutine (emit_tail_unstack) costs ~23 bytes, once
+    // per program. Per call site, it's cheaper than the default by
+    // 3*(nn-1) bytes — real, but small for low-arity calls. One nn=2
+    // and one nn=3 self-tail site (test-fun-tail.c) only save 9 bytes
+    // total, short of that 23: the default path came out smaller
+    // (916 vs 952 B on zpjit) and faster (37,393 vs 47,178 cycles) —
+    // a couple of unrolled stores beat a JSR + loop at this scale.
+    // The nn=1 loop benchmark is worse still (344 vs 305 B, 7.8M vs
+    // 2.2M cycles): nothing to amortize at all. Needs several call
+    // sites and/or higher arity each to win on size or speed.
+    //
+    // Worth keeping anyway: pushing every arg (last one included)
+    // through one shared routine, rather than threading each one
+    // through ACC/AX by hand, is structurally safer against the
+    // aliasing bugs nested calls-as-arguments invite — e.g.
+    // foo(a, foo(b, foo(c, d))) — where ACC can get clobbered
+    // between evaluating one argument and using it. Reconsider /
+    // refine this path if that turns out to matter more than the
+    // size cost once it's used for more than self-tail calls.
+    case 'T': {
+      uchar nn = PAR, fi = PAR, pv = PAR, k;
+      word pdst, dest;
+
+      // the last arg must really be in AX
+      acc_need();
+
+      // push the last arg (AX) FIRST, before it's clobbered below —
+      // then the earlier ones (from the proxy), in order. Pop order
+      // is the reverse (earlier args high to low, last arg last),
+      // which is exactly the destination order emit_tail_unstack
+      // counts down through.
+      em(PHA);
+      em(TXA);
+      em(PHA);
+      if (nn > 1 && frame_base) {
+        uchar sbase = (uchar)(frame_base[pv] + FR_ACC + 1);
+        for (k = 0; (uchar)(k + 1) < nn; k++) {
+          emit_load_slot((uchar)(sbase + k));
+          em(PHA);
+          em(TXA);
+          em(PHA);
+        }
+      }
+
+      // tmp1/tmp2 = fi's first param's address; Y = last word's hi offset
+      if (frame_base) {
+        pdst = slotlo((uchar)(frame_base[fi] + FR_ACC));
+        em2(LDAN, (uchar)(pdst & 0xff));
+        em2(STAZ, tmp1);
+        em2(LDAN, (uchar)(pdst >> 8));
+        em2(STAZ, tmp2);
+      }
+      em2(LDYN, (uchar)(2 * nn - 1));
+
+      // JSR the shared unstacker. fi's entry prologue always re-stores
+      // AX into FR_ACC (the normal calling convention), so reload the
+      // last arg there now, or that prologue clobbers what the
+      // unstacker just wrote with whatever's left in AX.
+      if (lc_tail_sub != 0xffff)
+        ema(JSR, lc_tail_sub);
+      if (frame_base)
+        emit_load_slot((uchar)(frame_base[fi] + FR_ACC));
+
+      // JMP to fi's entry, already patched into lc_vecmark
+      if (fi < lc_ncall) {
+        dest = 0;
+        if (lc_vecmark + fi * 2 + 1 < lc_max)
+          dest = (word)(lc_out[lc_vecmark + fi * 2]
+                     | (lc_out[lc_vecmark + fi * 2 + 1] << 8));
+        if (!dest)
+          printf("%%JIT: T to vec %u before definition\n", fi);
+        ema(JMP, dest);
+      } else
+        printf("%%JIT: T to bad vec %u\n", fi);
+
+      acc_lost();
+      break;
+    }
+#else
+    case 'T': {
+      uchar nn = PAR, fi = PAR, pv = PAR, k, stash;
+
+      // the last arg must really be in AX
+      acc_need();
+
+      // copy pv's earlier params into fi's, via AX; stash AX (the
+      // last arg) in the proxy's own otherwise-unused FR_ACC cell
+      // first, since the copy needs AX as scratch, then reload it
+      if (nn > 1 && frame_base) {
+        uchar dbase = (uchar)(frame_base[fi] + FR_ACC + 1);
+        uchar sbase = (uchar)(frame_base[pv] + FR_ACC + 1);
+        stash = (uchar)(frame_base[pv] + FR_ACC);
+        emit_store_slot(stash);
+        for (k = 0; (uchar)(k + 1) < nn; k++) {
+          emit_load_slot((uchar)(sbase + k));
+          emit_store_slot((uchar)(dbase + k));
+        }
+        emit_load_slot(stash);
+      }
+
+      // AX -> fi's FR_ACC (same as a normal call's entry prologue)
+      if (frame_base)
+        emit_store_slot((uchar)(frame_base[fi] + FR_ACC));
+
+      // JMP to fi's entry, already patched into lc_vecmark
+      if (fi < lc_ncall) {
+        word dest = 0;
+        if (lc_vecmark + fi * 2 + 1 < lc_max)
+          dest = (word)(lc_out[lc_vecmark + fi * 2]
+                     | (lc_out[lc_vecmark + fi * 2 + 1] << 8));
+        if (!dest)
+          printf("%%JIT: T to vec %u before definition\n", fi);
+        ema(JMP, dest);
+      } else
+        printf("%%JIT: T to bad vec %u\n", fi);
+
+      acc_lost();
+      break;
+    }
+#endif
 
     // { }: ACC <<= / >>= mem[s].
     // Const: emit_shift; else a loop on Y

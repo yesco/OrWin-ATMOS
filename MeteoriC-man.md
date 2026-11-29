@@ -36,7 +36,9 @@
   - [Loop forms, measured (test-loop-*.c)](#loop-forms-measured-test-loop-c)
   - [memset loops](#memset-loops)
   - [Calls](#calls)
+  - [Tail calls](#tail-calls)
 - [Optimizations](#optimizations)
+  - [Unused functions optimizations (`gen_drop_unused`, under `-O`)](#unused-functions-optimizations-gen_drop_unused-under--o)
 - [Not supported: a summary](#not-supported-a-summary)
 
 <!-- /toc -->
@@ -517,17 +519,34 @@ struct pt *mk(int x) { ... return p; }      /* a pointer result */
   dropped (body → `X` stub, frame slots freed; the vector table entry
   remains). See [Unused functions](#unused-functions-gen_drop_unused-under--o).
 
-**NOTE (silent): no recursion.** A function calling itself (directly or
-not) overwrites its own frame and does not come back:
+**NOTE: no recursion, except a pure self-tail call.** A function
+calling itself (directly or not) in a non-tail position overwrites its
+own frame and does not come back:
 
 ```c
 int fact(int n) { if (n <= 1) return 1; return n * fact(n - 1); }
-/* fact(5) runs forever */
+/* fact(5) runs forever: the multiply, not the call, is the last thing */
 ```
 
 Write it as a loop ([`man-func.c`](Tests/Compiler/man-func.c): `fact` with a `while`).
-*TODO: report a call of a function to itself (directly or not) as an
-error; later: tail calls, recursion with frames on a stack.*
+
+A **self-tail call** — `return f(...);` where the call is the whole
+statement and `f` is the function currently being compiled — is
+recognized and compiled as a jump instead: the function's own frame is
+reused in place, so this one works at any depth, on every backend:
+
+```c
+int gcd(int a, int b) {
+  if (b == 0) return a;
+  return gcd(b, a % b);         /* self-tail: a loop under the hood */
+}
+```
+
+See [`test-fun-tail.c`](test-fun-tail.c), and [Tail calls](#tail-calls)
+for the op (`T`) and its cost on each backend.
+
+*TODO: report any other call of a function to itself as an error;
+later, maybe: general recursion with frames on a stack.*
 
 Examples: [`man-func.c`](Tests/Compiler/man-func.c), errors: [`man-stmt-err.c`](Tests/Compiler/man-stmt-err.c).
 
@@ -982,6 +1001,50 @@ this form.
 
 A call is cheap in bytecode; on the VMs it costs about two loop rounds.
 
+### Tail calls
+
+A self-tail call (see [Functions](#functions)) compiles to `T nn vec
+pvec`: the earlier arguments (already evaluated, since a later one may
+still need an old parameter's value) are copied from a shared proxy
+frame into the real ones, then it's a jump to the function's own
+entry — no new call frame, so no stack growth no matter how deep.
+Every backend implements it now (`ivm`, `asm`, `fix`, and the JIT, which
+turns it into a native `JMP` instead of `JSR`: true tail-call
+elimination on the 6502 itself, not just in the bytecode).
+
+[`test-fun-tail-loop.c`](test-fun-tail-loop.c) (self-tail, one `int`
+param) vs [`test-fun-tail-loop-norec.c`](test-fun-tail-loop-norec.c)
+(a plain `while`), same work, counting 65535 down to 0 —
+`./ptest 'fun-tail-loop*'`:
+
+| backend | tail-rec cycles | loop cycles | Δ / round | tail-rec bytes | loop bytes |
+| ------- | --------------: | ----------: | --------: | -------------: | ---------: |
+| ivm     |      79,489,367 |  65,858,599 |  +208 cyc |             74 |         69 |
+| asm     |      25,437,210 |  19,343,108 |   +93 cyc |             74 |         69 |
+| fix     |      21,965,142 |  17,507,089 |   +68 cyc |             74 |         69 |
+| hjit    |       2,688,819 |   2,951,477 |    -4 cyc |             98 |        106 |
+| zpjit   |       2,232,102 |   2,560,298 |    -5 cyc |            305 |        314 |
+
+- Interpreters pay a modest fixed cost per `T` (the copy, FR_ACC
+  store, dispatch via `FIXIPC` + the `fptab`/`callv` lookups) on top of
+  what a plain decrement/compare/branch loop already costs.
+- The JIT goes the other way: `T` is a hair *cheaper* than the loop.
+  With one param there's nothing to copy, so it's just "store AX; JMP"
+  — no loop-condition branch to re-test, no back-edge. Surprising
+  until you remember the JIT turns both forms into straight-line native
+  code; the tail call just happens to need less of it.
+- Bytes mirror that split: on the interpreters, the loop form is
+  *more* compact (69 vs 74: `T`'s 3 operand bytes cost more than the
+  loop's own back-jump) — the looping itself is just a few bytes of
+  data for them either way. On the JIT it flips: the loop is now the
+  *bigger* one (106 vs 98, 314 vs 305) — the unrolled `T` has nothing
+  to unroll with one param, while the loop's native compare/branch costs
+  a few bytes more than `T`'s single parameter store. With more self-tail
+  parameters that unrolled copy grows (one `LDA`/`STA` pair per param),
+  so the JIT's byte edge over looping shrinks and eventually reverses.
+- `cc65`/`oscar64` both `FAILED` on the tail-rec version: real stack
+  recursion, no TCO, 65535 native frames blow the stack.
+
 ---
 
 
@@ -1062,12 +1125,12 @@ rest are unused.
 
 What is removed and what is not:
 
-| | removed | kept |
-| --- | --- | --- |
-| **bytecode body** | yes — replaced by a single `X` (return) stub | — |
-| **frame slots**   | yes — packing does not reserve cells for them (`func_live`) | — |
+|                   | removed                                                        | kept                            |
+| ----------------- | -------------------------------------------------------------- | ------------------------------- |
+| **bytecode body** | yes — replaced by a single `X` (return) stub                   | —                               |
+| **frame slots**   | yes — packing does not reserve cells for them (`func_live`)    | —                               |
 | **call vector**   | no — the vector table still has one entry per defined function | the slot points at the `X` stub |
-| **symbol / name** | no (debug / `.sym` may still list it) | — |
+| **symbol / name** | no (debug / `.sym` may still list it)                          | —                               |
 
 So a large library of helpers that the program never calls costs almost
 nothing in code size or `memsz`: their bodies and frames go away. The
@@ -1088,23 +1151,23 @@ image in full.
 
 ## Not supported: a summary
 
-|                                                             | instead                         |
-| ----------------------------------------------------------- | ------------------------------- |
-| recursion                                                   | loops (silent: hangs)           |
-| prototypes                                                  | define callee first             |
-| `long` `float` `typedef` `enum` `union`                     |                                 |
-| unary `-` on variables, `~`                                 | `0 - x`, `x ^ 0xffff`           |
-| signed compares / printing                                  | test `x & 0x8000`               |
-| `a + b * c` (tighter after looser)                          | `a + (b * c)` or `b * c + a`    |
-| assignment inside expressions                               | separate statements             |
-| `a[i]++` `a[i] += n` (`op=` on an element)                  | `a[i] = a[i] + n;`              |
-| OUTDATED: I think works: `*(p + i)` -- TODO: maybe supported?                        | `p[i]`                          |
-| OUTDATED: I think works: `ptr + n` in expressions (not scaled: silent)               | `p += n;` then use `p`          |
-| `&x` of a variable (ivm and jit, but not ivm-asm            | an array of 1                   |
-| `do` `switch` `goto`                                        | `while`, `if` ... `else if`     |
-| TODO: `for (int i ...)`  (only for "memset")                | declare `i` before              |
-| 2D arrays / complex (pointer) types                         | `m[r * COLS + c]`               |
-| `#define` expressions / macros                              | `const int`, functions          |
-| TODO: ???? `#if NAME` (always true (for functions): silent)                 | `#ifdef NAME`                   |
-| `printf` beyond the listed forms (silent)                   | split, `putchar`                |
-| `struct s x, y;` `struct s {..} x;` struct copies, by-value | one per line, pointers          |
+|                                                                        | instead                      |
+| ---------------------------------------------------------------------- | ---------------------------- |
+| recursion (except a pure self-tail call, [see above](#tail-calls))     | loops (silent: hangs)        |
+| prototypes                                                             | define callee first          |
+| `long` `float` `typedef` `enum` `union`                                |                              |
+| unary `-` on variables, `~`                                            | `0 - x`, `x ^ 0xffff`        |
+| signed compares / printing                                             | test `x & 0x8000`            |
+| `a + b * c` (tighter after looser)                                     | `a + (b * c)` or `b * c + a` |
+| assignment inside expressions                                          | separate statements          |
+| `a[i]++` `a[i] += n` (`op=` on an element)                             | `a[i] = a[i] + n;`           |
+| OUTDATED: I think works: `*(p + i)` -- TODO: maybe supported?          | `p[i]`                       |
+| OUTDATED: I think works: `ptr + n` in expressions (not scaled: silent) | `p += n;` then use `p`       |
+| `&x` of a variable (ivm and jit, but not ivm-asm                       | an array of 1                |
+| `do` `switch` `goto`                                                   | `while`, `if` ... `else if`  |
+| TODO: `for (int i ...)`  (only for "memset")                           | declare `i` before           |
+| 2D arrays / complex (pointer) types                                    | `m[r * COLS + c]`            |
+| `#define` expressions / macros                                         | `const int`, functions       |
+| TODO: ???? `#if NAME` (always true (for functions): silent)            | `#ifdef NAME`                |
+| `printf` beyond the listed forms (silent)                              | split, `putchar`             |
+| `struct s x, y;` `struct s {..} x;` struct copies, by-value            | one per line, pointers       |

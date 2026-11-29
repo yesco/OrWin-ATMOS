@@ -78,17 +78,36 @@ step_n = (0, 0)  # [k/n] for the progress line
 
 
 def say(s=""):
-    """a line for the log; the terminal: at -v -v, or a = line"""
+    """a line for the log; the terminal: at -v -v, a = line, or a % line
+    (a DIFFERS diff or a FAILED step's own log: always shown, never
+    into ptest.out — that file stays the small = summary only)"""
     out.write(s + "\n")
     out.flush()
     if s.startswith("="):
         res_out.write(s + "\n")
         res_out.flush()
-    if verbose >= 2 or s.startswith("="):
+    if verbose >= 2 or s.startswith("=") or s.startswith("%"):
         if verbose == 1:
             sys.stderr.write("\r\x1b[K")         # (the progress line)
         sys.stdout.write(s + "\n")
         sys.stdout.flush()
+
+
+def show_log(log, limit=24):
+    """a failed step's own log, %-tagged so it always shows (see say());
+    just its last `limit` lines — the error is normally at the end"""
+    try:
+        with open(log) as f:
+            lines = f.read().rstrip("\n").split("\n")
+    except OSError:
+        return
+    if lines == [""]:
+        return
+    if len(lines) > limit:
+        say("%%   ... (%s, last %d of %d lines)" % (log, limit, len(lines)))
+        lines = lines[-limit:]
+    for l in lines:
+        say("%   " + l)
 
 
 def step(t, what):
@@ -379,7 +398,8 @@ def test(t):
     run(["bash", "./pc", t], t + ".pc.log")
     have_ivm = os.path.exists(t + ".ivm")
     if not have_ivm:
-        say("%%Error: ./pc %s: no %s.ivm (see %s.pc.log)" % (t, t, t))
+        say("%%   Error: ./pc %s: no %s.ivm" % (t, t))
+        show_log(t + ".pc.log")
 
     if have_ivm:
         step(t, "ivm")
@@ -515,8 +535,9 @@ def results(t, res, have_ivm):
             continue
         if cyc is None or o is None:
             status[name] = "FAILED"
-            say("%%Error: %s FAILED on %s (see %s )" % (name, n, log))
-            say("  rerun: " + repro(name, t))
+            say("%%   Error: %s FAILED on %s" % (name, n))
+            say("%   rerun: " + repro(name, t))
+            show_log(log)
             continue
         say("%8s bytes %s" % (size if size is not None else "?", f))
         say("%8d cycles" % cyc)
@@ -532,14 +553,14 @@ def results(t, res, have_ivm):
             k = sum(max(i2 - i1, j2 - j1) for op, i1, i2, j1, j2 in ops
                     if op != "equal")
             status[name] = "DIFFERS %d/%d" % (k, max(len(ref), len(o)))
-            say("%%Error: %s %s lines from %s on %s" %
+            say("%%   %s %s lines from %s on %s" %
                 (name, status[name], refname, n))
-            say("  rerun: " + repro(name, t))
-            say("diff %s.expect %s" % (t, got))
+            say("%   rerun: " + repro(name, t))
+            say("%%   diff %s.expect %s" % (t, got))
             d = list(difflib.unified_diff(ref, o, t + ".expect", got, n=1,
                                           lineterm=""))
-            for l in d[:24]: say("  " + l)
-            if len(d) > 24: say("  ...")
+            for l in d[:24]: say("%   " + l)
+            if len(d) > 24: say("%   ...")
 
     say()
     say("# results")

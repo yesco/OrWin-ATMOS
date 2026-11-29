@@ -57,44 +57,44 @@ int main() {
   putz("int list:\t3 100 300\n\t\t");
   n = sizeof(w) / 2; putn(n);
   n = w[0]; putn(n);
-  n = w[2]; putn(n);
+  n = w[2]; putnl(n);
 
   putz("char list:\t97 66 3 0 5\n\t\t");
   n = c[0]; putn(n);
   n = c[1]; putn(n);
   n = c[2]; putn(n);
   n = c[4]; putn(n);
-  n = sizeof(c); putn(n);
+  n = sizeof(c); putnl(n);
 
   putz("string:\t\t97 0 0 8\n\t\t");
   n = s[0]; putn(n);
   n = s[3]; putn(n);
   n = s[7]; putn(n);
-  n = sizeof(s); putn(n);
+  n = sizeof(s); putnl(n);
 
   putz("exact:\t\t122 3\n\t\t");
   n = t[2]; putn(n);
-  n = sizeof(t); putn(n);
+  n = sizeof(t); putnl(n);
 
   putz("auto size:\t6 111\n\t\t");
   n = sizeof(u); putn(n);
-  n = u[4]; putn(n);
+  n = u[4]; putnl(n);
 
   putz("zero:\t\t0 8\n\t\t");
   n = z[3]; putn(n);
-  n = sizeof(z); putn(n);
+  n = sizeof(z); putnl(n);
 
   putz("write:\t\t7\n\t\t");
   w[1] = 7;
-  n = w[1]; putn(n);
+  n = w[1]; putnl(n);
 
   putz("static:\t\t5 6 7\n\t\t");
   n = counter(); putn(n);
   n = counter(); putn(n);
-  n = counter(); putn(n);
+  n = counter(); putnl(n);
 
   putz("const:\t\t2 3\n\t\t");
   n = q[0]; putn(n);
-  n = q[1]; putn(n);
+  n = q[1]; putnl(n);
   return 0;
 }
