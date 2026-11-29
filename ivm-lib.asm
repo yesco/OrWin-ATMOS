@@ -525,8 +525,8 @@ _opputs_loop:
         inc     ptr1+1
         bne     :+
 :	
-	
         jsr     _opputchar
+	;; last thing _opputchar does is print 0
 
 	bne     _opputs_loop
 
