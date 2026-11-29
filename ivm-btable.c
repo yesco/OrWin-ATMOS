@@ -95,7 +95,7 @@
           if (op < 'Q') goto op_P;
           goto op_Q;
         }
-        if (op < 'S') goto op_unk;
+        if (op < 'S') goto op_R;
         if (op < 'T') goto op_S;
         goto op_T;
       }

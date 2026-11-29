@@ -164,7 +164,9 @@
 //  O - output next byte "O:" putchar(':')
 //  P - print string from ACC global address, acc points to \0
 //  Q - "Quit" local function == return 0;
-//? R - recurse (save current frame, malloc?)
+//  R - recurse "R nn fidx pvec": like T, but malloc's a block, saves
+//      the live frame into it (linked onto recurse_stack), and really
+//      calls fidx — its return comes back through recurse_return().
 //  S - store ACC in variable "Svv"
 //  T - tailcall "T nn vec pvec": ACC=last arg; earlier args staged on
 //      pvec (the shared tail proxy, same setup as a normal call to it).
@@ -562,6 +564,19 @@ void ivm_free(ivmvar p) {
 #define FR_ACC  3
 #define FP_MAIN ((char)0xFF)
 
+// A real (non-tail) recursive call's own FR_RET, instead of a real
+// bytecode address: op_X checks for it and runs recurse_return()
+// (pop/restore/free) rather than jumping. See op_R, and recurse_stack
+// below (after ProcessHead/zp, which recurse_return() needs).
+#define RECURSE_RET ((word)0xFFFF)
+
+// Fixed-size ivm_rframe.data[] below: no locals yet, just the header
+// + up to RFRAME_MAX_PARAMS params — TODO: locals, once a recursive
+// function that has any needs it (today: frame size == param count,
+// like T).
+#define RFRAME_MAX_PARAMS 6   // == MAX_PARAMS in ivm-gen.c (kept in
+                               // sync by hand for now: arg_slot() there
+                               // already refuses more, so nn <= this)
 
 // No fixed global image buffer — load_blob/finalise malloc.
 uchar *g_loaded; // blob base while running
@@ -937,6 +952,52 @@ Process* Nevm(uchar *loaded) {
 
 // ZP global (same layout as ProcessHead)
 ProcessHead zp;
+
+// recurse_stack — a linked list of malloc'd frames, one per level of
+// real self-recursion (op_R). TODO: future, this could double as
+// where closures/objects that outlive their call live; that's why
+// it's a linked list of individually malloc'd blocks and not a
+// plain growing-down arena, even though an arena would be cheaper
+// for straight recursion alone.
+typedef struct ivm_rframe {
+  struct ivm_rframe *prev;
+  uchar *resume;                   // ipc right after the R that pushed
+                                    // this, NOT the frame's own FR_RET:
+                                    // that's "where this whole function
+                                    // returns to" (restored below, for
+                                    // whenever that finally happens);
+                                    // this is "where ITS OWN body
+                                    // resumes to use the call's result"
+                                    // — a different address, since R
+                                    // reuses the live frame instead of
+                                    // getting a fresh one. See op_R.
+  uchar dest;                      // mem[] address this restores into
+  uchar size;                      // words to restore (<= its capacity)
+  word data[FR_ACC + RFRAME_MAX_PARAMS];
+} ivm_rframe;
+
+static ivm_rframe *recurse_stack;
+
+// pop recurse_stack: restore its frame, free it, and really resume —
+// using plain malloc/free (not ivm_zalloc/ivm_free: that one's "soft
+// heap" free() is a no-op today, wrong for something pushed and
+// popped this often; this is VM-internal bookkeeping anyway, same as
+// the blob loader's own mallocs).
+static void recurse_return(void) {
+  ivm_rframe *rf = recurse_stack;
+  uchar i;
+
+  if (!rf) { printf("\n[IVM] R: return with no recurse frame\n"); return; }
+
+  for (i = 0; i < rf->size; i++)
+    zp.mem[rf->dest + i] = rf->data[i];
+
+  zp.ipc = rf->resume;
+  zp.fp = (char)rf->dest;
+
+  recurse_stack = rf->prev;
+  free(rf);
+}
 
 
 // Highest frequency:
@@ -1407,6 +1468,15 @@ ZL(op_semi,';')
     // fall through
 op_X:    Z('X')
     // main returns via X into _start's trailing q (no FP_MAIN test)
+
+    // a real-recursion frame (op_R): its FR_RET means "pop
+    // recurse_stack, restore, really return" instead of a bytecode
+    // address
+    if (zp.mem[zp.fp + FR_RET] == RECURSE_RET) {
+      recurse_return();
+      goto xnext;
+    }
+
     #ifdef IVM_ABS
       zp.ipc = (uchar *)zp.mem[zp.fp + FR_RET];
     #else
@@ -1802,6 +1872,104 @@ ZL(op_T,   'T')  {
         }
 
         // ACC (the last arg) -> FR_ACC, then jump to vec's entry
+        zp.mem[nfp + FR_ACC] = zp.acc;
+        zp.fp = (char)nfp;
+
+        #ifdef IVM_ABS
+          zp.ipc = (uchar *)(unsigned)callv[fi];
+        #else
+          zp.ipc = g_loaded + callv[fi];
+        #endif
+
+        goto xnext;
+      }
+
+// R nn fidx b3 — real recursion.
+// Saves the live frame (malloc'd, linked onto recurse_stack).
+// Stages the args into it exactly like T.
+// Calls fidx for real: unlike T, this one comes back.
+//
+//   nn    parameter count of fidx
+//   fidx  the function being called (today: always the one being
+//         compiled, like T — TODO: future, recurse into other
+//         functions too; they'll need marking reachable for
+//         gen_drop_unused, same as T would if it ever stopped being
+//         self-only. There was a first cut at that for T once —
+//         tail_targets[] / recurse_vec's old liveness marking,
+//         removed when T's design changed; see ivm-gen.c git history
+//         around recurse_vec — worth a look before redoing it.)
+//   b3    nn > 1: pvec, the proxy vector holding its (nn-1) earlier
+//         args (ACC holds the last) — same as T.
+//         nn <= 1 (no proxy copy needed either way): instead the
+//         actual frame extent to save/restore — header + params +
+//         any locals/temps live across this call — since there's no
+//         spare 4th byte for it when b3 is already pvec. When nn > 1
+//         this falls back to just FR_ACC+nn (header + params, no
+//         locals) — TODO: nn > 1 *and* locals/temps live across the
+//         same call needs a real 4th operand byte (ivm_oplen caps at
+//         3 today) or a table lookup once that combination comes up.
+//
+// Never returns here directly: falls into fidx's code. The real
+// return (eventually) comes back through recurse_return() at op_X,
+// not to the next bytecode byte either — see RECURSE_RET.
+//
+// TODO: fidx/pvec are baked-in literals. A function pointer later
+// would want these looked up through a couple of tables in memory
+// instead of being compile-time constants — which is pretty much
+// what fptab/callv already are; might be enough to reuse as-is.
+ZL(op_R,   'R')  {
+
+        uchar nn = zp.ipc[0];
+        uchar fi = zp.ipc[1];
+        // 3rd byte: pv (proxy to copy from) when nn > 1, else the
+        // actual frame extent to save/restore (header + params + any
+        // locals/temps so far) — see emit_self_recurse in ivm-gen.c
+        uchar b3 = zp.ipc[2];
+        uchar nfp, pfp, i, sz;
+        word *callv;
+        ivm_rframe *rf;
+
+        #ifdef IVM_ABS
+          nfp = ((uchar *)(unsigned)zp.hdr.fp)[fi];
+          callv = (word *)(unsigned)zp.hdr.call;
+        #else
+          nfp = g_loaded[zp.hdr.fp + fi];
+          callv = (word *)(g_loaded + zp.hdr.call);
+        #endif
+
+        // save the live frame onto recurse_stack: header + params
+        // only when nn > 1 (no spare byte for more — see above),
+        // else the real extent, locals/temps included
+        sz = (nn > 1) ? (uchar)(FR_ACC + nn) : b3;
+        if (sz > FR_ACC + RFRAME_MAX_PARAMS) {
+          printf("\n[IVM] R: frame too big to save (%u)\n", sz);
+          sz = FR_ACC + RFRAME_MAX_PARAMS;
+        }
+        rf = (ivm_rframe *)malloc(sizeof(ivm_rframe));
+        if (!rf) { printf("\n[IVM] R: out of memory\n"); goto xnext; }
+        rf->dest = nfp;
+        rf->size = sz;
+        rf->resume = zp.ipc + 3;   // past nn, fi, b3 — not FR_RET; see above
+        for (i = 0; i < sz; i++) rf->data[i] = zp.mem[nfp + i];
+        rf->prev = recurse_stack;
+        recurse_stack = rf;
+
+        // copy pvec's (nn-1) earlier params into fidx's real ones
+        if (nn > 1) {
+          #ifdef IVM_ABS
+            pfp = ((uchar *)(unsigned)zp.hdr.fp)[b3];
+          #else
+            pfp = g_loaded[zp.hdr.fp + b3];
+          #endif
+          for (i = 0; (uchar)(i + 1) < nn; i++)
+            zp.mem[nfp + FR_ACC + 1 + i] = zp.mem[pfp + FR_ACC + 1 + i];
+        }
+
+        // this frame's own return now means "pop and restore", not a
+        // bytecode address — see recurse_return()
+        zp.mem[nfp + FR_RET] = RECURSE_RET;
+
+        // ACC (the last arg) -> FR_ACC, then call fidx for real
         zp.mem[nfp + FR_ACC] = zp.acc;
         zp.fp = (char)nfp;
 
