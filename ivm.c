@@ -1667,8 +1667,8 @@ ZL(op_l,   'l')  zp.acc = *(char*)(zp.mem+*zp.ipc); goto pnext;
 ZL(op_s,   's')  zp.mem[*zp.ipc] = zp.acc & 0xff;   goto pnext;
 
 #ifndef SOFT_HEAP
-ZL(op_r,   'r')  zp.acc = *IVM_PTR(PAR) & 0xff; goto pnext;
-ZL(op_w,   'w')  *IVM_PTR(PAR) = zp.acc & 0xff; goto pnext;
+ZL(op_r,   'r')  zp.acc = *(uchar*)IVM_PTR(PAR); goto pnext;
+ZL(op_w,   'w')  *(uchar*)IVM_PTR(PAR) = zp.acc; goto pnext;
 #else
 // host: true byte access (the 16-bit store above clobbered the next byte)
 ZL(op_r,   'r')  CHKP(PAR, 1); zp.acc = soft_heap[PAR];        goto pnext;
