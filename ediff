@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+
+ediff() {
+  if [ $# -eq 2 ]; then
+    emacs --eval "(ediff-files \"$1\" \"$2\")"
+  elif [ $# -eq 1 ]; then
+    if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+      echo "Error: Not inside a Git repository."
+      return 1
+    fi
+
+    # Get the file's path relative to the Git repository root
+    local rel_path tmp_dir tmp_file
+    rel_path=$(git ls-files --full-name -- "$1")
+
+    if [ -z "$rel_path" ] || ! git cat-file -e "HEAD:$rel_path" 2>/dev/null; then
+      echo "Error: '$1' is not tracked in Git HEAD."
+      return 1
+    fi
+
+    # Use system TMPDIR if writable, otherwise fall back to current directory
+    tmp_dir="${TMPDIR:-/tmp}"
+    [ -w "$tmp_dir" ] || tmp_dir="."
+
+    # Create a temp file preserving the extension
+    tmp_file=$(mktemp "$tmp_dir/.git-head-XXXXXX.${1##*.}") || return 1
+    git show "HEAD:$rel_path" > "$tmp_file"
+
+    # Run ediff (HEAD on the left, working file on the right) and clean up afterward
+    emacs --eval "(ediff-files \"$tmp_file\" \"$1\")"
+    rm -f "$tmp_file"
+  else
+    echo "Usage: ediff <file1> [file2]"
+    return 1
+  fi
+}
+
+ediff "$@"
