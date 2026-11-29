@@ -38,7 +38,42 @@ MY RULES (always)
     name first (the test), the numbers, the long text (the code) last.
     ./mdtoc FILE.md aligns them (and the linked index of the headings).
   - No magic numbers: named constants.
+  - Comments general remarks:
+      In the change we have some large comments and they are "heavy" it's good to
+      comment and desscribe how and why somethign is done, but I'd suggest that
+      instead of "[Pasted text #3 +10 lines]" in one block, move relevant part of
+      it as ;; commetn lines before the code that it relates to. INSTRUCTIONS:
+      The doc of a function should be to the point of describing name, and
+      functionality as terse as possible in one line. Next line can can more.
+      Preferably one statement per line. Then can have indented lines for
+      describing parameters, one parmaeter per line. THen empty line. Returns:
+      ... if several cases, one line for each. After this can describe internal
+      operations/algorithm, fi something special or clever is done. But comments
+      that describe code/impl should be just before that code block with ;; ...
+      on it's own. Line, I'm not in faviour of lots of tiny ; at end of asm
+      lines.
+
   - Asm comments: whole line ;;;  inline ;;
+
+    THIS IS EXAMPLE OF GOOD ASM COMMENT STRUCTURE:
+    ;;; T nn fi pv — tailcall.
+    ;;; Copies proxy frame pv's earlier params into fi's real ones.
+    ;;; Jumps to fi's entry, reusing the current frame.
+    ;;;
+    ;;;   nn  parameter count of fi
+    ;;;   fi  target function's vector
+    ;;;   pv  proxy vector holding its (nn-1) earlier args; ACC holds the last
+    ;;;
+    ;;; Never falls through: control goes to fi's entry.
+    ;;;
+    ;;; Self-tail only for now: fi is always the live frame already, so
+    ;;; its own params can't be written there directly — a later arg may
+    ;;; still need an earlier one's old value, which is why \k stages them
+    ;;; on the proxy pv instead (see recurse_vec in ivm-gen.c). Source of
+    ;;; truth for the semantics: op_T in ivm.c.
+    op_T:
+       ...
+
   - cc65 C89: declarations before statements; no ?: in case labels
     (cc65: "constant integer expression expected"). Check with gcc:
       gcc -fsyntax-only -Wall -Wno-unused -Wdeclaration-after-statement \

@@ -143,6 +143,10 @@ static int cpu_step(Cpu6502 *c) {
   word pc = c->pc, ea = 0, t;
   uchar op = RD(pc), b1 = RD(pc + 1), v, cy;
   uchar mode = cpu_op[op].mode, m = cpu_op[op].m;
+#ifdef DBGSTEP
+  fprintf(stderr, "PC=%04X OP=%02X A=%02X X=%02X Y=%02X S=%02X\n",
+          pc, op, c->a, c->x, c->y, c->s);
+#endif
 
   if (m == M_ILL) return -1;
   cy = cpu_op[op].cy & 0x7f;
