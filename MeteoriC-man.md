@@ -38,6 +38,7 @@
   - [Calls](#calls)
   - [Tail calls](#tail-calls)
 - [Optimizations](#optimizations)
+  - [Unused functions optimizations (`gen_drop_unused`, under `-O`)](#unused-functions-optimizations-gen_drop_unused-under--o)
 - [Not supported: a summary](#not-supported-a-summary)
 
 <!-- /toc -->
@@ -1017,12 +1018,12 @@ param) vs [`test-fun-tail-loop-norec.c`](test-fun-tail-loop-norec.c)
 `./ptest 'fun-tail-loop*'`:
 
 | backend | tail-rec cycles | loop cycles | Δ / round | tail-rec bytes | loop bytes |
-| ------- | ---------------: | ----------: | --------: | --------------: | ---------: |
-| ivm     |       79,489,367 |  65,858,599 |  +208 cyc |              74 |         69 |
-| asm     |       25,437,210 |  19,343,108 |   +93 cyc |              74 |         69 |
-| fix     |       21,965,142 |  17,507,089 |   +68 cyc |              74 |         69 |
-| hjit    |        2,688,819 |   2,951,477 |    -4 cyc |              98 |        106 |
-| zpjit   |        2,232,102 |   2,560,298 |    -5 cyc |             305 |        314 |
+| ------- | --------------: | ----------: | --------: | -------------: | ---------: |
+| ivm     |      79,489,367 |  65,858,599 |  +208 cyc |             74 |         69 |
+| asm     |      25,437,210 |  19,343,108 |   +93 cyc |             74 |         69 |
+| fix     |      21,965,142 |  17,507,089 |   +68 cyc |             74 |         69 |
+| hjit    |       2,688,819 |   2,951,477 |    -4 cyc |             98 |        106 |
+| zpjit   |       2,232,102 |   2,560,298 |    -5 cyc |            305 |        314 |
 
 - Interpreters pay a modest fixed cost per `T` (the copy, FR_ACC
   store, dispatch via `FIXIPC` + the `fptab`/`callv` lookups) on top of
@@ -1124,12 +1125,12 @@ rest are unused.
 
 What is removed and what is not:
 
-| | removed | kept |
-| --- | --- | --- |
-| **bytecode body** | yes — replaced by a single `X` (return) stub | — |
-| **frame slots**   | yes — packing does not reserve cells for them (`func_live`) | — |
+|                   | removed                                                        | kept                            |
+| ----------------- | -------------------------------------------------------------- | ------------------------------- |
+| **bytecode body** | yes — replaced by a single `X` (return) stub                   | —                               |
+| **frame slots**   | yes — packing does not reserve cells for them (`func_live`)    | —                               |
 | **call vector**   | no — the vector table still has one entry per defined function | the slot points at the `X` stub |
-| **symbol / name** | no (debug / `.sym` may still list it) | — |
+| **symbol / name** | no (debug / `.sym` may still list it)                          | —                               |
 
 So a large library of helpers that the program never calls costs almost
 nothing in code size or `memsz`: their bodies and frames go away. The
@@ -1150,23 +1151,23 @@ image in full.
 
 ## Not supported: a summary
 
-|                                                             | instead                         |
-| ----------------------------------------------------------- | ------------------------------- |
-| recursion (except a pure self-tail call, [see above](#tail-calls)) | loops (silent: hangs)   |
-| prototypes                                                  | define callee first             |
-| `long` `float` `typedef` `enum` `union`                     |                                 |
-| unary `-` on variables, `~`                                 | `0 - x`, `x ^ 0xffff`           |
-| signed compares / printing                                  | test `x & 0x8000`               |
-| `a + b * c` (tighter after looser)                          | `a + (b * c)` or `b * c + a`    |
-| assignment inside expressions                               | separate statements             |
-| `a[i]++` `a[i] += n` (`op=` on an element)                  | `a[i] = a[i] + n;`              |
-| OUTDATED: I think works: `*(p + i)` -- TODO: maybe supported?                        | `p[i]`                          |
-| OUTDATED: I think works: `ptr + n` in expressions (not scaled: silent)               | `p += n;` then use `p`          |
-| `&x` of a variable (ivm and jit, but not ivm-asm            | an array of 1                   |
-| `do` `switch` `goto`                                        | `while`, `if` ... `else if`     |
-| TODO: `for (int i ...)`  (only for "memset")                | declare `i` before              |
-| 2D arrays / complex (pointer) types                         | `m[r * COLS + c]`               |
-| `#define` expressions / macros                              | `const int`, functions          |
-| TODO: ???? `#if NAME` (always true (for functions): silent)                 | `#ifdef NAME`                   |
-| `printf` beyond the listed forms (silent)                   | split, `putchar`                |
-| `struct s x, y;` `struct s {..} x;` struct copies, by-value | one per line, pointers          |
+|                                                                        | instead                      |
+| ---------------------------------------------------------------------- | ---------------------------- |
+| recursion (except a pure self-tail call, [see above](#tail-calls))     | loops (silent: hangs)        |
+| prototypes                                                             | define callee first          |
+| `long` `float` `typedef` `enum` `union`                                |                              |
+| unary `-` on variables, `~`                                            | `0 - x`, `x ^ 0xffff`        |
+| signed compares / printing                                             | test `x & 0x8000`            |
+| `a + b * c` (tighter after looser)                                     | `a + (b * c)` or `b * c + a` |
+| assignment inside expressions                                          | separate statements          |
+| `a[i]++` `a[i] += n` (`op=` on an element)                             | `a[i] = a[i] + n;`           |
+| OUTDATED: I think works: `*(p + i)` -- TODO: maybe supported?          | `p[i]`                       |
+| OUTDATED: I think works: `ptr + n` in expressions (not scaled: silent) | `p += n;` then use `p`       |
+| `&x` of a variable (ivm and jit, but not ivm-asm                       | an array of 1                |
+| `do` `switch` `goto`                                                   | `while`, `if` ... `else if`  |
+| TODO: `for (int i ...)`  (only for "memset")                           | declare `i` before           |
+| 2D arrays / complex (pointer) types                                    | `m[r * COLS + c]`            |
+| `#define` expressions / macros                                         | `const int`, functions       |
+| TODO: ???? `#if NAME` (always true (for functions): silent)            | `#ifdef NAME`                |
+| `printf` beyond the listed forms (silent)                              | split, `putchar`             |
+| `struct s x, y;` `struct s {..} x;` struct copies, by-value            | one per line, pointers       |

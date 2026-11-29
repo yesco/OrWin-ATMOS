@@ -1755,12 +1755,19 @@ ZL(op_dollar,'$') zp.acc = (word)strlen((char *)IVM_MEM + zp.mem[*zp.ipc]);
 ZL(op_z,   'z')  zp.acc= sys(3, zp.acc, zp.ipc); zp.ipc+= 3; goto xnext;
 
 
-// T nn vec pvec: args already staged like a normal call to pvec (the
-// shared tail proxy, see recurse_vec in ivm-gen.c) — earlier ones (\k)
-// on its param slots, the last still in ACC. Copy pvec's params into
-// vec's real ones (vec may be the live frame itself: that's the whole
-// reason they were staged on pvec and not written there directly),
-// then ACC -> FR_ACC, keep the return link, jump to entry (no new link).
+// T nn vec pvec — tailcall.
+// Copies pvec's earlier params into vec's real ones.
+// Jumps to vec's entry, reusing the current frame.
+//
+//   nn    parameter count of vec
+//   vec   target function's vector
+//   pvec  proxy vector holding its (nn-1) earlier args; ACC holds the last
+//
+// Never returns here: falls straight into vec's code.
+//
+// vec may be the live frame itself (self-tail) — that's the whole
+// reason the earlier args were staged on pvec and not written there
+// directly. See recurse_vec in ivm-gen.c.
 ZL(op_T,   'T')  {
 
         uchar nn = zp.ipc[0];
@@ -1777,6 +1784,7 @@ ZL(op_T,   'T')  {
           callv = (word *)(g_loaded + zp.hdr.call);
         #endif
 
+        // copy pvec's (nn-1) earlier params into vec's real ones
         if (nn > 1) {
           #ifdef IVM_ABS
             pfp = ((uchar *)(unsigned)zp.hdr.fp)[pv];
@@ -1787,10 +1795,13 @@ ZL(op_T,   'T')  {
             zp.mem[nfp + FR_ACC + 1 + i] = zp.mem[pfp + FR_ACC + 1 + i];
         }
 
+        // propagate the return link if vec isn't the live frame
         if ((uchar)zp.fp != nfp) {
           zp.mem[nfp + FR_RET]  = zp.mem[(uchar)zp.fp + FR_RET];
           zp.mem[nfp + FR_PREV] = zp.mem[(uchar)zp.fp + FR_PREV];
         }
+
+        // ACC (the last arg) -> FR_ACC, then jump to vec's entry
         zp.mem[nfp + FR_ACC] = zp.acc;
         zp.fp = (char)nfp;
 

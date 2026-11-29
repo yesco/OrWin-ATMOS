@@ -85,17 +85,21 @@ uchar frame_base[MAX_VECTORS];
 uchar frame_nparams[MAX_VECTORS]; // parameters of function v (set by params_end)
 uchar nvector;
 
-// Tail-call proxy: a vector like any other (frame_base/frame_nparams,
-// packed/remapped the same way), but never actually called — vectors[]
-// is 0xFFFF so it gets no code entry and build_blob/gen_* skip it.
-// A self-tail call (\v, see emit_self_tail) stages its args here (\k,
-// same arg_slot() as a normal call) instead of the live callee frame,
-// since that frame is the caller's own and a later arg may still need
-// an earlier param's old value. op_T in ivm.c copies proxy -> real
-// params at the T itself, then jumps. One proxy, shared by every
-// self-tail call site (sequential bytecode: never more than one in
-// flight), sized for the worst case (MAX_PARAMS). See recurse_ensure().
-uchar recurse_vec; // 0xff = not yet needed by this program
+// recurse_vec — the shared tail-call proxy vector.
+// A vector like any other (frame_base/frame_nparams, packed/remapped
+// the same way), but never actually called.
+//
+// 0xff: not yet needed by this program. See recurse_ensure().
+//
+// vectors[recurse_vec] is 0xFFFF so it gets no code entry and
+// build_blob/gen_* skip it. A self-tail call (\v, see emit_self_tail)
+// stages its args here (\k, same arg_slot() as a normal call) instead
+// of the live callee frame, since that frame is the caller's own and
+// a later arg may still need an earlier param's old value. op_T in
+// ivm.c copies proxy -> real params at the T itself, then jumps. One
+// proxy, shared by every self-tail call site (sequential bytecode:
+// never more than one in flight), sized for the worst case (MAX_PARAMS).
+uchar recurse_vec;
 
 // -O frame packing: frames of functions never active at the same time
 // share cells. Callees are compiled before callers, so when a call is
@@ -676,8 +680,8 @@ void params_end(uchar v) {
   frame_nparams[v] = n;
 }
 
-// lazily carve out the tail-call proxy frame (see recurse_vec above):
-// MAX_PARAMS slots, own exclusive band (gen_pack never shares it).
+// recurse_ensure — lazily carve out the tail-call proxy frame.
+// MAX_PARAMS slots, its own exclusive band (gen_pack never shares it).
 void recurse_ensure(void) {
   if (recurse_vec != 0xff) return;
   if (nvector >= MAX_VECTORS) IVM_GEN_FAIL("out of vectors (tail proxy)");
@@ -690,7 +694,10 @@ void recurse_ensure(void) {
   frame_nparams[recurse_vec] = MAX_PARAMS;
   fneed[recurse_vec] = 0;
   func_live[recurse_vec] = 1;
-  vectors[recurse_vec] = 0xFFFF; // never called: no code entry
+
+  // never called: no code entry
+  vectors[recurse_vec] = 0xFFFF;
+
   next_slot = (uchar)(next_slot + 4 + MAX_PARAMS);
   nvector++;
 }
@@ -702,16 +709,22 @@ uchar arg_slot(uchar v, uchar b) {
   return frame_base[v] + 4 + b;
 }
 
-// Self-tail: args (\k) already staged on the proxy frame (recurse_vec),
-// same as a normal call to it; the last one is still in ACC. T itself
+// emit_self_tail — emit T for a self-tail call.
+//
+//   vec  the function being tail-called (always the one being compiled)
+//
+// Args (\k) are already staged on the proxy frame (recurse_vec), same
+// as a normal call to it; the last one is still in ACC. T itself
 // copies the proxy's params into vec's real ones, then jumps — see
-// op_T in ivm.c. pv (proxy vector) is 0xff when there's nothing to
-// copy (vec has 0 or 1 params, so the only arg is the one in ACC).
+// op_T in ivm.c.
 void emit_self_tail(uchar vec) {
   uchar nn = (vec < nvector) ? frame_nparams[vec] : 0;
   emit('T');
   emit(nn);
   emit(vec);
+
+  // pv: 0xff when there's nothing to copy (vec has 0 or 1 params, so
+  // the only arg is the one already in ACC)
   emit((nn > 1) ? recurse_vec : (uchar)0xff);
 }
 

@@ -2779,25 +2779,29 @@ static word ivm_jit1(const uchar *code, word code_len,
       break;
     }
 
-    // T nn fi pv: args (\k) already staged on the proxy frame pv's
-    // param slots (frame_base[pv]+FR_ACC+1+i, same as a normal call
-    // there); the last one still in AX. nn/fi/pv are bytecode-literal,
-    // so frame_base[fi]/[pv] and fi's entry are all known right now —
-    // no runtime frame-pointer bookkeeping needed, unlike the
-    // interpreters' op_T (source of truth for the semantics; this is
-    // its JIT-time equivalent). Self-tail only for now, so fi is
-    // always the function being compiled and its entry was already
-    // patched into lc_vecmark by the time we get here.
+    // T nn fi pv — tailcall.
+    // Copies proxy frame pv's earlier params into fi's real ones.
+    // Emits a JMP (not JSR) to fi's entry: no new native stack frame.
     //
-    // Copy pv's (nn-1) earlier params into fi's real ones — stashing
-    // AX in the proxy's own (otherwise unused for this) FR_ACC cell
-    // first, since the copy loop needs AX as scratch — then AX back
-    // to fi's FR_ACC (same as a normal call's entry prologue), and
-    // JMP (not JSR: no new native stack frame either) to fi's entry.
+    //   nn  parameter count of fi
+    //   fi  target function's vector
+    //   pv  proxy vector holding its (nn-1) earlier args; AX holds the last
+    //
+    // Self-tail only for now, so fi is always the function being
+    // compiled, and its entry was already patched into lc_vecmark by
+    // the time we get here. nn/fi/pv are bytecode-literal, so unlike
+    // the interpreters' op_T (source of truth for the semantics; this
+    // is its JIT-time equivalent), frame_base[fi]/[pv] and fi's entry
+    // are all known right now — no runtime frame-pointer bookkeeping.
     case 'T': {
       uchar nn = PAR, fi = PAR, pv = PAR, k, stash;
 
-      acc_need();                      // the last arg must really be in AX
+      // the last arg must really be in AX
+      acc_need();
+
+      // copy pv's earlier params into fi's, via AX; stash AX (the
+      // last arg) in the proxy's own otherwise-unused FR_ACC cell
+      // first, since the copy needs AX as scratch, then reload it
       if (nn > 1 && frame_base) {
         uchar dbase = (uchar)(frame_base[fi] + FR_ACC + 1);
         uchar sbase = (uchar)(frame_base[pv] + FR_ACC + 1);
@@ -2809,9 +2813,12 @@ static word ivm_jit1(const uchar *code, word code_len,
         }
         emit_load_slot(stash);
       }
+
+      // AX -> fi's FR_ACC (same as a normal call's entry prologue)
       if (frame_base)
         emit_store_slot((uchar)(frame_base[fi] + FR_ACC));
 
+      // JMP to fi's entry, already patched into lc_vecmark
       if (fi < lc_ncall) {
         word dest = 0;
         if (lc_vecmark + fi * 2 + 1 < lc_max)
