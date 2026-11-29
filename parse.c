@@ -1109,13 +1109,22 @@ static uchar *run_production(uchar *p) {
         }
       } else switch (e) {
 
-      // \v - call: same function as current => T nn vec (self-tail for now)
-      // (shared by plain call-expressions too, e.g. f(g()) — the
-      // "return f();" rule in c.bnf adds its own trailing X, not here)
+      // \v - call: same function as current => T or R (self-tail or
+      // self-recurse). Shared by plain call-expressions too, e.g.
+      // f(g()) — the "return f();" rule in c.bnf (the only place this
+      // is really a tail call) adds its own trailing X, not here, so
+      // p[1]=='X' (peeking at the byte right after this directive,
+      // still unprocessed) is exactly "am I that rule": T there, R
+      // everywhere else self-referential. Not self: a normal call.
       case HIDIR('v'):
         if (cur.func_vec != 0xff && cur.func_vec == last_func_vec) {
-          extern void emit_self_tail(uchar vec);
-          emit_self_tail(cur.func_vec);
+          if (p[1] == 'X') {
+            extern void emit_self_tail(uchar vec);
+            emit_self_tail(cur.func_vec);
+          } else {
+            extern void emit_self_recurse(uchar vec);
+            emit_self_recurse(cur.func_vec);
+          }
         } else
           emitop(0xC0 | (cur.func_vec & 0x3f));
         break;

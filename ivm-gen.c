@@ -728,6 +728,39 @@ void emit_self_tail(uchar vec) {
   emit((nn > 1) ? recurse_vec : (uchar)0xff);
 }
 
+// emit_self_recurse — emit R for a genuine (non-tail) self-recursive
+// call: the call's result gets used for something, so it can't just
+// jump like T does.
+//
+//   vec  the function being called (today: always the one being
+//        compiled, like emit_self_tail — TODO: future, recurse into
+//        other functions too; see op_R in ivm.c for what that still
+//        needs)
+//
+// Args (\k) are staged on the proxy frame (recurse_vec) exactly like
+// a self-tail call; see emit_self_tail. R additionally saves/restores
+// the live frame itself (malloc'd — see ivm.c's op_R; "assembly
+// later" per Jonas).
+//
+// Its 3rd byte is pv when nn > 1 (same as T: the proxy to copy the
+// earlier args from) — but when nn <= 1 there's no proxy copy to do
+// (the one arg is already in ACC), so it's reused for next_slot -
+// frame_base[vec] instead: how much of this frame — header + params
+// + any locals/temps allocated so far, right up to this call site —
+// R should actually save/restore (op_R falls back to just header +
+// params, the old fixed FR_ACC+nn, when nn > 1, since there's no
+// spare byte for both; see ivm_oplen/ivm-walk.c, capped at 3 operand
+// bytes). TODO: >1 param AND locals/temps live across the same
+// recursive call needs a real 4th operand byte (or OPI_NARGS widened
+// past 2 bits) once that combination actually comes up.
+void emit_self_recurse(uchar vec) {
+  uchar nn = (vec < nvector) ? frame_nparams[vec] : 0;
+  emit('R');
+  emit(nn);
+  emit(vec);
+  emit((nn > 1) ? recurse_vec : (uchar)(next_slot - frame_base[vec]));
+}
+
 
 
 // global init "dest = value of const slot src", as code, now:
