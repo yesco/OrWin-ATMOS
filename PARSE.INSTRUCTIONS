@@ -253,6 +253,15 @@ TESTS
                          one per clone (asked the first time). Each test
                          runs on a copy there (.ivm .sim .log .got .expect),
                          and the run's log TMP/ptest.log
+  Before checking in: ./ptest-analyze (ptest.out vs HEAD's)
+    - reports new breaks, new diffs, bigger, slower (> 1%), lost
+      backends; and what got better (-q: only the regressions)
+    - each change as a word diff of the old and new = line
+    - live: ./ptest | ./ptest-analyze -
+    - other runs: ./ptest-analyze -30 (now vs line 30 of git log),
+      ./ptest-analyze -1 -30 (HEAD vs that); 0 is the file on disk
+    - -s PCT -b N thresholds, -x cc65,oscar skips backends
+    - exit 1 on any regression; every one needs my OK
   raxiss's samples (../oricCompilerBenchmark/playground/samples):
     - run as test-rax-NN-name: their #include "..." inlined, <conio.h>
       <types.h> as "conio.h" "types.h" (theirs, in TMP); the .out is
