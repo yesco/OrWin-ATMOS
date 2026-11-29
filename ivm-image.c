@@ -206,11 +206,10 @@ static void hl_mm_head(void) {
 
 int host_image(uchar *blob, const char *target, uchar zp, uchar zp_at,
                word org, const char *outfile) {
-  // header: magic[4] len memsz constidx pvec main code call fp con data
-  #define HW(i) ((word)(blob[4 + 2 * (i)] | (blob[5 + 2 * (i)] << 8)))
-  word len = HW(0), memsz = HW(1), cidx = HW(2), hpvec = HW(3), hmain = HW(4);
-  word hcode = HW(5), hcall = HW(6), hfp = HW(7), hcon = HW(8), hdata = HW(9);
-  #undef HW
+  const BlobHeader *bh = (const BlobHeader *)blob;  // ivm-blob.c
+  word len = bh->len, memsz = bh->memsz, cidx = bh->constidx;
+  word hpvec = bh->pvec, hmain = bh->main, hcode = bh->code, hcall = bh->call;
+  word hfp = bh->fp, hcon = bh->con, hdata = bh->data;
   const JitTarget *tg = NULL;
   word datalen = hdata ? (word)(len - hdata) : 0;
   word code_len = (word)((hdata > hcode ? hdata : len) - hcode);

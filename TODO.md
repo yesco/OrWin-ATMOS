@@ -55,26 +55,120 @@ BEFORE (printf)
 =  15,047,706 cycles ( 1054 bytes) - oscar - byte-sieve-prime  8.11 B/BC  ~/GIT/OrwinClaude_1 $l
 
 
+
+
 -- NOT FAIR: we have fake malloc() and no free() lol
 
--- fold function calls with constants (if called once?)
-    cat TMP/test-rax-05-0xcafe.c
-    // test-rax-05-0xcafe.c - raxiss's sample 05-0xcafe (made by ptest)
-    //
-    // From ../oricCompilerBenchmark/playground/samples/05-0xcafe.
-    // Changed: its #include "..." inlined, <conio.h> <types.h>
-    // as "conio.h" "types.h" (theirs, in TMP).
 
-    #include "conio.h"
-											       static char hex[] = "0123456789ABCDEF";                                                    static void puthex(unsigned int val)                                                       {                                                                                            unsigned char t;                                                                           t = (val >> 12) &0x0f; _putc(hex[t]);
-      t = (val >>  8) &0x0f; _putc(hex[t]);
-      t = (val >>  4) &0x0f; _putc(hex[t]);                                                      t = (val >>  0) &0x0f; _putc(hex[t]);
-    }
-											       static unsigned int Oxcafe = 0b1100101011111110;
-    int main(void)
-    {                                                                                            _puts("0XCAFE == 0X");
-      puthex(Oxcafe);                                                                            _puts(Oxcafe == 0xcafe? " :)":" :(");
-      _putc(LF);                                                                                                                                                                            return 0;                                                                                }
+
+
+-- ORIC TAP TOO BIG - this could mostly be folded?
+
+-- TEST  TMP/test-rax-05-0xcafe.c
+    // test-rax-05-0xcafe.c - raxiss's sample 05-0xcafe (made by ptest)
+    it should fold really well... LOL
+
+    ORIC opputchar = 34 B !
+    ==> it's 27 B
+
+    opprintstr     = 30 B ? I thought we optimized these??? 
+    ==> it's 20 Bytes, what 30???
+
+    opputs         = 34 B ?
+    ==> Yes; 14 setup + 15 loop + 5 retax
+
+    (+ (+ 9 1 17) 27 20 14) = 88 B start + lib
+    (+ 22 26)               = 48 B const + data
+    (+ 255)                 =255 B code
+
+    (+ 88 48 255) =          391 B total
+
+    (+ 391 17)               408 B 
+			     ....    ???? 40 B?
+    FILE:                    448 B
+
+    311 bytes oscar64 !!!
+    255 bytes - no library hjit (gen code only)
+
+    ./ptest 05-0xcafe
+    === ./ptest rax-05-0xcafe
+    = 136,844 cycles (  158 bytes) - ivm   - test-rax-05-0xcafe
+    = 219,352 cycles (  158 bytes) - asm   - test-rax-05-0xcafe
+    = 218,932 cycles (  158 bytes) - fix   - test-rax-05-0xcafe
+    =   2,362 cycles (  423 bytes) - zpjit - test-rax-05-0xcafe  2.68 B/BC
+    =   norun cycles (  412 bytes) - ztap  - test-rax-05-0xcafe  2.61 B/BC
+    =     331 cycles (  255 bytes) - hjit  - test-rax-05-0xcafe  1.61 B/BC
+    =  12,241 cycles (  702 bytes) - cc65  - test-rax-05-0xcafe  4.44 B/BC
+    =   1,499 cycles (  311 bytes) - oscar - test-rax-05-0xcafe  1.97 B/BC
+    ~/GIT/OrwinClaude_1 $
+
+
+    ======== MEMMAP TMP/test-rax-05-0xcafe.tap (atmos, from TMP/test-rax-05-0xcafe.ivm) ========
+    file: 448 bytes: a 17 byte header, then $0522-$06D0 (431 bytes), starts at $0522
+
+    $0000 --- zero page ---
+      $00-$01  NULL: 00 00 (a NULL pointer reads 0)
+      $E2-$FB  ivm-lib: cc65's zero page (ptr1 .. tmp4)
+      (mem[] not in it: -z puts it below $E2)
+      $FC-$FD  JIT: array element pointer
+      $FE-$FF  JIT: scratch (tmp1 tmp2)
+    $0500 --- not loaded: the lib's startup parts this image doesn't need (34 bytes) ---
+    $0522 --- ivm-lib (128 bytes) ---
+      $0522  ivmlib_start                 9 bytes
+      $052B  ivmlib_exit                  1 bytes
+      -- cut 0 --
+      $052C  opmemset                    17 bytes
+      -- cut 1 --
+      $0540  opputchar                   34 bytes
+      $0562  opprintstr                  30 bytes
+      $0580  opputs                      34 bytes
+      -- cut 2 --  (the image's lib ends here)
+    $05A2 --- SLOTS mem[] (22 bytes) ---
+      $05A2  00  Oxcafe
+      $05A4  01  puthex ret
+      $05A6  02  puthex
+      $05A8  03  puthex prev fp
+      $05AA  04  val
+      $05AC  05  t
+      $05AE  06  main ret
+      $05B0  07  main
+      $05B2  08  main prev fp
+      $05B4  09  main last param
+      $05B6  0a  main +4
+    $05B8 --- DATA strings, init arrays (26 bytes) ---
+      $05B9  hex                         25 bytes
+    $05D2 --- CODE (255 bytes) ---
+      $05D2  JMP _start, vectors          6 bytes
+      $05D8  puthex                     139 bytes
+      $0663  main                       106 bytes
+      $06CD  _start (calls main)          4 bytes
+    $0700 --- HEAP (37120 bytes) ---
+    --- JIT: wrote TMP/test-rax-05-0xcafe.tap (atmos) $0522-$06D0, code $05D2, heap $0700-$9800 ---
+
+
+
+
+== JIT improve this, can prove value range and no need to and and ldx,
+   unless have label around here (print LABEL if do!)
+
+    ------- 7d '}' 0f 26 10 73 ------
+       0568 txa
+       0569 ldx #$00
+       056B lsr a
+       056C lsr a
+       056D lsr a
+       056E lsr a
+    ------- 26 '&' 10 73 05 5b ------
+       056F and #$0f
+       0571 ldx #$00
+    ------- 73 's' 05 5b 0b 05 ------
+       0573 sta $0536
+       0576 ldy #$00
+       0578 sty $0537
+
+
+
+
 
 
 -- FIX: char* a[]= {"ab","cd"} is now a compile error.

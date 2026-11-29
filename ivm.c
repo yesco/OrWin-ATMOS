@@ -278,6 +278,9 @@
   typedef uint16_t        word;
 #endif
 
+// the blob header: before ivm-jit.c / ivm-print.c / ivm-image.c use it
+#include "ivm-blob.c"
+
 
 //#define JIT
 
@@ -641,25 +644,7 @@ uchar *g_loaded; // blob base while running
 //   (0x80+n is still the bytecode encoding for const indices; can change later)
 // ===========================================================================
 
-typedef struct BlobHeader {
-  // file identity (not relocated)
-  char magic[4]; // "IVM\0"
-  word len;      // total image size in bytes
-
-  // counts (not relocated) — sit *before* reloc words so a single
-  // while(*v) from &main can walk header reloc fields + call table to 0000
-  word memsz;
-  word constidx;
-  word pvec;     // the one tail/recurse-proxy vector (T/R); 0xff: unused
-
-  // contiguous relocatable offsets → call table follows this struct in the image
-  word main;
-  word code;
-  word call;
-  word fp;
-  word con;
-  word data;
-} BlobHeader;
+// BlobHeader: in ivm-blob.c (included at the top), with how to add a field
 
 // Process head — layout of ZP image (memcpy in/out of run_ivm)
 typedef struct ProcessHead {

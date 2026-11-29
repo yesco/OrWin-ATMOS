@@ -3433,11 +3433,10 @@ static int sim_trap(Cpu6502 *c) {
 // JIT-compile and run an un-relocated blob (as load_blob reads it on the
 // host). zp: -z (zp_at 0 = top down), org: -a (0 = $1000). Returns AX.
 word sim_run_blob(uchar *blob, uchar zp, uchar zp_at, word org) {
-  // header: magic[4] len memsz constidx pvec main code call fp con data
-  #define HW(i) ((word)(blob[4 + 2 * (i)] | (blob[5 + 2 * (i)] << 8)))
-  word len = HW(0), memsz = HW(1), cidx = HW(2), hpvec = HW(3), hmain = HW(4);
-  word hcode = HW(5), hcall = HW(6), hfp = HW(7), hcon = HW(8), hdata = HW(9);
-  #undef HW
+  const BlobHeader *bh = (const BlobHeader *)blob;  // ivm-blob.c
+  word len = bh->len, memsz = bh->memsz, cidx = bh->constidx;
+  word hpvec = bh->pvec, hmain = bh->main, hcode = bh->code, hcall = bh->call;
+  word hfp = bh->fp, hcon = bh->con, hdata = bh->data;
   // mem[] without the consts (immediates; lc_kcut checks)
   word membytes = (word)((cidx < memsz ? cidx : memsz) * 2);
   word mem_base, data, code_len, size, i, w;

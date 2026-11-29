@@ -8,6 +8,7 @@
 #include <ctype.h>
 #include <string.h>
 #include <stdint.h>
+#include <stddef.h>
 
 #ifndef UCHAR
 #define UCHAR
@@ -21,7 +22,25 @@ typedef uint16_t       word;
 // opcode table: operand bytes / slots / jumps (all bytecode walkers)
 #include "ivm-walk.c"
 
+// the blob header (BlobHeader)
+#include "ivm-blob.c"
+
 // ---- bytecode pretty-printer (existing) ---- 
+
+// " string / # name at *pi: its bytes, then \0 and a newline
+static void ivm_print_str(FILE *fp, const uchar *code, unsigned len, unsigned *pi) {
+  unsigned i = *pi;
+
+  do {
+    fputc((int)code[i], fp);
+    i++;
+  } while (i < len && code[i] != 0);
+  if (i < len) {
+    fputs("\\0\n", fp);
+    i++;
+  }
+  *pi = i;
+}
 
 static void ivm_print_one(FILE *fp, const uchar *code, unsigned len, unsigned *pi) {
   uchar c;
@@ -33,17 +52,7 @@ static void ivm_print_one(FILE *fp, const uchar *code, unsigned len, unsigned *p
 
   if (c == '"' || c == '#') {             // " string, # #TIMED name
     fputc('\n', fp);
-    do {
-      fputc((int)c, fp);
-      i++;
-      if (i >= len) break;
-      c = code[i];
-    } while (c != 0 && i < len);
-    if (i < len && code[i] == 0) {
-      fputs("\\0\n", fp);
-      i++;
-    }
-    *pi = i;
+    ivm_print_str(fp, code, len, pi);
     return;
   }
 
@@ -92,27 +101,45 @@ unsigned ivm_print_code_range(
   unsigned end, unsigned wrap)
 {
   unsigned i = start;
-  unsigned n = 0;
+  unsigned n = 0, bol = 1;
+  word t;
 
   if (!code || end < start) return 0;
 
+  // wrap: one line per statement-ish, each line starts with its code
+  // offset; every jump shows its target: "t080f31 >0048"
   while (i < end) {
     unsigned before = i;
     uchar ch = code[i];
 
-    if (wrap && (strchr("tuvnB", ch) != NULL || (ch ^ 0x80) < 64)) {
+    if (wrap && !bol && (strchr("\"#tuvnB", ch) != NULL || (ch ^ 0x80) < 64)) {
       fputc('\n', fp);
+      bol = 1;
       n = 0;
     }
-      
+    if (wrap && bol) fprintf(fp, "%04x  ", i);
+    bol = 0;
+
+    if (wrap && (ch == '"' || ch == '#')) {
+      ivm_print_str(fp, code, end, &i);
+      bol = 1;
+      continue;
+    }
+
     ivm_print_one(fp, code, end, &i);
     if (i <= before) i = before + 1;
 
+    // the target: relative to code, as ivm_jump() counts
+    t = ivm_jump(code + before, (word)before);
+    if (t != 0xffff) fprintf(fp, ">%04x ", t);
+
     if (wrap && ((strchr("tuvnGBmN;XQ", ch) != NULL) || ++n >= wrap)) {
       fputc('\n', fp);
+      bol = 1;
       n = 0;
     }
   }
+  if (wrap && !bol) fputc('\n', fp);
   return i - start;
 }
 
@@ -137,18 +164,6 @@ unsigned ivm_print_code(FILE *fp, const uchar *code, unsigned len) {
 //
 // Bytecode: 8 bytes/line, global offset + internal offset, hexdump -C style.
 
-typedef struct {
-  char magic[4];
-  word len;
-  word memsz;
-  word constidx;
-  word main;
-  word code;
-  word call;
-  word fp;
-  word con;
-  word data;
-} IvmBlobHdr;
 
 static word ivm_rd16(const uchar *p) {
   return (word)(p[0] | ((word)p[1] << 8));
@@ -184,27 +199,18 @@ static void ivm_dump_str_preview(
 }
 
 void ivm_dump_blob(FILE *fp, const uchar *blob, unsigned len) {
-  IvmBlobHdr h;
+  BlobHeader h;
   unsigned off;
   unsigned i, nvec, nconst, code_len;
   word w;
 
-  if (!blob || len < sizeof(IvmBlobHdr)) {
+  if (!blob || len < sizeof(BlobHeader)) {
     fprintf(fp, "ivm_dump_blob: too short (%u)\n", len);
     return;
   }
 
-  // header fields are little-endian words in the file
+  // the file is the struct (little-endian words, as every host we run on)
   memcpy(&h, blob, sizeof(h));
-  h.len      = ivm_rd16(blob + 4);
-  h.memsz    = ivm_rd16(blob + 6);
-  h.constidx = ivm_rd16(blob + 8);
-  h.main     = ivm_rd16(blob + 10);
-  h.code     = ivm_rd16(blob + 12);
-  h.call     = ivm_rd16(blob + 14);
-  h.fp       = ivm_rd16(blob + 16);
-  h.con      = ivm_rd16(blob + 18);
-  h.data     = ivm_rd16(blob + 20);
 
     if (blob[0] != 'I' || blob[1] != 'V' || blob[2] != 'M' || blob[3] != 0) {
     fprintf(fp, "ivm_dump_blob: not an IVM blob (magic %02x %02x %02x %02x",
@@ -221,17 +227,22 @@ if (h.len == 0 || h.len > len)
     h.len = (word)len;
 
   fprintf(fp, "--- IVM BLOB dump (%u bytes) ---\n", (unsigned)h.len);
-  fprintf(fp, "%04x  H  magic:      %c%c%c%c\n", 0,
+  // the field's offset in the file
+  #define HOFF(f) (unsigned)offsetof(BlobHeader, f)
+  fprintf(fp, "%04x  H  magic:      %c%c%c%c\n", 0u,
     blob[0], blob[1], blob[2], blob[3] ? blob[3] : ' ');
-  fprintf(fp, "%04x  H  len:        %04x  (%u)\n", 4, h.len, h.len);
-  fprintf(fp, "%04x  H  memsz:      %04x  (%u cells)\n", 6, h.memsz, h.memsz);
-  fprintf(fp, "%04x  H  constidx:   %04x\n", 8, h.constidx);
-  fprintf(fp, "%04x  H  main:       %04x\n", 10, h.main);
-  fprintf(fp, "%04x  H  code:       %04x\n", 12, h.code);
-  fprintf(fp, "%04x  H  call:       %04x\n", 14, h.call);
-  fprintf(fp, "%04x  H  fp:         %04x\n", 16, h.fp);
-  fprintf(fp, "%04x  H  con:        %04x\n", 18, h.con);
-  fprintf(fp, "%04x  H  data:       %04x\n", 20, h.data);
+  fprintf(fp, "%04x  H  len:        %04x  (%u)\n", HOFF(len), h.len, h.len);
+  fprintf(fp, "%04x  H  memsz:      %04x  (%u cells)\n", HOFF(memsz), h.memsz, h.memsz);
+  fprintf(fp, "%04x  H  constidx:   %04x\n", HOFF(constidx), h.constidx);
+  fprintf(fp, "%04x  H  pvec:       %04x%s\n", HOFF(pvec), h.pvec,
+          h.pvec == 0xff ? "  (unused)" : "");
+  fprintf(fp, "%04x  H  main:       %04x\n", HOFF(main), h.main);
+  fprintf(fp, "%04x  H  code:       %04x\n", HOFF(code), h.code);
+  fprintf(fp, "%04x  H  call:       %04x\n", HOFF(call), h.call);
+  fprintf(fp, "%04x  H  fp:         %04x\n", HOFF(fp), h.fp);
+  fprintf(fp, "%04x  H  con:        %04x\n", HOFF(con), h.con);
+  fprintf(fp, "%04x  H  data:       %04x\n", HOFF(data), h.data);
+  #undef HOFF
 
   // ---- call vectors (through h.con; no 0000 terminator) ----
   if (h.call < h.len) {
@@ -249,7 +260,7 @@ if (h.len == 0 || h.len > len)
       off += 2;
     }
   } else {
-    off = sizeof(IvmBlobHdr);
+    off = sizeof(BlobHeader);
     nvec = 0;
   }
 

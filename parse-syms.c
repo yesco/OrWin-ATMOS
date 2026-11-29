@@ -44,10 +44,25 @@ static void sym_local(Symbol *s) {
   fputc('\n', sym_fp);
 }
 
-// stream one patch line when resolved — no arrays
-static void sym_patch(char kind, word at, word to, int rel, uchar vec) {
-  if (!sym_fp) return;
-  fprintf(sym_fp, "  %c   %04x    %04x    %+d", kind, at, to, rel);
+// the function the code at offset at is in: the vector with the highest
+// entry <= at (0xff: none)
+static uchar sym_vec_at(word at) {
+  uchar i, best = 0xff;
+
+  for (i = 0; i < nvector; i++)
+    if (vectors[i] != 0xFFFF && vectors[i] <= at &&
+        (best == 0xff || vectors[i] > vectors[best])) best = i;
+  return best;
+}
+
+// one jump line of the final code (after squeeze, offsets as ivm-print):
+//   F forward, B back, Z zjp; op offset, target, distance, function
+static void sym_jump(word at, word to) {
+  uchar vec = sym_vec_at(at);
+  char kind = (uchar)(bin[at] - 0x80) < 64 ? 'Z' : to < at ? 'B' : 'F';
+
+  fprintf(sym_fp, "  %c   %04x    %04x    %+d", kind, at, to,
+          (int)to - (int)at);
   if (vec != 0xff) fprintf(sym_fp, "     V%02x", vec);
   fputc('\n', sym_fp);
 }
@@ -71,7 +86,7 @@ static void sym_open(const char *path) {
 }
 
 static void sym_write_all(void) {
-  word i, j, pc;
+  word i, j, pc, t;
   uchar v, fb, sz, op;
   char tbuf[12];
   Symbol *s;
@@ -94,6 +109,8 @@ static void sym_write_all(void) {
 
     op = bin[pc];
     j = ivm_oplen(bin + pc);
+    t = ivm_jump(bin + pc, pc);
+    if (t != 0xffff) sym_jump(pc, t);
     pc += j ? j : 1;
 
     // only count L S !!! (thats the byte savers!) - <32 is a one-byte L
@@ -105,20 +122,13 @@ static void sym_write_all(void) {
     if (op == 'S' && wcnt[bin[pc - 1]] < 255) wcnt[bin[pc - 1]]++;
 
     if (op >= 0xC0) {
-      uchar callee = (uchar)(op - 0xC0);
-      uchar caller = 0xff;
+      uchar callee = (uchar)(op - 0xC0), caller;
       word at = (word)(pc - 1);
 
       if (callee < MAX_VECTORS && ccall[callee] < 255)
         ccall[callee]++;
 
-      for (i = 0; i < nvector; i++) {
-        word a = vectors[i], b = (word)bin_ptr;
-        for (j = 0; j < nvector; j++)
-          if (vectors[j] > a && vectors[j] < b) b = vectors[j];
-        if (at >= a && at < b) { caller = (uchar)i; break; }
-      }
-
+      caller = sym_vec_at(at);
       if (caller != 0xff && callee < 16)
         cmask[caller] |= (word)(1u << callee);
     }

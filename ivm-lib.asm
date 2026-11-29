@@ -434,7 +434,7 @@ pcy:    .byte   0
 ;;; Character I/O trampolines
 ;;; ===========================================================================
 
-;;; SIM 27 B, ATMOS 34 B; ~50 c + pvio + _write (SIM) / ROM
+;;; SIM 22 B, ATMOS 27 B; ~50 c + pvio + _write (SIM) / ROM
 _opputchar:
 
 	;; retains AX & Y!
@@ -471,7 +471,7 @@ _opputchar:
 ;;; TODO: isn't the pvframe alwasys the same? So set it at startup?
 	
 
-;;; 16 B + 4 B frame, ~24 c
+;;; 15? B + 4 B frame, ~24 c
 pvio:
 ;;; 20 B
         stx     pvfd                    ; fd lo (hi stays 0)
@@ -538,6 +538,8 @@ _opprintstr:
 ;;; - which _opputnum's digit-printing tail also shares. Preserves AX.
 
 _opputs:
+
+;;; 14 B
         ;; save AX (retax restores it)
         sta     tmp3
         stx     tmp4
@@ -559,6 +561,7 @@ _opputs:
 ;;; start for free.
 
 _opputs_loop:
+;;; 15 B
         iny
         bne     _opputs_read
         inc     zp01+1
@@ -571,6 +574,7 @@ _opputs_read:
         jmp     _opputs_loop
 
 retax:
+;;; 5 B
         ;; restore AX, return
         lda     tmp3
         ldx     tmp4

@@ -867,9 +867,6 @@ static void patch_here(word w) {
 #ifndef IVM_NO_VN
   vn_label = bin_ptr;                  // a jump lands here
 #endif
-  #ifdef SYMS
-    sym_patch('F', w, (word)bin_ptr, (int)bin[w], last_func_vec);
-  #endif
 }
 
 // the last plain load emitted by \lN: [pl_at, pl_end[ loads slot pl_slot
@@ -1439,10 +1436,6 @@ static uchar *run_production(uchar *p) {
         w = bin_ptr + 1 - cur.mark;
         if (w > 255) FAIL("loop body too large");
         emit(w);
-#ifdef SYMS
-        sym_patch('B', (word)(bin_ptr - 1), (word)cur.mark,
-                  (int)w, last_func_vec);
-#endif
         break;
 
 
@@ -3396,11 +3389,17 @@ again:
 #endif
 
   {
+    word before = bin_ptr;
+
     blen = 0;
     // frame_base[] (set by \f) goes into the blob's fp table
     blob = build_blob(&blen);
 
     #ifdef VERBOSE
+      // build_blob squeezed / remapped bin[] in place: what is saved
+      eprintf("--- BYTECODE after opt (%u bytes, was %u: %d) ---\n",
+        (unsigned)bin_ptr, (unsigned)before, (int)bin_ptr - (int)before);
+      ivm_print_code(ERROUT, bin, bin_ptr);
       eprintf("--- BLOB (%d bytes) main=%u nvector=%d ---\n",
         blen, main_offset, nvector);
     #endif

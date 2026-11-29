@@ -17,6 +17,7 @@
 
 // opcode table: operand bytes / slots / jumps (all bytecode walkers)
 #include "ivm-walk.c"
+#include "ivm-blob.c"     // BlobHeader: what build_blob() writes
 
 // .ivm mark: "IV" + 2 bytes, the version (also C's __MC65__: hi lo)
 #define IVM_MARK2     'M'
@@ -1664,22 +1665,7 @@ static void gen_map_syms(uchar *map) {
 // One reloc walk from header.main through vectors + strings stops at 0000.
 // Integer consts after 0000 are not relocated. Data bytes live at h.data.
 uchar *build_blob(int *out_len) {
-
-  typedef struct {
-    char magic[4];
-    word len;
-    word memsz;
-    word constidx;
-    word pvec;    // the one tail/recurse-proxy vector (T/R); 0xff: unused
-    word main;
-    word code;
-    word call;
-    word fp;
-    word con;
-    word data;
-  } GenBlobHeader;
-
-  GenBlobHeader h;
+  BlobHeader h;
   uchar *body, *p;
   word zero = 0;
   unsigned need;
@@ -1694,7 +1680,7 @@ uchar *build_blob(int *out_len) {
   if (main_vec == (uchar)0xff && nv < (uchar)MAX_VECTORS)
     nv = (uchar)(nv + 1);
 
-  need = (unsigned)sizeof(GenBlobHeader)
+  need = (unsigned)sizeof(BlobHeader)
        + (unsigned)nv * sizeof(word)
        + (unsigned)(nconst + 1) * sizeof(word) // reloc.. + 0 + ints (0 may already be in pool)
        + (unsigned)nv
@@ -1705,7 +1691,7 @@ uchar *build_blob(int *out_len) {
   body = (uchar *)malloc(need);
   if (!body) IVM_GEN_FAIL("malloc blob");
 
-  p = body + sizeof(GenBlobHeader);
+  p = body + sizeof(BlobHeader);
 
 
 

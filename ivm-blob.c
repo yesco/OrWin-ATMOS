@@ -1,0 +1,47 @@
+// ivm-blob.c - the .ivm blob header: ONE definition for every reader and
+// writer. Don't copy it, don't read it by byte offsets: #include this.
+//   ivm.c        load_blob(), relocate(), the VM
+//   ivm-gen.c    build_blob() writes it
+//   ivm-print.c  ivm_dump_blob()
+//   ivm-jit.c    sim_run_blob()
+//   ivm-image.c  host_image()
+//
+// #include "ivm-blob.c" where needed (include guarded; needs uchar, word)
+
+#ifndef IVM_BLOB_C
+#define IVM_BLOB_C
+
+// Adding a field: where it goes depends on what it is.
+//
+// relocate() walks words from &main on, adding the load base to each,
+// until a 0000. That run is main..data, then the call vectors (right after
+// this struct), then the string consts.
+//
+// - a count / plain value: before main (like memsz, pvec). After data it
+//   would be relocated: pvec 0xff would become base + 0xff.
+// - an offset into the blob: anywhere in main..data. Never 0.
+//
+// Nothing else to change: all the users above read this struct.
+//
+// (pvec went in before main, as it should. But ivm-print and the jit had
+// their own copies then, and read every later field one word off.)
+typedef struct BlobHeader {
+  // file identity (not relocated)
+  char magic[4]; // "IVM\0"
+  word len;      // total image size in bytes
+
+  // counts (not relocated): before the reloc words
+  word memsz;
+  word constidx;
+  word pvec;     // the one tail/recurse-proxy vector (T/R); 0xff: unused
+
+  // relocated offsets: the call table follows this struct in the image
+  word main;
+  word code;
+  word call;
+  word fp;
+  word con;
+  word data;
+} BlobHeader;
+
+#endif // IVM_BLOB_C
