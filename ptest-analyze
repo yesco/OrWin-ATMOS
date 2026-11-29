@@ -1,0 +1,324 @@
+#!/usr/bin/env python3
+# ptest-analyze - what changed between two ptest runs: new breaks, new
+# diffs, bigger, slower (and what got better). Run it before checking in.
+#
+#   ./ptest-analyze                 now vs the checked in one (0 vs -1)
+#   ./ptest-analyze -30             now vs 30 lines down in git log
+#   ./ptest-analyze -1 -30          HEAD vs that
+#   ./ptest-analyze ptest-loop.out  that file now vs its HEAD version
+#   ./ptest | ./ptest-analyze -     live: each test reported as it finishes
+#
+# A run, NEW or OLD, is one of:
+#
+#   0        the file on disk (ptest.out): now
+#   -N       line N of git log: -1 HEAD, -2 HEAD~1, ...
+#   -        stdin, a live ./ptest (NEW only)
+#   FILE     a file
+#   REV      a git rev: HEAD~3, 9a55d74 (HEAD-3 is HEAD~3 too)
+#   REV:PATH git's own form
+#
+# One argument: a file or - is NEW (vs -1), else it is OLD (vs 0).
+# The file in git is ptest.out, or the FILE given (ptest-loop.out).
+#
+# Options:
+#
+#   -s PCT   slower: more than PCT % more cycles (default 1)
+#   -b N     bigger: more than N bytes more (default 0)
+#   -q       only the regressions, not what got better
+#   -x LIST  skip backends, comma separated (-x cc65,oscar)
+#   -c / -C  colors on / off (default: on if a terminal, and no NO_COLOR)
+#
+# Only the tests in NEW are compared: a ./ptest SPEC run against the
+# full ptest.out is fine. The summary tables at the end are not read,
+# they come from the per test = lines.
+#
+# Each change prints the old and the new = line, a word diff: the
+# words that changed in red (old) and green (new).
+#
+# Exit status: 1 if any regression, else 0.
+
+import difflib, os, re, signal, subprocess, sys
+
+# | head: quiet, no BrokenPipeError
+signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+
+# A result line, as ptest's results() prints it:
+# = 257,604 cycles (  343 bytes) - ivm   - test-addr  DIFFERS 6/6  2.92 B/BC
+# =     norun cycles ( 1003 bytes) - ztap  - test-addr  2.89 B/BC
+# =       - FAILED                - asm   - test-addr
+RES = re.compile(r"^= +(?:(?P<cyc>[\d,]+|norun|-) +cycles +\( *(?P<size>\d+|\?) bytes\)"
+                 r"|- FAILED) +- (?P<be>\w+) +- (?P<test>\S+)"
+                 r"(?:  DIFFERS (?P<da>\d+)/(?P<db>\d+))?")
+
+# Colors
+C = {"red": "31", "green": "32", "yellow": "33", "blue": "34",
+     "bold": "1", "dim": "2"}
+color = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
+
+def col(c, s):
+    return "\033[%sm%s\033[0m" % (C[c], s) if color else s
+
+
+# Parse
+
+def parse(line):
+    """parse one = line: a result, or None (a repro, a table, ...)
+
+    Returns: dict cyc size be test da db line, or None
+    """
+    m = RES.match(line.rstrip("\n"))
+    if not m:
+        return None
+    r = m.groupdict()
+    r["line"] = line.rstrip("\n")
+    r["failed"] = r["cyc"] is None
+    r["cyc"] = (int(r["cyc"].replace(",", ""))
+                if r["cyc"] and r["cyc"][0].isdigit() else None)
+    r["size"] = int(r["size"]) if r["size"] and r["size"].isdigit() else None
+    r["da"] = int(r["da"]) if r["da"] else 0
+    return r
+
+def blocks(lines):
+    """group result lines per test, yield (test, {backend: result})
+
+    A test's block ends at the next === line (or the end): that is when
+    a live run has finished it.
+    """
+    cur, res = None, {}
+    for l in lines:
+        if l.startswith("=== "):
+            if res: yield cur, res
+            cur, res = None, {}
+            continue
+        r = parse(l)
+        if r:
+            cur = r["test"]
+            res[r["be"]] = r
+    if res: yield cur, res
+
+def git(*a):
+    r = subprocess.run(["git"] + list(a), capture_output=True, text=True)
+    if r.returncode:
+        sys.exit("ptest-analyze: git %s: %s" % (" ".join(a), r.stderr.strip()))
+    return r.stdout
+
+def run(spec, file):
+    """a run's lines and its label
+
+        spec  0 -N - FILE REV REV:PATH (see the top)
+        file  the path in git: ptest.out, or the FILE given
+
+    Returns: (lines, label, cmd), lines an iterator for -, cmd what
+    shows the file (None for -)
+    """
+    if spec == "-":
+        return iter(sys.stdin.readline, ""), "stdin", None
+    if spec == "0":
+        spec = file
+    if os.path.exists(spec):
+        return open(spec).read().splitlines(), spec, "cat " + spec
+
+    # -N: line N of git log, HEAD-3: HEAD~3
+    rev, path = spec.split(":", 1) if ":" in spec else (spec, file)
+    log = git("log", "--format=%H").split()
+    if re.fullmatch(r"-\d+", rev):
+        if int(rev[1:]) > len(log) or rev == "-0":
+            sys.exit("ptest-analyze: git log has %d lines" % len(log))
+        rev = log[int(rev[1:]) - 1]
+    rev = re.sub(r"-(\d+)$", r"~\1", rev)
+    label = "%s (%s)" % (spec if ":" in spec else spec + " " + path,
+                         git("log", "-1", "--format=%h %s", rev).strip())
+    if git("ls-tree", rev, "--", path) == "":
+        first = git("log", "--format=%H", "--", path).split()
+        n = log.index(first[-1]) + 1 if first else "?"
+        sys.exit("ptest-analyze: no %s in %s\n  oldest: -%s" % (path, label, n))
+    rp = "%s:%s" % (git("rev-parse", "--short", rev).strip(), path)
+    return git("show", rp).splitlines(), label, "git show " + rp
+
+
+# Compare
+
+def judge(o, n):
+    """what changed in one backend of one test
+
+        o  old result (None: new backend)
+        n  new result (None: lost, the test didn't get this far)
+
+    Returns: list of (kind, key, text), kind in BAD GOOD INFO,
+    key what the summary counts
+    """
+    if o is None:
+        if n["failed"] and n["be"] == "pc":
+            return [("BAD", "break", "BREAK")]
+        return [("INFO", "new", "NEW")]
+    if n is None:
+        return [("BAD", "lost", "LOST")] if not o["failed"] else []
+    if n["failed"] and not o["failed"]:
+        return [("BAD", "break", "BREAK")]
+    if o["failed"] and not n["failed"]:
+        return [("GOOD", "fixed", "FIXED")]
+    if n["failed"]:
+        return []
+
+    out = []
+
+    # Output
+    if n["da"] > o["da"]:
+        out.append(("BAD", "diffs", "DIFFS %d>%d" % (o["da"], n["da"])
+                    if o["da"] else "NEW DIFFS"))
+    elif n["da"] < o["da"]:
+        out.append(("GOOD", "diffs", "DIFFS %d<%d" % (o["da"], n["da"])
+                    if n["da"] else "DIFFS GONE"))
+
+    # Size
+    if o["size"] is not None and n["size"] is not None:
+        d = n["size"] - o["size"]
+        if d > bigger:
+            out.append(("BAD", "bigger", "BIGGER %+d B" % d))
+        elif d < 0:
+            out.append(("GOOD", "smaller", "SMALLER %+d B" % d))
+        elif d:
+            out.append(("INFO", "size", "size %+d B" % d))
+
+    # Speed
+    if o["cyc"] and n["cyc"] is not None:
+        p = 100.0 * (n["cyc"] - o["cyc"]) / o["cyc"]
+        if p > slower:
+            out.append(("BAD", "slower", "SLOWER %+.1f%%" % p))
+        elif p < -slower:
+            out.append(("GOOD", "faster", "FASTER %+.1f%%" % p))
+        elif p:
+            out.append(("INFO", "cycles", "cycles %+.2f%%" % p))
+    return out
+
+def wdiff(a, b):
+    """word diff of two lines: a with its changed words red, b green"""
+    ta, tb = re.split(r"(\s+)", a), re.split(r"(\s+)", b)
+    oa, ob = [], []
+    for op, i1, i2, j1, j2 in difflib.SequenceMatcher(
+            None, ta, tb, autojunk=False).get_opcodes():
+        sa, sb = "".join(ta[i1:i2]), "".join(tb[j1:j2])
+        if op == "equal":
+            oa.append(col("dim", sa)); ob.append(sb)
+        else:
+            oa.append(col("red", col("bold", sa)) if sa.strip() else sa)
+            ob.append(col("green", col("bold", sb)) if sb.strip() else sb)
+    return "".join(oa), "".join(ob)
+
+
+# Report
+
+tally = {}
+
+def report(test, new, old):
+    """print one test's changes, count them in tally"""
+    shown, lost = [], []
+
+    # A pc break: the backends it took with it on one line, not as LOST
+    pc = old and "pc" in new and new["pc"]["failed"]
+    for be in sorted(set(old) | set(new), key=order):
+        if be in skip:
+            continue
+        o, n = old.get(be), new.get(be)
+        if o is None and n is None:
+            continue
+        ch = judge(o, n)
+        if pc and n is None:
+            if ch: lost.append(be)
+            continue
+        for kind, k, what in ch:
+            tally[(kind, k)] = tally.get((kind, k), 0) + 1
+        if quiet:
+            ch = [c for c in ch if c[0] == "BAD"]
+        ch = [(k, w) for k, _, w in ch]
+        ch = [c for c in ch if c[0] != "INFO" or not any(
+            x[0] != "INFO" for x in ch)]
+        if ch:
+            shown.append((be, ch, o, n))
+    if not shown:
+        return
+    print(col("bold", "== " + test))
+    for be, ch, o, n in shown:
+        tag = ", ".join(col({"BAD": "red", "GOOD": "green",
+                             "INFO": "blue"}[k], w) for k, w in ch)
+        if be == "pc" and lost:
+            tag += col("red", ", no " + " ".join(lost))
+        print("  %-5s %s" % (be, tag))
+        if o and n:
+            a, b = wdiff(o["line"], n["line"])
+            print("    - " + a)
+            print("    + " + b)
+        elif o:
+            print("    - " + col("red", o["line"]))
+        else:
+            print("    + " + col("green", n["line"]))
+    sys.stdout.flush()
+
+BACKENDS = ["pc", "ivm", "asm", "fix", "zpjit", "ztap", "hjit",
+            "cc65", "oscar", "lib"]
+
+def order(be):
+    return (BACKENDS.index(be) if be in BACKENDS else 99, be)
+
+def summary(seen, total_old):
+    print()
+    print(col("bold", "== summary") + "  %d tests (%d in old)  slower > %g%%  bigger > %d B"
+          % (seen, total_old, slower, bigger))
+    for kind, c in (("BAD", "red"), ("GOOD", "green")):
+        ks = sorted((k, v) for (kd, k), v in tally.items() if kd == kind)
+        if ks:
+            print("  " + "  ".join(col(c, "%s %d" % (k.lower(), v)) for k, v in ks))
+    if not any(kd == "BAD" for kd, _ in tally):
+        print("  " + col("green", "no regressions"))
+
+
+# Main
+
+def main():
+    global slower, bigger, quiet, skip, color
+    slower, bigger, quiet, skip = 1.0, 0, False, set()
+    args, a = [], sys.argv[1:]
+    while a:
+        x = a.pop(0)
+        if x == "-s": slower = float(a.pop(0))
+        elif x == "-b": bigger = int(a.pop(0))
+        elif x == "-q": quiet = True
+        elif x == "-x": skip = set(a.pop(0).split(","))
+        elif x == "-c": color = True
+        elif x == "-C": color = False
+        elif x in ("-h", "--help"):
+            print(open(__file__).read().split("\nimport")[0]); return 0
+        else: args.append(x)
+
+    # Which runs
+    file = next((x for x in args if x != "-" and os.path.isfile(x)),
+                "ptest.out")
+    if len(args) > 1:
+        new, old = args[:2]
+    elif args and (args[0] == "-" or os.path.isfile(args[0])):
+        new, old = args[0], "-1"
+    else:
+        new, old = "0", args[0] if args else "-1"
+    olines, olabel, ocmd = run(old, file)
+    oldres = dict(blocks(olines))
+    lines, nlabel, ncmd = run(new, file)
+
+    print(col("dim", "ptest-analyze: %s vs %s" % (nlabel, olabel)))
+    seen = 0
+    for test, res in blocks(lines):
+        seen += 1
+        report(test, res, oldres.get(test, {}))
+    summary(seen, len(oldres))
+
+    # The two files, to look at them
+    print()
+    for spec, cmd in ((new, ncmd), (old, ocmd)):
+        w = max(len(new), len(old)) + 1
+        if cmd: print(col("dim", "  %-*s %s" % (max(w, 5), spec + ":", cmd)))
+    return 1 if any(kd == "BAD" for kd, _ in tally) else 0
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (KeyboardInterrupt, BrokenPipeError):
+        sys.exit(130)
