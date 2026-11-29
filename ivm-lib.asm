@@ -128,7 +128,7 @@ zp01 = $01
         tmp4    = ZP_LIB+5
         tmp1    = tmp3                  ;; length: load, malloc (no tmp3 there)
         tmp2    = tmp4
-        sreg    = ptr2                  ;; printstr's AX (opputs: no ptr2)
+        sreg    = ptr2                  ;; (unused: cc65's name)
 
         .assert CSP+2 <= ZP_LIB || CSP >= ZP_LIB+ZP_LIBN, lderror, "ivm-lib: CSP inside ZP_LIB"
         .assert CSP > zp01+1, lderror, "ivm-lib: CSP below zp01 - mklib's zp start moved?"
@@ -424,17 +424,18 @@ _opmemset_adr = opms_sta + 1
 ;;; ---- cut 1: ... no printing ----
 _ivmlib_cut1:
 
-pcbuf:  .byte   0                       ;; char for putchar/getchar
-pcx:    .byte   0
-pcy:    .byte   0
-
-
-
 ;;; ===========================================================================
 ;;; Character I/O trampolines
 ;;; ===========================================================================
 
-;;; SIM 22 B, ATMOS 27 B; ~50 c + pvio + _write (SIM) / ROM
+;;; SIM 24 B, ATMOS 31 B; ~44 c + pvio + _write (SIM) / ROM
+;;;
+;;; A X Y are saved into the operands of the LDs before the RTS
+;;; (self-modifying): 3 B, 6 c less than absolute bytes of their own,
+;;; and no zero page that only putchar may touch.
+;;;
+;;; pcbuf (the char) is the LDA's operand: _write / _read's buffer
+;;; (pvframe), getchar reads it from there too.
 _opputchar:
 
 	;; retains AX & Y!
@@ -456,10 +457,13 @@ _opputchar:
         jsr     ROM_PRCHR
 .endif
 
-	;; restore AX & Y!
-        ldy     pcy
-        ldx     pcx
-        lda     pcbuf                   ; last: Z/N from the char
+	;; restore AX & Y! (operands: saved above)
+pcy = * + 1
+        ldy     #$FF
+pcx = * + 1
+        ldx     #$FF
+pcbuf = * + 1
+        lda     #$FF                    ; last: Z/N from the char
 
         rts
 
