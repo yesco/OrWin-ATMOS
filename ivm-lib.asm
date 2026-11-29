@@ -50,15 +50,17 @@
 ;;;     jumps; -o image: exit), so all zp is ours:
 ;;;       $00-$01  NULL: 00 00 (_ivmlib_start). A NULL pointer read
 ;;;                gives 0, as lisp's (cdr nil) is nil
-;;;       CSP      2  sim65's arg pointer (header byte 7, $02: zp from
-;;;                   $02 in mklib and sim6502.cfg): set to pvframe
-;;;                   before each call, no C stack kept
+;;;       $02      1  zp01's high byte: see zp01 below
+;;;       CSP      2  sim65's arg pointer (header byte 7, $03: zp from
+;;;                   mklib and sim6502.cfg, moved up to make room for
+;;;                   $02 above): set to pvframe before each call, no
+;;;                   C stack kept
 ;;;       ZP_LIB   6  ptr1 ptr2 tmp3/tmp4 (tmp1/tmp2, sreg: aliases)
 ;;;     -z mem[] must stay above (ivm.c checks _ivmlib_zplo).
 ;;;   atmos: the in-process run returns to C, and the ROM owns low zp:
 ;;;     cc65's own scratch (zeropage.inc), the one place known free.
 ;;;     $00-$01: NULL, 00 00 as on sim65 (the ROM / BASIC don't use
-;;;     $00-$0B).
+;;;     $00-$0B); $02 is free there too, nothing claims it.
 
 .export _ivmlib_init, _ivmlib_zpclr, _ivmlib_zpinit, _ivmlib_start, _ivmlib_end
 .export _ivmlib_exit
@@ -108,8 +110,17 @@ JT = $FE
         CSP = sp
 .endif
 
-        ;; lib scratch: our own, after CSP ($02/$03; $00/$01: NULL)
-        ZP_LIB  = $04
+        ;; A pointer whose low byte never needs setting: it's fixed at
+        ;; $01, the second half of the NULL pair _ivmlib_start zeroes
+        ;; ($00/$01) and nothing here ever writes - only (zp01),Y ever
+        ;; reads it, same as a NULL C pointer would. Only zp01+1 ($02,
+        ;; freed by moving CSP below) is ours to write: one byte less
+        ;; to set per read than a pointer with both bytes of its own.
+        ;; Used by _opprintstr/_opputs's shared print loop.
+        zp01    = $01
+
+        ;; lib scratch: our own, after zp01+1, CSP ($03/$04; $00/$01: NULL)
+        ZP_LIB  = $05
         ZP_LIBN = 6
         ptr1    = ZP_LIB                ;; pointer: puts, load, div, malloc
         ptr2    = ZP_LIB+2              ;; pointer: load, mul, div, malloc
@@ -120,6 +131,7 @@ JT = $FE
         sreg    = ptr2                  ;; printstr's AX (opputs: no ptr2)
 
         .assert CSP+2 <= ZP_LIB || CSP >= ZP_LIB+ZP_LIBN, lderror, "ivm-lib: CSP inside ZP_LIB"
+        .assert CSP > zp01+1, lderror, "ivm-lib: CSP below zp01 - mklib's zp start moved?"
 .elseif .defined(__ATMOS__)
         .include "zeropage.inc"
         ROM_PRCHR  = $0238              ;; ROM 1.1: print char in X
@@ -477,64 +489,91 @@ pvfd:    .word  0                       ; fd
 
 
 ;;; ---------------------------------------------------------------------------
-;;; ": JSR _opprintstr / .asciiz "..." / next instruction
-;;; 15 B; preserves AX
+;;; ": print a string literal compiled inline, right after the JSR.
+;;;
+;;; The JSR's own return address already names the string - one byte
+;;; early, since it points at the JSR's own last byte, not the string's
+;;; first byte. Entering the shared loop below at its "advance" step
+;;; (not its "read" step) spends that one byte early as the needed +1,
+;;; so nothing here adds it by hand.
+;;;
+;;; The loop stops at the terminator without printing it, leaving its
+;;; address in Y/zp01+1. Pushing that pair and falling into RTS resumes
+;;; one byte further - right after the terminator - using RTS's own +1
+;;; instead of an explicit add.
+;;;
+;;; 20 B of its own. Preserves AX.
 
 _opprintstr:
-        sta     tmp3                    ; save AX
+        ;; save AX
+        sta     tmp3
         stx     tmp4
 
-        pla                             ; pull return address -> last byte of JSR
-	tay
+        ;; pull the string's address (one byte early)
         pla
-	sta     ptr1+1
+        tay
+        pla
+        sta     zp01+1
 
-        jsr     _putsptr1y              ; skips first byte, prints until 0, leaves ptr1 at 0
+        ;; print up to, not including, the 0
+        jsr     _opputs_loop
 
-	sty     ptr1
-	jmp     (ptr1)
+        ;; push the 0's address; RTS below resumes right after it
+        lda     zp01+1
+        pha
+        tya
+        pha
 
-;        rts
+        ;; restore AX (X: retax above already did it), return
+        lda     tmp3
+        rts
 
 ;;; ---------------------------------------------------------------------------
-;;; P: print 0-terminated string at AX, AX kept (retax: putnum's too)
-;;; 30 B; preserves AX
+;;; P: print a string living in memory, pointed to by AX.
+;;;
+;;; A variable string, not a literal - see _opprintstr above, which
+;;; shares the loop below instead of its own copy.
+;;;
+;;; 14 B of its own setup, 15 B for the shared loop, and 5 B for retax
+;;; - which _opputnum's digit-printing tail also shares. Preserves AX.
 
 _opputs:
-	;; save AX for retax
-        sta     tmp3                    
+        ;; save AX (retax restores it)
+        sta     tmp3
         stx     tmp4
-        ldy     #0
+        tay
+        stx     zp01+1
 
-	tay
-        stx     ptr1+1
-
-	;; NULL check
-        ora     ptr1+1
+        ;; NULL: nothing to print
+        ora     zp01+1
         beq     retax
 
-_putsptr1y:	
-	lda     #0
-	sta     ptr1
-	
+        ;; AX itself, not one byte early (unlike _opprintstr above)
+        jmp     _opputs_read
+
+
+;;; print-then-advance, one byte at a time
+;;;
+;;; Stops at the terminator without printing it. Entering at the label
+;;; below instead of here is what gives _opprintstr its byte-early
+;;; start for free.
+
 _opputs_loop:
-        lda     (ptr1),y
-	
-	iny
-        bne     :+
-        inc     ptr1+1
-        bne     :+
-:	
+        iny
+        bne     _opputs_read
+        inc     zp01+1
+_opputs_read:
+        ;; zp01's low byte needs no setting, ever: see its docs above
+        ;; (where ZP_LIB is defined) for why it's always 0 already.
+        lda     (zp01),y
+        beq     retax                   ;; stop before printing the 0
         jsr     _opputchar
-	;; last thing _opputchar does is print 0
-
-	bne     _opputs_loop
-
+        jmp     _opputs_loop
 
 retax:
-        lda     tmp3                    ; restore AX as on entry
+        ;; restore AX, return
+        lda     tmp3
         ldx     tmp4
-
         rts
 
 

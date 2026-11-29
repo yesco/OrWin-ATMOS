@@ -17,8 +17,13 @@
 import os, re, struct, subprocess, sys, tempfile
 
 # target: cc65 -t, lib, base (_ivmlib_init), zp area
+#
+# sim6502's zp area starts at $03, not $02: $00/$01 are NULL (set by
+# ivm-lib.asm, outside this area) and $02 is ivm-lib.asm's zp01+1,
+# also set directly, not by the linker - leaving $03 as where cc65's
+# own "sp" (CSP) lands first, same spot ivm-lib.asm's ZP_LIB expects.
 TARGETS = {
-    "sim6502": ("sim6502", "sim6502.lib", 0x0200, 0x02, 0xFE),   # $00/$01: NULL
+    "sim6502": ("sim6502", "sim6502.lib", 0x0200, 0x03, 0xFD),   # $00-$02: ours
     "atmos":   ("atmos",   "atmos.lib",   0x0500, 0xE2, 0x1A),
 }
 
