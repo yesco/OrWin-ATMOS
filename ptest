@@ -697,11 +697,15 @@ def main():
     out = open(os.path.join(TMP, name + ".log"), "w")
     res_out = open(name + ".out", "w")
 
-    # the host compiler and its lib (jit, hjit): when a source changed
+    # the host compiler and its lib (jit, hjit): when a source changed.
+    # Both targets' .bin need checking, not just sim6502's (see ./jit,
+    # which has the same check): a one-target-only rebuild leaves the
+    # other stale with nothing to catch it next time.
     run(["bash", "-c", ". ./deps; "
          "if stale ivm-jit.x $IVM_SRC jit; then "
          "clang -DMEMMAP -DVERBOSE -DJIT -g ivm.c -o ivm-jit.x || exit 1; fi; "
-         "if stale ivm-lib-sim6502.bin ivm-lib.asm mklib; then ./mklib; fi"],
+         "if stale ivm-lib-sim6502.bin ivm-lib.asm mklib || "
+         "stale ivm-lib-atmos.bin ivm-lib.asm mklib; then ./mklib; fi"],
         os.path.join(TMP, "ptest-build.log"))
 
     # copies in TMP: everything they make lands there

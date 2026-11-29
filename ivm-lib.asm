@@ -90,6 +90,15 @@
 ;;; JIT scratch word (ivm-jit.c tmp1/tmp2): first operand of opmul/opdiv/opmod
 JT = $FE
 
+;;; A pointer whose low byte never needs setting: it's fixed at $01,
+;;; the second half of the NULL pair _ivmlib_start zeroes ($00/$01,
+;;; both targets) and nothing here ever writes - only (zp01),Y ever
+;;; reads it, same as a NULL C pointer would. Only zp01+1 ($02, free
+;;; on both targets - see CSP below for sim6502) is ours to write:
+;;; one byte less to set per read than a pointer with both bytes of
+;;; its own. Used by _opprintstr/_opputs's shared print loop.
+zp01 = $01
+
 
 ;;;  TODO: the compiler, either if native or ot
 ;;;    should be able to run, indepeneding of it's on "host"
@@ -109,15 +118,6 @@ JT = $FE
         .importzp sp
         CSP = sp
 .endif
-
-        ;; A pointer whose low byte never needs setting: it's fixed at
-        ;; $01, the second half of the NULL pair _ivmlib_start zeroes
-        ;; ($00/$01) and nothing here ever writes - only (zp01),Y ever
-        ;; reads it, same as a NULL C pointer would. Only zp01+1 ($02,
-        ;; freed by moving CSP below) is ours to write: one byte less
-        ;; to set per read than a pointer with both bytes of its own.
-        ;; Used by _opprintstr/_opputs's shared print loop.
-        zp01    = $01
 
         ;; lib scratch: our own, after zp01+1, CSP ($03/$04; $00/$01: NULL)
         ZP_LIB  = $05
