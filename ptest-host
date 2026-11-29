@@ -1,0 +1,267 @@
+#!/usr/bin/env python3
+# ptest-host - every test-*.c on the host compiler and VM only
+#
+# No cc65, sim65 or oscar64 needed: python3 and gcc (or CC=clang).
+# Run it in the repo.
+#
+#   ./ptest-host              all test-*.c
+#   ./ptest-host peval        test-peval.c
+#   ./ptest-host 'loop-*'     a glob (quote it)
+#   ./ptest-host -ref=DIR     also compare with the compiler in DIR (an
+#                             older clone): .ivm bytes and output
+#   ./ptest-host -asan        build with the address / UB sanitizers
+#   ./ptest-host -v           show the first differing lines
+#
+# Variants, each compiles and runs on the host (parse.c -DRUN):
+#   run     no option
+#   -O      optimizer
+#   -S      the -S option
+#   noeval  -O, built with -DIVM_NO_PEVAL (no compile time calls)
+#
+# Expected output: test-NAME.out, else what gcc's build prints (with
+# putn.c for putn / putnl). A .out that your ptest reports as DIFFERS
+# fails here too. A difference from gcc alone is listed as "gcc?", not
+# counted: gcc's int is not 16 bits.
+#
+# test-NAME-err.c must NOT compile. If lines are marked "// ERR", exactly
+# those must be reported.
+#
+# The = lines also go to ptest-host.out (a SPEC: ptest-host-SPEC.out).
+# Everything else is in a fresh temp dir, its name printed at the end.
+
+import glob, os, re, shutil, subprocess, sys, tempfile
+
+TIMEOUT = 30
+CC = os.environ.get("CC", "gcc")
+SAN = ["-g", "-fsanitize=address,undefined"]
+
+VARIANTS = [                      # name, build, options
+    ("run",    "pc",     []),
+    ("-O",     "pc",     ["-O"]),
+    ("-S",     "pc",     ["-S"]),
+    ("noeval", "noeval", ["-O"]),
+]
+
+
+def sh(cmd, cwd):
+    """run, -> (exit code or None on a timeout, stdout + stderr)"""
+    env = dict(os.environ, ASAN_OPTIONS="detect_leaks=0")
+    try:
+        r = subprocess.run(cmd, cwd=cwd, env=env, timeout=TIMEOUT,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT)
+    except subprocess.TimeoutExpired as e:
+        return None, (e.stdout or b"").decode("latin-1")
+    return r.returncode, r.stdout.decode("latin-1")
+
+
+def build(src, out, flags):
+    """the compiler of the sources in src"""
+    code, text = sh([CC, "-O1", "-w", "-DRUN"] + flags +
+                    ["parse.c", "-o", out], src)
+    if code != 0:
+        sys.exit("%%Error: build failed in %s\n%s" % (src, text[-2000:]))
+
+
+def run_part(text):
+    """the program's own output, None if it never ran"""
+    lines, on = [], False
+    for l in text.split("\n"):
+        if on and "--- END" in l:
+            head = l.split("--- END")[0]
+            if head:
+                lines.append(head)
+            return lines
+        if on:
+            lines.append(l)
+        elif l.startswith("--- RUN"):
+            on = True
+    return lines if on else None
+
+
+def norm(lines):
+    """whitespace runs count as one space, no empty first / last lines"""
+    if lines is None:
+        return None
+    lines = [" ".join(l.split()) for l in lines]
+    while lines and not lines[0]:
+        lines.pop(0)
+    while lines and not lines[-1]:
+        lines.pop()
+    return lines
+
+
+def compile_run(exe, grammar, test, opts, work):
+    """-> (exit, whole text, output lines, .ivm bytes or None)"""
+    os.makedirs(work, exist_ok=True)
+    name = os.path.basename(test)
+    shutil.copyfile(test, os.path.join(work, name))
+    ivm = os.path.join(work, name[:-2] + ".ivm")
+    if os.path.exists(ivm):
+        os.remove(ivm)
+    code, text = sh([exe] + opts + [grammar, name], work)
+    with open(os.path.join(work, name + ".log"), "w",
+              encoding="latin-1") as f:
+        f.write(text)
+    size = os.path.getsize(ivm) if os.path.exists(ivm) else None
+    return code, text, norm(run_part(text)), size
+
+
+def expected(test, tmp):
+    """-> (lines, where from), (None, "none") if there is no reference"""
+    out = test[:-2] + ".out"
+    if os.path.exists(out):
+        with open(out, encoding="latin-1") as f:
+            text = f.read()
+        part = run_part(text)
+        return norm(part if part is not None else text.split("\n")), ".out"
+    exe = os.path.join(tmp, "gcc.x")
+    cmd = [CC, "-w", "-Wno-error=implicit-function-declaration",
+           "-o", exe, os.path.abspath(test)]
+    code, _ = sh(cmd, ".")
+    if code != 0:                       # uses putn / putz
+        code, _ = sh(cmd + ["putn.c", "-Dputz(s)=fputs(s,stdout)"], ".")
+    if code == 0:
+        code, text = sh([exe], tmp)
+        if code is not None:
+            return norm(text.split("\n")), "gcc"
+    return None, "none"
+
+
+def first_diff(a, b):
+    a, b = a or [], b or []
+    for i in range(max(len(a), len(b))):
+        x = a[i] if i < len(a) else "(end)"
+        y = b[i] if i < len(b) else "(end)"
+        if x != y:
+            return "%%   line %d: expected |%s| got |%s|" % (i + 1, x, y)
+    return "%   same"
+
+
+def err_test(test, exes, grammar, tmp):
+    """a test that must not compile"""
+    with open(test, encoding="latin-1") as f:
+        want = {i for i, l in enumerate(f, 1) if "// ERR" in l}
+    work = os.path.join(tmp, "err")
+    code, text, _, size = compile_run(exes["pc"], grammar, test, [], work)
+    name = re.escape(os.path.basename(test))
+    got = {int(n) for n in re.findall(name + r":(\d+): error", text)}
+    if size is not None or code in (0, None):
+        return "FAIL  compiled, or hung"
+    if want and want != got:
+        return "FAIL  error lines: missing %s extra %s" % (
+            sorted(want - got), sorted(got - want))
+    return "ok    rejected"
+
+
+def main():
+    args = sys.argv[1:]
+    verbose = "-v" in args
+    asan = "-asan" in args
+    ref = next((a[5:] for a in args if a.startswith("-ref=")), None)
+    specs = [a for a in args if not a.startswith("-")]
+
+    # the tests
+    tests = []
+    for s in specs or ["*"]:
+        s = re.sub(r"\.(c|ivm|out)$", "", s)
+        s = re.sub(r"^test-", "", s)
+        got = (sorted(glob.glob("test-%s.c" % s)) or
+               sorted(glob.glob(s + ".c")))
+        if not got:
+            print("%%Error: no test-%s.c or %s.c" % (s, s))
+        tests += [g for g in got if g not in tests]
+
+    # the compilers, in a fresh temp dir
+    tmp = tempfile.mkdtemp(prefix="ptest-host-")
+    here = os.getcwd()
+    extra = SAN if asan else []
+    exes = {"pc": os.path.join(tmp, "pc.x"),
+            "noeval": os.path.join(tmp, "noeval.x")}
+    build(here, exes["pc"], extra)
+    build(here, exes["noeval"], extra + ["-DIVM_NO_PEVAL"])
+    grammar = os.path.join(here, "c.bnf")
+    if ref:
+        ref = os.path.abspath(ref)
+        exes["ref"] = os.path.join(tmp, "ref.x")
+        build(ref, exes["ref"], extra)
+
+    spec = "-".join(re.sub(r"^test-|\.c$", "", s) for s in specs)
+    spec = spec.replace("*", "ALL").replace("?", "_").replace("/", "_")
+    res = open("ptest-host-%s.out" % spec if spec else "ptest-host.out", "w")
+
+    def say(s):
+        print(s, flush=True)
+        if s.startswith("="):
+            res.write(s + "\n")
+
+    say("= %-28s %-6s %s" % ("test", "result",
+                             "bytes: " + " ".join(v[0] for v in VARIANTS)))
+    bad = []
+    for t in tests:
+        name = re.sub(r"^test-|\.c$", "", t)
+
+        if t.endswith("-err.c"):
+            r = err_test(t, exes, grammar, tmp)
+            say("= %-28s %s" % (name, r))
+            if r.startswith("FAIL"):
+                bad.append(name)
+            continue
+
+        want, refname = expected(t, tmp)
+        sizes, fails, notes = [], [], []
+        for vname, which, opts in VARIANTS:
+            work = os.path.join(tmp, vname.strip("-") or "run")
+            code, text, got, size = compile_run(exes[which], grammar, t,
+                                                opts, work)
+            sizes.append("-" if size is None else str(size))
+
+            why = None
+            if code is None:
+                why = "TIMEOUT"
+            elif re.search(r"AddressSanitizer|runtime error:", text):
+                why = "SANITIZER"
+            elif size is None:
+                why = "NOCOMPILE"
+            elif want is not None and got != want:
+                why = "DIFF"
+            if why:
+                fails.append("%s:%s" % (vname, why))
+                if verbose and why == "DIFF":
+                    notes.append(first_diff(want, got))
+
+            # against the older compiler
+            if ref:
+                grm = os.path.join(ref, "c.bnf")
+                _, _, rgot, rsize = compile_run(exes["ref"], grm, t, opts,
+                                                work + "-ref")
+                if size != rsize:
+                    notes.append("%%   %-6s ref bytes %s now %s" %
+                                 (vname, rsize, size))
+                # (a trap prints addresses: those differ by themselves)
+                if got != rgot and "g_loaded" not in text:
+                    notes.append("%%   %-6s output differs from ref" % vname)
+
+        status = "FAIL" if fails else "ok" if want is not None else "noref"
+        # only output differences, and only gcc to compare with
+        if (refname == "gcc" and fails and
+                all(f.endswith(":DIFF") for f in fails)):
+            status, fails = "gcc?", []
+        say("= %-28s %-6s %s%s%s" % (
+            name, status, " ".join(sizes),
+            "" if refname == ".out" else "  (ref: %s)" % refname,
+            "  " + " ".join(fails) if fails else ""))
+        for n in notes:
+            say(n)
+        if fails:
+            bad.append(name)
+
+    say("= %d tests, %d failed%s" % (len(tests), len(bad),
+                                     ": " + " ".join(bad) if bad else ""))
+    print("logs: %s" % tmp)
+    res.close()
+    sys.exit(1 if bad else 0)
+
+
+if __name__ == "__main__":
+    main()
