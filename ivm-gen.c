@@ -85,8 +85,17 @@ uchar frame_base[MAX_VECTORS];
 uchar frame_nparams[MAX_VECTORS]; // parameters of function v (set by params_end)
 uchar nvector;
 
-// Fixed proxy frame for T (private; packed at end of var band).
-// Runtime finds it as constidx - (4 + MAX_PARAMS). Not an op operand.
+// Tail-call proxy: a vector like any other (frame_base/frame_nparams,
+// packed/remapped the same way), but never actually called — vectors[]
+// is 0xFFFF so it gets no code entry and build_blob/gen_* skip it.
+// A self-tail call (\v, see emit_self_tail) stages its args here (\k,
+// same arg_slot() as a normal call) instead of the live callee frame,
+// since that frame is the caller's own and a later arg may still need
+// an earlier param's old value. op_T in ivm.c copies proxy -> real
+// params at the T itself, then jumps. One proxy, shared by every
+// self-tail call site (sequential bytecode: never more than one in
+// flight), sized for the worst case (MAX_PARAMS). See recurse_ensure().
+uchar recurse_vec; // 0xff = not yet needed by this program
 
 // -O frame packing: frames of functions never active at the same time
 // share cells. Callees are compiled before callers, so when a call is
@@ -667,6 +676,25 @@ void params_end(uchar v) {
   frame_nparams[v] = n;
 }
 
+// lazily carve out the tail-call proxy frame (see recurse_vec above):
+// MAX_PARAMS slots, own exclusive band (gen_pack never shares it).
+void recurse_ensure(void) {
+  if (recurse_vec != 0xff) return;
+  if (nvector >= MAX_VECTORS) IVM_GEN_FAIL("out of vectors (tail proxy)");
+  if (optimize && next_slot < FRAME_BASE)
+    next_slot = FRAME_BASE;
+  if ((word)next_slot + 4 + MAX_PARAMS >= CONST_TOP)
+    IVM_GEN_FAIL("out of slots (tail proxy)");
+  recurse_vec = nvector;
+  frame_base[recurse_vec] = next_slot;
+  frame_nparams[recurse_vec] = MAX_PARAMS;
+  fneed[recurse_vec] = 0;
+  func_live[recurse_vec] = 1;
+  vectors[recurse_vec] = 0xFFFF; // never called: no code entry
+  next_slot = (uchar)(next_slot + 4 + MAX_PARAMS);
+  nvector++;
+}
+
 // slot for argument b of a call to v (the last argument stays in ACC)
 
 uchar arg_slot(uchar v, uchar b) {
@@ -674,13 +702,17 @@ uchar arg_slot(uchar v, uchar b) {
   return frame_base[v] + 4 + b;
 }
 
-// Self-tail: args already staged like a normal call (\k + ACC).
-// Emit T nn vec instead of 0xC0|vec.
+// Self-tail: args (\k) already staged on the proxy frame (recurse_vec),
+// same as a normal call to it; the last one is still in ACC. T itself
+// copies the proxy's params into vec's real ones, then jumps — see
+// op_T in ivm.c. pv (proxy vector) is 0xff when there's nothing to
+// copy (vec has 0 or 1 params, so the only arg is the one in ACC).
 void emit_self_tail(uchar vec) {
   uchar nn = (vec < nvector) ? frame_nparams[vec] : 0;
   emit('T');
   emit(nn);
   emit(vec);
+  emit((nn > 1) ? recurse_vec : (uchar)0xff);
 }
 
 
@@ -730,6 +762,7 @@ void gen_reset(void) {
   ginit_len = 0;
   ginit_acc = 0xff;
   cur_func = 0xff;
+  recurse_vec = 0xff;
   memset(fneed, 0, sizeof(fneed));
   memset(func_live, 1, sizeof(func_live)); // optimistic until drop_unused
   memset(static_slot, 0, sizeof(static_slot));
@@ -973,8 +1006,10 @@ static void gen_squeeze(void) {
   }
 
   // (a count from 0 per vector: nvector * code length bit tests)
+  // 0xFFFF: the tail proxy (recurse_vec) — not a code address, skip
   for (k = 0; k < nvector; k++)
-    vectors[k] -= gen_dels(0, vectors[k]);
+    if (vectors[k] != 0xFFFF)
+      vectors[k] -= gen_dels(0, vectors[k]);
   main_offset -= gen_dels(0, main_offset);
 
   // compact: DEL bits are only set on ops, so a byte loop is enough
@@ -1007,8 +1042,9 @@ static void gen_drop_unused(void) {
   memset(func_live, 0, nvector);
 
   // body [starts[v], ends[v]): next higher function entry, or bin_ptr
+  // 0xFFFF: the tail proxy (recurse_vec) has no code body at all
   for (v = 0; v < nvector; v++)
-    starts[v] = vectors[v];
+    starts[v] = (vectors[v] == 0xFFFF) ? (word)bin_ptr : vectors[v];
   for (v = 0; v < nvector; v++) {
     word e = (word)bin_ptr;
     for (c = 0; c < nvector; c++)
@@ -1169,7 +1205,8 @@ static void gen_fixipc(void) {
   }
 
   for (k = 0; k < nvector; k++)
-    vectors[k] = fix_map(vectors[k]);
+    if (vectors[k] != 0xFFFF)
+      vectors[k] = fix_map(vectors[k]);
   main_offset = fix_map(main_offset);
 
   // spread: from the end, a DEL before each fix_ins[] op
@@ -1508,6 +1545,11 @@ static uchar gen_pack(uchar *map) {
   for (v = 0; v < nvector; v++) {
     b = frame_base[v];
     e = (v + 1 < nvector) ? frame_base[v + 1] : next_slot;
+    // tail proxy: never share (a self-tail copies proxy -> live frame;
+    // sharing it with anything would alias one or the other). Packed
+    // in its own exclusive band below, not here.
+    if (recurse_vec != 0xff && v == recurse_vec)
+      continue;
     if (!func_live[v]) {
       // still give map entries (any residual refs) but share one dummy cell
       for (s = b; s < e; s++)
@@ -1525,6 +1567,13 @@ static uchar gen_pack(uchar *map) {
   for (s = FRAME_BASE; s < e; s++)
     map[s] = top++;
 
+  // tail proxy: private cells, its own exclusive band (see above)
+  if (recurse_vec != 0xff) {
+    b = frame_base[recurse_vec];
+    e = (recurse_vec + 1 < nvector) ? frame_base[recurse_vec + 1] : next_slot;
+    for (s = b; s < e; s++)
+      map[s] = top++;
+  }
 
   return top;
 }

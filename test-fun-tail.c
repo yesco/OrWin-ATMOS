@@ -14,20 +14,16 @@ int gcd(int a, int b) {
 }
 
 // Iterative Fibonacci — no tailcall; shows a loop stays a loop.
-int fib(int n) {
-  int a, b, c, i;
-  if (n <= 1)
-    return n;
-  a = 0;
-  b = 1;
-  i = 2;
-  while (i <= n) {
-    c = a + b;
-    a = b;
-    b = c;
-    i = i + 1;
-  }
-  return b;
+int fibiter(int n, int a, int b) {
+  int r = a + b;
+  if (n == 0) return r;
+  return fibiter(n - 1, b, r);
+}
+
+int fib(int i) {
+  if (i == 0) return 0;
+  if (i == 1) return 1;
+  return fibiter(i - 1, 0, 1);
 }
 
 // Thin wrapper: tail to another function (not self)
@@ -44,12 +40,17 @@ int main(void) {
   putz("gcd_of_pair:\t7\n\t\t");
   putnl(gcd_of_pair(21, 14));
 
-  putz("fib:\t\t0 1 1 5 55\n\t\t");
+  putz("fib:\t\t0 1 2 3 5 8 89 987 4181 10946\n\t\t");
   putn(fib(0));
   putn(fib(1));
   putn(fib(2));
+  putn(fib(3));
+  putn(fib(4));
   putn(fib(5));
-  putnl(fib(10));
+  putn(fib(10));
+  putn(fib(15));
+  putn(fib(18));
+  putnl(fib(20));
 
   return 0;
 }

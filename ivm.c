@@ -166,9 +166,10 @@
 //  Q - "Quit" local function == return 0;
 //? R - recurse (save current frame, malloc?)
 //  S - store ACC in variable "Svv"
-//  T - tailcall "T nn vec": ACC=last arg; earlier args already in
-//      the callee param slots (same setup as a normal call). Store ACC
-//      to FR_ACC, keep FR_RET/FR_PREV, jump to entry. No new link.
+//  T - tailcall "T nn vec pvec": ACC=last arg; earlier args staged on
+//      pvec (the shared tail proxy, same setup as a normal call to it).
+//      Copy pvec's params into vec's, ACC to FR_ACC, keep FR_RET/FR_PREV,
+//      jump to entry. No new link.
 //  U - Unified op: ACC= var2 += var2
 //  V - moVe "Vddsszz": memmove(dd, ss, zz), ACC = dd (memcpy too)
 //  W - write var as number (unsigned) "Wvv"
@@ -1754,13 +1755,18 @@ ZL(op_dollar,'$') zp.acc = (word)strlen((char *)IVM_MEM + zp.mem[*zp.ipc]);
 ZL(op_z,   'z')  zp.acc= sys(3, zp.acc, zp.ipc); zp.ipc+= 3; goto xnext;
 
 
-// T nn vec: ACC=last arg; earlier args already in callee param slots.
-// Store ACC to FR_ACC, keep return link, jump to entry (no new link).
+// T nn vec pvec: args already staged like a normal call to pvec (the
+// shared tail proxy, see recurse_vec in ivm-gen.c) — earlier ones (\k)
+// on its param slots, the last still in ACC. Copy pvec's params into
+// vec's real ones (vec may be the live frame itself: that's the whole
+// reason they were staged on pvec and not written there directly),
+// then ACC -> FR_ACC, keep the return link, jump to entry (no new link).
 ZL(op_T,   'T')  {
 
         uchar nn = zp.ipc[0];
         uchar fi = zp.ipc[1];
-        uchar nfp;
+        uchar pv = zp.ipc[2];
+        uchar nfp, pfp, i;
         word *callv;
 
         #ifdef IVM_ABS
@@ -1771,12 +1777,21 @@ ZL(op_T,   'T')  {
           callv = (word *)(g_loaded + zp.hdr.call);
         #endif
 
+        if (nn > 1) {
+          #ifdef IVM_ABS
+            pfp = ((uchar *)(unsigned)zp.hdr.fp)[pv];
+          #else
+            pfp = g_loaded[zp.hdr.fp + pv];
+          #endif
+          for (i = 0; (uchar)(i + 1) < nn; i++)
+            zp.mem[nfp + FR_ACC + 1 + i] = zp.mem[pfp + FR_ACC + 1 + i];
+        }
+
         if ((uchar)zp.fp != nfp) {
           zp.mem[nfp + FR_RET]  = zp.mem[(uchar)zp.fp + FR_RET];
           zp.mem[nfp + FR_PREV] = zp.mem[(uchar)zp.fp + FR_PREV];
         }
         zp.mem[nfp + FR_ACC] = zp.acc;
-        (void)nn;
         zp.fp = (char)nfp;
 
         #ifdef IVM_ABS

@@ -1110,6 +1110,8 @@ static uchar *run_production(uchar *p) {
       } else switch (e) {
 
       // \v - call: same function as current => T nn vec (self-tail for now)
+      // (shared by plain call-expressions too, e.g. f(g()) — the
+      // "return f();" rule in c.bnf adds its own trailing X, not here)
       case HIDIR('v'):
         if (cur.func_vec != 0xff && cur.func_vec == last_func_vec) {
           extern void emit_self_tail(uchar vec);
@@ -1256,6 +1258,16 @@ static uchar *run_production(uchar *p) {
       case HIDIR('k'):
         cv = (sp >= 1) ? stack[sp - 1].func_vec : 0xff;
         if (cv == 0xff) FAIL("call of unknown function");
+        if (cv == last_func_vec) {
+          // self-tail: args can't land directly in cv's own param slots —
+          // a later arg may still need the old value of an earlier one
+          // this call is overwriting. Stage them on the tail proxy frame
+          // instead; T itself copies proxy -> real params. See emit_self_tail.
+          extern void recurse_ensure(void);
+          extern uchar recurse_vec;
+          recurse_ensure();
+          cv = recurse_vec;
+        }
         // (the "S" opcode is not missing: the BNF has [S\k], \k is only the slot)
         emit(arg_slot(cv, cur.arg_i++));
         break;

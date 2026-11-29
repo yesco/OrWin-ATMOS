@@ -247,7 +247,9 @@ K=$Y
 # - Return
 #   return f(...); is normal C. Self-call emits T via \v when the callee
 #   is the current function (simplified self-tail detection for now).
-|return \i($Z);[\v]
+#   \v alone is also used for f() as a plain call-expression (no return),
+#   so the X here (this IS a return) belongs in this rule, not in \v.
+|return \i($Z);[\vX]
 |return $E;[X]
 |return;[Q]
 
