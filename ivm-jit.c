@@ -1263,7 +1263,17 @@ static int is_label(word bc) {
 }
 
 // emit a pending load (no message if lost)
+#ifdef HOSTSIM
+static uchar lc_arm;          // the arm codegen (ivm-jit.c's end) uses this
+static void arm_acc_load(void);
+#endif
 static void acc_flush(void) {
+  #ifdef HOSTSIM
+  if (lc_arm) {                                    // arm: into x0
+    if (acc_at == ACC_PEND) { arm_acc_load(); acc_at = ACC_AX; acc_x0 = 0; }
+    return;
+  }
+  #endif
   if (acc_at == ACC_PEND) {
     if (!acc_hk && yah_is(acc_s)) { em(TAX); em(TYA); }    // Y/A: 4c, 2 B
     else if (acc_hk) emit_load_const(acc_k); else emit_load_slot(acc_s);
@@ -3886,14 +3896,15 @@ static word aj_len, aj_main, aj_ncall, aj_vec[64], aj_cidx, aj_memsz;
 // arm_scan's analysis: labels (file offsets), function entries (| 2:
 // it calls), jump targets, loop depth, function weights
 static unsigned *aj_lab;
-static uchar *aj_fn, *aj_tgt, *aj_dep, aj_bad;
+static uchar *aj_fn, *aj_tgt, *aj_dep, *aj_lbl, aj_bad;
 static double *aj_fw, *aj_nfw, aj_pw[8];
 static uchar aj_fp;                    // the frame base of the function
 static word  aj_ent;                   // the function's entry (its weight)
 
 static void arm_free(void) {
   free(aj_lab); free(aj_fn); free(aj_tgt); free(aj_dep); free(aj_fw); free(aj_nfw);
-  aj_lab = NULL; aj_fn = aj_tgt = aj_dep = NULL; aj_fw = aj_nfw = NULL;
+  free(aj_lbl);
+  aj_lab = NULL; aj_fn = aj_tgt = aj_dep = aj_lbl = NULL; aj_fw = aj_nfw = NULL;
 }
 
 // The prescan: functions, jump targets, loop depth, weights, and what
@@ -3916,7 +3927,9 @@ static word arm_scan(void) {
   aj_dep = calloc((size_t)aj_len + 1, 1);
   aj_fw = calloc((size_t)aj_len + 1, sizeof *aj_fw);
   aj_nfw = calloc((size_t)aj_len + 1, sizeof *aj_nfw);
-  if (!aj_lab || !aj_fn || !aj_tgt || !aj_dep || !aj_fw || !aj_nfw) return 0;
+  aj_lbl = calloc((size_t)(aj_len >> 3) + 1, 1);
+  if (!aj_lab || !aj_fn || !aj_tgt || !aj_dep || !aj_fw || !aj_nfw || !aj_lbl)
+    return 0;
   aj_fn[aj_main] = 1;
   for (v = 0; v < aj_ncall; v++)
     if (aj_vec[v] < aj_len) aj_fn[aj_vec[v]] = 1;
@@ -3948,6 +3961,14 @@ static word arm_scan(void) {
     if ((op && strchr("\"PNEO.WMmRKV$xy", op)) || op >= 0xC0)
       aj_fn[w] |= 2;
   }
+  // labels (is_label): jump targets, function entries. lc_alias: & of
+  // a variable somewhere
+  lc_alias = 0;
+  for (i = 0; i < aj_len; i++) {
+    if (aj_tgt[i] || aj_fn[i]) aj_lbl[i >> 3] |= (uchar)(1 << (i & 7));
+    if (aj_code[i] == '`') lc_alias = 1;
+  }
+
   // function weights: 1 + its call sites' (caller's weight x 20^depth),
   // a few rounds down the call tree (recursion: capped)
   for (k = 0, aj_pw[0] = 1; k < 7; k++) aj_pw[k + 1] = aj_pw[k] * 20;
@@ -3998,12 +4019,47 @@ static void arm_pick(void) {
     printf(" ---\n");
 }
 
+// slot s: a number const (an immediate), not an address
+static int arm_k(uchar s) { return s >= aj_cidx && !aj_rel[s]; }
+
+// xd = mem[s]: the const, its register, or from mem[]
+static void arm_load(uchar d, uchar s) {
+  if (arm_k(s)) arm_movx(d, aj_img[s]); else arm_ld(d, s);
+}
+
+// acc_flush (ivm-jit.c's ACC tracking) on arm: the pending ACC into x0
+static void arm_acc_load(void) {
+  if (acc_hk) arm_movx(0, acc_k); else arm_load(0, acc_s);
+}
+
+// ACC as an operand: its register if it is a pending slot in one (it
+// stays pending), else in x0 (loaded if pending)
+static uchar arm_acc(void) {
+  if (acc_at == ACC_PEND && !acc_hk && !arm_k(acc_s) && arm_reg[acc_s]) {
+    lc_acc_said++;
+    arm_score[acc_s] += arm_curw;
+    return arm_reg[acc_s];
+  }
+  acc_need();
+  return 0;
+}
+
+// a jump to bc: its label wants ACC in x0, unless its first op doesn't
+// read it
+static void arm_to(word bc) { if (!acc_free_label(bc)) acc_need(); }
+
 // One pass: _start, then the code at arm_at. lib: the lib cut's file
 // offset (libbeg its first symbol), data: x19's address (mem[])
+//
+// ACC: ivm-jit.c's tracking (acc_ps acc_pk acc_need ...). A load only
+// marks it pending (a slot or a const); an op that needs it in x0 loads
+// it (acc_need), one that takes an operand uses its register (arm_acc).
+// A label: what every path into it has, x0 (loaded before its address,
+// so jumps skip that; they load it before they jump)
 static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass) {
   word i, n, v, w;
   unsigned k;
-  uchar saves = 0, dead = 0;
+  uchar saves = 0, dead = 0, r;
   #define LIB(s) (lib + (unsigned)(hl_sym(s) - libbeg))
 
   // _start: x19 = mem[], the registers' start values. It never
@@ -4018,32 +4074,52 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
   arm_br(AR_B, LIB("_ivmlib_exit"));
 
   // slot s: a number const is an immediate, else from mem[]
-  #define K(s)    ((s) >= aj_cidx && !aj_rel[s])
-  #define LD(d, s) do { if (K(s)) arm_movx(d, aj_img[s]); \
-    else arm_ld(d, s); } while (0)
+  #define K(s)    arm_k(s)
+  #define LD(d, s) arm_load(d, s)
   // slot s as an operand: its register, else loaded into xd
   #define SRC(d, s) arm_src(d, s, K(s), aj_img[s])
   #define REG(s) (!K(s) && arm_reg[s])
 
-  // return: x30 back if saved, then up to the next function is dead
+  // return: ACC in x0, x30 back if saved, then up to the next
+  // function is dead
   #define RETURN() do { \
     if (saves) arm_em(AR_POP); \
     arm_em(AR_RET); dead = 1; } while (0)
+
+  // the shared tracking's view: this code, its labels, no consts (an
+  // arm const may be an address: a slot, arm_k decides)
+  lc_arm = 1;
+  lc_code = aj_code; lc_len = aj_len; lc_main_bc = aj_main;
+  lc_vec_bc = aj_vec; lc_ncall = (uchar)aj_ncall;
+  lc_constidx = 255; lc_lbl = aj_lbl;
+  acc_ax();
 
   for (i = 0, saves = dead = 0; i < aj_len; i += n) {
     uchar op = aj_code[i];
     n = ivm_oplen(aj_code + i);
     if (!n) n = 1;
+    lc_op = op; lc_bc = i;
+
+    // a label: ACC in x0 (falling in: loaded here, before its address),
+    // or lost if its first op doesn't read it. After dead code only
+    // jumps come in: they loaded it
+    if (is_label(i) && !aj_fn[i]) {
+      if (acc_free_label(i)) acc_lost();
+      else if (dead) acc_ax();
+      else acc_label();
+    }
 
     aj_lab[i] = arm_at;
 
-    // function entry: a leaf saves nothing. fp: its frame base
+    // function entry: a leaf saves nothing. fp: its frame base. ACC:
+    // the arg in x0 (the caller stored it to FR_ACC too; not main's)
     if (aj_fn[i]) {
       aj_ent = i;
       saves = (uchar)(aj_fn[i] & 2); dead = 0;
       if (saves) arm_em(AR_PUSH);
       for (v = 0; v < aj_ncall; v++)
         if (aj_vec[v] == i) aj_fp = aj_blob[aj_bh->fp + v];
+      if (i == aj_main) acc_ax(); else acc_ax_slot((uchar)(aj_fp + FR_ACC));
     }
     if (aj_tgt[i]) dead = 0;
     if (dead) continue;
@@ -4051,223 +4127,307 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
 
     // zero jump: forward if ACC == 0 (ACC kept)
     if (op >= 0x80 && op < 0xC0) {
-      arm_bc(AR_CBZ, aj_lab[ivm_jump(aj_code + i, i)]);
+      v = ivm_jump(aj_code + i, i);
+      arm_to(v);
+      r = arm_acc();
+      arm_bc((AR_CBZ & ~31u) | r, aj_lab[v]);
       continue;
     }
 
-    // inline string: _opprintstr resumes at the next word
+    // inline string: _opprintstr resumes at the next word (ACC kept)
     if (op == '"') {
       arm_br(AR_BL, LIB("_opprintstr"));
       for (v = 1; v < n - 1; v++) arm_b(aj_code[i + v]);
       arm_b(0);
       while (arm_at & 3) arm_b(0);
+      acc_keep();
       continue;
     }
 
-    // call: ACC to the callee's FR_ACC (its last param)
+    // call: ACC to the callee's FR_ACC (its last param). After: the
+    // result in x0, any slot may have changed
     if (op >= 0xC0) {
       v = (word)(op - 0xC0);
+      acc_need();
       if (v < aj_ncall) {
         arm_st(0, (uchar)(aj_blob[aj_bh->fp + v] + FR_ACC));
         arm_br(AR_BL, aj_lab[aj_vec[v]]);
       }
+      acc_ax();
       continue;
     }
 
     // slot operand
     w = (n > 1) ? aj_code[i + 1] : 0;
 
+    // a write through a pointer, & of a variable in the code: any
+    // (address taken) slot may change, x0 is no slot's copy then
+    if (lc_alias && strchr("!,w)]mAVxy", op) && acc_at == ACC_AX) acc_s = 0xff;
+
     switch (op) {
 
     // print (ACC kept)
-    case 'N': arm_em(AR_MOV | '\n' << 5 | 9); arm_br(AR_BL, LIB("_opputc")); break;
-    case 'O': arm_em(AR_MOV | (unsigned)w << 5 | 9); arm_br(AR_BL, LIB("_opputc")); break;
-    case 'E': arm_br(AR_BL, LIB("_opputchar")); break;
-    case '.': arm_br(AR_BL, LIB("_opputnum")); break;
+    case 'N': arm_em(AR_MOV | '\n' << 5 | 9); arm_br(AR_BL, LIB("_opputc")); acc_keep(); break;
+    case 'O': arm_em(AR_MOV | (unsigned)w << 5 | 9); arm_br(AR_BL, LIB("_opputc")); acc_keep(); break;
+    case 'E': acc_need(); arm_br(AR_BL, LIB("_opputchar")); break;
+    case '.': acc_need(); arm_br(AR_BL, LIB("_opputnum")); break;
     case 'W':
-      arm_em(AR_SAVE); LD(0, w); arm_br(AR_BL, LIB("_opputnum")); arm_em(AR_REST);
+      if (acc_at == ACC_AX) {                  // x0 is ACC: kept over it
+        arm_em(AR_SAVE); LD(0, w); arm_br(AR_BL, LIB("_opputnum")); arm_em(AR_REST);
+      } else { LD(0, w); arm_br(AR_BL, LIB("_opputnum")); }
+      acc_keep();
       break;
 
     // return, quit: with ACC. Q: 0, ;: the frame's VAL
-    case 'Q': arm_mov(0); RETURN(); break;
-    case ';': LD(0, aj_fp + FR_VAL); RETURN(); break;
+    case 'Q': arm_mov(0); acc_ax(); RETURN(); break;
+    case ';': LD(0, aj_fp + FR_VAL); acc_ax(); RETURN(); break;
     case 'q':
-    case 'X': RETURN(); break;
+    case 'X': acc_need(); RETURN(); break;
 
-    // load, store
-    case 'L': LD(0, w); break;
-    case 'S': arm_st(0, (uchar)w); break;
-    case 'Z': arm_st(31, (uchar)w); break;
-    case 'Y': arm_em(AR_MOV | 1 << 5 | 9); arm_st(9, (uchar)w); break;
+    // load: pending (no code until an op wants it), store: from where
+    // ACC is (x0, or its register)
+    case 'L': acc_ps((uchar)w); break;
+    case 'S':
+      acc_write((uchar)w);
+      arm_st(arm_acc(), (uchar)w);
+      if (acc_at == ACC_AX) acc_s = (uchar)w;  // x0 == mem[w] too
+      break;
+    case 'Z': acc_write((uchar)w); arm_st(31, (uchar)w); acc_keep(); break;
+    case 'Y':
+      acc_write((uchar)w);
+      arm_em(AR_MOV | 1 << 5 | 9); arm_st(9, (uchar)w); acc_keep();
+      break;
 
-    // ++ --: ACC = the new value. i j: a byte (wraps at 255)
+    // ++ --: ACC = the new value (in its register: pending as the slot).
+    // i j: a byte (wraps at 255)
     case 'I': case 'J': case 'H': case 'i': case 'j':
+      acc_write((uchar)w);
       if (REG(w)) {
-        uchar r = arm_reg[w];
+        r = arm_reg[w];
         arm_score[w] += arm_curw;
         arm_em((op == 'J' || op == 'j' ? AR_SUBI : AR_ADDI) |
                (op == 'H' ? 8u : 1u) << 10 | r << 5 | r);
         if (op == 'i' || op == 'j') arm_em(AR_AND8 | r << 5 | r);
-        arm_em(AR_MOVR | r << 16);
+        acc_drop(); acc_ps((uchar)w);
         break;
       }
       LD(0, w);
       arm_em((op == 'J' || op == 'j' ? AR_SUBI : AR_ADDI) | (op == 'H' ? 8u : 1u) << 10);
       if (op == 'i' || op == 'j') arm_em(AR_AND8);
       arm_st(0, (uchar)w);
+      acc_ax_slot((uchar)w);
       break;
 
     // U a b: ACC = mem[a] += mem[b]
     case 'U':
       v = aj_code[i + 2];
+      acc_write((uchar)w);
       if (REG(w)) {
-        uchar r = arm_reg[w];
+        r = arm_reg[w];
         arm_score[w] += arm_curw;
         if (K(v) && aj_img[v] < 4096)
           arm_em(AR_ADDI | (unsigned)aj_img[v] << 10 | r << 5 | r);
         else arm_em(RM(AR_ADD, SRC(9, v)) | r << 5 | r);
-        arm_em(AR_MOVR | r << 16);
+        acc_drop(); acc_ps((uchar)w);
         break;
       }
       LD(0, w);
       if (K(v) && aj_img[v] < 4096) arm_em(AR_ADDI | (unsigned)aj_img[v] << 10);
       else arm_em(RM(AR_ADD, SRC(9, v)));
       arm_st(0, (uchar)w);
+      acc_ax_slot((uchar)w);
       break;
 
     // pointers: the slot's value (its register, else x9) the base.
     // ' , step it: in its register, the ldrb / strb does
-    case '`': arm_noreg[w] = 1; arm_em(AR_ADR | (unsigned)w * 8 << 10); break;
-    case '@': arm_em(RN(AR_LDP, SRC(9, w))); break;
-    case '!': arm_em(RN(AR_STP, SRC(9, w))); break;
-    case 'r': arm_em(RN(AR_LDPB, SRC(9, w))); break;
-    case 'w': arm_em(RN(AR_STPB, SRC(9, w))); break;
+    case '`': arm_noreg[w] = 1; arm_em(AR_ADR | (unsigned)w * 8 << 10); acc_ax(); break;
+    case '@': acc_drop(); arm_em(RN(AR_LDP, SRC(9, w))); acc_ax(); break;
+    case 'r': acc_drop(); arm_em(RN(AR_LDPB, SRC(9, w))); acc_ax(); break;
+    case '!': r = arm_acc(); arm_em(RN(AR_STP, SRC(9, w)) | r); acc_keep(); break;
+    case 'w': r = arm_acc(); arm_em(RN(AR_STPB, SRC(9, w)) | r); acc_keep(); break;
     case '\'': case ',': {
-      uchar r = SRC(9, w);
-      arm_em(RN(op == ',' ? AR_STPB1 : AR_LDPB1, r));
-      if (r == 9) arm_st(9, (uchar)w);
+      uchar a, p;
+      acc_write((uchar)w);
+      a = op == ',' ? arm_acc() : 0;
+      if (op == '\'') acc_drop();
+      p = SRC(9, w);
+      arm_em(RN(op == ',' ? AR_STPB1 : AR_LDPB1, p) | a);
+      if (p == 9) arm_st(9, (uchar)w);
+      if (op == '\'') acc_ax(); else acc_keep();
       break;
     }
-    case 'P': arm_br(AR_BL, LIB("_opputs")); break;
+    case 'P': acc_need(); arm_br(AR_BL, LIB("_opputs")); break;
 
     // M p: ACC = mem[p] = zeroed block of ACC bytes
-    case 'M': arm_br(AR_BL, LIB("_opmalloc")); arm_st(0, (uchar)w); break;
+    case 'M':
+      acc_write((uchar)w); acc_need();
+      arm_br(AR_BL, LIB("_opmalloc")); arm_st(0, (uchar)w);
+      acc_ax_slot((uchar)w);
+      break;
 
     // m p b: memset(mem[p], mem[b], ACC), ACC kept
     case 'm':
+      acc_need();
       LD(10, w); LD(11, aj_code[i + 2]);
       arm_br(AR_BL, LIB("_opmemset"));
       break;
 
     // arrays: base slot, index slot. ( ) words (8 bytes), [ ] bytes
-    case '(': case ')': case '[': case ']':
+    case '(': case '[':
+      acc_drop();
       v = SRC(9, w);
-      arm_em(RM(RN(op == '(' ? AR_LDX : op == ')' ? AR_STX :
-                   op == '[' ? AR_LDXB : AR_STXB, v), SRC(10, aj_code[i + 2])));
+      arm_em(RM(RN(op == '(' ? AR_LDX : AR_LDXB, v), SRC(10, aj_code[i + 2])));
+      acc_ax();
+      break;
+    case ')': case ']':
+      r = arm_acc();
+      v = SRC(9, w);
+      arm_em(RM(RN(op == ')' ? AR_STX : AR_STXB, v), SRC(10, aj_code[i + 2])) | r);
+      acc_keep();
       break;
 
     // A b i j: swap words b[i] b[j], ACC = old b[i]
     case 'A':
+      acc_drop();
       LD(9, w); LD(10, aj_code[i + 2]); LD(11, aj_code[i + 3]);
       arm_em(AR_LDX); arm_em(AR_LDY); arm_em(AR_STY12); arm_em(AR_STY);
+      acc_ax();
       break;
 
     // byte slots: s keeps ACC, l reads the low byte
-    case 's': arm_em(AR_AND8 | 9); arm_st(9, (uchar)w); break;
+    case 's':
+      acc_write((uchar)w);
+      arm_em(RN(AR_AND8 | 9, arm_acc())); arm_st(9, (uchar)w); acc_keep();
+      break;
     case 'l':
+      acc_drop();
       arm_score[w] += arm_curw;
       if (arm_reg[w]) arm_em(AR_AND8 | (unsigned)arm_reg[w] << 5);
       else arm_em(AR_LDRB | (unsigned)w * 8 << 10);
+      acc_ax();
       break;
-    case 'C': LD(0, aj_code[i + 2]); arm_st(0, (uchar)w); break;
-    case '8': LD(0, aj_fp + FR_ACC); break;
+
+    // C a b: mem[a] = mem[b], ACC = it
+    case 'C':
+      acc_write((uchar)w);
+      acc_ps(aj_code[i + 2]);
+      arm_st(arm_acc(), (uchar)w);
+      if (acc_at == ACC_AX) acc_s = (uchar)w;
+      break;
+    case '8': acc_ps((uchar)(aj_fp + FR_ACC)); break;
     case '1': case '2': case '3': case '4': case '5': case '6': case '7':
-      LD(0, aj_fp + FR_ACC + (op - '0'));
+      acc_ps((uchar)(aj_fp + FR_ACC + (op - '0')));
       break;
-    case '0': arm_mov(0); break;
-    case '9': arm_mov(0xffff); break;
+    case '0': acc_pk(0); break;
+    case '9': acc_pk(0xffff); break;
 
-    // + -: a small const is an immediate
+    // + -: a small const is an immediate. ACC from its register
     case '+': case '-':
-      if (K(w) && aj_img[w] < 4096) {
-        arm_em((op == '+' ? AR_ADDI : AR_SUBI) | (unsigned)aj_img[w] << 10);
-        break;
-      }
-      arm_em(RM(op == '+' ? AR_ADD : AR_SUB, SRC(9, w)));
+      r = arm_acc();
+      if (K(w) && aj_img[w] < 4096)
+        arm_em((op == '+' ? AR_ADDI : AR_SUBI) | (unsigned)aj_img[w] << 10 | r << 5);
+      else arm_em(RN(RM(op == '+' ? AR_ADD : AR_SUB, SRC(9, w)), r));
+      acc_ax();
       break;
 
-    // ACC op slot (its register, else x9)
-    case '*': arm_em(RM(AR_MUL, SRC(9, w))); break;
-    case '&': arm_em(RM(AR_AND, SRC(9, w))); break;
-    case '|': arm_em(RM(AR_ORR, SRC(9, w))); break;
-    case '^': arm_em(RM(AR_EOR, SRC(9, w))); break;
-    case '{': arm_em(RM(AR_LSL, SRC(9, w))); break;
-    case '}': arm_em(RM(AR_LSR, SRC(9, w))); break;
+    // ACC op slot (each its register, else x0 / x9)
+    case '*': case '&': case '|': case '^': case '{': case '}':
+      r = arm_acc();
+      arm_em(RN(RM(op == '*' ? AR_MUL : op == '&' ? AR_AND : op == '|' ? AR_ORR :
+                   op == '^' ? AR_EOR : op == '{' ? AR_LSL : AR_LSR, SRC(9, w)), r));
+      acc_ax();
+      break;
 
-    // / %: by 0 keeps ACC (as the VM). msub does that for %
+    // / %: by 0 keeps ACC (as the VM), so ACC in x0. msub does that for %
     case '/':
+      acc_need();
       v = SRC(9, w);
       if (!K(w)) arm_em((AR_CBZ9 & ~31u) | v);
       arm_em(RM(AR_UDIV, v));
+      acc_ax();
       break;
     case '%':
+      acc_need();
       v = SRC(9, w);
       arm_em(RM(AR_UDIVT, v)); arm_em(RM(AR_MSUB, v));
+      acc_ax();
       break;
 
     // compares: ACC = 0 / 1 (unsigned)
-    case '<': arm_em(RM(AR_CMP, SRC(9, w))); arm_em(AR_CSLO); break;
-    case '=': arm_em(RM(AR_CMP, SRC(9, w))); arm_em(AR_CSEQ); break;
-    case '>': arm_em(RM(AR_CMP, SRC(9, w))); arm_em(AR_CSHI); break;
-    case '?': arm_em(AR_CMP0); arm_em(AR_CSEQ); break;
-    case '~': arm_em(AR_MVN); break;
+    case '<': case '=': case '>':
+      r = arm_acc();
+      arm_em(RN(RM(AR_CMP, SRC(9, w)), r));
+      arm_em(op == '<' ? AR_CSLO : op == '=' ? AR_CSEQ : AR_CSHI);
+      acc_ax();
+      break;
+    case '?': arm_em(RN(AR_CMP0, arm_acc())); arm_em(AR_CSEQ); acc_ax(); break;
+    case '~': arm_em(RM(AR_MVN, arm_acc())); acc_ax(); break;
 
     // jumps
-    case 'B': arm_br(AR_B, aj_lab[ivm_jump(aj_code + i, i)]); dead = 1; break;
-    case 'G': arm_em(AR_CMP0); arm_bc(AR_BC | C_GT, aj_lab[ivm_jump(aj_code + i, i)]); break;
-
-    // t a lim / u a lim / v a k: ACC = mem[a], the body or past it
-    case 't': case 'u': case 'v':
-      LD(0, w);
-      v = aj_code[i + 2];
-      if (op == 'v') arm_em(AR_CMPI | (unsigned)v << 10);
-      else if (K(v) && aj_img[v] < 4096) arm_em(AR_CMPI | (unsigned)aj_img[v] << 10);
-      else arm_em(RM(AR_CMP, SRC(9, v)));
-      arm_bc(AR_BC | (op == 't' ? C_HI : op == 'u' ? C_HS : C_NE),
-             aj_lab[ivm_jump(aj_code + i, i)]);
+    case 'B':
+      v = ivm_jump(aj_code + i, i);
+      arm_to(v);
+      acc_keep();
+      arm_br(AR_B, aj_lab[v]); dead = 1;
+      break;
+    case 'G':
+      v = ivm_jump(aj_code + i, i);
+      arm_to(v);
+      arm_em(RN(AR_CMP0, arm_acc()));
+      arm_bc(AR_BC | C_GT, aj_lab[v]);
       break;
 
-    // n: ++ its loop's var, back to the body while in range
+    // t a lim / u a lim / v a k: ACC = mem[a] (pending), the body or past it
+    case 't': case 'u': case 'v':
+      v = ivm_jump(aj_code + i, i);
+      acc_ps((uchar)w);
+      arm_to(v);
+      r = arm_acc();
+      k = aj_code[i + 2];
+      if (op == 'v') arm_em(AR_CMPI | k << 10 | r << 5);
+      else if (K(k) && aj_img[k] < 4096) arm_em(AR_CMPI | (unsigned)aj_img[k] << 10 | r << 5);
+      else arm_em(RN(RM(AR_CMP, SRC(9, (uchar)k)), r));
+      arm_bc(AR_BC | (op == 't' ? C_HI : op == 'u' ? C_HS : C_NE), aj_lab[v]);
+      break;
+
+    // n: ++ its loop's var (ACC = it), back to the body while in range
     case 'n': {
       word t = ivm_jump(aj_code + i, i);
       uchar a = aj_code[t + 1], lim = aj_code[t + 2];
-      if (REG(a)) {                          // ACC = the new value too
+      acc_write(a);
+      if (REG(a)) {
         arm_score[a] += arm_curw;
-        arm_em(AR_ADDI | 1u << 10 | (unsigned)arm_reg[a] << 5);
-        arm_em(AR_MOVR | arm_reg[a]);
-      } else { LD(0, a); arm_em(AR_ADDI | 1u << 10); arm_st(0, a); }
-      if (K(lim) && aj_img[lim] < 4096) arm_em(AR_CMPI | (unsigned)aj_img[lim] << 10);
-      else arm_em(RM(AR_CMP, SRC(9, lim)));
+        arm_em(AR_ADDI | 1u << 10 | (unsigned)arm_reg[a] << 5 | arm_reg[a]);
+        acc_drop(); acc_ps(a);
+      } else { LD(0, a); arm_em(AR_ADDI | 1u << 10); arm_st(0, a); acc_ax_slot(a); }
+      arm_to((word)(t + 4));
+      r = arm_acc();
+      if (K(lim) && aj_img[lim] < 4096) arm_em(AR_CMPI | (unsigned)aj_img[lim] << 10 | r << 5);
+      else arm_em(RN(RM(AR_CMP, SRC(9, lim)), r));
       arm_bc(AR_BC | (aj_code[t] == 'u' ? C_LO : C_LS), aj_lab[t + 4]);
       break;
     }
 
     // K: ACC = getchar(), -1 at EOF
-    case 'K': arm_br(AR_BL, LIB("_opgetchar")); break;
+    case 'K': acc_drop(); arm_br(AR_BL, LIB("_opgetchar")); acc_ax(); break;
 
     // V d s n: memmove, ACC = mem[d]. $ s: strlen
     case 'V':
+      acc_drop();
       LD(0, w); LD(1, aj_code[i + 2]); LD(2, aj_code[i + 3]);
       arm_br(AR_BL, LIB("_opmove"));
+      acc_ax();
       break;
-    case '$': LD(0, w); arm_br(AR_BL, LIB("_opstrlen")); break;
+    case '$': acc_drop(); LD(0, w); arm_br(AR_BL, LIB("_opstrlen")); acc_ax(); break;
 
     // x id a / y id a b: C's lib, ACC the last arg
     case 'x': case 'y':
       if (w < 16 || w >= 16 + 7) { aj_bad = 1; break; }
+      acc_need();
       if (op == 'x') { arm_em(AR_MOV1); LD(0, aj_code[i + 2]); }
       else { arm_em(AR_MOV2); LD(0, aj_code[i + 2]); LD(1, aj_code[i + 3]); }
       arm_br(AR_BL, LIB(arm_lib(op, (uchar)w)));
+      acc_ax();
       break;
 
     // T nn f: tail call, a jump. R nn f fsz: real recursion
@@ -4283,6 +4443,7 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
       uchar pfp = aj_blob[aj_bh->fp + aj_bh->pvec], fsz = op == 'R' ? aj_code[i + 3] : 0;
       unsigned sz = ((unsigned)fsz * 8 + 15) & ~15u;
       if (f >= aj_ncall) { aj_bad = 1; break; }
+      acc_need();
       if (sz) {
         arm_em(AR_SUBSP | sz << 10);
         for (v = 0; v < fsz; v++) {
@@ -4309,12 +4470,13 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
         }
         arm_em(AR_ADDSP | sz << 10);
       }
+      acc_ax();
       break;
     }
 
-    case ' ': case 0x7f: case '#': break;
+    case ' ': case 0x7f: case '#': acc_keep(); break;
     default:
-      if (op < 32) { LD(0, op); break; }
+      if (op < 32) { acc_ps(op); break; }
       if (!pass) printf("%%JIT arm: op '%c' ($%02X) @%u not done\n",
                         op >= 32 && op < 127 ? op : '?', op, (unsigned)i);
       aj_bad = 1;
@@ -4325,7 +4487,8 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
   #undef LD
   #undef SRC
   #undef REG
-  if (!dead) RETURN();
+  if (!dead) { acc_need(); RETURN(); }
+  lc_arm = 0; lc_lbl = NULL;
   #undef RETURN
   #undef LIB
 }
