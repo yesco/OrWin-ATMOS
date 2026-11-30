@@ -93,11 +93,16 @@ _ivmlib_exit:
 _ivmlib_cut0:
 
 // =====================================================================
-// Memset (dummy for now)
+// Memset: X10 = dst, W11 = byte, X0 = count (ACC, kept)
 // =====================================================================
 _opmemset:
 _opmemset_adr:
-	ret
+	mov	x12, x0
+	cbz	x12, 2f
+1:	strb	w11, [x10], #1
+	subs	x12, x12, #1
+	b.ne	1b
+2:	ret
 
 // ---- cut 1: ... no printing ----
 _ivmlib_cut1:
@@ -272,9 +277,29 @@ _ivmlib_heap:
 _ivmlib_heapend:
 	.quad	0
 
+// _opmalloc: X0 = size in bytes, X0 = zeroed block (0 if none)
+//
+// A bump on brk: fresh pages are zero, nothing is freed, so no
+// state of its own (the break is it). Two syscalls per call.
+//
+// The size is x4: sizeof(word) from the compiler is still 2,
+// and a word here is 8 (the parked pointer arithmetic).
 _opmalloc:
+	cbz	x0, 1f
+	lsl	x9, x0, #2
+	add	x9, x9, #7
+	and	x9, x9, #~7
+	mov	x8, #214		// SYS_brk
 	mov	x0, #0
-	ret
+	svc	#0			// X0 = the break
+	add	x10, x0, #7
+	and	x10, x10, #~7
+	add	x0, x10, x9
+	mov	x11, x0
+	svc	#0
+	cmp	x0, x11			// short: out of memory
+	csel	x0, x10, xzr, hs
+1:	ret
 _opfree:
 	ret
 
