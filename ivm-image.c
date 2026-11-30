@@ -523,6 +523,51 @@ static void arm_b(uchar c) {
 
 static void arm_mov(word imm) { arm_em(AR_MOV | ((unsigned)imm << 5)); }
 
+// Registers for the hottest slots: whole program, for good.
+//
+// Slot numbers are already placed by the call tree (frames live at
+// the same time don't overlap), so a register per slot number is as
+// safe as the memory slot: no saving around calls. The lib uses x0-x4
+// x8-x12 only. Not mapped: number consts (immediates), and a slot
+// whose address is taken (`). R saves its frame through these too.
+//
+// The score: each load / store of the slot, 20^loop depth x its
+// function's weight (its calls' sites, the same way down from main).
+#define AR_MOVR  0xAA0003E0u           // mov xd, xm  (| m << 16 | d)
+#define ARM_NREG 16
+static const uchar arm_regs[ARM_NREG] =
+  { 21, 22, 23, 24, 25, 26, 27, 28, 13, 14, 15, 16, 17, 5, 6, 7 };
+int arm_nregs = ARM_NREG;              // -RN: N of them (-R0: none)
+static uchar  arm_reg[256];            // slot -> x register, 0: memory
+static uchar  arm_noreg[256];          // its address is taken
+static double arm_score[256], arm_curw;
+
+// xd = slot s / slot s = xr
+static void arm_ld(uchar d, uchar s) {
+  arm_score[s] += arm_curw;
+  if (arm_reg[s]) arm_em(AR_MOVR | (unsigned)arm_reg[s] << 16 | d);
+  else arm_em(AR_LDR | (unsigned)s << 10 | d);
+}
+static void arm_movx(uchar d, unsigned long v);
+
+// the register slot s is in, as an operand: its own (mapped), else xd
+// loaded (k: a number const, imm)
+static uchar arm_src(uchar d, uchar s, int k, unsigned long imm) {
+  if (k) { arm_movx(d, imm); return d; }
+  if (!arm_reg[s]) { arm_ld(d, s); return d; }
+  arm_score[s] += arm_curw;
+  return arm_reg[s];
+}
+// an encoding's x9 / x10 operand (Rm) or its x9 base (Rn): register r
+#define RM(op, r) (((op) & ~(31u << 16)) | (unsigned)(r) << 16)
+#define RN(op, r) (((op) & ~(31u << 5)) | (unsigned)(r) << 5)
+
+static void arm_st(uchar r, uchar s) {
+  arm_score[s] += arm_curw;
+  if (arm_reg[s]) arm_em(AR_MOVR | (unsigned)r << 16 | arm_reg[s]);
+  else arm_em(AR_STR | (unsigned)s << 10 | r);
+}
+
 // xd = v: movz, then a movk per nonzero higher half
 static void arm_movx(uchar d, unsigned long v) {
   unsigned k;
@@ -630,8 +675,9 @@ static const char *arm_lib(uchar op, uchar id) {
  * (IVML, same as .tap/.sim). No assembler or linker: the code is
  * emitted as words, and the lib cut is position independent (adr/bl).
  *
- * Two passes: the first only counts, to place the _bc_N labels and
- * the lib (forward bl's need them).
+ * Three passes, the same sizes in the last two: the first counts and
+ * scores the slots (then the registers), the second places the _bc_N
+ * labels and the lib (forward bl's need them), the third emits.
  */
 int arm_host_image(uchar *blob, const char *outfile) {
   const BlobHeader *bh = (const BlobHeader *)blob;
@@ -645,7 +691,10 @@ int arm_host_image(uchar *blob, const char *outfile) {
   word need_putchar = 0, need_printstr = 0, need_putnum = 0;
   word need_memset = 0, need_malloc = 0, need_lib = 0;
   unsigned *lab = NULL, lib, size = 0, pass, hdr, text, d = 0, dmem;
-  uchar *file = NULL, *fn = NULL, *tgt = NULL, saves = 0, dead = 0, fp = 0, bad = 0;
+  uchar *file = NULL, *fn = NULL, *tgt = NULL, *dep = NULL;
+  uchar saves = 0, dead = 0, fp = 0, bad = 0;
+  double *fw = NULL, *nfw = NULL, pw[8];
+  word ent = 0;
   FILE *f;
   int ok = 0;
 
@@ -724,7 +773,10 @@ int arm_host_image(uchar *blob, const char *outfile) {
   lab = calloc((size_t)code_len + 1, sizeof *lab);
   fn = calloc((size_t)code_len + 1, 1);
   tgt = calloc((size_t)code_len + 5, 1);
-  if (!lab || !fn || !tgt) goto done;
+  dep = calloc((size_t)code_len + 1, 1);
+  fw = calloc((size_t)code_len + 1, sizeof *fw);
+  nfw = calloc((size_t)code_len + 1, sizeof *nfw);
+  if (!lab || !fn || !tgt || !dep || !fw || !nfw) goto done;
   fn[main_bc] = 1;
   for (v = 0; v < ncall; v++)
     if (vec_bc[v] < code_len) fn[vec_bc[v]] = 1;
@@ -740,6 +792,10 @@ int arm_host_image(uchar *blob, const char *outfile) {
     v = ivm_jump(code + i, i);
     if (v <= code_len) tgt[op == 'n' ? v + 4 : v] = 1;
 
+    // a jump back: its loop, one deeper (n: from its t / u)
+    if (v < i)
+      for (k = v; k <= i; k++) if (dep[k] < 7) dep[k]++;
+
     if (op == '"' || op == 'P') need_printstr = 1;
     if (op == 'N' || op == 'E' || op == 'O') need_putchar = 1;
     if (op == '.' || op == 'W') need_putnum = 1;
@@ -752,6 +808,24 @@ int arm_host_image(uchar *blob, const char *outfile) {
     if ((op && strchr("\"PNEO.WMmRKV$xy", op)) || op >= 0xC0)
       fn[w] |= 2;
   }
+  // function weights: 1 + its call sites' (caller's weight x 20^depth),
+  // a few rounds down the call tree (recursion: capped)
+  for (k = 0, pw[0] = 1; k < 7; k++) pw[k + 1] = pw[k] * 20;
+  for (v = 0; v < 8; v++) {
+    for (i = 0; i < code_len; i++) nfw[i] = fn[i] ? 1 : 0;
+    for (i = 0, w = 0; i < code_len; i += n) {
+      uchar op = code[i];
+      word c = 0xffff;
+      n = ivm_oplen(code + i);
+      if (!n) n = 1;
+      if (fn[i]) w = i;
+      if (op >= 0xC0 && op - 0xC0 < ncall) c = vec_bc[op - 0xC0];
+      if ((op == 'T' || op == 'R') && code[i + 2] < ncall) c = vec_bc[code[i + 2]];
+      if (c < code_len && (nfw[c] += fw[w] * pw[dep[i]]) > 1e15) nfw[c] = 1e15;
+    }
+    memcpy(fw, nfw, (size_t)code_len * sizeof *fw);
+  }
+
   floor = hl_sym("_ivmlib_exit");
   // the cut: past the highest routine it calls (any order in the lib)
   #define NEED(c, s) do { if ((c) && hl_sym(s) > top) top = hl_sym(s); } while (0)
@@ -772,10 +846,31 @@ int arm_host_image(uchar *blob, const char *outfile) {
 
   #define LIB(s) (lib + (unsigned)(hl_sym(s) - libbeg))
 
-  for (pass = 0; pass < 2; pass++) {
-    // pass 1: the layout is known, relocate the address consts
-    if (pass) {
-      lib = arm_at;
+  memset(arm_reg, 0, sizeof arm_reg);
+  memset(arm_noreg, 0, sizeof arm_noreg);
+  memset(arm_score, 0, sizeof arm_score);
+
+  for (pass = 0; pass < 3; pass++) {
+    if (pass) lib = arm_at;
+
+    // pass 1: the slots scored, the best get a register
+    if (pass == 1) {
+      uchar r, best;
+      double bs;
+      printf("--- JIT arm: regs:");
+      for (r = 0; r < arm_nregs && r < ARM_NREG; r++) {
+        for (v = 0, best = 0, bs = 0; v < memsz; v++)
+          if (!arm_reg[v] && !arm_noreg[v] && !(v >= cidx && !rel[v]) &&
+              arm_score[v] > bs) { best = (uchar)v; bs = arm_score[v]; }
+        if (!bs) break;
+        arm_reg[best] = arm_regs[r];
+        printf(" x%u=%02x", arm_regs[r], best);
+      }
+      printf(" ---\n");
+    }
+
+    // pass 2: the layout is known, relocate the address consts
+    if (pass == 2) {
       text = lib + (unsigned)(libend - libbeg);
       d = (text + 7) & ~7u;
       size = d + wide;
@@ -787,17 +882,24 @@ int arm_host_image(uchar *blob, const char *outfile) {
     }
     arm_at = hdr;
 
-    // _start: x19 = mem[], never returns, so no save
+    // _start: x19 = mem[], the registers' start values. It never
+    // returns, so no save
     k = (unsigned)(((ARM_DATA + d) >> 12) - ((ARM_VADDR + arm_at) >> 12));
     arm_em(AR_ADRP | (k & 3) << 29 | ((k >> 2) & 0x7FFFF) << 5);
     arm_em(AR_ADD19 | ((ARM_DATA + d) & 0xfff) << 10);
+    for (v = 0; v < memsz; v++)
+      if (arm_reg[v] && img[v])
+        arm_em(AR_LDR | (unsigned)v << 10 | arm_reg[v]);
     arm_br(AR_BL, lab[main_bc]);
     arm_br(AR_B, LIB("_ivmlib_exit"));
 
     // slot s: a number const is an immediate, else from mem[]
     #define K(s)    ((s) >= cidx && !rel[s])
     #define LD(d, s) do { if (K(s)) arm_movx(d, img[s]); \
-      else arm_em(AR_LDR | (unsigned)(s) << 10 | (d)); } while (0)
+      else arm_ld(d, s); } while (0)
+    // slot s as an operand: its register, else loaded into xd
+    #define SRC(d, s) arm_src(d, s, K(s), img[s])
+    #define REG(s) (!K(s) && arm_reg[s])
 
     // return: x30 back if saved, then up to the next function is dead
     #define RETURN() do { \
@@ -813,6 +915,7 @@ int arm_host_image(uchar *blob, const char *outfile) {
 
       // function entry: a leaf saves nothing. fp: its frame base
       if (fn[i]) {
+        ent = i;
         saves = (uchar)(fn[i] & 2); dead = 0;
         if (saves) arm_em(AR_PUSH);
         for (v = 0; v < ncall; v++)
@@ -820,6 +923,7 @@ int arm_host_image(uchar *blob, const char *outfile) {
       }
       if (tgt[i]) dead = 0;
       if (dead) continue;
+      arm_curw = fw[ent] * pw[dep[i]];
 
       // zero jump: forward if ACC == 0 (ACC kept)
       if (op >= 0x80 && op < 0xC0) {
@@ -840,7 +944,7 @@ int arm_host_image(uchar *blob, const char *outfile) {
       if (op >= 0xC0) {
         v = (word)(op - 0xC0);
         if (v < ncall) {
-          arm_em(AR_STR | (unsigned)(blob[bh->fp + v] + FR_ACC) << 10);
+          arm_st(0, (uchar)(blob[bh->fp + v] + FR_ACC));
           arm_br(AR_BL, lab[vec_bc[v]]);
         }
         continue;
@@ -868,42 +972,62 @@ int arm_host_image(uchar *blob, const char *outfile) {
 
       // load, store
       case 'L': LD(0, w); break;
-      case 'S': arm_em(AR_STR | (unsigned)w << 10); break;
-      case 'Z': arm_em(AR_STR | (unsigned)w << 10 | 31); break;
-      case 'Y': arm_em(AR_MOV | 1 << 5 | 9); arm_em(AR_STR | (unsigned)w << 10 | 9); break;
+      case 'S': arm_st(0, (uchar)w); break;
+      case 'Z': arm_st(31, (uchar)w); break;
+      case 'Y': arm_em(AR_MOV | 1 << 5 | 9); arm_st(9, (uchar)w); break;
 
       // ++ --: ACC = the new value. i j: a byte (wraps at 255)
       case 'I': case 'J': case 'H': case 'i': case 'j':
+        if (REG(w)) {
+          uchar r = arm_reg[w];
+          arm_score[w] += arm_curw;
+          arm_em((op == 'J' || op == 'j' ? AR_SUBI : AR_ADDI) |
+                 (op == 'H' ? 8u : 1u) << 10 | r << 5 | r);
+          if (op == 'i' || op == 'j') arm_em(AR_AND8 | r << 5 | r);
+          arm_em(AR_MOVR | r << 16);
+          break;
+        }
         LD(0, w);
         arm_em((op == 'J' || op == 'j' ? AR_SUBI : AR_ADDI) | (op == 'H' ? 8u : 1u) << 10);
         if (op == 'i' || op == 'j') arm_em(AR_AND8);
-        arm_em(AR_STR | (unsigned)w << 10);
+        arm_st(0, (uchar)w);
         break;
 
       // U a b: ACC = mem[a] += mem[b]
       case 'U':
-        LD(0, w);
         v = code[i + 2];
+        if (REG(w)) {
+          uchar r = arm_reg[w];
+          arm_score[w] += arm_curw;
+          if (K(v) && img[v] < 4096)
+            arm_em(AR_ADDI | (unsigned)img[v] << 10 | r << 5 | r);
+          else arm_em(RM(AR_ADD, SRC(9, v)) | r << 5 | r);
+          arm_em(AR_MOVR | r << 16);
+          break;
+        }
+        LD(0, w);
         if (K(v) && img[v] < 4096) arm_em(AR_ADDI | (unsigned)img[v] << 10);
-        else { LD(9, v); arm_em(AR_ADD); }
-        arm_em(AR_STR | (unsigned)w << 10);
+        else arm_em(RM(AR_ADD, SRC(9, v)));
+        arm_st(0, (uchar)w);
         break;
 
-      // pointers: the slot's value in x9
-      case '`': arm_em(AR_ADR | (unsigned)w * 8 << 10); break;
-      case '@': LD(9, w); arm_em(AR_LDP); break;
-      case '!': LD(9, w); arm_em(AR_STP); break;
-      case 'r': LD(9, w); arm_em(AR_LDPB); break;
-      case 'w': LD(9, w); arm_em(AR_STPB); break;
-      case '\'': case ',':
-        LD(9, w);
-        arm_em(op == ',' ? AR_STPB1 : AR_LDPB1);
-        arm_em(AR_STR | (unsigned)w << 10 | 9);
+      // pointers: the slot's value (its register, else x9) the base.
+      // ' , step it: in its register, the ldrb / strb does
+      case '`': arm_noreg[w] = 1; arm_em(AR_ADR | (unsigned)w * 8 << 10); break;
+      case '@': arm_em(RN(AR_LDP, SRC(9, w))); break;
+      case '!': arm_em(RN(AR_STP, SRC(9, w))); break;
+      case 'r': arm_em(RN(AR_LDPB, SRC(9, w))); break;
+      case 'w': arm_em(RN(AR_STPB, SRC(9, w))); break;
+      case '\'': case ',': {
+        uchar r = SRC(9, w);
+        arm_em(RN(op == ',' ? AR_STPB1 : AR_LDPB1, r));
+        if (r == 9) arm_st(9, (uchar)w);
         break;
+      }
       case 'P': arm_br(AR_BL, LIB("_opputs")); break;
 
       // M p: ACC = mem[p] = zeroed block of ACC bytes
-      case 'M': arm_br(AR_BL, LIB("_opmalloc")); arm_em(AR_STR | (unsigned)w << 10); break;
+      case 'M': arm_br(AR_BL, LIB("_opmalloc")); arm_st(0, (uchar)w); break;
 
       // m p b: memset(mem[p], mem[b], ACC), ACC kept
       case 'm':
@@ -913,8 +1037,9 @@ int arm_host_image(uchar *blob, const char *outfile) {
 
       // arrays: base slot, index slot. ( ) words (8 bytes), [ ] bytes
       case '(': case ')': case '[': case ']':
-        LD(9, w); LD(10, code[i + 2]);
-        arm_em(op == '(' ? AR_LDX : op == ')' ? AR_STX : op == '[' ? AR_LDXB : AR_STXB);
+        v = SRC(9, w);
+        arm_em(RM(RN(op == '(' ? AR_LDX : op == ')' ? AR_STX :
+                     op == '[' ? AR_LDXB : AR_STXB, v), SRC(10, code[i + 2])));
         break;
 
       // A b i j: swap words b[i] b[j], ACC = old b[i]
@@ -924,9 +1049,13 @@ int arm_host_image(uchar *blob, const char *outfile) {
         break;
 
       // byte slots: s keeps ACC, l reads the low byte
-      case 's': arm_em(AR_AND8 | 9); arm_em(AR_STR | (unsigned)w << 10 | 9); break;
-      case 'l': arm_em(AR_LDRB | (unsigned)w * 8 << 10); break;
-      case 'C': LD(0, code[i + 2]); arm_em(AR_STR | (unsigned)w << 10); break;
+      case 's': arm_em(AR_AND8 | 9); arm_st(9, (uchar)w); break;
+      case 'l':
+        arm_score[w] += arm_curw;
+        if (arm_reg[w]) arm_em(AR_AND8 | (unsigned)arm_reg[w] << 5);
+        else arm_em(AR_LDRB | (unsigned)w * 8 << 10);
+        break;
+      case 'C': LD(0, code[i + 2]); arm_st(0, (uchar)w); break;
       case '8': LD(0, fp + FR_ACC); break;
       case '1': case '2': case '3': case '4': case '5': case '6': case '7':
         LD(0, fp + FR_ACC + (op - '0'));
@@ -940,29 +1069,32 @@ int arm_host_image(uchar *blob, const char *outfile) {
           arm_em((op == '+' ? AR_ADDI : AR_SUBI) | (unsigned)img[w] << 10);
           break;
         }
-        LD(9, w); arm_em(op == '+' ? AR_ADD : AR_SUB);
+        arm_em(RM(op == '+' ? AR_ADD : AR_SUB, SRC(9, w)));
         break;
 
-      // ACC op x9
-      case '*': LD(9, w); arm_em(AR_MUL); break;
-      case '&': LD(9, w); arm_em(AR_AND); break;
-      case '|': LD(9, w); arm_em(AR_ORR); break;
-      case '^': LD(9, w); arm_em(AR_EOR); break;
-      case '{': LD(9, w); arm_em(AR_LSL); break;
-      case '}': LD(9, w); arm_em(AR_LSR); break;
+      // ACC op slot (its register, else x9)
+      case '*': arm_em(RM(AR_MUL, SRC(9, w))); break;
+      case '&': arm_em(RM(AR_AND, SRC(9, w))); break;
+      case '|': arm_em(RM(AR_ORR, SRC(9, w))); break;
+      case '^': arm_em(RM(AR_EOR, SRC(9, w))); break;
+      case '{': arm_em(RM(AR_LSL, SRC(9, w))); break;
+      case '}': arm_em(RM(AR_LSR, SRC(9, w))); break;
 
       // / %: by 0 keeps ACC (as the VM). msub does that for %
       case '/':
-        LD(9, w);
-        if (!K(w)) arm_em(AR_CBZ9);
-        arm_em(AR_UDIV);
+        v = SRC(9, w);
+        if (!K(w)) arm_em((AR_CBZ9 & ~31u) | v);
+        arm_em(RM(AR_UDIV, v));
         break;
-      case '%': LD(9, w); arm_em(AR_UDIVT); arm_em(AR_MSUB); break;
+      case '%':
+        v = SRC(9, w);
+        arm_em(RM(AR_UDIVT, v)); arm_em(RM(AR_MSUB, v));
+        break;
 
       // compares: ACC = 0 / 1 (unsigned)
-      case '<': LD(9, w); arm_em(AR_CMP); arm_em(AR_CSLO); break;
-      case '=': LD(9, w); arm_em(AR_CMP); arm_em(AR_CSEQ); break;
-      case '>': LD(9, w); arm_em(AR_CMP); arm_em(AR_CSHI); break;
+      case '<': arm_em(RM(AR_CMP, SRC(9, w))); arm_em(AR_CSLO); break;
+      case '=': arm_em(RM(AR_CMP, SRC(9, w))); arm_em(AR_CSEQ); break;
+      case '>': arm_em(RM(AR_CMP, SRC(9, w))); arm_em(AR_CSHI); break;
       case '?': arm_em(AR_CMP0); arm_em(AR_CSEQ); break;
       case '~': arm_em(AR_MVN); break;
 
@@ -976,7 +1108,7 @@ int arm_host_image(uchar *blob, const char *outfile) {
         v = code[i + 2];
         if (op == 'v') arm_em(AR_CMPI | (unsigned)v << 10);
         else if (K(v) && img[v] < 4096) arm_em(AR_CMPI | (unsigned)img[v] << 10);
-        else { LD(9, v); arm_em(AR_CMP); }
+        else arm_em(RM(AR_CMP, SRC(9, v)));
         arm_bc(AR_BC | (op == 't' ? C_HI : op == 'u' ? C_HS : C_NE),
                lab[ivm_jump(code + i, i)]);
         break;
@@ -985,9 +1117,13 @@ int arm_host_image(uchar *blob, const char *outfile) {
       case 'n': {
         word t = ivm_jump(code + i, i);
         uchar a = code[t + 1], lim = code[t + 2];
-        LD(0, a); arm_em(AR_ADDI | 1u << 10); arm_em(AR_STR | (unsigned)a << 10);
+        if (REG(a)) {                          // ACC = the new value too
+          arm_score[a] += arm_curw;
+          arm_em(AR_ADDI | 1u << 10 | (unsigned)arm_reg[a] << 5);
+          arm_em(AR_MOVR | arm_reg[a]);
+        } else { LD(0, a); arm_em(AR_ADDI | 1u << 10); arm_st(0, a); }
         if (K(lim) && img[lim] < 4096) arm_em(AR_CMPI | (unsigned)img[lim] << 10);
-        else { LD(9, lim); arm_em(AR_CMP); }
+        else arm_em(RM(AR_CMP, SRC(9, lim)));
         arm_bc(AR_BC | (code[t] == 'u' ? C_LO : C_LS), lab[t + 4]);
         break;
       }
@@ -1026,15 +1162,15 @@ int arm_host_image(uchar *blob, const char *outfile) {
         if (sz) {
           arm_em(AR_SUBSP | sz << 10);
           for (v = 0; v < fsz; v++) {
-            arm_em(AR_LDR | (unsigned)(nfp + v) << 10 | 9);
+            arm_ld(9, (uchar)(nfp + v));
             arm_em(AR_STRSP | (unsigned)v << 10);
           }
         }
         for (v = 0; v + 1 < nn; v++) {
-          arm_em(AR_LDR | (unsigned)(pfp + FR_ACC + 1 + v) << 10 | 9);
-          arm_em(AR_STR | (unsigned)(nfp + FR_ACC + 1 + v) << 10 | 9);
+          arm_ld(9, (uchar)(pfp + FR_ACC + 1 + v));
+          arm_st(9, (uchar)(nfp + FR_ACC + 1 + v));
         }
-        arm_em(AR_STR | (unsigned)(nfp + FR_ACC) << 10);
+        arm_st(0, (uchar)(nfp + FR_ACC));
         if (op == 'T') {
           if (saves) arm_em(AR_POP);
           arm_br(AR_B, lab[vec_bc[f]]);
@@ -1045,7 +1181,7 @@ int arm_host_image(uchar *blob, const char *outfile) {
         if (sz) {
           for (v = 0; v < fsz; v++) {
             arm_em(AR_LDRSP | (unsigned)v << 10);
-            arm_em(AR_STR | (unsigned)(nfp + v) << 10 | 9);
+            arm_st(9, (uchar)(nfp + v));
           }
           arm_em(AR_ADDSP | sz << 10);
         }
@@ -1063,6 +1199,8 @@ int arm_host_image(uchar *blob, const char *outfile) {
     }
     #undef K
     #undef LD
+    #undef SRC
+    #undef REG
     if (!dead) RETURN();
   }
   #undef RETURN
@@ -1100,7 +1238,7 @@ int arm_host_image(uchar *blob, const char *outfile) {
 
  done:
   arm_out = NULL;
-  free(lab); free(fn); free(tgt); free(file);
+  free(lab); free(fn); free(tgt); free(file); free(dep); free(fw); free(nfw);
   return ok;
 }
 

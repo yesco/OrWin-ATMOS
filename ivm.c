@@ -2842,6 +2842,9 @@ static const char usage[] =
   " -oFILE  save image to FILE (implies -r0)\n"
   " -tNAME  target: sim6502 atmos raw arm\n"
 #endif
+#ifdef HOSTSIM
+  " -RN     arm: the hottest slots in N registers (default 16, -R0: none)\n"
+#endif
   ;
 
 #ifdef OSCAR64
@@ -2874,6 +2877,9 @@ int main(int argc, char** argv) {
       case 'a': jit_org = (word)strtoul(s + 2, NULL, 16); break;
       case 'o': jit_outfile = s + 2; break;
       case 't': jit_target = s + 2; break;
+    #endif
+    #ifdef HOSTSIM
+      case 'R': arm_nregs = atoi(s + 2); break;   // -tarm: N slot registers
     #endif
     default: goto xusage;
     }
