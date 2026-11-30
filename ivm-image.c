@@ -431,15 +431,50 @@ static void arm_b(uchar c) {
   arm_at++;
 }
 
-// encodings used
-#define A_PUSH  0xA9BF7BFDu           // stp x29, x30, [sp, #-16]!
-#define A_POP   0xA8C17BFDu           // ldp x29, x30, [sp], #16
-#define A_RET   0xD65F03C0u           // ret
-#define A_MOVX0 0xD2800000u           // movz x0, #imm16
-#define A_BL    0x94000000u           // bl  imm26
-#define A_B     0x14000000u           // b   imm26
+// registers:
+// - x0  ACC
+// - x9  the operand (a slot's value), x10 scratch
+// - x19 mem base: slot s at [x19, #s * 8]
+//
+// mem[] is 64 bit words on the stack (_start), zero there.
 
-static void arm_mov(word imm) { arm_em(A_MOVX0 | ((unsigned)imm << 5)); }
+// encodings used
+#define AR_PUSH  0xA9BF7BFDu           // stp x29, x30, [sp, #-16]!
+#define AR_POP   0xA8C17BFDu           // ldp x29, x30, [sp], #16
+#define AR_RET   0xD65F03C0u           // ret
+#define AR_MOV   0xD2800000u           // movz xd, #imm16 (| d)
+#define AR_BL    0x94000000u           // bl  imm26
+#define AR_B     0x14000000u           // b   imm26
+#define AR_LDR   0xF9400260u           // ldr xd, [x19, #s * 8]  (| d, s << 10)
+#define AR_STR   0xF9000260u           // str x0, [x19, #s * 8]  (| s << 10)
+#define AR_SUBSP 0xD10003FFu           // sub sp, sp, #imm12  (| imm << 10)
+#define AR_MEM   0x910003F3u           // mov x19, sp
+
+// ACC op x9 (x0 = x0 op x9)
+#define AR_ADD   0x8B090000u
+#define AR_SUB   0xCB090000u
+#define AR_AND   0x8A090000u
+#define AR_ORR   0xAA090000u
+#define AR_EOR   0xCA090000u
+#define AR_MUL   0x9B097C00u           // madd x0, x0, x9, xzr
+#define AR_LSL   0x9AC92000u           // lslv
+#define AR_LSR   0x9AC92400u           // lsrv
+#define AR_UDIV  0x9AC90800u
+#define AR_UDIVT 0x9AC9080Au           // udiv x10, x0, x9
+#define AR_MSUB  0x9B098140u           // msub x0, x10, x9, x0
+#define AR_CBZ9  0xB4000049u           // cbz x9, +8 (over the udiv)
+#define AR_ADDI  0x91000000u           // add x0, x0, #imm12
+#define AR_SUBI  0xD1000000u           // sub x0, x0, #imm12
+#define AR_MVN   0xAA2003E0u           // mvn x0, x0
+
+// compares: cmp, then cset x0 (its cond inverted in csinc)
+#define AR_CMP   0xEB09001Fu           // cmp x0, x9
+#define AR_CMP0  0xF100001Fu           // cmp x0, #0
+#define AR_CSLO  0x9A9F27E0u           // cset x0, lo
+#define AR_CSEQ  0x9A9F17E0u           // cset x0, eq
+#define AR_CSHI  0x9A9F97E0u           // cset x0, hi
+
+static void arm_mov(word imm) { arm_em(AR_MOV | ((unsigned)imm << 5)); }
 
 // branch to a file offset (pc relative)
 static void arm_br(unsigned op, unsigned to) {
@@ -494,7 +529,7 @@ int arm_host_image(uchar *blob, const char *outfile) {
   word libbeg, libend, floor, top;
   word need_putchar = 0, need_printstr = 0, need_putnum = 0;
   unsigned *lab = NULL, lib, size = 0, pass;
-  uchar *file = NULL, *fn = NULL, saves = 0, dead = 0;
+  uchar *file = NULL, *fn = NULL, saves = 0, dead = 0, fp = 0, bad = 0;
   FILE *f;
   int ok = 0;
 
@@ -542,7 +577,7 @@ int arm_host_image(uchar *blob, const char *outfile) {
     if (!n) n = 1;
     if (fn[i]) w = i;
     if (op == '"') need_printstr = 1;
-    if (op == 'N' || op == 'E') need_putchar = 1;
+    if (op == 'N' || op == 'E' || op == 'O') need_putchar = 1;
     if (op == '.') need_putnum = 1;
     if (op == '"' || op == 'N' || op == 'E' || op == '.' || op >= 0xC0)
       fn[w] |= 2;
@@ -571,14 +606,21 @@ int arm_host_image(uchar *blob, const char *outfile) {
     }
     arm_at = ARM_HDR;
 
-    // _start: never returns, so no save
-    arm_br(A_BL, lab[main_bc]);
-    arm_br(A_B, LIB("_ivmlib_exit"));
+    // _start: mem[] on the stack, never returns, so no save
+    arm_em(AR_SUBSP | (((memsz * 8u + 15) & ~15u) << 10));
+    arm_em(AR_MEM);
+    arm_br(AR_BL, lab[main_bc]);
+    arm_br(AR_B, LIB("_ivmlib_exit"));
+
+    // slot s: a const is an immediate, else from mem[]
+    #define K(s)    ((s) >= cidx)
+    #define LD(d, s) do { if (K(s)) arm_em(AR_MOV | (unsigned)img[s] << 5 | (d)); \
+      else arm_em(AR_LDR | (unsigned)(s) << 10 | (d)); } while (0)
 
     // return: x30 back if saved, then up to the next function is dead
     #define RETURN() do { \
-      if (saves) arm_em(A_POP); \
-      arm_em(A_RET); dead = 1; } while (0)
+      if (saves) arm_em(AR_POP); \
+      arm_em(AR_RET); dead = 1; } while (0)
 
     for (i = 0, saves = dead = 0; i < code_len; i += n) {
       uchar op = code[i];
@@ -587,42 +629,103 @@ int arm_host_image(uchar *blob, const char *outfile) {
 
       lab[i] = arm_at;
 
-      // function entry: a leaf saves nothing
+      // function entry: a leaf saves nothing. fp: its frame base
       if (fn[i]) {
         saves = (uchar)(fn[i] & 2); dead = 0;
-        if (saves) arm_em(A_PUSH);
+        if (saves) arm_em(AR_PUSH);
+        for (v = 0; v < ncall; v++)
+          if (vec_bc[v] == i) fp = blob[bh->fp + v];
       }
       if (dead) continue;
 
       // inline string: _opprintstr resumes at the next word
       if (op == '"') {
-        arm_br(A_BL, LIB("_opprintstr"));
+        arm_br(AR_BL, LIB("_opprintstr"));
         for (v = 1; v < n - 1; v++) arm_b(code[i + v]);
         arm_b(0);
         while (arm_at & 3) arm_b(0);
         continue;
       }
 
-      // call
+      // call: ACC to the callee's FR_ACC (its last param)
       if (op >= 0xC0) {
         v = (word)(op - 0xC0);
-        if (v < ncall) arm_br(A_BL, lab[vec_bc[v]]);
-        if (i == main_bc) RETURN();
+        if (v < ncall) {
+          arm_em(AR_STR | (unsigned)(blob[bh->fp + v] + FR_ACC) << 10);
+          arm_br(AR_BL, lab[vec_bc[v]]);
+        }
         continue;
       }
 
+      // slot operand
+      w = (n > 1) ? code[i + 1] : 0;
+
       switch (op) {
-      case 'N': arm_mov('\n');
-      case 'E': arm_br(A_BL, LIB("_opputchar")); break;
-      case '.': arm_br(A_BL, LIB("_opputnum")); break;
-      case 'q': arm_mov(0);
+
+      // print (ACC kept)
+      case 'N': arm_em(AR_MOV | '\n' << 5 | 9); arm_br(AR_BL, LIB("_opputc")); break;
+      case 'O': arm_em(AR_MOV | (unsigned)w << 5 | 9); arm_br(AR_BL, LIB("_opputc")); break;
+      case 'E': arm_br(AR_BL, LIB("_opputchar")); break;
+      case '.': arm_br(AR_BL, LIB("_opputnum")); break;
+
+      // return, quit: with ACC
+      case 'q':
       case 'X': RETURN(); break;
-      case 'L': arm_mov(img[(i + 1 < code_len) ? code[i + 1] : 0]); break;
+
+      // load, store
+      case 'L': LD(0, w); break;
+      case 'S': arm_em(AR_STR | (unsigned)w << 10); break;
+      case 'C': LD(0, code[i + 2]); arm_em(AR_STR | (unsigned)w << 10); break;
+      case '8': LD(0, fp + FR_ACC); break;
+      case '1': case '2': case '3': case '4': case '5': case '6': case '7':
+        LD(0, fp + FR_ACC + (op - '0'));
+        break;
+      case '0': arm_mov(0); break;
+      case '9': arm_mov(0xffff); break;
+
+      // + -: a small const is an immediate
+      case '+': case '-':
+        if (K(w) && img[w] < 4096) {
+          arm_em((op == '+' ? AR_ADDI : AR_SUBI) | (unsigned)img[w] << 10);
+          break;
+        }
+        LD(9, w); arm_em(op == '+' ? AR_ADD : AR_SUB);
+        break;
+
+      // ACC op x9
+      case '*': LD(9, w); arm_em(AR_MUL); break;
+      case '&': LD(9, w); arm_em(AR_AND); break;
+      case '|': LD(9, w); arm_em(AR_ORR); break;
+      case '^': LD(9, w); arm_em(AR_EOR); break;
+      case '{': LD(9, w); arm_em(AR_LSL); break;
+      case '}': LD(9, w); arm_em(AR_LSR); break;
+
+      // / %: by 0 keeps ACC (as the VM). msub does that for %
+      case '/':
+        LD(9, w);
+        if (!K(w)) arm_em(AR_CBZ9);
+        arm_em(AR_UDIV);
+        break;
+      case '%': LD(9, w); arm_em(AR_UDIVT); arm_em(AR_MSUB); break;
+
+      // compares: ACC = 0 / 1 (unsigned)
+      case '<': LD(9, w); arm_em(AR_CMP); arm_em(AR_CSLO); break;
+      case '=': LD(9, w); arm_em(AR_CMP); arm_em(AR_CSEQ); break;
+      case '>': LD(9, w); arm_em(AR_CMP); arm_em(AR_CSHI); break;
+      case '?': arm_em(AR_CMP0); arm_em(AR_CSEQ); break;
+      case '~': arm_em(AR_MVN); break;
+
+      case ' ': case 0x7f: break;
       default:
-        if (op < 32) arm_mov(img[op]);
+        if (op < 32) { LD(0, op); break; }
+        if (!pass) printf("%%JIT arm: op '%c' ($%02X) @%u not done\n",
+                          op >= 32 && op < 127 ? op : '?', op, (unsigned)i);
+        bad = 1;
         break;
       }
     }
+    #undef K
+    #undef LD
     if (!dead) RETURN();
   }
   #undef RETURN
@@ -638,6 +741,7 @@ int arm_host_image(uchar *blob, const char *outfile) {
   fclose(f);
   chmod(outfile, 0755);
 
+  if (bad) printf("%%JIT arm: some ops not done, it won't run right\n");
   printf("--- JIT: wrote %s (arm) %u B: lib %u B cut + code %u B ---\n",
          outfile, size, (unsigned)(libend - libbeg), lib - ARM_HDR);
   ok = 1;

@@ -27,6 +27,7 @@
 //
 // Helpers:
 //   _opputchar   : char in W0 (low byte of ACC). X0 preserved.
+//   _opputc      : char in W9 (O N: a literal char). X0 preserved.
 //   _opputs      : C string address in X0. Prints it. X0 preserved.
 //   _opprintstr  : inline string after the BL. Prints until NUL, then
 //                  resumes at the next 4-byte-aligned word after the
@@ -53,7 +54,7 @@
 	.global _ivmlib_cut4, _ivmlib_cut5, _ivmlib_cut6, _ivmlib_cut7
 	.global _ivmlib_bssp, _ivmlib_bssr
 	.global _ivmlib_args, _ivmlib_libv
-	.global _opputchar, _opgetchar, _opputs, _opprintstr
+	.global _opputchar, _opputc, _opgetchar, _opputs, _opprintstr
 	.global _opmul, _opdiv, _opmod, _opputnum
 	.global _opmalloc, _opfree, _opmemset, _opmemset_adr
 	.global _opmove, _opstrlen, _opstrcmp, _opstrncmp, _opmemcmp
@@ -105,11 +106,20 @@ _ivmlib_cut1:
 // Character I/O
 //
 // _opputchar: character in W0 (low byte of ACC / X0).
-//             X0 preserved (and we restore the other temps we use).
-//             Linux write(1, &byte, 1).
+// _opputc:    character in W9 (a literal: O N), ACC untouched.
+//
+// Both: X0 preserved (and we restore the other temps we use).
+// Linux write(1, &byte, 1).
 // =====================================================================
 
 // TODO: This routine should call our _puts_loop (when buffered)
+
+_opputc:
+	stp	x0, x1, [sp, #-32]!
+	stp	x2, x8, [sp, #16]
+
+	strb	w9, [sp, #15]		// the literal char
+	b	1f
 
 _opputchar:
 	stp	x0, x1, [sp, #-32]!
@@ -117,7 +127,7 @@ _opputchar:
 
 	strb	w0, [sp, #15]		// char from ACC
 
-	mov	x0, #1			// fd = stdout
+1:	mov	x0, #1			// fd = stdout
 	add	x1, sp, #15		// buf
 	mov	x2, #1			// count
 	mov	x8, #64			// SYS_write
