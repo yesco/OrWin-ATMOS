@@ -48,6 +48,11 @@ if [ ! -x "$HOSTX" ]; then
   exit 1
 fi
 
+# ensure ivm-lib-arm.bin exists (cut template, like .tap/.sim)
+if [ ! -f "$DIR/ivm-lib-arm.bin" ] || [ "$DIR/ivm-lib-arm.asm" -nt "$DIR/ivm-lib-arm.bin" ]; then
+  echo "jit-arm: ./mklib arm"
+  ( CDPATH= cd -- "$DIR" && python3 ./mklib arm )
+fi
 rm -f "$OUT" "$OUT.arm.s"
 
 if [ -n "$IVM" ]; then
@@ -55,7 +60,12 @@ if [ -n "$IVM" ]; then
   echo "jit-arm: $HOSTX -tarm -o$OUT $IVM"
   if ! "$HOSTX" -tarm "-o$OUT" "$IVM"; then
     echo "jit-arm: host compile failed" >&2
-    rm -f "$OUT" "$OUT.arm.s"
+    # ensure ivm-lib-arm.bin exists (cut template, like .tap/.sim)
+if [ ! -f "$DIR/ivm-lib-arm.bin" ] || [ "$DIR/ivm-lib-arm.asm" -nt "$DIR/ivm-lib-arm.bin" ]; then
+  echo "jit-arm: ./mklib arm"
+  ( CDPATH= cd -- "$DIR" && python3 ./mklib arm )
+fi
+rm -f "$OUT" "$OUT.arm.s"
     exit 1
   fi
 else
@@ -74,17 +84,21 @@ if [ ! -f "$OUT" ]; then
   echo "jit-arm: ERROR: $OUT was not created" >&2
   exit 1
 fi
-ls -la "$OUT"
 
 if [ "$RUN" = 1 ]; then
+  echo
   printf -- "--- RUN ARM ---\n"
+  chmod +x a.x && ./a.x
   code=0
-  "./$OUT" || code=$?
+  "./\( OUT" || code= \)?
   printf -- "\n--- END ARM ---\n"
   printf "=> %s\n" "$code"
+  echo
 fi
-echo "jit-arm: done"
 
 echo
-ls -l $OUT
+echo
+ls -la "$OUT"
+echo
+echo "jit-arm: done"
 echo
