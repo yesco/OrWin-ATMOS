@@ -88,10 +88,10 @@ fi
 if [ "$RUN" = 1 ]; then
   echo
   printf -- "--- RUN ARM ---\n"
-  chmod +x a.x && ./a.x
+  chmod +x a.x
   code=0
-  "./\( OUT" || code= \)?
-  printf -- "\n--- END ARM ---\n"
+  if "./$OUT"; then code=0; else code=$?; fi
+  printf -- "--- END ARM ---\n"
   printf "=> %s\n" "$code"
   echo
 fi
