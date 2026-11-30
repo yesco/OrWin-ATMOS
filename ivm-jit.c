@@ -1585,6 +1585,7 @@ static void loop_align_check(word ibc) {
 #define G_A_M2S1   GC(30)         // arm: slot 1 a const 2^s + 1, s > 0
 #define G_A_APOW2  GC(31)         // arm: ACC a pending const 2^k
 #define G_A_AM2S1  GC(32)         // arm: ACC a pending const 2^s + 1, s > 0
+#define G_A_REG3   GC(33)         // arm: slot 3 in a register
                                   // (p->f: (zp),Y with Y = 2k)
 #define R_NEED  0x01
 #define R_DROP  0x02
@@ -1601,6 +1602,7 @@ static void loop_align_check(word ibc) {
 #define R_AXZ   0x90
 #define R_FUSED 0xA0
 #define R_KEEPS 0xB0              // arm: kept, and = mem[slot 1] if in x0
+#define R_FUSED3 0xC0             // arm: R_FUSED, d slot 3 (op b i; S d)
 // rule keys: the op ($20..$7F), BINOP, MULDIV: not bytecode ops ($80..
 // are zjp / calls, but those never get here: only the switch's default
 // and the C below look rules up)
@@ -1948,6 +1950,7 @@ static int rule_guard(word g, const uchar *p) {
   case G_A_M2S1 >> 10:   return arm_kform(s, 's');
   case G_A_APOW2 >> 10:  return arm_accform('p');
   case G_A_AM2S1 >> 10:  return arm_accform('s');
+  case G_A_REG3 >> 10:   return arm_inreg(p[2]);
 #endif
   case G_AI_BYTE >> 10:  return ai_hit('b', s, p[1]) != 0xff;
   }
@@ -2001,6 +2004,7 @@ again:
   case R_AXZ:    acc_ax(); acc_z = 2; break;
 #ifdef HOSTSIM
   case R_KEEPS:  acc_keep(); if (acc_at == ACC_AX) acc_s = p[0]; break;
+  case R_FUSED3: acc_drop(); acc_ps(p[2]); lc_rskip = 2; break;
 #endif
   case R_FUSED:                              // op v; S d: d pending, Y A
     acc_drop(); acc_ps(p[1]);
@@ -3829,10 +3833,12 @@ static void arm_mov(word imm) { arm_em(AR_MOV | ((unsigned)imm << 5)); }
 // Slot numbers are already placed by the call tree (frames live at
 // the same time don't overlap), so a register per slot number is as
 // safe as the memory slot: no saving around calls. The lib uses x0-x4
-// x8-x12 only. Not mapped: small number consts (< 4096: immediates),
-// and a slot whose address is taken (`). R saves its frame through
-// these too. A big const used in a loop (a score of 20 up): loaded
-// once (_start), not movz'd each use.
+// x8-x12 only. Not mapped: a slot whose address is taken (`). R saves
+// its frame through these too.
+//
+// A number const: only if it is built (movz) in a loop (a score of 20
+// up: its uses as an immediate don't count). Then loaded once
+// (_start), its uses its register.
 //
 // The score: each load / store of the slot, 20^loop depth x its
 // function's weight (its calls' sites, the same way down from main).
@@ -3856,7 +3862,7 @@ static void arm_movx(uchar d, unsigned long v);
 // loaded (k: a number const, imm)
 static uchar arm_src(uchar d, uchar s, int k, unsigned long imm) {
   if (k) {
-    if (imm >= 4096) arm_score[s] += arm_curw;     // a register would do
+    arm_score[s] += arm_curw;                      // a register would do
     arm_movx(d, imm);
     return d;
   }
@@ -4039,8 +4045,7 @@ static void arm_pick(void) {
     for (r = 0; r < arm_nregs && r < ARM_NREG; r++) {
       for (v = 0, best = 0, bs = 0; v < aj_memsz; v++)
         if (!arm_reg[v] && !arm_noreg[v] &&
-            !(v >= aj_cidx && !aj_rel[v] &&
-              (aj_img[v] < 4096 || arm_score[v] < 20)) &&
+            !(v >= aj_cidx && !aj_rel[v] && arm_score[v] < 20) &&
             arm_score[v] > bs) { best = (uchar)v; bs = arm_score[v]; }
       if (!bs) break;
       arm_reg[best] = arm_regs[r];
@@ -4078,7 +4083,7 @@ static unsigned arm_log2(unsigned long v) { unsigned k = 0; while (v > 1) v >>= 
 // xd = mem[s]: the const, its register, or from mem[]
 static void arm_load(uchar d, uchar s) {
   if (!arm_k(s)) { arm_ld(d, s); return; }
-  if (aj_img[s] >= 4096) arm_score[s] += arm_curw;  // a register would do
+  arm_score[s] += arm_curw;                        // a register would do
   arm_movx(d, aj_img[s]);
 }
 
@@ -4263,6 +4268,11 @@ static const JitRule arm_rules[] = {
   RULE('*', G_A_APOW2, R_AX, _ASH "L" RX0 RS1),
   RULE('*', G_A_AM2S1, R_AX, _ASH "X" RX0 RS1),
   RULE('&', G_A_MASK, R_AX, _ASH "a" RX0 RACC),
+
+  // ( [ b i; S d (d in a register): loaded straight into it, ACC = d
+  // pending, the S eaten. The driver: slot 3 = d
+  RULE('(', G_NEXT_S | G_A_REG3, R_DROP | R_FUSED3, _AE E_LDX RS3 RS1 RS2),
+  RULE('[', G_NEXT_S | G_A_REG3, R_DROP | R_FUSED3, _AE E_LDXB RS3 RS1 RS2),
 
   // + -: a small const an immediate. + - & | ^ * << >>: ACC op slot
   RULE('+', G_A_IMM1, R_AX, _AALUI RX0 RACC RK1),
@@ -4627,6 +4637,14 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
     if (op >= 32 && strchr("+-&|^*{}", op)) {
       uchar sa[2];
       sa[0] = (uchar)w; sa[1] = i + 3 < aj_len ? aj_code[i + 3] : 0;
+      lc_rskip = 0;
+      if (jit_rule(op, sa)) { n += lc_rskip; continue; }
+    }
+    // ( [: slot 3 = the next op's operand ("( b i; S d": fused)
+    if (op == '(' || op == '[') {
+      uchar sa[3];
+      sa[0] = (uchar)w; sa[1] = aj_code[i + 2];
+      sa[2] = i + 4 < aj_len ? aj_code[i + 4] : 0;
       lc_rskip = 0;
       if (jit_rule(op, sa)) { n += lc_rskip; continue; }
     }
