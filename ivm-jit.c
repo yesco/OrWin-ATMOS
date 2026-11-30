@@ -1572,6 +1572,7 @@ static void loop_align_check(word ibc) {
 #define G_AI_BYTE  GC(16)         // the same, uchar
 #define G_ZP_K2    GC(18)         // slot 1 in zp, slot 2 a const < 128
 #define G_SIM      GC(19)         // HOSTSIM, running in cpu6502.c (no image)
+#define G_A_IMM1   GC(20)         // arm: slot 1 a number const < 4096 (#imm12)
                                   // (p->f: (zp),Y with Y = 2k)
 #define R_NEED  0x01
 #define R_DROP  0x02
@@ -1587,6 +1588,7 @@ static void loop_align_check(word ibc) {
 #define R_SETS  0x80
 #define R_AXZ   0x90
 #define R_FUSED 0xA0
+#define R_KEEPS 0xB0              // arm: kept, and = mem[slot 1] if in x0
 // rule keys: the op ($20..$7F), BINOP, MULDIV: not bytecode ops ($80..
 // are zjp / calls, but those never get here: only the switch's default
 // and the C below look rules up)
@@ -1860,6 +1862,18 @@ static word rule_ref(uchar n) {
   return REF(opprintstr);
 }
 
+// arm (HOSTSIM): its own rules (arm_rules) and templates (arm_tpl), the
+// same matcher and guards. The 6502 build: jit_rules only
+#ifdef HOSTSIM
+static const JitRule *lc_arm_rules;
+static int arm_k(uchar s);
+static unsigned long arm_kv(uchar s);
+static void arm_tpl(const uchar *t, uchar len, const uchar *p, uchar op);
+#define RULES (lc_arm ? lc_arm_rules : jit_rules)
+#else
+#define RULES jit_rules
+#endif
+
 static int rule_guard(word g, const uchar *p) {
   uchar s = p[0];
   word nb = 0, t;                                // the next op's bc
@@ -1906,6 +1920,7 @@ static int rule_guard(word g, const uchar *p) {
   case G_AI_WORD >> 10:  return ai_hit('w', s, p[1]) != 0xff;
 #ifdef HOSTSIM
   case G_SIM >> 10:      return !hl_lib;
+  case G_A_IMM1 >> 10:   return arm_k(s) && arm_kv(s) < 4096;
 #endif
   case G_AI_BYTE >> 10:  return ai_hit('b', s, p[1]) != 0xff;
   }
@@ -1922,13 +1937,13 @@ static int jit_rule_k(uchar rop, uchar op, const uchar *p) {
 
   // first rule of the key; a write of slot 1 first (it may flush ACC):
   // then the guards see the ACC as the template will
-  for (r = jit_rules; (b = r->op) != 0 && !RMATCH(b); r++) ;
+  for (r = RULES; (b = r->op) != 0 && !RMATCH(b); r++) ;
   if (!b) return 0;
   if (r->acc & R_WRITE) acc_write(p[0]);
 
   // the first rule whose guard holds (R_AGAIN: from the first again)
 again:
-  for (r = jit_rules; (b = r->op) != 0; r++)
+  for (r = RULES; (b = r->op) != 0; r++)
     if (RMATCH(b) && rule_guard(r->g, p)) break;
   if (!b) return 0;
 
@@ -1938,6 +1953,9 @@ again:
   else if (a & R_DROP) acc_drop();
 
   // the template
+  #ifdef HOSTSIM
+  if (lc_arm) arm_tpl((const uchar *)r->t, r->len, p, op); else
+  #endif
   emit_tpl((const uchar *)r->t, r->len, p, op);
 
   // ACC after
@@ -1954,6 +1972,9 @@ again:
     break;
   case R_SETS:   acc_keep(); acc_s = p[0]; break;
   case R_AXZ:    acc_ax(); acc_z = 2; break;
+#ifdef HOSTSIM
+  case R_KEEPS:  acc_keep(); if (acc_at == ACC_AX) acc_s = p[0]; break;
+#endif
   case R_FUSED:                              // op v; S d: d pending, Y A
     acc_drop(); acc_ps(p[1]);
     lc_yah = p[1]; lc_yah_at = lc_at;
@@ -4022,6 +4043,9 @@ static void arm_pick(void) {
 // slot s: a number const (an immediate), not an address
 static int arm_k(uchar s) { return s >= aj_cidx && !aj_rel[s]; }
 
+// its value (a const)
+static unsigned long arm_kv(uchar s) { return aj_img[s]; }
+
 // xd = mem[s]: the const, its register, or from mem[]
 static void arm_load(uchar d, uchar s) {
   if (arm_k(s)) arm_movx(d, aj_img[s]); else arm_ld(d, s);
@@ -4042,6 +4066,125 @@ static uchar arm_acc(void) {
   }
   acc_need();
   return 0;
+}
+
+// ---- arm rules ----------------------------------------------------------
+//
+// The same RULE(op, guard, acc, template) as the 6502's jit_rules, the
+// same matcher (jit_rule_k) and guards. A template: instruction classes,
+// each with its operand specs; arm_tpl makes the 32-bit words.
+//
+// Classes:
+//   _AALU  d n m   d = n op m: the op's (+ - & | ^ * { } ~)
+//   _AALUI d n k   d = n op #k (+ -)
+//   _ACMP  n m     cmp n, m
+//   _ACMP0 n       cmp n, #0
+//   _AST   r s     slot s = r (its register, else str)
+//   _AW    w       a fixed instruction: its 4 bytes, little endian
+// Specs:
+//   "\0" .. "\x1f"  that register (x0, x9, xzr ...)
+//   RACC           ACC: its register (pending in one), else x0 (loaded)
+//   RS1 RS2        slot operand 1 / 2: its register, else x9 / x10 loaded
+//   RK1            slot 1's const (an immediate)
+// _AST's s: "\1" / "\2", slot operand 1 / 2
+#define _AALU  "\xF0"
+#define _AALUI "\xF1"
+#define _ACMP  "\xF2"
+#define _ACMP0 "\xF3"
+#define _AST   "\xF4"
+#define _AW    "\xF5"
+#define AT_ALU  0xF0
+#define AT_ALUI 0xF1
+#define AT_CMP  0xF2
+#define AT_CMP0 0xF3
+#define AT_ST   0xF4
+#define AT_W    0xF5
+#define RX0    "\0"
+#define RX9    "\x09"
+#define RXZR   "\x1f"
+#define RACC   "\x40"
+#define RS1    "\x41"
+#define RS2    "\x42"
+#define RK1    "\x51"
+#define SP_ACC 0x40
+#define SP_S1  0x41
+#define SP_K1  0x51
+#define _CSLO  _AW "\xE0\x27\x9F\x9A"           // cset x0, lo
+#define _CSEQ  _AW "\xE0\x17\x9F\x9A"           // cset x0, eq
+#define _CSHI  _AW "\xE0\x97\x9F\x9A"           // cset x0, hi
+#define _MOV91 _AW "\x29\x00\x80\xD2"           // movz x9, #1
+
+static const JitRule arm_rules[] = {
+  // + -: a small const an immediate. + - & | ^ * << >>: ACC op slot
+  RULE('+', G_A_IMM1, R_AX, _AALUI RX0 RACC RK1),
+  RULE('-', G_A_IMM1, R_AX, _AALUI RX0 RACC RK1),
+  RULE(BINOP, 0, R_AX, _AALU RX0 RACC RS1),
+  RULE('^', 0, R_AX, _AALU RX0 RACC RS1),
+  RULE('*', 0, R_AX, _AALU RX0 RACC RS1),
+  RULE('{', 0, R_AX, _AALU RX0 RACC RS1),
+  RULE('}', 0, R_AX, _AALU RX0 RACC RS1),
+  // ~: orn x0, xzr, ACC
+  RULE('~', 0, R_AX, _AALU RX0 RXZR RACC),
+  // compares: ACC = 0 / 1 (unsigned)
+  RULE('<', 0, R_AX, _ACMP RACC RS1 _CSLO),
+  RULE('=', 0, R_AX, _ACMP RACC RS1 _CSEQ),
+  RULE('>', 0, R_AX, _ACMP RACC RS1 _CSHI),
+  RULE('?', 0, R_AX, _ACMP0 RACC _CSEQ),
+  // S: from where ACC is (x0, its register). Z Y: 0 / 1
+  RULE('S', 0, R_WRITE | R_KEEPS, _AST RACC "\1"),
+  RULE('Z', 0, R_WRITE, _AST RXZR "\1"),
+  RULE('Y', 0, R_WRITE, _MOV91 _AST RX9 "\1"),
+  { 0, 0, 0, 0, 0 }
+};
+
+// the ALU op's encoding (x0 = x0 op x9, the fields replaced)
+static unsigned arm_alu(uchar op) {
+  return op == '+' ? AR_ADD : op == '-' ? AR_SUB : op == '&' ? AR_AND :
+         op == '|' ? AR_ORR : op == '^' ? AR_EOR : op == '*' ? AR_MUL :
+         op == '{' ? AR_LSL : op == '}' ? AR_LSR : AR_MVN;
+}
+
+// a spec: its register (loads what it needs), or for RK1 the immediate
+static unsigned arm_spec(uchar c, const uchar *p, uchar scratch) {
+  if (c < 32) return c;
+  if (c == SP_ACC) return arm_acc();
+  if (c == SP_K1) return (unsigned)arm_kv(p[0]);
+  return arm_src(scratch, p[c - SP_S1], arm_k(p[c - SP_S1]), arm_kv(p[c - SP_S1]));
+}
+
+// emit arm template t (len bytes) on the slot operands p; op: _AALU's
+static void arm_tpl(const uchar *t, uchar len, const uchar *p, uchar op) {
+  const uchar *e = t + len;
+  unsigned d, n, m;
+  uchar b;
+
+  while (t < e) {
+    b = *t++;
+    switch (b) {
+    case AT_ALU:                                     // d n m: in order
+      d = *t++; n = arm_spec(*t++, p, 9); m = arm_spec(*t++, p, 9);
+      arm_em(RM(RN((arm_alu(op) & ~31u) | d, n), m));
+      break;
+    case AT_ALUI:
+      d = *t++; n = arm_spec(*t++, p, 9); m = arm_spec(*t++, p, 9);
+      arm_em((op == '-' ? AR_SUBI : AR_ADDI) | m << 10 | n << 5 | d);
+      break;
+    case AT_CMP:
+      n = arm_spec(*t++, p, 9); m = arm_spec(*t++, p, 9);
+      arm_em(RN(RM(AR_CMP, m), n));
+      break;
+    case AT_CMP0: arm_em(RN(AR_CMP0, arm_spec(*t++, p, 9))); break;
+    case AT_ST:
+      n = arm_spec(*t++, p, 9);
+      arm_st((uchar)n, p[*t++ - 1]);
+      break;
+    case AT_W:
+      arm_em((unsigned)t[0] | (unsigned)t[1] << 8 | (unsigned)t[2] << 16 |
+             (unsigned)t[3] << 24);
+      t += 4;
+      break;
+    }
+  }
 }
 
 // a jump to bc: its label wants ACC in x0, unless its first op doesn't
@@ -4092,6 +4235,7 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
   lc_code = aj_code; lc_len = aj_len; lc_main_bc = aj_main;
   lc_vec_bc = aj_vec; lc_ncall = (uchar)aj_ncall;
   lc_constidx = 255; lc_lbl = aj_lbl;
+  lc_arm_rules = arm_rules;
   acc_ax();
 
   for (i = 0, saves = dead = 0; i < aj_len; i += n) {
@@ -4164,6 +4308,11 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
     // (address taken) slot may change, x0 is no slot's copy then
     if (lc_alias && strchr("!,w)]mAVxy", op) && acc_at == ACC_AX) acc_s = 0xff;
 
+    // the rules (arm_rules) for the ops they have
+    if (op >= 32 && strchr("+-&|^*{}~<=>?SZY", op) &&
+        jit_rule(op, aj_code + i + 1))
+      continue;
+
     switch (op) {
 
     // print (ACC kept)
@@ -4184,19 +4333,8 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
     case 'q':
     case 'X': acc_need(); RETURN(); break;
 
-    // load: pending (no code until an op wants it), store: from where
-    // ACC is (x0, or its register)
+    // load: pending (no code until an op wants it). S Z Y: the rules
     case 'L': acc_ps((uchar)w); break;
-    case 'S':
-      acc_write((uchar)w);
-      arm_st(arm_acc(), (uchar)w);
-      if (acc_at == ACC_AX) acc_s = (uchar)w;  // x0 == mem[w] too
-      break;
-    case 'Z': acc_write((uchar)w); arm_st(31, (uchar)w); acc_keep(); break;
-    case 'Y':
-      acc_write((uchar)w);
-      arm_em(AR_MOV | 1 << 5 | 9); arm_st(9, (uchar)w); acc_keep();
-      break;
 
     // ++ --: ACC = the new value (in its register: pending as the slot).
     // i j: a byte (wraps at 255)
@@ -4321,23 +4459,6 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
     case '0': acc_pk(0); break;
     case '9': acc_pk(0xffff); break;
 
-    // + -: a small const is an immediate. ACC from its register
-    case '+': case '-':
-      r = arm_acc();
-      if (K(w) && aj_img[w] < 4096)
-        arm_em((op == '+' ? AR_ADDI : AR_SUBI) | (unsigned)aj_img[w] << 10 | r << 5);
-      else arm_em(RN(RM(op == '+' ? AR_ADD : AR_SUB, SRC(9, w)), r));
-      acc_ax();
-      break;
-
-    // ACC op slot (each its register, else x0 / x9)
-    case '*': case '&': case '|': case '^': case '{': case '}':
-      r = arm_acc();
-      arm_em(RN(RM(op == '*' ? AR_MUL : op == '&' ? AR_AND : op == '|' ? AR_ORR :
-                   op == '^' ? AR_EOR : op == '{' ? AR_LSL : AR_LSR, SRC(9, w)), r));
-      acc_ax();
-      break;
-
     // / %: by 0 keeps ACC (as the VM), so ACC in x0. msub does that for %
     case '/':
       acc_need();
@@ -4352,16 +4473,6 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
       arm_em(RM(AR_UDIVT, v)); arm_em(RM(AR_MSUB, v));
       acc_ax();
       break;
-
-    // compares: ACC = 0 / 1 (unsigned)
-    case '<': case '=': case '>':
-      r = arm_acc();
-      arm_em(RN(RM(AR_CMP, SRC(9, w)), r));
-      arm_em(op == '<' ? AR_CSLO : op == '=' ? AR_CSEQ : AR_CSHI);
-      acc_ax();
-      break;
-    case '?': arm_em(RN(AR_CMP0, arm_acc())); arm_em(AR_CSEQ); acc_ax(); break;
-    case '~': arm_em(RM(AR_MVN, arm_acc())); acc_ax(); break;
 
     // jumps
     case 'B':
