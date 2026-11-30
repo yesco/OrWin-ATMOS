@@ -616,6 +616,12 @@ def results(t, res, have_ivm):
     n = base(t)
     # expected output: .out (its RUN IVM .. END part if it has one), else
     # the majority. Saved as t.expect, each variant's as t.NAME.got: diff them
+    # a run killed by the timeout: FAILED, its output no vote (a big test
+    # times out the same way on every slow backend, the majority)
+    res = [(name, cyc, size, f,
+            None if o and any(l.startswith("%Error: TIMEOUT") for l in o)
+            else o, log)
+           for name, cyc, size, f, o, log in res]
     ref, refname = None, None
     if os.path.exists(t + ".out"):
         e = open(t + ".out", encoding="latin-1").read()
