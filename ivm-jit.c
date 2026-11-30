@@ -4608,6 +4608,24 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
         arm_st(9, (uchar)(nfp + FR_ACC + 1 + v));
       }
       arm_st(0, (uchar)(nfp + FR_ACC));
+
+      // T to itself, its function starting with a test (t u v) on the
+      // last param (here in x0): a rotated loop. The test here, its
+      // branch straight to where the test would go: one taken branch a
+      // turn, no pop (the same call goes on)
+      if (op == 'T' && aj_vec[f] == aj_ent && strchr("tuv", aj_code[aj_ent]) &&
+          aj_code[aj_ent + 1] == nfp + FR_ACC) {
+        word e = aj_ent, x = ivm_jump(aj_code + e, e);
+        uchar lim = aj_code[e + 2], t = aj_code[e];
+        if (t == 'v') arm_em(AR_CMPI | (unsigned)lim << 10);
+        else if (K(lim) && aj_img[lim] < 4096)
+          arm_em(AR_CMPI | (unsigned)aj_img[lim] << 10);
+        else arm_em(RM(AR_CMP, SRC(9, lim)));
+        arm_bc(AR_BC | (t == 't' ? C_HI : t == 'u' ? C_HS : C_NE), aj_lab[x]);
+        arm_br(AR_B, aj_lab[e + 4]);
+        dead = 1;
+        break;
+      }
       if (op == 'T') {
         if (saves) arm_em(AR_POP);
         arm_br(AR_B, aj_lab[aj_vec[f]]);
