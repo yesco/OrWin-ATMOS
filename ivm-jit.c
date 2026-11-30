@@ -3758,20 +3758,22 @@ static void arm_b(uchar c) {
 // their values. A small number is still an immediate (movz, add #k),
 // an address (relocated) is loaded from its slot.
 
-// encodings used
+// encodings the C uses (the rules' templates have their own: E_* _AW)
 #define AR_PUSH  0xA9BF7BFDu           // stp x29, x30, [sp, #-16]!
 #define AR_POP   0xA8C17BFDu           // ldp x29, x30, [sp], #16
 #define AR_RET   0xD65F03C0u           // ret
 #define AR_MOV   0xD2800000u           // movz xd, #imm16 (| d)
 #define AR_MOVK  0xF2800000u           // movk xd, #imm16, lsl hw * 16
+#define AR_MOVR  0xAA0003E0u           // mov xd, xm  (| m << 16 | d)
 #define AR_BL    0x94000000u           // bl  imm26
 #define AR_B     0x14000000u           // b   imm26
 #define AR_LDR   0xF9400260u           // ldr xd, [x19, #s * 8]  (| d, s << 10)
 #define AR_STR   0xF9000260u           // str xd, [x19, #s * 8]  (| d, s << 10)
 #define AR_ADRP  0x90000013u           // adrp x19, page  (| imm lo << 29, hi << 5)
 #define AR_ADD19 0x91000273u           // add x19, x19, #lo12  (| lo << 10)
+#define AR_ADR   0x91000260u           // add x0, x19, #s * 8  (| s * 8 << 10)
 
-// ACC op x9 (x0 = x0 op x9)
+// _AALU's ops: x0 = x0 op x9 (arm_tpl puts in its registers)
 #define AR_ADD   0x8B090000u
 #define AR_SUB   0xCB090000u
 #define AR_AND   0x8A090000u
@@ -3780,53 +3782,20 @@ static void arm_b(uchar c) {
 #define AR_MUL   0x9B097C00u           // madd x0, x0, x9, xzr
 #define AR_LSL   0x9AC92000u           // lslv
 #define AR_LSR   0x9AC92400u           // lsrv
-#define AR_UDIV  0x9AC90800u
-#define AR_UDIVT 0x9AC9080Au           // udiv x10, x0, x9
-#define AR_MSUB  0x9B098140u           // msub x0, x10, x9, x0
-#define AR_CBZ9  0xB4000049u           // cbz x9, +8 (over the udiv)
+#define AR_MVN   0xAA2003E0u           // mvn x0, x0
 #define AR_ADDI  0x91000000u           // add x0, x0, #imm12
 #define AR_SUBI  0xD1000000u           // sub x0, x0, #imm12
-#define AR_MVN   0xAA2003E0u           // mvn x0, x0
-#define AR_AND8  0x92401C00u           // and xd, x0, #0xff  (| d)
-#define AR_LDRB  0x39400260u           // ldrb w0, [x19, #s * 8]  (| s * 8 << 10)
-#define AR_SAVE  0xAA0003F4u           // mov x20, x0  (W: ACC kept over putnum)
-#define AR_REST  0xAA1403E0u           // mov x0, x20
 
 // R: the frame saved on sp (imm12 << 10)
-// x y: ACC (the last arg) up
-#define AR_MOV1  0xAA0003E1u           // mov x1, x0
-#define AR_MOV2  0xAA0003E2u           // mov x2, x0
-
 #define AR_SUBSP 0xD10003FFu           // sub sp, sp, #imm
 #define AR_ADDSP 0x910003FFu           // add sp, sp, #imm
 #define AR_LDRSP 0xF94003E9u           // ldr x9, [sp, #imm*8]
 #define AR_STRSP 0xF90003E9u           // str x9, [sp, #imm*8]
 
-// pointers: through x9 (a slot's value), index x10, x11
-#define AR_ADR   0x91000260u           // add x0, x19, #s * 8  (| s * 8 << 10)
-#define AR_LDP   0xF9400120u           // ldr x0, [x9]
-#define AR_STP   0xF9000120u           // str x0, [x9]
-#define AR_LDPB  0x39400120u           // ldrb w0, [x9]
-#define AR_STPB  0x39000120u           // strb w0, [x9]
-#define AR_LDPB1 0x38401520u           // ldrb w0, [x9], #1
-#define AR_STPB1 0x38001520u           // strb w0, [x9], #1
-#define AR_LDX   0xF86A7920u           // ldr x0, [x9, x10, lsl #3]
-#define AR_STX   0xF82A7920u           // str x0, [x9, x10, lsl #3]
-#define AR_LDXB  0x386A6920u           // ldrb w0, [x9, x10]
-#define AR_STXB  0x382A6920u           // strb w0, [x9, x10]
-#define AR_LDY   0xF86B792Cu           // ldr x12, [x9, x11, lsl #3]
-#define AR_STY12 0xF82A792Cu           // str x12, [x9, x10, lsl #3]
-#define AR_STY   0xF82B7920u           // str x0, [x9, x11, lsl #3]
-
-// compares: cmp, then cset x0 (its cond inverted in csinc)
+// compares, branches: one word each (the same size in every pass)
 #define AR_CMP   0xEB09001Fu           // cmp x0, x9
 #define AR_CMP0  0xF100001Fu           // cmp x0, #0
-#define AR_CSLO  0x9A9F27E0u           // cset x0, lo
-#define AR_CSEQ  0x9A9F17E0u           // cset x0, eq
-#define AR_CSHI  0x9A9F97E0u           // cset x0, hi
 #define AR_CMPI  0xF100001Fu           // cmp x0, #imm12  (| imm << 10)
-
-// branches: one word each (the same size in both passes)
 #define AR_BC    0x54000000u           // b.cond imm19  (| cond)
 #define AR_CBZ   0xB4000000u           // cbz x0, imm19
 #define C_NE 1
@@ -3848,7 +3817,6 @@ static void arm_mov(word imm) { arm_em(AR_MOV | ((unsigned)imm << 5)); }
 //
 // The score: each load / store of the slot, 20^loop depth x its
 // function's weight (its calls' sites, the same way down from main).
-#define AR_MOVR  0xAA0003E0u           // mov xd, xm  (| m << 16 | d)
 #define ARM_NREG 16
 static const uchar arm_regs[ARM_NREG] =
   { 21, 22, 23, 24, 25, 26, 27, 28, 13, 14, 15, 16, 17, 5, 6, 7 };
@@ -4189,10 +4157,6 @@ static word aj_libbeg;
 #define _REST  _AW "\xE0\x03\x14\xAA"           // mov x0, x20
 #define _MOV1  _AW "\xE1\x03\x00\xAA"           // mov x1, x0
 #define _MOV2  _AW "\xE2\x03\x00\xAA"           // mov x2, x0
-#define _INC0  _AW "\x00\x04\x00\x91"           // add x0, x0, #1
-#define _DEC0  _AW "\x00\x04\x00\xD1"           // sub x0, x0, #1
-#define _ADD80 _AW "\x00\x20\x00\x91"           // add x0, x0, #8
-#define _AND80 _AW "\x00\x1C\x40\x92"           // and x0, x0, #0xff
 // encodings for _AE (fields from specs)
 #define E_ADD1  "\x00\x04\x00\x91"              // add d, n, #1
 #define E_SUB1  "\x00\x04\x00\xD1"              // sub d, n, #1
@@ -4215,6 +4179,11 @@ static word aj_libbeg;
 #define E_UDIVT "\x0A\x08\xC9\x9A"              // udiv d, n, m
 #define E_MSUB  "\x40\x81\x09\x9B"              // msub d, n, m, x0
 #define E_CBZ   "\x49\x00\x00\xB4"              // cbz d, +8
+// the same as fixed words (on x0)
+#define _INC0  _AW E_ADD1                        // add x0, x0, #1
+#define _DEC0  _AW E_SUB1                        // sub x0, x0, #1
+#define _ADD80 _AW E_ADD8                        // add x0, x0, #8
+#define _AND80 _AW E_AND8                        // and x0, x0, #0xff
 
 static const JitRule arm_rules[] = {
   // op v; S d (d in a register): straight into it, ACC = mem[d]
