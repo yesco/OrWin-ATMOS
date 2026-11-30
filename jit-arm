@@ -79,11 +79,19 @@ fi
 
 # --- optional run (only works on aarch64 host or under qemu-user) -------
 if [ "$RUN" = 1 ]; then
-  if command -v qemu-aarch64 >/dev/null 2>&1 && [ "$(uname -m)" != "aarch64" ]; then
-    qemu-aarch64 "$OUT"
+  printf -- "--- RUN ARM ---\n"
+
+  if [ "$(uname -m)" != "aarch64" ]; then
+    if command -v qemu-aarch64 >/dev/null 2>&1; then
+      if qemu-aarch64 "$OUT"; then code=0; else code=$?; fi
+    else
+      printf "Error: not on aarch64 and qemu-aarch64 not found\n" >&2
+      exit 1
+    fi
   else
-    echo "--- RUN ARM ---"
-    "./$OUT"
-    echo "\n--- END ARM ---"
+    if "./$OUT"; then code=0; else code=$?; fi
   fi
+
+  printf -- "\n--- END ARM ---\n"
+  printf "=> %s\n" "$code"
 fi

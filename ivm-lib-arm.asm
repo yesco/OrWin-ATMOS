@@ -32,6 +32,7 @@
 //                  resumes at the next 4-byte-aligned word after the
 //                  string. X0 preserved. (6502 used the JSR return
 //                  address the same way.)
+//   _opputnum    : unsigned 64-bit decimal of X0. X0 preserved.
 //
 // An -o image will later copy a slice of _ivmlib_init .. _ivmlib_end
 // (from the startup it needs up to a cut). Labels and cuts mirror the
@@ -90,7 +91,7 @@ _ivmlib_zplen:
 	// fall through
 
 // =====================================================================
-// Startup: print "HW" via putchar, then an inline string via printstr.
+// Startup: putchar HW, printstr "Hello World!\n", putnum 4711, exit 42.
 // Later the JIT patches _ivmlib_entry to the real generated code.
 // =====================================================================
 _ivmlib_start:
@@ -105,14 +106,19 @@ _ivmlib_start:
 	.asciz	"Hello World!\n"
 	.align	2
 
+	mov	x0, #4711
+	bl	_opputnum
+	mov	w0, #'\n'
+	bl	_opputchar
+
 	// eventual real entry point (will be a bl / br to JIT code)
 _ivmlib_entry:
-	mov	x0, #0
+	mov	x0, #42
 	mov	x8, #93			// SYS_exit
 	svc	#0
 
 _ivmlib_exit:
-	mov	x0, #0
+	mov	x0, #42
 	mov	x8, #93
 	svc	#0
 
@@ -226,8 +232,61 @@ _opprintstr:
 // ---- cut 3 ----
 _ivmlib_cut3:
 
+
+// =====================================================================
+// _opputnum: print X0 (ACC) as an unsigned 64-bit decimal number.
+//            X0 preserved. No leading zeros (except for zero itself).
+//
+// Digits are generated least-significant first onto the stack, then
+// reversed and written in one go. Temps: x1-x4, x8.
+// =====================================================================
 _opputnum:
+	stp	x0, x1, [sp, #-32]!
+	stp	x2, x3, [sp, #16]
+	stp	x4, x8, [sp, #-16]!
+	stp	x30, xzr, [sp, #-16]!
+
+	mov	x1, x0			// working copy
+	sub	sp, sp, #32		// digit buffer
+	mov	x3, sp			// write cursor (fills upward)
+
+	cbnz	x1, 1f
+	mov	w4, #'0'
+	strb	w4, [x3], #1
+	b	3f
+
+1:	mov	x4, #10
+2:	udiv	x8, x1, x4		// quot = n / 10
+	msub	x1, x8, x4, x1		// rem  = n - quot*10
+	add	w1, w1, #'0'
+	strb	w1, [x3], #1
+	mov	x1, x8
+	cbnz	x1, 2b
+
+	// reverse [sp, x3)
+	mov	x1, sp
+	sub	x2, x3, #1
+4:	cmp	x1, x2
+	b.hs	3f
+	ldrb	w4, [x1]
+	ldrb	w8, [x2]
+	strb	w8, [x1], #1
+	strb	w4, [x2], #-1
+	b	4b
+
+3:	mov	x0, #1			// fd = stdout
+	mov	x1, sp
+	sub	x2, x3, x1		// len
+	mov	x8, #64			// SYS_write
+	svc	#0
+
+	add	sp, sp, #32
+	ldp	x30, xzr, [sp], #16
+	ldp	x4, x8, [sp], #16
+	ldp	x2, x3, [sp, #16]
+	ldp	x0, x1, [sp], #32	// X0 = ACC restored
 	ret
+
 
 // ---- cut 4 ----
 _ivmlib_cut4:
