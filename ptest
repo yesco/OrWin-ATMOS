@@ -75,7 +75,7 @@
 # (tools/test-samples.sh).
 
 import collections, difflib, glob, os, platform, pty, re, shlex, shutil
-import signal, subprocess, sys, threading
+import signal, subprocess, sys, threading, time
 
 inc = os.path.abspath("ptest-include")
 # then
@@ -93,6 +93,7 @@ W = 13           # the count column: 6,900,000,000 (dispatch-loop's ivm)
 out = None       # the whole run's log (TMP)
 res_out = None   # the = lines (ptest.out)
 host = False     # -host: only what runs without cc65 / sim65 / oscar64
+NATIVE = ("arm", "clang")   # run here (aarch64): us, not cycles
 NORUN = ("ztap",)  # built, not run: its size only (-host: zpjit too)
 verbose = 0      # -v: progress, -v -v: everything
 step_n = (0, 0)  # [k/n] for the progress line
@@ -275,6 +276,7 @@ def repro(name, t):
         "ztap":  "./ivm-jit.x -z -tatmos -o{t}.tap {t}.ivm",
         "hjit":  "./ivm-jit.x {t}.ivm",
         "arm":   "./jit-arm.x -tarm -o{t}.arm.x {t}.ivm && {t}.arm.x",
+        "clang": "clang -O2 -s -w -o {t}.clang.x {t}.c putn.c '-Dputz(s)=fputs(s,stdout)' && {t}.clang.x",
         "cc65":  "cl65 -Dxputz=puts -Iptest-include -t sim6502 -Cl -Os -o {t}.sim {t}.c" + putn + " && sim65 -c {t}.sim",
         "oscar": "./oscar -O3 -Dxputz=puts -Os -ep" + putn + " {t}.c",
         "lib":   "cl65 -t sim6502 -o {t}.sim {t}.asm ivm-lib.asm && sim65 -c {t}.sim",
@@ -488,31 +490,16 @@ def test(t):
                     between(s, r"--- SIM: mem\[\]", r"--- SIM: \d+ cycles"),
                     t + ".hjit.log"))
 
-    if have_ivm and ARM:
-        # arm: the JIT's aarch64 ELF, run here (no counter: cycles 0)
-        step(t, "arm")
-        rm(t + ".arm.x")
-        run(["./jit-arm.x", "-tarm", "-o" + t + ".arm.x", t + ".ivm"],
-            t + ".arm-build.log")
-        s, o = "", None
-        if os.path.exists(t + ".arm.x"):
-            s = run(["bash", "-c", '"$0"; c=$?; echo; echo "--- ARM: exit $c"',
-                     t + ".arm.x"], t + ".arm.log")
-            code = last_int(r"^--- ARM: exit (\d+)", s)
-            if code is not None and code < 128:     # else a signal
-                o = between("--- RUN\n" + s, r"--- RUN", r"--- ARM: exit")
-        res.append(("arm", 0 if o is not None else None, fsize(t + ".arm.x"),
-                    t + ".arm.x", o, t + ".arm.log"))
-
-    if host:
-        return results(t, res, have_ivm)
-
     # a raxiss sample: its I/O too (rax_io)
     io = ([os.path.join(TMP, f) for f in RAX_IO]
           if base(t).startswith("test-rax-") else [])
 
     # only pull putn.c if the test actually uses it
     putn = ["putn.c"] if needs_putn(t) else ["-Dputz=puts"]
+
+    if host:
+        native(t, res, io, have_ivm)
+        return results(t, res, have_ivm)
 
     step(t, "cc65")
     rm(t + ".sim")
@@ -539,7 +526,70 @@ def test(t):
                 between(s, r"Running emulation", r"Emulation result"),
                 t + ".oscar.log"))
 
+    native(t, res, io, have_ivm)
     return results(t, res, have_ivm)
+
+
+def bench(exe):
+    """exe's median time of up to 100 runs (until 0.2 s), user + sys from
+    wait4 (us, not time's ms), output to /dev/null. The median: the
+    kernel's split of a short run is noisy, its best can be ~0. Startup
+    counts: the exec, and for clang's its dynamic loader."""
+    us, total = [], 0.0
+    while len(us) < 100 and total < 0.2:
+        t0 = time.perf_counter()
+        p = subprocess.Popen([exe], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL)
+        _, _, ru = os.wait4(p.pid, 0)
+        p.returncode = 0                       # reaped: Popen not to wait
+        total += time.perf_counter() - t0
+        us.append(int((ru.ru_utime + ru.ru_stime) * 1e6))
+    med = sorted(us)[len(us) // 2]
+    out.write("--- BENCH: %s: %d us (median of %d)\n" % (exe, med, len(us)))
+    return med
+
+
+def native(t, res, io, have_ivm):
+    """the native ones (here, aarch64): arm (our JIT's ELF) and clang
+    (-O2 -s, the C: size and time to compare). Their time: bench, us"""
+    if not ARM:
+        return
+    if have_ivm:
+        # arm: the JIT's aarch64 ELF, run here
+        step(t, "arm")
+        rm(t + ".arm.x")
+        run(["./jit-arm.x", "-tarm", "-o" + t + ".arm.x", t + ".ivm"],
+            t + ".arm-build.log")
+        s, o = "", None
+        if os.path.exists(t + ".arm.x"):
+            s = run(["bash", "-c", '"$0"; c=$?; echo; echo "--- ARM: exit $c"',
+                     t + ".arm.x"], t + ".arm.log")
+            code = last_int(r"^--- ARM: exit (\d+)", s)
+            if code is not None and code < 128:     # else a signal
+                o = between("--- RUN\n" + s, r"--- RUN", r"--- ARM: exit")
+        res.append(("arm", bench(t + ".arm.x") if o is not None else None,
+                    fsize(t + ".arm.x"),
+                    t + ".arm.x", o, t + ".arm.log"))
+
+    # clang: as the old host ref (gcc): putn.c when it uses putn / putz
+    step(t, "clang")
+    rm(t + ".clang.x")
+    cc = ["clang", "-O2", "-s", "-w", "-Wno-error=implicit-function-declaration",
+          "-o", t + ".clang.x", t + ".c"]
+    if needs_putn(t) or "putz" in open(t + ".c", encoding="latin-1").read():
+        cc += ["putn.c", "-Dputz(s)=fputs(s,stdout)"]
+    run(cc + [f for f in io if not f.endswith("_puts.c")], t + ".clang-build.log")
+    s, o, us = "", None, None
+    if os.path.exists(t + ".clang.x"):
+        s = run(["bash", "-c", '"$0"; c=$?; echo; echo "--- CLANG: exit $c"',
+                 t + ".clang.x"], t + ".clang.log")
+        code = last_int(r"^--- CLANG: exit (\d+)", s)
+        if code is not None and code < 128:
+            o = between("--- RUN\n" + s, r"--- RUN", r"--- CLANG: exit")
+            us = bench(t + ".clang.x")
+    res.append(("clang", us, fsize(t + ".clang.x"), t + ".clang.x", o,
+                t + ".clang.log"))
 
 
 def test_lib(t):
@@ -655,7 +705,7 @@ def results(t, res, have_ivm):
     for name, cyc, size, f, o, log in res:
         st = status.get(name)
         # B/BC: native size / .ivm size, for non-interpreter backends
-        bbc = ("  %.2f B/BC" % (size / ivm_size)
+        bbc = ("  %5.2f B/BC" % (size / ivm_size)
                if name not in ("ivm", "asm", "fix") and size and ivm_size
                else "")
         if st == "FAILED":
@@ -664,9 +714,9 @@ def results(t, res, have_ivm):
             row("norun", "" if host else "cycles", size, name, bbc)
         else:
             unit = ("ops" if host and name == "ivm" else
-                    "native" if name == "arm" else "cycles")
-            num = "-" if cyc is None or name == "arm" else "{:,}".format(cyc)
-            row(num, unit, size, name, ("  " + st if st else "") + bbc)
+                    "us" if name in NATIVE else "cycles")
+            num = "-" if cyc is None else "{:,}".format(cyc)
+            row(num, unit, size, name, bbc + ("  " + st if st else ""))
             if st and st != "TODO":
                 say("= %s %s" % (" " * w, repro(name, t)))
     say()
@@ -689,7 +739,7 @@ def rel_table(allres, names, baseline, idx, label):
             r, st = row.get(n), status.get(n)
             if st == "FAILED":
                 cells.append("FAIL")
-            elif r is None or r[idx] is None or not bv or n == "arm":
+            elif r is None or r[idx] is None or not bv or n in NATIVE:
                 cells.append("-")
             else:
                 cells.append(ratio(r[idx], bv))
@@ -812,7 +862,7 @@ def main():
         say("#" * 60)
         names = (["ivm", "zpjit", "ztap", "hjit"] if host else
                  ["ivm", "asm", "fix", "zpjit", "ztap", "hjit", "cc65", "oscar", "lib"])
-        names += ["arm"] if ARM else []
+        names += list(NATIVE) if ARM else []
         say("= %-28s" % "test" + "".join("%15s" % n for n in names))
         for t, (res, status) in allres:
             row = {r[0]: r for r in res}
@@ -823,11 +873,13 @@ def main():
                              "FAIL " if st == "FAILED" else
                              "TODO " if st == "TODO" else
                              "norun " if st == "norun" else
-                             ("ok" if n == "arm" else "{:,}".format(r[1]))
+                             "{:,}".format(r[1])
                              + ("*" if st else " ")))
             say("= %-28s" % base(t) + "".join(cells))
         say("= (* output differs, FAIL: failed, -: not run, TODO: arm codegen"
             " lacks an op; see each test's results above)")
+        if ARM:
+            say("= (arm clang: us, user + sys, the median of up to 100 runs)")
         say()
 
         if host:                               # ops and cycles: no ratios
