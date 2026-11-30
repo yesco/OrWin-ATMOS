@@ -499,6 +499,17 @@ static void arm_b(uchar c) {
 #define AR_CSLO  0x9A9F27E0u           // cset x0, lo
 #define AR_CSEQ  0x9A9F17E0u           // cset x0, eq
 #define AR_CSHI  0x9A9F97E0u           // cset x0, hi
+#define AR_CMPI  0xF100001Fu           // cmp x0, #imm12  (| imm << 10)
+
+// branches: one word each (the same size in both passes)
+#define AR_BC    0x54000000u           // b.cond imm19  (| cond)
+#define AR_CBZ   0xB4000000u           // cbz x0, imm19
+#define C_NE 1
+#define C_HS 2
+#define C_LO 3
+#define C_HI 8
+#define C_LS 9
+#define C_GT 12
 
 static void arm_mov(word imm) { arm_em(AR_MOV | ((unsigned)imm << 5)); }
 
@@ -515,6 +526,11 @@ static void arm_movx(uchar d, unsigned long v) {
 // branch to a file offset (pc relative)
 static void arm_br(unsigned op, unsigned to) {
   arm_em(op | (((to - arm_at) >> 2) & 0x3FFFFFF));
+}
+
+// b.cond / cbz: imm19
+static void arm_bc(unsigned op, unsigned to) {
+  arm_em(op | (((to - arm_at) >> 2) & 0x7FFFF) << 5);
 }
 
 // ELF64: header + a PT_LOAD of the text (R+X): header, code, lib.
@@ -560,7 +576,8 @@ static void arm_elf(uchar *f, unsigned text, unsigned entry,
 }
 
 // NAME.sym next to the .ivm: the arrays' types. "  ss  A  name  scope
-// w[n]": arm_an[ss] = n, arm_aw[ss] = 1 for words (8 bytes)
+// w[n]": arm_an[ss] = n, arm_aw[ss] = 1 for words (8 bytes). c[n]:
+// bytes. Others (s[n]: striped structs) stay untyped (raw x4)
 const char *arm_ivm;                   // the .ivm file (run_file sets it)
 static word  arm_an[256];
 static uchar arm_aw[256];
@@ -579,7 +596,8 @@ static void arm_syms(void) {
   if (!(f = fopen(path, "r"))) return;
   while (fgets(line, sizeof line, f))
     if (sscanf(line, " %x %c %63s %15s %31s", &a, &tag, name, scope, type) == 5 &&
-        tag == 'A' && a < 256 && sscanf(type + 1, "[%u]", &n) == 1) {
+        tag == 'A' && a < 256 && (type[0] == 'w' || type[0] == 'c') &&
+        sscanf(type + 1, "[%u]", &n) == 1) {
       arm_an[a] = (word)n;
       arm_aw[a] = type[0] == 'w';
     }
@@ -605,7 +623,7 @@ int arm_host_image(uchar *blob, const char *outfile) {
   word libbeg, libend, floor, top;
   word need_putchar = 0, need_printstr = 0, need_putnum = 0;
   unsigned *lab = NULL, lib, size = 0, pass, hdr, text, d = 0, dmem;
-  uchar *file = NULL, *fn = NULL, saves = 0, dead = 0, fp = 0, bad = 0;
+  uchar *file = NULL, *fn = NULL, *tgt = NULL, saves = 0, dead = 0, fp = 0, bad = 0;
   FILE *f;
   int ok = 0;
 
@@ -683,7 +701,8 @@ int arm_host_image(uchar *blob, const char *outfile) {
   // functions: fn[entry] = 1, | 2 when it calls (then it saves x30)
   lab = calloc((size_t)code_len + 1, sizeof *lab);
   fn = calloc((size_t)code_len + 1, 1);
-  if (!lab || !fn) goto done;
+  tgt = calloc((size_t)code_len + 5, 1);
+  if (!lab || !fn || !tgt) goto done;
   fn[main_bc] = 1;
   for (v = 0; v < ncall; v++)
     if (vec_bc[v] < code_len) fn[vec_bc[v]] = 1;
@@ -694,6 +713,11 @@ int arm_host_image(uchar *blob, const char *outfile) {
     n = ivm_oplen(code + i);
     if (!n) n = 1;
     if (fn[i]) w = i;
+
+    // jump targets: where dead code ends (n: its loop's body too)
+    v = ivm_jump(code + i, i);
+    if (v <= code_len) tgt[op == 'n' ? v + 4 : v] = 1;
+
     if (op == '"' || op == 'P') need_printstr = 1;
     if (op == 'N' || op == 'E' || op == 'O') need_putchar = 1;
     if (op == '.' || op == 'W') need_putnum = 1;
@@ -760,7 +784,14 @@ int arm_host_image(uchar *blob, const char *outfile) {
         for (v = 0; v < ncall; v++)
           if (vec_bc[v] == i) fp = blob[bh->fp + v];
       }
+      if (tgt[i]) dead = 0;
       if (dead) continue;
+
+      // zero jump: forward if ACC == 0 (ACC kept)
+      if (op >= 0x80 && op < 0xC0) {
+        arm_bc(AR_CBZ, lab[ivm_jump(code + i, i)]);
+        continue;
+      }
 
       // inline string: _opprintstr resumes at the next word
       if (op == '"') {
@@ -892,6 +923,32 @@ int arm_host_image(uchar *blob, const char *outfile) {
       case '?': arm_em(AR_CMP0); arm_em(AR_CSEQ); break;
       case '~': arm_em(AR_MVN); break;
 
+      // jumps
+      case 'B': arm_br(AR_B, lab[ivm_jump(code + i, i)]); dead = 1; break;
+      case 'G': arm_em(AR_CMP0); arm_bc(AR_BC | C_GT, lab[ivm_jump(code + i, i)]); break;
+
+      // t a lim / u a lim / v a k: ACC = mem[a], the body or past it
+      case 't': case 'u': case 'v':
+        LD(0, w);
+        v = code[i + 2];
+        if (op == 'v') arm_em(AR_CMPI | (unsigned)v << 10);
+        else if (K(v) && img[v] < 4096) arm_em(AR_CMPI | (unsigned)img[v] << 10);
+        else { LD(9, v); arm_em(AR_CMP); }
+        arm_bc(AR_BC | (op == 't' ? C_HI : op == 'u' ? C_HS : C_NE),
+               lab[ivm_jump(code + i, i)]);
+        break;
+
+      // n: ++ its loop's var, back to the body while in range
+      case 'n': {
+        word t = ivm_jump(code + i, i);
+        uchar a = code[t + 1], lim = code[t + 2];
+        LD(0, a); arm_em(AR_ADDI | 1u << 10); arm_em(AR_STR | (unsigned)a << 10);
+        if (K(lim) && img[lim] < 4096) arm_em(AR_CMPI | (unsigned)img[lim] << 10);
+        else { LD(9, lim); arm_em(AR_CMP); }
+        arm_bc(AR_BC | (code[t] == 'u' ? C_LO : C_LS), lab[t + 4]);
+        break;
+      }
+
       case ' ': case 0x7f: case '#': break;
       default:
         if (op < 32) { LD(0, op); break; }
@@ -937,7 +994,7 @@ int arm_host_image(uchar *blob, const char *outfile) {
 
  done:
   arm_out = NULL;
-  free(lab); free(fn); free(file);
+  free(lab); free(fn); free(tgt); free(file);
   return ok;
 }
 
