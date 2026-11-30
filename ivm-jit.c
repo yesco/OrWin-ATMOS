@@ -3812,8 +3812,10 @@ static void arm_mov(word imm) { arm_em(AR_MOV | ((unsigned)imm << 5)); }
 // Slot numbers are already placed by the call tree (frames live at
 // the same time don't overlap), so a register per slot number is as
 // safe as the memory slot: no saving around calls. The lib uses x0-x4
-// x8-x12 only. Not mapped: number consts (immediates), and a slot
-// whose address is taken (`). R saves its frame through these too.
+// x8-x12 only. Not mapped: small number consts (< 4096: immediates),
+// and a slot whose address is taken (`). R saves its frame through
+// these too. A big const used in a loop (a score of 20 up): loaded
+// once (_start), not movz'd each use.
 //
 // The score: each load / store of the slot, 20^loop depth x its
 // function's weight (its calls' sites, the same way down from main).
@@ -3836,7 +3838,11 @@ static void arm_movx(uchar d, unsigned long v);
 // the register slot s is in, as an operand: its own (mapped), else xd
 // loaded (k: a number const, imm)
 static uchar arm_src(uchar d, uchar s, int k, unsigned long imm) {
-  if (k) { arm_movx(d, imm); return d; }
+  if (k) {
+    if (imm >= 4096) arm_score[s] += arm_curw;     // a register would do
+    arm_movx(d, imm);
+    return d;
+  }
   if (!arm_reg[s]) { arm_ld(d, s); return d; }
   arm_score[s] += arm_curw;
   return arm_reg[s];
@@ -4012,7 +4018,9 @@ static void arm_pick(void) {
     printf("--- JIT arm: regs:");
     for (r = 0; r < arm_nregs && r < ARM_NREG; r++) {
       for (v = 0, best = 0, bs = 0; v < aj_memsz; v++)
-        if (!arm_reg[v] && !arm_noreg[v] && !(v >= aj_cidx && !aj_rel[v]) &&
+        if (!arm_reg[v] && !arm_noreg[v] &&
+            !(v >= aj_cidx && !aj_rel[v] &&
+              (aj_img[v] < 4096 || arm_score[v] < 20)) &&
             arm_score[v] > bs) { best = (uchar)v; bs = arm_score[v]; }
       if (!bs) break;
       arm_reg[best] = arm_regs[r];
@@ -4022,7 +4030,8 @@ static void arm_pick(void) {
 }
 
 // slot s: a number const (an immediate), not an address
-static int arm_k(uchar s) { return s >= aj_cidx && !aj_rel[s]; }
+// (a big one may be in a register instead: then it is used from there)
+static int arm_k(uchar s) { return s >= aj_cidx && !aj_rel[s] && !arm_reg[s]; }
 
 // its value (a const)
 static unsigned long arm_kv(uchar s) { return aj_img[s]; }
@@ -4031,7 +4040,9 @@ static int arm_inreg(uchar s) { return !arm_k(s) && arm_reg[s]; }
 
 // xd = mem[s]: the const, its register, or from mem[]
 static void arm_load(uchar d, uchar s) {
-  if (arm_k(s)) arm_movx(d, aj_img[s]); else arm_ld(d, s);
+  if (!arm_k(s)) { arm_ld(d, s); return; }
+  if (aj_img[s] >= 4096) arm_score[s] += arm_curw;  // a register would do
+  arm_movx(d, aj_img[s]);
 }
 
 // acc_flush (ivm-jit.c's ACC tracking) on arm: the pending ACC into x0
@@ -4075,6 +4086,8 @@ static uchar arm_acc(void) {
 // Specs (each resolved once, in order: the loads they need come first):
 //   "\0" .. "\x1f"  that register (x0, x9, xzr ...)
 //   RACC           ACC: its register (pending in one), else x0 (loaded)
+//   RACCZ          RACC, or xzr if ACC is a pending 0 (a store's source
+//                  only: as a base or an ALU's n, 31 is sp)
 //   RS1 RS2 RS3    slot operand 1 2 3: its register, else x9 x10 x11
 //   RT2            slot operand 2, else x9
 //   RS1W           RS1, and stored back after (a pointer it steps)
@@ -4118,6 +4131,7 @@ static uchar arm_acc(void) {
 #define RS3    "\x43"
 #define RT2    "\x44"
 #define RS1W   "\x45"
+#define RACCZ  "\x46"
 #define RPREV  "\x4f"
 #define RK1    "\x51"
 #define RK2    "\x52"
@@ -4127,6 +4141,7 @@ static uchar arm_acc(void) {
 #define SP_S1   0x41
 #define SP_T2   0x44
 #define SP_S1W  0x45
+#define SP_ACCZ 0x46
 #define SP_PREV 0x4f
 #define SP_K1   0x51
 #define SP_K2   0x52
@@ -4212,11 +4227,11 @@ static const JitRule arm_rules[] = {
   RULE('>', 0, R_AX, _ACMP RACC RS1 _CSHI),
   RULE('?', 0, R_AX, _ACMP0 RACC _CSEQ),
   // S: from where ACC is (x0, its register). Z Y: 0 / 1
-  RULE('S', 0, R_WRITE | R_KEEPS, _AST RACC "\1"),
+  RULE('S', 0, R_WRITE | R_KEEPS, _AST RACCZ "\1"),
   RULE('Z', 0, R_WRITE, _AST RXZR "\1"),
   RULE('Y', 0, R_WRITE, _MOV91 _AST RX9 "\1"),
   // C a b: mem[a] = mem[b], ACC = it
-  RULE('C', 0, R_WRITE | R_KEEPS, _APS2 _AST RACC "\1"),
+  RULE('C', 0, R_WRITE | R_KEEPS, _APS2 _AST RACCZ "\1"),
 
   // ++ --: in its register (ACC: pending as the slot), else in x0
   // (= the slot). i j: a byte (wraps at 255)
@@ -4257,15 +4272,15 @@ static const JitRule arm_rules[] = {
   // ' , step it: in its register the ldrb / strb does, else stored back
   RULE('@', 0, R_DROP | R_AX, _AE E_LDP RX0 RS1 ANONE),
   RULE('r', 0, R_DROP | R_AX, _AE E_LDPB RX0 RS1 ANONE),
-  RULE('!', 0, 0, _AE E_STP RACC RS1 ANONE),
-  RULE('w', 0, 0, _AE E_STPB RACC RS1 ANONE),
+  RULE('!', 0, 0, _AE E_STP RACCZ RS1 ANONE),
+  RULE('w', 0, 0, _AE E_STPB RACCZ RS1 ANONE),
   RULE('\'', 0, R_WRITE | R_DROP | R_AX, _AE E_LDPB1 RX0 RS1W ANONE),
-  RULE(',', 0, R_WRITE, _AE E_STPB1 RACC RS1W ANONE),
+  RULE(',', 0, R_WRITE, _AE E_STPB1 RACCZ RS1W ANONE),
   // arrays: base, index. ( ) words (8 bytes), [ ] bytes
   RULE('(', 0, R_DROP | R_AX, _AE E_LDX RX0 RS1 RS2),
   RULE('[', 0, R_DROP | R_AX, _AE E_LDXB RX0 RS1 RS2),
-  RULE(')', 0, 0, _AE E_STX RACC RS1 RS2),
-  RULE(']', 0, 0, _AE E_STXB RACC RS1 RS2),
+  RULE(')', 0, 0, _AE E_STX RACCZ RS1 RS2),
+  RULE(']', 0, 0, _AE E_STXB RACCZ RS1 RS2),
   // A b i j: swap words b[i] b[j], ACC = old b[i]
   RULE('A', 0, R_DROP | R_AX,
     _ALD RX9 "\1" _ALD RX10 "\2" _ALD RX11 "\3"
@@ -4311,6 +4326,9 @@ static unsigned arm_spec(uchar c, const uchar *p, unsigned *prev) {
   uchar k;
   if (c < 32) return c;
   if (c == SP_ACC) return *prev = arm_acc();
+  if (c == SP_ACCZ)
+    return *prev = acc_at == ACC_PEND &&
+      (acc_hk ? !acc_k : arm_k(acc_s) && !aj_img[acc_s]) ? 31 : arm_acc();
   if (c == SP_PREV) return *prev;
   if (c == SP_K1 || c == SP_K2) return (unsigned)arm_kv(p[c - SP_K1]);
   if (c == SP_O1) { arm_score[p[0]] += arm_curw; return (unsigned)p[0] * 8; }
