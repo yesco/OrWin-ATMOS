@@ -75,7 +75,7 @@
 # (tools/test-samples.sh).
 
 import collections, difflib, glob, os, platform, pty, re, shlex, shutil
-import signal, subprocess, sys, threading, time
+import resource, signal, subprocess, sys, threading, time
 
 inc = os.path.abspath("ptest-include")
 # then
@@ -531,23 +531,21 @@ def test(t):
 
 
 def bench(exe):
-    """exe's median time of up to 100 runs (until 0.2 s), user + sys from
-    wait4 (us, not time's ms), output to /dev/null. The median: the
-    kernel's split of a short run is noisy, its best can be ~0. Startup
-    counts: the exec, and for clang's its dynamic loader."""
-    us, total = [], 0.0
-    while len(us) < 100 and total < 0.2:
-        t0 = time.perf_counter()
-        p = subprocess.Popen([exe], stdin=subprocess.DEVNULL,
-                             stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL)
-        _, _, ru = os.wait4(p.pid, 0)
-        p.returncode = 0                       # reaped: Popen not to wait
-        total += time.perf_counter() - t0
-        us.append(int((ru.ru_utime + ru.ru_stime) * 1e6))
-    med = sorted(us)[len(us) // 2]
-    out.write("--- BENCH: %s: %d us (median of %d)\n" % (exe, med, len(us)))
-    return med
+    """exe's time per run, us: run back to back until 1 s of user + sys
+    (the kernel's children total: one run is too noisy to time alone),
+    output to /dev/null. Startup counts: the exec, and for clang's its
+    dynamic loader. A run slower than 1 s: just once."""
+    def cpu():
+        ru = resource.getrusage(resource.RUSAGE_CHILDREN)
+        return ru.ru_utime + ru.ru_stime
+    t0, n = cpu(), 0
+    while cpu() - t0 < 1.0 and n < 100000:
+        subprocess.run([exe], stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        n += 1
+    us = int((cpu() - t0) * 1e6 / n)
+    out.write("--- BENCH: %s: %d us (%d runs)\n" % (exe, us, n))
+    return us
 
 
 def native(t, res, io, have_ivm):
@@ -879,7 +877,7 @@ def main():
         say("= (* output differs, FAIL: failed, -: not run, TODO: arm codegen"
             " lacks an op; see each test's results above)")
         if ARM:
-            say("= (arm clang: us, user + sys, the median of up to 100 runs)")
+            say("= (arm clang: us per run, user + sys, of runs back to back for 1 s)")
         say()
 
         if host:                               # ops and cycles: no ratios
