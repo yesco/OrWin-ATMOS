@@ -3867,6 +3867,7 @@ static void arm_movx(uchar d, unsigned long v);
 static uchar arm_src(uchar d, uchar s, int k, unsigned long imm) {
   if (k) {
     arm_score[s] += arm_curw;                      // a register would do
+    if (arm_reg[s]) return arm_reg[s];
     arm_movx(d, imm);
     return d;
   }
@@ -4061,8 +4062,8 @@ static void arm_pick(void) {
 }
 
 // slot s: a number const (an immediate), not an address
-// (a big one may be in a register instead: then it is used from there)
-static int arm_k(uchar s) { return s >= aj_cidx && !aj_rel[s] && !arm_reg[s]; }
+// (it may have a register too: then that, where it would be built)
+static int arm_k(uchar s) { return s >= aj_cidx && !aj_rel[s]; }
 
 // its value (a const)
 static unsigned long arm_kv(uchar s) { return aj_img[s]; }
@@ -4086,9 +4087,10 @@ static int arm_accform(uchar f) {
 // log2 of 2^k
 static unsigned arm_log2(unsigned long v) { unsigned k = 0; while (v > 1) v >>= 1, k++; return k; }
 
+
 // xd = mem[s]: the const, its register, or from mem[]
 static void arm_load(uchar d, uchar s) {
-  if (!arm_k(s)) { arm_ld(d, s); return; }
+  if (!arm_k(s) || arm_reg[s]) { arm_ld(d, s); return; }
   arm_score[s] += arm_curw;                        // a register would do
   arm_movx(d, aj_img[s]);
 }
@@ -4101,7 +4103,7 @@ static void arm_acc_load(void) {
 // ACC as an operand: its register if it is a pending slot in one (it
 // stays pending), else in x0 (loaded if pending)
 static uchar arm_acc(void) {
-  if (acc_at == ACC_PEND && !acc_hk && !arm_k(acc_s) && arm_reg[acc_s]) {
+  if (acc_at == ACC_PEND && !acc_hk && arm_reg[acc_s]) {
     lc_acc_said++;
     arm_score[acc_s] += arm_curw;
     return arm_reg[acc_s];
@@ -4633,6 +4635,23 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
         // BCS: it jumps if the compare is false
         arm_bc(AR_BC | (brc == BCC ? c : c ^ 1u), aj_lab[t]);
         n += skip;
+        acc_lost();
+        continue;
+      }
+    }
+
+    // & 2^k then a zero jump (not a label), ACC read on neither way
+    // after: tbz, the bit tested (no and, no cbz)
+    if (op == '&' && arm_kform((uchar)w, 'p')) {
+      word nb = (word)(i + n), x;
+      if (nb < aj_len && (uchar)(aj_code[nb] - 0x80) < 64 && !is_label(nb) &&
+          acc_unread((word)(nb + ivm_oplen(aj_code + nb))) &&
+          (x = ivm_jump(aj_code + nb, nb)) < aj_len && acc_unread(x)) {
+        k = arm_log2(arm_kv((uchar)w));
+        r = arm_acc();
+        arm_em(0x36000000u | (k >> 5) << 31 | (k & 31) << 19 |
+               (((aj_lab[x] - arm_at) >> 2) & 0x3FFF) << 5 | r);
+        n += ivm_oplen(aj_code + nb);
         acc_lost();
         continue;
       }
