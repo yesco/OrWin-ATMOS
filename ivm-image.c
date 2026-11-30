@@ -622,6 +622,7 @@ int arm_host_image(uchar *blob, const char *outfile) {
   uchar rel[256], seen0 = 0;
   word libbeg, libend, floor, top;
   word need_putchar = 0, need_printstr = 0, need_putnum = 0;
+  word need_memset = 0, need_malloc = 0;
   unsigned *lab = NULL, lib, size = 0, pass, hdr, text, d = 0, dmem;
   uchar *file = NULL, *fn = NULL, *tgt = NULL, saves = 0, dead = 0, fp = 0, bad = 0;
   FILE *f;
@@ -721,14 +722,18 @@ int arm_host_image(uchar *blob, const char *outfile) {
     if (op == '"' || op == 'P') need_printstr = 1;
     if (op == 'N' || op == 'E' || op == 'O') need_putchar = 1;
     if (op == '.' || op == 'W') need_putnum = 1;
-    if ((op && strchr("\"PNEO.W", op)) || op >= 0xC0)
+    if (op == 'm') need_memset = 1;
+    if (op == 'M') need_malloc = 1;
+    if ((op && strchr("\"PNEO.WMm", op)) || op >= 0xC0)
       fn[w] |= 2;
   }
   floor = hl_sym("_ivmlib_exit");
   top = floor;
+  if (need_memset) top = hl_sym("_opmemset");
   if (need_putchar || need_printstr) top = hl_sym("_opputchar");
   if (need_printstr) top = hl_sym("_opprintstr");
   if (need_putnum) top = hl_sym("_opputnum");
+  if (need_malloc) top = hl_sym("_opmalloc");
   libbeg = hl_sym("_ivmlib_init");
   libend = hl_cut(top, floor);
 
@@ -867,6 +872,15 @@ int arm_host_image(uchar *blob, const char *outfile) {
         arm_em(AR_STR | (unsigned)w << 10 | 9);
         break;
       case 'P': arm_br(AR_BL, LIB("_opputs")); break;
+
+      // M p: ACC = mem[p] = zeroed block of ACC bytes
+      case 'M': arm_br(AR_BL, LIB("_opmalloc")); arm_em(AR_STR | (unsigned)w << 10); break;
+
+      // m p b: memset(mem[p], mem[b], ACC), ACC kept
+      case 'm':
+        LD(10, w); LD(11, code[i + 2]);
+        arm_br(AR_BL, LIB("_opmemset"));
+        break;
 
       // arrays: base slot, index slot. ( ) words (8 bytes), [ ] bytes
       case '(': case ')': case '[': case ']':
