@@ -3,6 +3,323 @@
 
 # MeteoriC-65 (parse.c c.bnf): next, after the manual (MeteoriC-man.md)
 
+-- static vs dynamic load time (7.7ms)
+
+
+● The answer: statically linked, clang takes about 1.5 ms and 2.6–2.8 KB,
+  and arm-Or now runs as fast as clang -O2. Measured on your current
+  byte-sieve-prime (the one printing primes: 1899), back to back for 1 s
+  each:
+
+  ┌──────────────────────────────────┬──────────┬─────────┐
+  │              build               │ per run  │  size   │
+  ├──────────────────────────────────┼──────────┼─────────┤
+  │ clang -O2, dynamic (as in ptest) │ 8,445 µs │ 5,528 B │
+  ├──────────────────────────────────┼──────────┼─────────┤
+  │ clang -O2, static                │ 1,500 µs │ 2,760 B │
+  ├──────────────────────────────────┼──────────┼─────────┤
+  │ clang -O3, static                │ 1,492 µs │ 2,760 B │
+  ├──────────────────────────────────┼──────────┼─────────┤
+  │ clang -Os, static                │ 1,471 µs │ 2,584 B │
+  ├──────────────────────────────────┼──────────┼─────────┤
+  │ arm                              │ 2,458 µs │ 1,073 B │
+  ├──────────────────────────────────┼──────────┼─────────┤
+  │ arm-Or                           │ 1,554 µs │ 1,025 B │
+  └──────────────────────────────────┴──────────┴─────────┘
+
+  - Speed: linked statically, clang loses ~7 ms of dynamic loading. That
+    leaves the same ~0.45 ms process startup we have, so the two are now
+    directly comparable. arm-Or is within ~4% of clang -O2/-O3/-Os on this
+    sieve; plain arm is ~1.6× slower.
+  - Size: we're ~2.5× smaller than clang's smallest static build: 1,025 B
+    against 2,584 B (-Os).
+
+  How: "static" here means clang links against a minimal stand-in libc of
+  mine, not a real one; Termux has no static libc. It's about 25 lines of
+  raw system calls: _start, putchar, fputs, puts, a brk malloc, and exit.
+  A real static libc (musl, for example) would add a few KB of size, but
+  the loops would run just as fast. The stand-in is /data/data/com.termux/
+  files/usr/tmp/claude-10230/-data-data-com-termux-files-home-GIT-OrwinCla
+  ude-1/f364eaa5-625f-4b01-a12f-df14704124c1/scratchpad/mini.c.
+
+  Should ptest's clang column use this static build instead of the dynamic
+  one? It would show the real code speed and a fairer size. The catch is
+  that it only works for tests that use nothing beyond those few
+  functions; for the rest it could fall back to the dynamic build.
+
+
+--------- register alocation
+
+❯ I though of them as single bytecode instructions saving space and speed during in…
+● I'd do it in the arm JIT, whole-program, with no bytecode change. Static frames
+  make most of the mess you describe go away.
+
+  The call-tree analysis is already done. Your frame packer gives two functions'
+  locals the same slot numbers only when they're never live at the same time. So a
+  slot number is already a call-tree-safe storage location. Map slot s to register
+  xN, permanently and for the whole program, and the register inherits that safety
+  for free: overlapping frames share the register exactly as they share the memory
+  slot. No save or restore around calls, and no second allocator.
+
+  "Other functions wouldn't know" doesn't arise in the JIT. It compiles the whole
+  blob at once, so every op anywhere that names slot s gets compiled to use xN. That
+  includes globals, params written by a call (str FR_ACC becomes mov x21, x0), and
+  T/R argument staging. Since every reference goes through the same mapping, nothing
+  has to be pushed back to memory.
+
+  The only real exceptions are memory accesses through addresses:
+  - Address-taken slots (` s, i.e. &x) can be read and written through a pointer, so
+    they stay in memory. vnalias is exactly that case.
+  - R copies its frame to sp. It must also save and restore the registers that hold
+    that frame's slots, which the JIT knows.
+  - Anything else that reaches mem[] by computed address. As far as I know, nothing
+    besides ` does.
+
+  Choosing which slots (a prescan, like the one for jump targets):
+  - Loop variables are explicit: the t u v n operands, and the targets of I/J/U
+    inside a loop body.
+  - Pointer temps are the base operands of ( ) [ ] @ ! r w ' ,.
+  - Weight each use by loop depth, then give the top ~16 free registers (x5–x7,
+    x13–x17, x21–x28) to the highest scores, skipping address-taken slots.
+  - Constants: a register-mapped constant is loaded once in _start, and its movz
+    disappears from loops.
+
+  A function-local "move to a register for the loop" scheme (load before the loop,
+  store after) is where it gets messy, as you say. A callee or a pointer may touch
+  the variable mid-loop, so every call and every store through a pointer forces a
+  spill. With static frames you don't need it: the static mapping gets the same
+  effect without spills.
+
+  What it buys:
+  - L i → mov x0, x21, or nothing at all when the next op can read x21 directly.
+  - + t → add x0, x0, x22.
+  - n loop → add x21, x21, #1; cmp x21, x22; b.ls body, with no memory access in the
+    loop control.
+  - ( p i ) → ldr x0, [x23, x21, lsl #3].
+
+  I can start with only the address-taken exclusion, R save/restore, and loop/pointer
+  weighting, then measure dispatch-loop, bubble, qsort and byte-sieve with the new
+  timer. Should I go ahead?
+
+✻ Sautéed for 25s · done 15:41
+
+❯  I though about during compilation boosting any Lxx as if it's read 20x, but we
+  can do the same for ref to all vars in any form in a loop, and loop inside loop,
+  and or fun inside lops would give another multiplier etc... Then can easily just
+  take the highest and allocate to registers permanently.
+
+● Yes, that's the scheme. As a formula: score(slot) = Σ over every reference, in any
+  form, of 20^loop depth × the weight of the function it's in. A function's weight is
+  the sum over its call site Jump to bottom (ctrl+End) ↓ ^depth of the call. A cal
+  
+
+-- The X registers this code could use:
+
+  ┌───────────────────────────────────────────────┬──────────────────────────────┐
+  │                   registers                   │            status            │
+  ├───────────────────────────────────────────────┼──────────────────────────────┤
+  │ x0 (ACC), x9–x12 (scratch), x19 (mem base),   │ used by the codegen          │
+  │ x20 (saved ACC for W)                         │                              │
+  ├───────────────────────────────────────────────┼──────────────────────────────┤
+  │ x1–x4, x8                                     │ used by the lib routines     │
+  ├───────────────────────────────────────────────┼──────────────────────────────┤
+  │ x18                                           │ reserved on Android (shadow  │
+  │                                               │ call stack)                  │
+  ├───────────────────────────────────────────────┼──────────────────────────────┤
+  │ x5–x7, x13–x17, x21–x28, x29                  │ free: about 17               │
+  └───────────────────────────────────────────────┴──────────────────────────────┘
+
+  So your REGISTER slots, or the hottest ones, can map 1:1 to real registers.
+
+  Static frames make this simpler than in C:
+  - No saving across calls. A slot's home is fixed for the whole program, so a slot
+    living in x21 is just as global as one in mem[s]. Calls don't need to save or
+    restore anything, as long as the lib keeps its hands off those registers. That
+    already holds, because the lib only touches x0–x4 and x8–x12.
+  - Shorter code. L s, then + t, becomes add x0, x0, x21 instead of ldr plus add. A
+    register-mapped constant is loaded once at start and the movz disappears.
+
+  Places where it breaks:
+  - Address taken (` s, &x). A register has no address. The compiler has to keep
+    address-taken variables out of registers, the same situation vnalias tests.
+    Alternatively, the JIT can put such a slot back in memory.
+  - R (real recursion) saves the frame slots to sp. Any slot in that frame living in
+    a register has to be saved and restored too.
+  - Code that indexes mem[] by number (frames walked as memory, params copied by T
+    and R) has to know which slots are registers. The JIT handles this when it emits
+    each op, since it knows the mapping.
+  - 6502 side: on the 6502, REGISTER slots are still zero-page memory, so the same
+    bytecode works there unchanged. Only the arm JIT would read a "slot s lives in
+    xN" table.
+
+  For a first cut, the arm JIT could map slots 0–15 (the ones with one-byte loads) to
+  x13–x17 and x21–x28, and leave address-taken slots in memory.
+
+
+● I'd do it in the arm JIT, whole-program, with no bytecode change. Static frames
+  make most of the mess you describe go away.
+
+  The call-tree analysis is already done. Your frame packer gives two functions'
+  locals the same slot numbers only when they're never live at the same time. So a
+  slot number is already a call-tree-safe storage location. Map slot s to register
+  xN, permanently and for the whole program, and the register inherits that safety
+  for free: overlapping frames share the register exactly as they share the memory
+  slot. No save or restore around calls, and no second allocator.
+
+  "Other functions wouldn't know" doesn't arise in the JIT. It compiles the whole
+  blob at once, so every op anywhere that names slot s gets compiled to use xN. That
+  includes globals, params written by a call (str FR_ACC becomes mov x21, x0), and
+  T/R argument staging. Since every reference goes through the same mapping, nothing
+  has to be pushed back to memory.
+
+  The only real exceptions are memory accesses through addresses:
+  - Address-taken slots (` s, i.e. &x) can be read and written through a pointer, so
+    they stay in memory. vnalias is exactly that case.
+  - R copies its frame to sp. It must also save and restore the registers that hold
+    that frame's slots, which the JIT knows.
+  - Anything else that reaches mem[] by computed address. As far as I know, nothing
+    besides ` does.
+
+  Choosing which slots (a prescan, like the one for jump targets):
+  - Loop variables are explicit: the t u v n operands, and the targets of I/J/U
+    inside a loop body.
+  - Pointer temps are the base operands of ( ) [ ] @ ! r w ' ,.
+  - Weight each use by loop depth, then give the top ~16 free registers (x5–x7,
+    x13–x17, x21–x28) to the highest scores, skipping address-taken slots.
+  - Constants: a register-mapped constant is loaded once in _start, and its movz
+    disappears from loops.
+
+  A function-local "move to a register for the loop" scheme (load before the loop,
+  store after) is where it gets messy, as you say. A callee or a pointer may touch
+  the variable mid-loop, so every call and every store through a pointer forces a
+  spill. With static frames you don't need it: the static mapping gets the same
+  effect without spills.
+
+  What it buys:
+  - L i → mov x0, x21, or nothing at all when the next op can read x21 directly.
+  - + t → add x0, x0, x22.
+  - n loop → add x21, x21, #1; cmp x21, x22; b.ls body, with no memory access in the
+    loop control.
+  - ( p i ) → ldr x0, [x23, x21, lsl #3].
+  
+
+❯ Right, you only nedd to replace the instructions directly. LOL
+● Registers on and off now give the same output on every test; test-string again
+  differs only in the printed addresses. Timing -R0 against -R16, each run back to
+  back for 1 s of CPU as ptest does:
+
+  Ran 1 shell command
+
+● Large wins on the loop-heavy tests. Committing and pushing:
+
+  Pushed to main
+
+● Register mapping is in, behind -RN: N registers, 0–16, default 16, so -R0 turns it
+  off. It's a big win on loops: about 2× on dispatch-loop and byte-sieve. With it on
+  and off, every test gives identical output (test-string differs only in the
+  addresses it prints). Committed and pushed as 7b2958a.
+
+  How it works:
+  - Scoring: every load and store of a slot, in any form, counts 20^loop depth × its
+    function's weight. A function's weight sums its call sites the same way, starting
+    from main. Loop depth comes from backward jumps, so a loop's variable, its
+    limit, and everything in its body score as loop code. A call inside a double loop
+    multiplies the callee by 400.
+  - Allocation: the top 16 slots get x21–x28, x13–x17 and x5–x7 for the whole
+    program. Slots that are number constants (already immediates) or address-taken
+    (`) stay in memory. _start loads the registers' starting values.
+  - Direct operands: a mapped slot is used in place, e.g. add x0, x0, x21, cmp x0,
+    x22, ldr x0, [x23, x21, lsl #3]. I J H U add to the register itself. The n loop
+    step is add x0, x21, #1; mov x21, x0; cmp, with no memory access.
+  - R saves and restores its frame through the same helpers, so registers holding
+    that frame come back after the call.
+
+  -R0 against -R16, times per run including ~0.48 ms of startup:
+
+  ┌──────────────────┬─────────┬─────────┬────────┐
+  │       test       │   -R0   │  -R16   │ change │
+  ├──────────────────┼─────────┼─────────┼────────┤
+  │ dispatch-loop    │ 26.0 ms │ 11.0 ms │ −58%   │
+  ├──────────────────┼─────────┼─────────┼────────┤
+  │ byte-sieve-array │ 2.79 ms │ 1.63 ms │ −42%   │
+  ├──────────────────┼─────────┼─────────┼────────┤
+  │ bubble           │ 7.30 ms │ 4.95 ms │ −32%   │
+  ├──────────────────┼─────────┼─────────┼────────┤
+  │ qsort            │ 3.54 ms │ 2.44 ms │ −31%   │
+  ├──────────────────┼─────────┼─────────┼────────┤
+  │ opts             │ 0.80 ms │ 0.69 ms │ −13%   │
+  ├──────────────────┼─────────┼─────────┼────────┤
+  │ loop-count       │ 0.56 ms │ 0.54 ms │ −5%    │
+  └──────────────────┴─────────┴─────────┴────────┘
+
+  Net of startup, bubble is now about 4.5 ms against clang's 2.0 ms, and qsort about
+  2.0 ms against clang's 1.4 ms.
+
+  Still to win:
+  - ACC round trips: L i, then + j, then S i still goes through x0. A
+    register-to-register add x21, x21, x22 would need knowing that ACC is dead
+    afterwards.
+  - The n step: it keeps ACC exact, which the loop body might not need.
+
+  ptest always builds with the default -R16, so it doesn't show the comparison. If
+  you want one, I can add an arm-R0 column to ptest.
+  
+
+
+
+-- No, our arm code isn't skipping work. clang, though, folds some tests into
+  constants at compile time.
+
+  The crash you pasted is fixed and pushed as f068a6f; I broke it in the previous
+  commit. Moving memset to cut 4 meant a program that both prints and uses memset was
+  cut before it, and jumped into missing code (Illegal instruction). The cut now
+  takes the highest routine needed, whatever the lib order. A sweep of every test
+  shows only the known crashes: nullread and dispatch-switch-ifif, which use fixed
+  6502 addresses.
+
+  Times below have each binary's startup taken off: about 520 µs for arm, about 7.7
+  ms for clang.
+
+  ┌───────────────┬────────┬──────────┬────────────────┐
+  │     test      │ VM ops │ arm, net │ clang -O2, net │
+  ├───────────────┼────────┼──────────┼────────────────┤
+  │ loop-count    │ 20 K   │ ~75 µs   │ ~0 (folded)    │
+  ├───────────────┼────────┼──────────┼────────────────┤
+  │ opts          │ 87 K   │ ~290 µs  │ ~0 (folded)    │
+  ├───────────────┼────────┼──────────┼────────────────┤
+  │ qsort         │ 1.8 M  │ ~2.9 ms  │ ~1.4 ms        │
+  ├───────────────┼────────┼──────────┼────────────────┤
+  │ bubble        │ 8 M    │ ~7.0 ms  │ ~2.0 ms        │
+  ├───────────────┼────────┼──────────┼────────────────┤
+  │ dispatch-loop │ 10 M   │ ~25 ms   │ ~0 (folded)    │
+  └───────────────┴────────┴──────────┴────────────────┘
+
+  - arm: time grows with the VM's op count, about 2.5 ns per op in dispatch-loop, so
+    the loops really run.
+  - clang: dispatch-loop's 10 million ops cost nothing over its startup. The inputs
+    are constants and only the result is printed, so -O2 computes the answer at
+    compile time. qsort and bubble are real work, and there clang is about 2–3.5×
+    faster than us.
+
+  So arm only looks faster than clang in the table because clang's dynamic loader
+  costs ~7.7 ms per run. Next to clang's real work, we're 2–3.5× slower.
+
+  Two ways to make the clang column honest; which do you want?
+  - Stop the folding: read an input (e.g. argc) so clang can't precompute. That means
+    editing the tests.
+  - Show it: subtract each binary's empty-program time, so a folded test shows ~0 µs.
+    That's a ptest change only.
+
+
+
+-- found for jit-arm ...
+  Compiler bug, not arm: ack(2,3) prints 6 on both the VM and arm; C gives
+  9. In ack(m-1, ack(m, n-1)) the outer call stages m-1 into proxy slot
+  0e, then the inner call stages m into the same slot. By the time the
+  outer T reads 0e it gets m:
+  <05> -15 S0e  <05> S0e  <04> -15 R020405  T0204
+  Any call whose args include another multi-arg call should hit this.
+
 -- ./pc TMP/test-rax-06-sieve.c                    --- parse ---
     TMP/test-rax-06-sieve.c:18: error: cannot parse (function not defined: sizeof)                                                              TMP/test-rax-06-sieve.c:18:   for(j=0; j < sizeof(buf)/sizeof(char);) TMP/test-rax-06-sieve.c:18:                                         ^ TMP/test-rax-06-sieve.c:18: error: cannot parse (function not defined: sizeof)                                                              TMP/test-rax-06-sieve.c:18:   for(j=0; j < sizeof(buf)/sizeof(char);)
     TMP/test-rax-06-sieve.c:18:                                         ^
