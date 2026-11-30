@@ -1077,7 +1077,10 @@ int arm_host_image(uchar *blob, const char *outfile) {
         arm_le(file + d + at[v] + 8u * k,
                blob[raw[v] + 2 * k] | blob[raw[v] + 2 * k + 1] << 8, 8);
 
-  arm_elf(file, text, hdr, d, wide, dmem);
+  // its zeros at the end: not in the file (the loader zero fills, as bss)
+  for (k = wide; k && !file[d + k - 1]; k--) ;
+  size = k ? d + k : text;
+  arm_elf(file, text, hdr, d, k, dmem);
 
   f = fopen(outfile, "wb");
   if (!f) { printf("%%JIT arm: cannot write %s\n", outfile); goto done; }

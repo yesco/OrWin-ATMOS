@@ -92,18 +92,6 @@ _ivmlib_exit:
 // ---- cut 0: an -o image ends here if it calls nothing ----
 _ivmlib_cut0:
 
-// =====================================================================
-// Memset: X10 = dst, W11 = byte, X0 = count (ACC, kept)
-// =====================================================================
-_opmemset:
-_opmemset_adr:
-	mov	x12, x0
-	cbz	x12, 2f
-1:	strb	w11, [x10], #1
-	subs	x12, x12, #1
-	b.ne	1b
-2:	ret
-
 // ---- cut 1: ... no printing ----
 _ivmlib_cut1:
 
@@ -156,39 +144,28 @@ _ivmlib_cut2:
 // Both use a shared print loop; temps are x1/x2/x3/x8 only.
 // =====================================================================
 
-// Shared: print C string at x1, clobbers x1/x2/x3/x8. Does not touch x0.
-// Returns with x1 advanced past the NUL.
-
-// TODO: this is incredible slow as it will make an OS calls which
-//       may take 1000s of cycles!
-//       Implement a 4KB BSS buffer.
-//       Flush on program exit and on getchar and on newline
-//       and buffer full.
-// 	 This function should append to current buffer and prints if needed.
-
+// Shared: print the C string at X1, one write. Returns with X1 past
+// its NUL, X0 X2 X8 kept (X3 not used).
+//
+// TODO: still a syscall per string (and per putchar). A 4KB bss buffer,
+//       flushed on exit, getchar, newline and full, would save more.
 _puts_loop:
-	ldrb	w3, [x1]
-	cbz	w3, 1f
-
-	stp	x0, x1, [sp, #-32]!	// keep ACC + cursor across svc
-	stp	x2, x8, [sp, #16]
-	strb	w3, [sp, #15]
-
-	mov	x0, #1
-	add	x1, sp, #15
-	mov	x2, #1
-	mov	x8, #64
+	stp	x0, x2, [sp, #-16]!
+	str	x8, [sp, #-16]!
+	mov	x2, x1
+1:	ldrb	w0, [x2], #1		// to past its NUL
+	cbnz	w0, 1b
+	sub	x2, x2, x1
+	sub	x2, x2, #1		// len
+	mov	x0, #1			// fd = stdout
+	mov	x8, #64			// SYS_write
 	svc	#0
-
-	ldp	x2, x8, [sp, #16]
-	ldp	x0, x1, [sp], #32
-	add	x1, x1, #1
-	b	_puts_loop
-1:
-	add	x1, x1, #1		// skip NUL
+	add	x1, x1, x2
+	add	x1, x1, #1		// past the NUL
+	ldr	x8, [sp], #16
+	ldp	x0, x2, [sp], #16
 	ret
 
-// Address in X0. Preserve X0.
 _opputs:
 	stp	x30, xzr, [sp, #-16]!	// save LR
 	mov	x1, x0
@@ -276,6 +253,18 @@ _ivmlib_heap:
 	.quad	0
 _ivmlib_heapend:
 	.quad	0
+
+// =====================================================================
+// Memset: X10 = dst, W11 = byte, X0 = count (ACC, kept)
+// =====================================================================
+_opmemset:
+_opmemset_adr:
+	mov	x12, x0
+	cbz	x12, 2f
+1:	strb	w11, [x10], #1
+	subs	x12, x12, #1
+	b.ne	1b
+2:	ret
 
 // _opmalloc: X0 = size in bytes, X0 = zeroed block (0 if none)
 //
