@@ -1577,6 +1577,8 @@ static void loop_align_check(word ibc) {
 #define G_A_K1     GC(22)         // arm: slot 1 a number const
 #define G_A_IMM2   GC(23)         // arm: slot 2 a number const < 4096
 #define G_A_R1I2   GC(24)         // arm: slot 1 in a register, 2 an #imm12
+#define G_A_REG2   GC(25)         // arm: slot 2 in a register
+#define G_A_R2I1   GC(26)         // arm: slot 2 in a register, 1 an #imm12
                                   // (p->f: (zp),Y with Y = 2k)
 #define R_NEED  0x01
 #define R_DROP  0x02
@@ -1930,6 +1932,8 @@ static int rule_guard(word g, const uchar *p) {
   case G_A_K1 >> 10:     return arm_k(s);
   case G_A_IMM2 >> 10:   return arm_k(p[1]) && arm_kv(p[1]) < 4096;
   case G_A_R1I2 >> 10:   return arm_inreg(s) && arm_k(p[1]) && arm_kv(p[1]) < 4096;
+  case G_A_REG2 >> 10:   return arm_inreg(p[1]);
+  case G_A_R2I1 >> 10:   return arm_inreg(p[1]) && arm_k(s) && arm_kv(s) < 4096;
 #endif
   case G_AI_BYTE >> 10:  return ai_hit('b', s, p[1]) != 0xff;
   }
@@ -4086,7 +4090,7 @@ static uchar arm_acc(void) {
 // each with its operand specs; arm_tpl makes the 32-bit words.
 //
 // Classes:
-//   _AALU  d n m   d = n op m: the op's (+ - & | ^ * { } ~)
+//   _AALU  d n m   d = n op m: the op's (+ - & | ^ * { } ~), d n m specs
 //   _AALUI d n k   d = n op #k (+ -)
 //   _ACMP  n m     cmp n, m
 //   _ACMP0 n       cmp n, #0
@@ -4213,6 +4217,16 @@ static word aj_libbeg;
 #define E_CBZ   "\x49\x00\x00\xB4"              // cbz d, +8
 
 static const JitRule arm_rules[] = {
+  // op v; S d (d in a register): straight into it, ACC = mem[d]
+  // pending, the S eaten (as the 6502's). The driver: slot 2 = d
+  RULE('+', G_NEXT_S | G_A_R2I1, R_FUSED, _AALUI RS2 RACC RK1),
+  RULE('-', G_NEXT_S | G_A_R2I1, R_FUSED, _AALUI RS2 RACC RK1),
+  RULE(BINOP, G_NEXT_S | G_A_REG2, R_FUSED, _AALU RS2 RACC RS1),
+  RULE('^', G_NEXT_S | G_A_REG2, R_FUSED, _AALU RS2 RACC RS1),
+  RULE('*', G_NEXT_S | G_A_REG2, R_FUSED, _AALU RS2 RACC RS1),
+  RULE('{', G_NEXT_S | G_A_REG2, R_FUSED, _AALU RS2 RACC RS1),
+  RULE('}', G_NEXT_S | G_A_REG2, R_FUSED, _AALU RS2 RACC RS1),
+
   // + -: a small const an immediate. + - & | ^ * << >>: ACC op slot
   RULE('+', G_A_IMM1, R_AX, _AALUI RX0 RACC RK1),
   RULE('-', G_A_IMM1, R_AX, _AALUI RX0 RACC RK1),
@@ -4346,11 +4360,13 @@ static void arm_tpl(const uchar *t, uchar len, const uchar *p, uchar op) {
     b = *t++;
     switch (b) {
     case AT_ALU:                                     // d n m: in order
-      d = *t++; n = arm_spec(*t++, p, &prev); m = arm_spec(*t++, p, &prev);
+      d = arm_spec(*t++, p, &prev); n = arm_spec(*t++, p, &prev);
+      m = arm_spec(*t++, p, &prev);
       arm_em(RM(RN((arm_alu(op) & ~31u) | d, n), m));
       break;
     case AT_ALUI:
-      d = *t++; n = arm_spec(*t++, p, &prev); m = arm_spec(*t++, p, &prev);
+      d = arm_spec(*t++, p, &prev); n = arm_spec(*t++, p, &prev);
+      m = arm_spec(*t++, p, &prev);
       arm_em((op == '-' ? AR_SUBI : AR_ADDI) | m << 10 | n << 5 | d);
       break;
     case AT_CMP:
@@ -4520,6 +4536,14 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
 
     // the rules (arm_rules) for the ops they have
     if ((op == 'x' || op == 'y') && (w < 16 || w >= 16 + 7)) { aj_bad = 1; continue; }
+    // + - & | ^ * { }: slot 2 = the next op's operand ("op v; S d": the
+    // fused rules); the S eaten: lc_rskip
+    if (op >= 32 && strchr("+-&|^*{}", op)) {
+      uchar sa[2];
+      sa[0] = (uchar)w; sa[1] = i + 3 < aj_len ? aj_code[i + 3] : 0;
+      lc_rskip = 0;
+      if (jit_rule(op, sa)) { n += lc_rskip; continue; }
+    }
     if (op >= 32 && strchr(ARM_RULED, op) && jit_rule(op, aj_code + i + 1))
       continue;
 
