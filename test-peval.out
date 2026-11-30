@@ -1,0 +1,30 @@
+square		49
+		49
+loop		55
+		55
+nested		18
+		18
+args		24
+		24
+reuse		5 25
+		5 25
+recurse		5040 610
+		5040 610
+not const	720
+		720
+tail		21
+		21
+returned	42
+		42
+recurse read	9
+		9
+variable	16
+		36
+static		3 6
+		3 6
+read		105
+		105
+write		7 7 9 8
+		7 7 9 8
+output		.2
+		.2

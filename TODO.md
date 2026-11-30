@@ -151,6 +151,10 @@
 == JIT improve this, can prove value range and no need to and and ldx,
    unless have label around here (print LABEL if do!)
 
+   This has to do with BYTE value tracking... emit & as late as possible,
+   just before store or use x value (some ops like +xx -xx or any taking ACC
+   and not byte?)
+
     ------- 7d '}' 0f 26 10 73 ------
        0568 txa
        0569 ldx #$00
@@ -374,24 +378,21 @@
   The rest come up in one or two samples each, and are listed in
   raxis-compiler-test.txt.
   
-
 - Signed compares: 14-insertion-sort now compiles. On the VMs it reads
-  array[65535], because while (j >= 0 && …) is always true when compares are
-  unsigned. Making int compares signed (unsigned staying unsigned) is a
-  design choice for you.
-  >> parse.x -v -v crashes (Trap) on that file. That's the VM's bad-access check
-  firing at run time, not the parser.
 
-TODO: make compares with <0 <=0 and >0 >=0 be "signed" give a warning
-      with our \"Warning: directive, assuming SIGNED compare w 0."
-
-
-- for (int j = 0; j < 3; j++) a++;              // ERR no declaration in for
-  well, why not? we do "recognize it for memset" (not expect i set after)
-
-TODO: just wrap all for  in \{ and \} - no harm?
-
-
+  What's still bigger than at HEAD:
+  - test-bubble's if (i > 0): now only +1 B of bytecode (it was +4) and no longer
+    bigger on the JIT. Correct signed > 0 in 5 B against the old, wrong 4-byte u.
+  - raxiss's while(__k-- > 0) in _putint (12-bubble, 13-selection, 16-quick): still
+    +4/+5 B of bytecode and +1 to +3 B of JIT code. That's the post-decrement form,
+    which goes through the generic expression path (x-- > 0 as a value), not the Y/X
+    alts. Giving it its own G alt would remove that.
+  - 16-quick-sort: also +2% cycles on the VMs, from the same _putint loop.
+  - test-loop-down (hjit +1.8%) and test-rax-20-heap-sort (ztap +9 B) are unchanged
+    from the earlier ora run.
+  - 14-insertion-sort's "+26977% slower" is the old run having stopped early on the
+    bad access.
+    
 - I'm assuming that a[i]=a[i]+1; becomes quite efficient JIT code? Adress
   calc only once and reused. Particular for small fixed char arrays one
   can use INC $addr,X

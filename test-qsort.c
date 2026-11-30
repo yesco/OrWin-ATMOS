@@ -28,7 +28,7 @@ int main() {
 #pragma TIMED "init"
   sp = 0; maxsp = 0;
   slo[0] = 0; shi[0] = n - 1; sp = 1;
-  while (sp > 0) {
+  while (sp) {
     sp--;
     lo = slo[sp]; hi = shi[sp];
     {
@@ -62,7 +62,7 @@ int main() {
   sum = 0; bad = 0;
   for (i = 0; i < n; i++) {
     sum = sum + a[i];
-    if (i > 0) {
+    if (i) {
       if (a[i - 1] > a[i]) bad++;
     }
   }
