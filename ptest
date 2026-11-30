@@ -496,7 +496,7 @@ def test(t):
             t + ".arm-build.log")
         s, o = "", None
         if os.path.exists(t + ".arm.x"):
-            s = run(["bash", "-c", '"$0"; echo "--- ARM: exit $?"',
+            s = run(["bash", "-c", '"$0"; c=$?; echo; echo "--- ARM: exit $c"',
                      t + ".arm.x"], t + ".arm.log")
             code = last_int(r"^--- ARM: exit (\d+)", s)
             if code is not None and code < 128:     # else a signal
