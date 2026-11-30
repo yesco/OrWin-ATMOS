@@ -1,0 +1,35 @@
+#!/bin/bash
+# pre-push - the newest ptest.result (ptest-host.result) being pushed
+# must come from its commit's code (a rebase / pull gives old results new
+# code). Only the last commit that changes it counts: older ones are
+# history.
+# Skip it: git push --no-verify
+
+zero=0000000000000000000000000000000000000000
+bad=0
+
+# stdin: local_ref local_sha remote_ref remote_sha, per ref
+while read -r lref lsha rref rsha; do
+  [ "$lsha" = "$zero" ] && continue                   # a delete
+  if [ "$rsha" = "$zero" ]; then range="$lsha --not --remotes"
+  else range="$rsha..$lsha"; fi
+
+  # per result: the newest commit in it that changes it
+  for r in ptest.result ptest-host.result; do
+    c=$(git rev-list -1 $range -- "$r")
+    [ -z "$c" ] && continue
+    git cat-file -e "$c:$r" 2>/dev/null || continue
+
+    want=$(./ptest-stamp "$c")
+    got=$(git show "$c:$r" | sed -n '1s/^= src //p')
+    if [ "$got" != "$want" ]; then
+      echo "pre-push: $(git log -1 --format='%h %s' "$c")" >&2
+      echo "  its $r is stale (stamp ${got:-none}, its code $want)" >&2
+      bad=1
+    fi
+  done
+done
+
+[ $bad = 0 ] && exit 0
+echo "Run ./ptest (./ptest-host), cp the .out over the .result, commit, push." >&2
+exit 1

@@ -2,27 +2,33 @@
 # ptest-analyze - what changed between two ptest runs: new breaks, new
 # diffs, bigger, slower (and what got better). Run it before checking in.
 #
-#   ./ptest-analyze                 now vs the checked in one (0 vs -1)
-#   ./ptest-analyze -30             now vs 30 lines down in git log
-#   ./ptest-analyze -1 -30          HEAD vs that
-#   ./ptest-analyze ptest-loop.out  that file now vs its HEAD version
+#   ./ptest-analyze                 the run (ptest.out) vs ptest.result
+#   ./ptest-analyze ptest-host.out  vs ptest-host.result
+#   ./ptest-analyze ptest-loop.out  a part (./ptest 'loop*') vs ptest.result
+#   ./ptest-analyze -30             the run vs ptest.result 30 lines down
+#                                   in git log
+#   ./ptest-analyze -1 -30          HEAD's ptest.result vs that
 #   ./ptest | ./ptest-analyze -     live: each test reported as it finishes
+#
+# A run (./ptest: ptest.out, ./ptest-host: ptest-host.out) never changes
+# the checked in .result: OK? cp ptest.out ptest.result
 #
 # A run, NEW or OLD, is one of:
 #
-#   0        the file on disk (ptest.out): now
+#   0        the run on disk (ptest.out, or the .out given)
 #   -N       line N of git log: -1 HEAD, -2 HEAD~1, ...
 #   -        stdin, a live ./ptest (NEW only)
 #   FILE     a file
 #   REV      a git rev: HEAD~3, 9a55d74 (HEAD-3 is HEAD~3 too)
 #   REV:PATH git's own form
 #
-# One argument: a file or - is NEW (vs -1), else it is OLD (vs 0).
-# The file in git is ptest.out, or the FILE given (ptest-loop.out).
+# One argument: a file or - is NEW (vs its .result), else it is OLD (vs
+# 0). In git: ptest.result (ptest-host.result for a ptest-host*.out),
+# ptest.out in commits from before there was a .result.
 #
 # Options:
 #
-#   -s PCT   slower: more than PCT % more cycles (default 1)
+#   -s PCT   slower: more than PCT % more cycles / ops (default 1)
 #   -b N     bigger: more than N bytes more (default 0)
 #   -q       only the regressions, not what got better
 #   -x LIST  skip backends, comma separated (-x cc65,oscar)
@@ -45,8 +51,11 @@ signal.signal(signal.SIGPIPE, signal.SIG_DFL)
 # A result line, as ptest's results() prints it:
 # = 257,604 cycles (  343 bytes) - ivm   - test-addr  DIFFERS 6/6  2.92 B/BC
 # =     norun cycles ( 1003 bytes) - ztap  - test-addr  2.89 B/BC
+# =   162 ops (  343 B, 267 BC) - ivm   - test-addr     (./ptest-host)
+# = norun ( 1003 B) - zpjit - test-addr  2.92 B/BC
 # =       - FAILED                - asm   - test-addr
-RES = re.compile(r"^= +(?:(?P<cyc>[\d,]+|norun|-) +cycles +\( *(?P<size>\d+|\?) bytes\)"
+RES = re.compile(r"^= +(?:(?P<cyc>[\d,]+|norun|-)(?: +(?:cycles|ops))? +"
+                 r"\( *(?P<size>\d+|\?) (?:bytes|B)[^)]*\)"
                  r"|- FAILED) +- (?P<be>\w+) +- (?P<test>\S+)"
                  r"(?:  DIFFERS (?P<da>\d+)/(?P<db>\d+))?")
 
@@ -96,6 +105,12 @@ def blocks(lines):
             res[r["be"]] = r
     if res: yield cur, res
 
+def result_of(f):
+    """the checked in .result a run f (ptest.out, ptest-host-x.out) is
+    compared with"""
+    return ("ptest-host" if os.path.basename(f).startswith("ptest-host")
+            else "ptest") + ".result"
+
 def git(*a):
     r = subprocess.run(["git"] + list(a), capture_output=True, text=True)
     if r.returncode:
@@ -106,7 +121,7 @@ def run(spec, file):
     """a run's lines and its label
 
         spec  0 -N - FILE REV REV:PATH (see the top)
-        file  the path in git: ptest.out, or the FILE given
+        file  the run on disk (0), and in git its .result
 
     Returns: (lines, label, cmd), lines an iterator for -, cmd what
     shows the file (None for -)
@@ -119,7 +134,7 @@ def run(spec, file):
         return open(spec).read().splitlines(), spec, "cat " + spec
 
     # -N: line N of git log, HEAD-3: HEAD~3
-    rev, path = spec.split(":", 1) if ":" in spec else (spec, file)
+    rev, path = spec.split(":", 1) if ":" in spec else (spec, result_of(file))
     log = git("log", "--format=%H").split()
     if re.fullmatch(r"-\d+", rev):
         if int(rev[1:]) > len(log) or rev == "-0":
@@ -128,6 +143,8 @@ def run(spec, file):
     rev = re.sub(r"-(\d+)$", r"~\1", rev)
     label = "%s (%s)" % (spec if ":" in spec else spec + " " + path,
                          git("log", "-1", "--format=%h %s", rev).strip())
+    if git("ls-tree", rev, "--", path) == "" and path.endswith(".result"):
+        path = path[:-len(".result")] + ".out"     # before .result
     if git("ls-tree", rev, "--", path) == "":
         first = git("log", "--format=%H", "--", path).split()
         n = log.index(first[-1]) + 1 if first else "?"
@@ -291,14 +308,16 @@ def main():
         else: args.append(x)
 
     # Which runs
-    file = next((x for x in args if x != "-" and os.path.isfile(x)),
+    file = next((x for x in args if x.endswith(".out") and os.path.isfile(x)),
                 "ptest.out")
+    res_file = result_of(file)
     if len(args) > 1:
         new, old = args[:2]
     elif args and (args[0] == "-" or os.path.isfile(args[0])):
-        new, old = args[0], "-1"
+        new, old = args[0], res_file if os.path.isfile(res_file) else "-1"
     else:
-        new, old = "0", args[0] if args else "-1"
+        new, old = "0", args[0] if args else (
+            res_file if os.path.isfile(res_file) else "-1")
     olines, olabel, ocmd = run(old, file)
     oldres = dict(blocks(olines))
     lines, nlabel, ncmd = run(new, file)

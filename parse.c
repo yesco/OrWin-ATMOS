@@ -3485,8 +3485,15 @@ again:
         if (proc) {
 
           eprintf("--- RUN ---\n");
+          #ifdef IVM_OPS
+            ivm_nops = 0;                 // not the compile time runs
+          #endif
           ret = run_ivm(proc);
-          eprintf("--- END acc=%u ---\n", ret);
+          #ifdef IVM_OPS
+            eprintf("--- END acc=%u ops=%lu ---\n", ret, ivm_nops);
+          #else
+            eprintf("--- END acc=%u ---\n", ret);
+          #endif
           free(proc);
 
         }

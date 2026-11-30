@@ -1,0 +1,68 @@
+#!/bin/bash
+# pre-commit - before a commit:
+#
+# 1. a staged ptest.result / ptest-host.result must be from the staged
+#    code: its "= src HASH" line is ./ptest-stamp --index
+# 2. the code changed (its stamp is not HEAD's), and no fresh
+#    ptest-host.result staged: ./ptest-host runs (~1 min), ./ptest-analyze
+#    compares it with the staged ptest-host.result. A regression (a new
+#    break or diff, bigger, slower) refuses the commit. Take the new
+#    numbers: cp ptest-host.out ptest-host.result; git add ptest-host.result
+#
+# Docs only: nothing runs. Skip it all: git commit --no-verify
+
+cd "$(git rev-parse --show-toplevel)" || exit 1
+code=$(./ptest-stamp --index)
+
+# 1. the staged results: from the staged code
+bad=0 fresh=0
+for r in ptest.result ptest-host.result; do
+  git diff --cached --quiet -- "$r" && continue
+  git cat-file -e ":$r" 2>/dev/null || continue           # deleted
+  got=$(git show ":$r" | sed -n '1s/^= src //p')
+  if [ "$got" = "$code" ]; then
+    [ "$r" = ptest-host.result ] && fresh=1
+    continue
+  fi
+  echo "pre-commit: $r is not from the code being committed" >&2
+  echo "  its stamp: ${got:-none}, the staged code: $code" >&2
+  bad=1
+done
+if [ $bad = 1 ]; then
+  cat >&2 <<M
+Run it again (git add all the code it runs), cp the .out over the .result
+(./ptest: ptest.out, ./ptest-host: ptest-host.out), or leave it out:
+  git restore --staged FILE
+M
+  exit 1
+fi
+
+# 2. the code changed: ./ptest-host vs the staged ptest-host.result
+[ $fresh = 1 ] && exit 0
+[ "$code" = "$(./ptest-stamp HEAD 2>/dev/null)" ] && exit 0
+if ! git cat-file -e :ptest-host.result 2>/dev/null; then
+  echo "pre-commit: no ptest-host.result yet, nothing to compare with" >&2
+  exit 0
+fi
+if [ "$code" != "$(./ptest-stamp)" ]; then
+  cat >&2 <<M
+pre-commit: the code has unstaged changes: ./ptest-host would not run
+what you commit. Stage them (git add), or git stash -k, or --no-verify
+M
+  exit 1
+fi
+
+echo "pre-commit: the code changed: ./ptest-host ..." >&2
+./ptest-host > /dev/null 2>&1                       # its log: TMP/
+old=$(mktemp)
+git show :ptest-host.result > "$old"
+./ptest-analyze -q ptest-host.out "$old" >&2
+st=$?
+rm -f "$old"
+[ $st = 0 ] && exit 0
+
+cat >&2 <<M
+pre-commit: ./ptest-host got worse (above). Fix it, or take the new
+numbers: cp ptest-host.out ptest-host.result; git add ptest-host.result
+M
+exit 1

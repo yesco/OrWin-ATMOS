@@ -1,0 +1,4 @@
+# the checked in results: never a merge conflict, githooks/ptest-merge
+# keeps ours stamped "merged" (./githooks-install sets it up): ./ptest
+ptest.result merge=ptest
+ptest-host.result merge=ptest

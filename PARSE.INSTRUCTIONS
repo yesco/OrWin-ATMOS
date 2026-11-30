@@ -247,13 +247,16 @@ TESTS
     ./ptest -v           and one progress line on stderr ([5/17] t: zpjit)
     ./ptest -v -v        everything: each command and its output
   Where things go:
-    ptest.out            the = lines (ptest-SPEC.out): checked in, to
-                         follow the results over time
+    ptest.out            the = lines (ptest-SPEC.out): the run, not in
+                         git; ptest.result: the checked in results (cp
+                         the run over when OK)
     TMP/                 everything else: a symlink to the system's tmp,
                          one per clone (asked the first time). Each test
                          runs on a copy there (.ivm .sim .log .got .expect),
                          and the run's log TMP/ptest.log
-  Before checking in: ./ptest-analyze (ptest.out vs HEAD's)
+  The workflow (ptest-host, analyze, the .result files, the hooks):
+  HACKING.md. Before checking in: ./ptest-analyze (ptest.out vs
+  ptest.result)
     - reports new breaks, new diffs, bigger, slower (> 1%), lost
       backends; and what got better (-q: only the regressions)
     - each change as a word diff of the old and new = line
@@ -262,6 +265,10 @@ TESTS
       ./ptest-analyze -1 -30 (HEAD vs that); 0 is the file on disk
     - -s PCT -b N thresholds, -x cc65,oscar skips backends
     - exit 1 on any regression; every one needs my OK
+  ./ptest-host: ./ptest -host, the fast one (~1 min, no cc65 sim65
+  oscar64): ivm on the host VM (ops), hjit, zpjit ztap (sizes);
+  ptest-host.out, checked in as ptest-host.result. git commit runs it
+  (githooks/pre-commit) when the code changed. See HACKING.md
   raxiss's samples (../oricCompilerBenchmark/playground/samples):
     - run as test-rax-NN-name: their #include "..." inlined, <conio.h>
       <types.h> as "conio.h" "types.h" (theirs, in TMP); the .out is

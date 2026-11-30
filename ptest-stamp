@@ -1,0 +1,33 @@
+#!/bin/bash
+# ptest-stamp - one hash over the files a full ./ptest depends on: the
+# "= src HASH" first line of ptest.out. The same files, three ways:
+#
+#   ./ptest-stamp            the working tree (what ./ptest runs)
+#   ./ptest-stamp --index    the staged files (githooks/pre-commit)
+#   ./ptest-stamp REV        a commit (githooks/pre-push)
+#
+# The files: the compiler ($PARSE_SRC in deps), c.bnf, the lib, the tests
+# and their .out, the scripts ptest runs. Docs (*.md, TODO.md) and other
+# programs don't count: editing them doesn't make ptest.out stale.
+
+cd "$(git rev-parse --show-toplevel)" || exit 1
+. ./deps
+set -f                                     # the patterns are git's
+
+# what ptest depends on
+paths="$PARSE_SRC c.bnf ivm-lib.asm mklib ptest pc deps putn.c
+ test-*.c test-*.asm test-*.out ptest-include/*"
+
+# "hash path" per file, sorted by path (git ls-files order)
+case "$1" in
+  "")
+    f=$(git ls-files -- $paths)
+    paste -d' ' <(git hash-object --stdin-paths <<< "$f") <(echo "$f") ;;
+  --index)
+    git ls-files -s -- $paths | awk '{ print $2, $4 }' ;;
+  *)
+    tmp=$(mktemp) || exit 1
+    GIT_INDEX_FILE=$tmp git read-tree "$1" || { rm -f "$tmp"; exit 1; }
+    GIT_INDEX_FILE=$tmp git ls-files -s -- $paths | awk '{ print $2, $4 }'
+    rm -f "$tmp" ;;
+esac | sha1sum | cut -c1-12

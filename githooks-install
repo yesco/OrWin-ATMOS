@@ -1,0 +1,11 @@
+#!/bin/bash
+# githooks-install - once per clone: the hooks in githooks/ (not copied by
+# git clone), and the .result files' merge driver (.gitattributes): a pull or
+# rebase never conflicts on it: githooks/ptest-merge keeps ours, stamped
+# "merged", and githooks/pre-push then wants a new ./ptest run.
+
+cd "$(git rev-parse --show-toplevel)" || exit 1
+git config core.hooksPath githooks
+git config merge.ptest.name "ptest .result: keep ours, stamped merged: run ./ptest"
+git config merge.ptest.driver "githooks/ptest-merge %O %A %B"
+echo "githooks-install: hooks from githooks/, .result merges keep ours"

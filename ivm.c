@@ -1497,6 +1497,11 @@ ivmvar run_ivm(Process *p) {
 static long ivm_steps;
 #endif
 
+// IVM_OPS (host, ptest-host): ops run, parse.c prints it after a run
+#ifdef IVM_OPS
+unsigned long ivm_nops;
+#endif
+
 ivmvar run_ivm(Process *p) {
   // - parameter ops use PAR then goto pnext
   // - zero-arg ops goto xnext
@@ -1546,6 +1551,9 @@ ivmvar run_ivm(Process *p) {
   op = *zp.ipc++;
 
   COUNT(op);
+#ifdef IVM_OPS
+  ivm_nops++;
+#endif
   
   // fused load 0..31 — before table (opcode itself is the slot)
   // TODO: maybe faster, but slows everything else down!

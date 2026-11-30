@@ -1,0 +1,10 @@
+#!/bin/bash
+# ptest-merge - git's merge driver for the .result files (.gitattributes): no
+# conflict, keep ours (%A), its stamp "= src merged": results from before
+# the merge, never any code's. githooks/pre-commit and pre-push then
+# want a new ./ptest run.
+#
+#   githooks/ptest-merge %O %A %B      (the result goes into %A)
+
+a=$2
+{ echo "= src merged"; grep -v '^= src ' "$a"; } > "$a.tmp" && mv "$a.tmp" "$a"

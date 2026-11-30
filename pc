@@ -12,7 +12,7 @@ rm $name.ivm 2>/dev/null
 
 . ./deps   # stale: rebuild only when a source changed
 if stale parse.x $PARSE_SRC pc; then
-  clang -DSYMS -DRUN -DVERBOSE -O3 parse.c -o parse.x || exit 1
+  clang -DSYMS -DRUN -DVERBOSE -DIVM_OPS -O3 parse.c -o parse.x || exit 1
 fi
 
 shift 2>/dev/null   # the rest: parse.x options, e.g. -c: don't run it
