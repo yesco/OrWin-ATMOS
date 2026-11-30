@@ -9,7 +9,7 @@
 
 // Use script:
 //	
-//   ./jit-arm hello.c
+//   ./jit-arm hello
 //	
 // Assemble + link (on aarch64 or with a cross toolchain):
 //
@@ -98,9 +98,11 @@ _ivmlib_start:
 	bl	_opputchar
 	mov	w0, #'W'
 	bl	_opputchar
+	mov	w0, #'\n'
+	bl	_opputchar
 
 	bl	_opprintstr
-	.asciz	"!\n"
+	.asciz	"Hello World!\n"
 	.align	2
 
 	// eventual real entry point (will be a bl / br to JIT code)
@@ -136,6 +138,9 @@ _ivmlib_cut1:
 //             X0 preserved (and we restore the other temps we use).
 //             Linux write(1, &byte, 1).
 // =====================================================================
+
+// TODO: This routine should call our _puts_loop (when buffered)
+
 _opputchar:
 	stp	x0, x1, [sp, #-32]!
 	stp	x2, x8, [sp, #16]
@@ -168,6 +173,14 @@ _ivmlib_cut2:
 
 // Shared: print C string at x1, clobbers x1/x2/x3/x8. Does not touch x0.
 // Returns with x1 advanced past the NUL.
+
+// TODO: this is incredible slow as it will make an OS calls which
+//       may take 1000s of cycles!
+//       Implement a 4KB BSS buffer.
+//       Flush on program exit and on getchar and on newline
+//       and buffer full.
+// 	 This function should append to current buffer and prints if needed.
+
 _puts_loop:
 	ldrb	w3, [x1]
 	cbz	w3, 1f
