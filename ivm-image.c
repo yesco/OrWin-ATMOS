@@ -412,27 +412,90 @@ int host_image(uchar *blob, const char *target, uchar zp, uchar zp_at,
   return ok;
 }
 
-/* AArch64 helpers for the cut-image path (same idea as 6502 em/em2). */
+#include <sys/stat.h>                   // chmod
+
+/* AArch64 emit (same idea as 6502 em/em2): 32-bit words into arm_out */
+static uchar   *arm_out;
+static unsigned arm_at;               // byte offset in arm_out (0 = file start)
+
 static void arm_w32(uchar *p, unsigned v) {
   p[0] = (uchar)v; p[1] = (uchar)(v >> 8);
   p[2] = (uchar)(v >> 16); p[3] = (uchar)(v >> 24);
 }
+static void arm_em(unsigned v) {
+  if (arm_out) arm_w32(arm_out + arm_at, v);
+  arm_at += 4;
+}
+static void arm_b(uchar c) {
+  if (arm_out) arm_out[arm_at] = c;
+  arm_at++;
+}
+
+// encodings used
+#define A_PUSH  0xA9BF7BFDu           // stp x29, x30, [sp, #-16]!
+#define A_POP   0xA8C17BFDu           // ldp x29, x30, [sp], #16
+#define A_RET   0xD65F03C0u           // ret
+#define A_MOVX0 0xD2800000u           // movz x0, #imm16
+#define A_BL    0x94000000u           // bl  imm26
+#define A_B     0x14000000u           // b   imm26
+
+static void arm_mov(word imm) { arm_em(A_MOVX0 | ((unsigned)imm << 5)); }
+
+// branch to a file offset (pc relative)
+static void arm_br(unsigned op, unsigned to) {
+  arm_em(op | (((to - arm_at) >> 2) & 0x3FFFFFF));
+}
+
+// ELF64: header + one PT_LOAD of the whole file (R+X)
+#define ARM_VADDR 0x200000u
+#define ARM_HDR   (64 + 56)
+
+static void arm_le(uchar *p, unsigned long v, int n) {
+  while (n--) { *p++ = (uchar)v; v >>= 8; }
+}
+
+static void arm_elf(uchar *f, unsigned size, unsigned entry) {
+  uchar *ph = f + 64;
+
+  // ELF header
+  memcpy(f, "\177ELF\2\1\1", 7);      // 64-bit, little endian, v1
+  arm_le(f + 16, 2, 2);               // ET_EXEC
+  arm_le(f + 18, 183, 2);             // EM_AARCH64
+  arm_le(f + 20, 1, 4);               // version
+  arm_le(f + 24, ARM_VADDR + entry, 8);
+  arm_le(f + 32, 64, 8);              // phoff
+  arm_le(f + 52, 64, 2);              // ehsize
+  arm_le(f + 54, 56, 2);              // phentsize
+  arm_le(f + 56, 1, 2);               // phnum
+
+  // program header
+  arm_le(ph + 0, 1, 4);               // PT_LOAD
+  arm_le(ph + 4, 5, 4);               // R + X
+  arm_le(ph + 16, ARM_VADDR, 8);      // vaddr
+  arm_le(ph + 24, ARM_VADDR, 8);      // paddr
+  arm_le(ph + 32, size, 8);           // filesz
+  arm_le(ph + 40, size, 8);           // memsz
+  arm_le(ph + 48, 0x10000, 8);        // align (16K pages ok)
+}
 
 /*
- * ARM image = cut of ivm-lib-arm.bin (IVML, same as .tap/.sim) + generated
- * code. Final link is clang -nostdlib -static so Termux/Android gets a
- * valid ELF; the slice is .incbin'd and symbols are offsets into it.
+ * ARM image = ELF header + generated code + cut of ivm-lib-arm.bin
+ * (IVML, same as .tap/.sim). No assembler or linker: the code is
+ * emitted as words, and the lib cut is position independent (adr/bl).
+ *
+ * Two passes: the first only counts, to place the _bc_N labels and
+ * the lib (forward bl's need them).
  */
 int arm_host_image(uchar *blob, const char *outfile) {
   const BlobHeader *bh = (const BlobHeader *)blob;
   const uchar *code;
   word code_len, i, n, main_bc, hcall, hcon, hdata, ncall, v, w;
-  word len, memsz, cidx, vec_bc[64], img[256];
+  word memsz, cidx, vec_bc[64], img[256];
   word libbeg, libend, floor, top;
   word need_putchar = 0, need_printstr = 0, need_putnum = 0;
-  uchar seen0;
-  char sfile[256], bfile[256], cmd[1024];
-  FILE *fs, *fb;
+  unsigned *lab = NULL, lib, size = 0, pass;
+  uchar *file = NULL;
+  FILE *f;
   int ok = 0;
 
   if (!outfile) outfile = "a.x";
@@ -443,10 +506,10 @@ int arm_host_image(uchar *blob, const char *outfile) {
     return 0;
   }
 
-  len = bh->len; memsz = bh->memsz; cidx = bh->constidx;
+  memsz = bh->memsz; cidx = bh->constidx;
   hcall = bh->call; hcon = bh->con; hdata = bh->data;
   code = blob + bh->code;
-  code_len = (word)((hdata > bh->code) ? (hdata - bh->code) : (len - bh->code));
+  code_len = (word)((hdata > bh->code) ? (hdata - bh->code) : (bh->len - bh->code));
   main_bc = (word)(bh->main - bh->code);
   if (main_bc >= code_len) main_bc = 0;
 
@@ -456,15 +519,15 @@ int arm_host_image(uchar *blob, const char *outfile) {
     vec_bc[i] = (word)((blob[hcall + 2 * i] | (blob[hcall + 2 * i + 1] << 8))
                        - bh->code);
 
+  // constants
   memset(img, 0, sizeof img);
   if (memsz > 256) memsz = 256;
-  seen0 = 0;
   for (i = 0; cidx + i < memsz; i++) {
     w = (word)(blob[hcon + 2 * i] | (blob[hcon + 2 * i + 1] << 8));
-    if (!w) seen0 = 1;
     if (w) img[cidx + i] = w;
   }
 
+  // lib cut: what the code calls
   for (i = 0; i < code_len; i += n) {
     uchar op = code[i];
     n = ivm_oplen(code + i);
@@ -478,7 +541,6 @@ int arm_host_image(uchar *blob, const char *outfile) {
   if (need_putchar || need_printstr) top = hl_sym("_opputchar");
   if (need_printstr) top = hl_sym("_opprintstr");
   if (need_putnum) top = hl_sym("_opputnum");
-  /* always keep exit in the cut */
   if (hl_sym("_ivmlib_exit") > top) top = hl_sym("_ivmlib_exit");
   libbeg = hl_sym("_ivmlib_init");
   libend = hl_cut(top, floor);
@@ -487,125 +549,90 @@ int arm_host_image(uchar *blob, const char *outfile) {
          libbeg, libend, (unsigned)(libend - libbeg),
          (unsigned)main_bc, (unsigned)ncall);
 
-  snprintf(bfile, sizeof bfile, "%s.libbin", outfile);
-  snprintf(sfile, sizeof sfile, "%s.arm.s", outfile);
-  remove(bfile); remove(sfile);
+  lab = calloc((size_t)code_len + 1, sizeof *lab);
+  if (!lab) goto done;
 
-  fb = fopen(bfile, "wb");
-  if (!fb) { printf("%%JIT arm: cannot write %s\n", bfile); return 0; }
-  fwrite(HL(libbeg), 1, (size_t)(libend - libbeg), fb);
-  fclose(fb);
+  #define LIB(s) (lib + (unsigned)(hl_sym(s) - libbeg))
 
-  fs = fopen(sfile, "w");
-  if (!fs) { printf("%%JIT arm: cannot write %s\n", sfile); return 0; }
+  for (pass = 0; pass < 2; pass++) {
+    if (pass) {
+      lib = arm_at;
+      size = lib + (unsigned)(libend - libbeg);
+      file = calloc(1, size);
+      if (!file) goto done;
+      arm_out = file;
+    }
+    arm_at = ARM_HDR;
 
-  fprintf(fs, "// generated by ivm-jit -tarm (cut lib + codegen)\n");
-  fprintf(fs, "\t.arch armv8-a\n\t.text\n\t.globl\t_start\n\t.align\t2\n\n");
+    // _start
+    arm_em(A_PUSH);
+    arm_br(A_BL, lab[main_bc]);
+    arm_em(A_POP);
+    arm_br(A_B, LIB("_ivmlib_exit"));
 
-  /* symbol addresses = base of incbin + (template_addr - libbeg) */
-  fprintf(fs, "\t.set\t_opputchar, lib_base + %u\n",
-          (unsigned)(hl_sym("_opputchar") - libbeg));
-  fprintf(fs, "\t.set\t_opprintstr, lib_base + %u\n",
-          (unsigned)(hl_sym("_opprintstr") - libbeg));
-  fprintf(fs, "\t.set\t_opputnum, lib_base + %u\n",
-          (unsigned)(hl_sym("_opputnum") - libbeg));
-  fprintf(fs, "\t.set\t_ivmlib_exit, lib_base + %u\n\n",
-          (unsigned)(hl_sym("_ivmlib_exit") - libbeg));
+    for (i = 0; i < code_len; i += n) {
+      uchar op = code[i];
+      int is_entry;
+      n = ivm_oplen(code + i);
+      if (!n) n = 1;
 
-  fprintf(fs, "_start:\n");
-  fprintf(fs, "\tstp\tx29, x30, [sp, #-16]!\n");
-  fprintf(fs, "\tbl\t_bc_%u\n", (unsigned)main_bc);
-  fprintf(fs, "\tldp\tx29, x30, [sp], #16\n");
-  fprintf(fs, "\tb\t_ivmlib_exit\n\n");
+      is_entry = (i == main_bc);
+      for (v = 0; v < ncall; v++)
+        if (vec_bc[v] == i) is_entry = 1;
 
-  for (i = 0; i < code_len; i += n) {
-    uchar op = code[i];
-    int is_entry;
-    n = ivm_oplen(code + i);
-    if (!n) n = 1;
+      lab[i] = arm_at;
+      if (is_entry) arm_em(A_PUSH);
 
-    is_entry = (i == main_bc);
-    for (v = 0; v < ncall; v++)
-      if (vec_bc[v] == i) is_entry = 1;
-
-    fprintf(fs, "_bc_%u:\n", (unsigned)i);
-    if (is_entry)
-      fprintf(fs, "\tstp\tx29, x30, [sp, #-16]!\n");
-
-    if (op == '"') {
-      fprintf(fs, "\tbl\t_opprintstr\n\t.asciz\t\"");
-      for (v = 1; v < n - 1; v++) {
-        uchar c = code[i + v];
-        if (c == '"' || c == '\\') fputc('\\', fs);
-        if (c == '\n') { fputs("\\n", fs); continue; }
-        if (c == '\t') { fputs("\\t", fs); continue; }
-        if (c >= 32 && c < 127) fputc((int)c, fs);
-        else fprintf(fs, "\\x%02x", c);
+      // inline string: _opprintstr resumes at the next word
+      if (op == '"') {
+        arm_br(A_BL, LIB("_opprintstr"));
+        for (v = 1; v < n - 1; v++) arm_b(code[i + v]);
+        arm_b(0);
+        while (arm_at & 3) arm_b(0);
+        continue;
       }
-      fprintf(fs, "\"\n\t.align\t2\n");
-      continue;
-    }
 
-    if (op >= 0xC0) {
-      v = (word)(op - 0xC0);
-      if (v < ncall)
-        fprintf(fs, "\tbl\t_bc_%u\n", (unsigned)vec_bc[v]);
-      if (i == main_bc)
-        fprintf(fs, "\tldp\tx29, x30, [sp], #16\n\tret\n");
-      continue;
-    }
+      // call
+      if (op >= 0xC0) {
+        v = (word)(op - 0xC0);
+        if (v < ncall) arm_br(A_BL, lab[vec_bc[v]]);
+        if (i == main_bc) { arm_em(A_POP); arm_em(A_RET); }
+        continue;
+      }
 
-    switch (op) {
-    case 'N':
-      fprintf(fs, "\tmov\tw0, #'\\n'\n\tbl\t_opputchar\n");
-      break;
-    case 'E':
-      fprintf(fs, "\tbl\t_opputchar\n");
-      break;
-    case '.':
-      fprintf(fs, "\tbl\t_opputnum\n");
-      break;
-    case 'X':
-      fprintf(fs, "\tldp\tx29, x30, [sp], #16\n\tret\n");
-      break;
-    case 'q':
-      fprintf(fs, "\tmov\tx0, #0\n\tldp\tx29, x30, [sp], #16\n\tret\n");
-      break;
-    case 'L': {
-      uchar s = (i + 1 < code_len) ? code[i + 1] : 0;
-      fprintf(fs, "\tmov\tx0, #%u\n", (unsigned)img[s]);
-      break;
+      switch (op) {
+      case 'N': arm_mov('\n');
+      case 'E': arm_br(A_BL, LIB("_opputchar")); break;
+      case '.': arm_br(A_BL, LIB("_opputnum")); break;
+      case 'q': arm_mov(0);
+      case 'X': arm_em(A_POP); arm_em(A_RET); break;
+      case 'L': arm_mov(img[(i + 1 < code_len) ? code[i + 1] : 0]); break;
+      default:
+        if (op < 32) arm_mov(img[op]);
+        break;
+      }
     }
-    default:
-      if (op < 32)
-        fprintf(fs, "\tmov\tx0, #%u\n", (unsigned)img[op]);
-      break;
-    }
+    arm_em(A_POP); arm_em(A_RET);
   }
-  fprintf(fs, "\tldp\tx29, x30, [sp], #16\n\tret\n\n");
+  #undef LIB
 
-  /* cut library bytes (same role as fwrite(HL(libbeg)..) for .sim/.tap) */
-  fprintf(fs, "\t.align\t2\nlib_base:\n\t.incbin\t\"%s\"\n", bfile);
-  fclose(fs);
+  // lib cut, then the header
+  memcpy(file + lib, HL(libbeg), (size_t)(libend - libbeg));
+  arm_elf(file, size, ARM_HDR);
 
-  snprintf(cmd, sizeof cmd,
-           "clang -nostdlib -static -o '%s' '%s' 2>&1", outfile, sfile);
-  printf("%%JIT arm: %s\n", cmd);
-  if (system(cmd) != 0) {
-    printf("%%JIT arm: link failed\n");
-    remove(outfile);
-    goto done;
-  }
-  {
-    char c2[512];
-    snprintf(c2, sizeof c2, "chmod +x '%s'", outfile);
-    system(c2);
-  }
-  printf("--- JIT: wrote %s (arm) lib %u B cut + codegen (clang) ---\n",
-         outfile, (unsigned)(libend - libbeg));
+  f = fopen(outfile, "wb");
+  if (!f) { printf("%%JIT arm: cannot write %s\n", outfile); goto done; }
+  fwrite(file, 1, size, f);
+  fclose(f);
+  chmod(outfile, 0755);
+
+  printf("--- JIT: wrote %s (arm) %u B: lib %u B cut + code %u B ---\n",
+         outfile, size, (unsigned)(libend - libbeg), lib - ARM_HDR);
   ok = 1;
 
-done:
+ done:
+  arm_out = NULL;
+  free(lab); free(file);
   return ok;
 }
 
