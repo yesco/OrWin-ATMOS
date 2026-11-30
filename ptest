@@ -531,21 +531,45 @@ def test(t):
     return results(t, res, have_ivm)
 
 
+def fast_cpus():
+    """the cpus of the highest max clock (big.LITTLE: the big ones), or
+    None (not known: no pinning)"""
+    f = {}
+    for c in glob.glob("/sys/devices/system/cpu/cpu[0-9]*/cpufreq/cpuinfo_max_freq"):
+        try:
+            f[int(re.search(r"cpu(\d+)/", c).group(1))] = int(open(c).read())
+        except (OSError, ValueError):
+            pass
+    if not f or not hasattr(os, "sched_setaffinity"):
+        return None
+    top = max(f.values())
+    return {c for c, v in f.items() if v == top}
+
+
 def bench(exe):
     """exe's time per run, us: run back to back until 1 s of user + sys
     (the kernel's children total: one run is too noisy to time alone),
-    output to /dev/null. Startup counts: the exec, and for clang's its
-    dynamic loader. A run slower than 1 s: just once."""
+    output to /dev/null. On the fastest cpus only (big.LITTLE: a run on
+    a little one is ~1.5x, the spread was ~15%; pinned ~1-3%). Startup
+    counts: the exec, and for clang's its dynamic loader. A run slower
+    than 1 s: just once."""
     def cpu():
         ru = resource.getrusage(resource.RUSAGE_CHILDREN)
         return ru.ru_utime + ru.ru_stime
+    fast, old = fast_cpus(), None
+    if fast:
+        old = os.sched_getaffinity(0)
+        os.sched_setaffinity(0, fast)
     t0, n = cpu(), 0
     while cpu() - t0 < 1.0 and n < 100000:
         subprocess.run([exe], stdin=subprocess.DEVNULL,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         n += 1
     us = int((cpu() - t0) * 1e6 / n)
-    out.write("--- BENCH: %s: %d us (%d runs)\n" % (exe, us, n))
+    if old:
+        os.sched_setaffinity(0, old)
+    out.write("--- BENCH: %s: %d us (%d runs, cpus %s)\n" %
+              (exe, us, n, ",".join(map(str, sorted(fast))) if fast else "any"))
     return us
 
 
