@@ -63,82 +63,30 @@
 	.align 2
 
 // =====================================================================
-// ELF entry (Linux aarch64). Falls into the same init chain the 6502
-// library uses so cuts stay meaningful.
+// Startup: nothing to do on arm. The JIT's own _start calls main and
+// branches here with X0 = exit code, so an image's cut 0 is just exit.
+//
+// The 6502 startup chain (bss / zp clear, zp copy) has no arm job:
+// - its labels stay, zero size, so the shared symbols resolve
+// - they sit before exit, below cut 0 (a cut is "top >= cutN")
+//
+// Lib alone: entry is exit, X0 is 0 from the kernel, so exit 0.
 // =====================================================================
-_start:
 _ivmlib_init:
-	// bss zero: dummy for now (patched lengths were 6502 image fields)
-	mov	w0, #0
 _ivmlib_bssp:
-	mov	w1, #0
 _ivmlib_bssr:
-	// fall through
-
 _ivmlib_zpclr:
-	// -z zero: dummy
-	mov	w0, #0
 _ivmlib_zpclen:
-	mov	w1, #0
 _ivmlib_zpcn:
 _ivmlib_zpcdst:
-	// fall through
-
 _ivmlib_zpinit:
-	// -z copy: dummy
-	mov	w0, #0
 _ivmlib_zplen:
-	// fall through
-
-// =====================================================================
-// Startup: call generated code at _ivmlib_entry, then exit with X0.
-// The JIT (ivm-jit.c -tarm) supplies _ivmlib_entry; the lib's own
-// definition below is a weak fallback (exit 0) when linking the lib alone.
-// =====================================================================
 _ivmlib_start:
-	bl	_ivmlib_entry
-	// X0 = ACC / exit code from the program
+_ivmlib_entry:
+_start:
+_ivmlib_exit:
 	mov	x8, #93			// SYS_exit
 	svc	#0
-
-// Weak fallback if the JIT object is not linked (lib-only build).
-// JIT-generated object provides the strong _ivmlib_entry (overrides this).
-	.weak	_ivmlib_entry
-_ivmlib_entry:
-	mov	x0, #0
-	b	_ivmlib_exit
-
-_ivmlib_exit:
-	mov	x8, #93
-	svc	#0
-
-// =====================================================================
-// EXAMPLE - not part of the production startup. Build with
-//   clang ... -DEXAMPLE ivm-lib-arm.asm
-// to run the old hard-coded Hello / 4711 / exit 42 demo instead.
-// =====================================================================
-#ifdef EXAMPLE
-_example_start:
-	mov	w0, #'H'
-	bl	_opputchar
-	mov	w0, #'W'
-	bl	_opputchar
-	mov	w0, #'\n'
-	bl	_opputchar
-
-	bl	_opprintstr
-	.asciz	"Hello World!\n"
-	.align	2
-
-	mov	x0, #4711
-	bl	_opputnum
-	mov	w0, #'\n'
-	bl	_opputchar
-
-	mov	x0, #42
-	mov	x8, #93
-	svc	#0
-#endif
 
 // ---- cut 0: an -o image ends here if it calls nothing ----
 _ivmlib_cut0:
@@ -147,10 +95,8 @@ _ivmlib_cut0:
 // Memset (dummy for now)
 // =====================================================================
 _opmemset:
-	ret
-	.align 3
 _opmemset_adr:
-	.quad	0
+	ret
 
 // ---- cut 1: ... no printing ----
 _ivmlib_cut1:
@@ -401,3 +347,32 @@ _ivmlib_run:
 // =====================================================================
 _ivmlib_end:
 	// end of the library image
+
+// =====================================================================
+// EXAMPLE - not part of any cut (it's past _ivmlib_end).
+//
+// Note: .asm isn't preprocessed, so #ifdef doesn't hide it. Was in
+// cut 0 before: every image carried it.
+//
+// The old hard-coded Hello / 4711 / exit 42 demo.
+// =====================================================================
+_example_start:
+	mov	w0, #'H'
+	bl	_opputchar
+	mov	w0, #'W'
+	bl	_opputchar
+	mov	w0, #'\n'
+	bl	_opputchar
+
+	bl	_opprintstr
+	.asciz	"Hello World!\n"
+	.align	2
+
+	mov	x0, #4711
+	bl	_opputnum
+	mov	w0, #'\n'
+	bl	_opputchar
+
+	mov	x0, #42
+	mov	x8, #93
+	svc	#0

@@ -494,7 +494,7 @@ int arm_host_image(uchar *blob, const char *outfile) {
   word libbeg, libend, floor, top;
   word need_putchar = 0, need_printstr = 0, need_putnum = 0;
   unsigned *lab = NULL, lib, size = 0, pass;
-  uchar *file = NULL;
+  uchar *file = NULL, *fn = NULL, saves = 0, dead = 0;
   FILE *f;
   int ok = 0;
 
@@ -527,30 +527,37 @@ int arm_host_image(uchar *blob, const char *outfile) {
     if (w) img[cidx + i] = w;
   }
 
+  // functions: fn[entry] = 1, | 2 when it calls (then it saves x30)
+  lab = calloc((size_t)code_len + 1, sizeof *lab);
+  fn = calloc((size_t)code_len + 1, 1);
+  if (!lab || !fn) goto done;
+  fn[main_bc] = 1;
+  for (v = 0; v < ncall; v++)
+    if (vec_bc[v] < code_len) fn[vec_bc[v]] = 1;
+
   // lib cut: what the code calls
-  for (i = 0; i < code_len; i += n) {
+  for (i = 0, w = 0; i < code_len; i += n) {
     uchar op = code[i];
     n = ivm_oplen(code + i);
     if (!n) n = 1;
+    if (fn[i]) w = i;
     if (op == '"') need_printstr = 1;
     if (op == 'N' || op == 'E') need_putchar = 1;
     if (op == '.') need_putnum = 1;
+    if (op == '"' || op == 'N' || op == 'E' || op == '.' || op >= 0xC0)
+      fn[w] |= 2;
   }
-  floor = hl_sym("_ivmlib_start");
+  floor = hl_sym("_ivmlib_exit");
   top = floor;
   if (need_putchar || need_printstr) top = hl_sym("_opputchar");
   if (need_printstr) top = hl_sym("_opprintstr");
   if (need_putnum) top = hl_sym("_opputnum");
-  if (hl_sym("_ivmlib_exit") > top) top = hl_sym("_ivmlib_exit");
   libbeg = hl_sym("_ivmlib_init");
   libend = hl_cut(top, floor);
 
   printf("--- JIT arm: lib $%04X-$%04X (%u B cut), main @%u, %u vecs ---\n",
          libbeg, libend, (unsigned)(libend - libbeg),
          (unsigned)main_bc, (unsigned)ncall);
-
-  lab = calloc((size_t)code_len + 1, sizeof *lab);
-  if (!lab) goto done;
 
   #define LIB(s) (lib + (unsigned)(hl_sym(s) - libbeg))
 
@@ -564,24 +571,28 @@ int arm_host_image(uchar *blob, const char *outfile) {
     }
     arm_at = ARM_HDR;
 
-    // _start
-    arm_em(A_PUSH);
+    // _start: never returns, so no save
     arm_br(A_BL, lab[main_bc]);
-    arm_em(A_POP);
     arm_br(A_B, LIB("_ivmlib_exit"));
 
-    for (i = 0; i < code_len; i += n) {
+    // return: x30 back if saved, then up to the next function is dead
+    #define RETURN() do { \
+      if (saves) arm_em(A_POP); \
+      arm_em(A_RET); dead = 1; } while (0)
+
+    for (i = 0, saves = dead = 0; i < code_len; i += n) {
       uchar op = code[i];
-      int is_entry;
       n = ivm_oplen(code + i);
       if (!n) n = 1;
 
-      is_entry = (i == main_bc);
-      for (v = 0; v < ncall; v++)
-        if (vec_bc[v] == i) is_entry = 1;
-
       lab[i] = arm_at;
-      if (is_entry) arm_em(A_PUSH);
+
+      // function entry: a leaf saves nothing
+      if (fn[i]) {
+        saves = (uchar)(fn[i] & 2); dead = 0;
+        if (saves) arm_em(A_PUSH);
+      }
+      if (dead) continue;
 
       // inline string: _opprintstr resumes at the next word
       if (op == '"') {
@@ -596,7 +607,7 @@ int arm_host_image(uchar *blob, const char *outfile) {
       if (op >= 0xC0) {
         v = (word)(op - 0xC0);
         if (v < ncall) arm_br(A_BL, lab[vec_bc[v]]);
-        if (i == main_bc) { arm_em(A_POP); arm_em(A_RET); }
+        if (i == main_bc) RETURN();
         continue;
       }
 
@@ -605,15 +616,16 @@ int arm_host_image(uchar *blob, const char *outfile) {
       case 'E': arm_br(A_BL, LIB("_opputchar")); break;
       case '.': arm_br(A_BL, LIB("_opputnum")); break;
       case 'q': arm_mov(0);
-      case 'X': arm_em(A_POP); arm_em(A_RET); break;
+      case 'X': RETURN(); break;
       case 'L': arm_mov(img[(i + 1 < code_len) ? code[i + 1] : 0]); break;
       default:
         if (op < 32) arm_mov(img[op]);
         break;
       }
     }
-    arm_em(A_POP); arm_em(A_RET);
+    if (!dead) RETURN();
   }
+  #undef RETURN
   #undef LIB
 
   // lib cut, then the header
@@ -632,7 +644,7 @@ int arm_host_image(uchar *blob, const char *outfile) {
 
  done:
   arm_out = NULL;
-  free(lab); free(file);
+  free(lab); free(fn); free(file);
   return ok;
 }
 
