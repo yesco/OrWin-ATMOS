@@ -84,3 +84,7 @@ if [ "$RUN" = 1 ]; then
   printf "=> %s\n" "$code"
 fi
 echo "jit-arm: done"
+
+echo
+ls -l $OUT
+echo
