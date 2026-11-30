@@ -48,17 +48,18 @@ import difflib, os, re, signal, subprocess, sys
 # | head: quiet, no BrokenPipeError
 signal.signal(signal.SIGPIPE, signal.SIG_DFL)
 
-# A result line, as ptest's results() prints it:
-# = 257,604 cycles (  343 bytes) - ivm   - test-addr  DIFFERS 6/6  2.92 B/BC
-# =     norun cycles ( 1003 bytes) - ztap  - test-addr  2.89 B/BC
-# =   162 ops (  343 B, 267 BC) - ivm   - test-addr     (./ptest-host)
-# = norun ( 1003 B) - zpjit - test-addr  2.92 B/BC
-# =             - native ( 9120 B)           - arm   - test-addr  TODO
-# =       - FAILED                - asm   - test-addr
-RES = re.compile(r"^= +(?:(?P<cyc>[\d,]+|norun|-)(?: +(?:cycles|ops|native))? +"
+# A result line, as ptest's results() prints it (and the older ones:
+# cycles / bytes, DIFFERS before the B/BC):
+# = 257,604 cyc (  343 B) - ivm    - test-addr  DIFFERS 6/6
+# =   norun cyc ( 1003 B) - ztap   - test-addr   2.89 B/BC
+# =     162 ops (  343 B) - ivm    - test-addr  267 BC     (./ptest-host)
+# =   1,549 us  ( 1025 B) - arm-Or - test-addr   7.71 B/BC  DIFFERS 1/6
+# =       - FAILED        - asm    - test-addr
+RES = re.compile(r"^= +(?:(?P<cyc>[\d,]+|norun|-)"
+                 r"(?: +(?:cycles|cyc|ops|native|us))? +"
                  r"\( *(?P<size>\d+|\?) (?:bytes|B)[^)]*\)"
-                 r"|- FAILED) +- (?P<be>\w+) +- (?P<test>\S+)"
-                 r"(?:  DIFFERS (?P<da>\d+)/(?P<db>\d+))?")
+                 r"|- FAILED) +- (?P<be>[\w-]+) +- (?P<test>\S+)"
+                 r"(?:.*?  DIFFERS (?P<da>\d+)/(?P<db>\d+))?")
 
 # Colors
 C = {"red": "31", "green": "32", "yellow": "33", "blue": "34",

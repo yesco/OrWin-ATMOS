@@ -88,7 +88,7 @@ OSCAR64 = os.environ.get("OSCAR64",
 RAX = "../oricCompilerBenchmark/playground"
 TMP = "TMP"
 ARM = platform.machine() in ("aarch64", "arm64")   # the arm backend runs
-W = 13           # the count column: 6,900,000,000 (dispatch-loop's ivm)
+W = 11           # the count column (wider when one is: 6,900,000,000)
 
 out = None       # the whole run's log (TMP)
 res_out = None   # the = lines (ptest.out)
@@ -681,23 +681,20 @@ def results(t, res, have_ivm):
     # (wider only if a count is), its unit, the size; - BACKEND - TEST
     # lines up. -host: ivm's BC count inside the parens, the others pad
     w = max([len("{:,}".format(c or 0)) for _, c, *_ in res] + [W])
-    bunit = "B" if host else "bytes"
     bc = last_int(r"\(BC: (\d+)\)",
                   open(t + ".jit-build.log", encoding="latin-1").read()
                   if host and os.path.exists(t + ".jit-build.log") else "")
     ivm_size = fsize(t + ".ivm") if have_ivm else None
 
     def row(num, unit, size, name, tail=""):
-        sz = "(%5s %s)" % ("?" if size is None else size, bunit)
-        if host:
-            sz = ("(%5s B, %5d BC)" % (size, bc) if name == "ivm" and bc
-                  else sz + " " * 10)
-        say("= %s %-6s %s - %-6s - %s%s" %
+        sz = "(%5s B)" % ("?" if size is None else size)
+        if host and name == "ivm" and bc:
+            tail = "  %d BC" % bc + tail
+        say("= %s %-3s %s - %-6s - %s%s" %
             (num.rjust(w), unit, sz, name, n, tail))
 
     def failed(name):
-        say("= %s %-*s - %-6s - %s" %
-            ("-".rjust(w), 6 + 1 + (19 if host else 13), "FAILED", name, n))
+        say("= %s %-13s - %-6s - %s" % ("-".rjust(w), "FAILED", name, n))
         say("= %s %s" % (" " * w, repro(name, t)))
 
     if not have_ivm:
@@ -711,10 +708,10 @@ def results(t, res, have_ivm):
         if st == "FAILED":
             failed(name)
         elif st == "norun":
-            row("norun", "" if host else "cycles", size, name, bbc)
+            row("norun", "" if host else "cyc", size, name, bbc)
         else:
             unit = ("ops" if host and name == "ivm" else
-                    "us" if name in NATIVE else "cycles")
+                    "us" if name in NATIVE else "cyc")
             num = "-" if cyc is None else "{:,}".format(cyc)
             row(num, unit, size, name, bbc + ("  " + st if st else ""))
             if st and st != "TODO":
