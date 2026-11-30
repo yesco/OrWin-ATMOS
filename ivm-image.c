@@ -478,6 +478,10 @@ static void arm_b(uchar c) {
 #define AR_REST  0xAA1403E0u           // mov x0, x20
 
 // R: the frame saved on sp (imm12 << 10)
+// x y: ACC (the last arg) up
+#define AR_MOV1  0xAA0003E1u           // mov x1, x0
+#define AR_MOV2  0xAA0003E2u           // mov x2, x0
+
 #define AR_SUBSP 0xD10003FFu           // sub sp, sp, #imm
 #define AR_ADDSP 0x910003FFu           // add sp, sp, #imm
 #define AR_LDRSP 0xF94003E9u           // ldr x9, [sp, #imm*8]
@@ -610,6 +614,17 @@ static void arm_syms(void) {
   fclose(f);
 }
 
+// K V $ x y: their lib routine (x y: by id, as ivm_libv[])
+static const char *arm_lib(uchar op, uchar id) {
+  static const char *xy[] = {
+    "_opstrcmp", "_opstrncmp", "_opmemcmp", "_opstrchr", "_opmemchr",
+    "_opstrcpy", "_opstrncpy" };
+  if (op == 'K') return "_opgetchar";
+  if (op == 'V') return "_opmove";
+  if (op == '$') return "_opstrlen";
+  return id >= 16 && id < 16 + 7 ? xy[id - 16] : "_ivmlib_exit";
+}
+
 /*
  * ARM image = ELF header + generated code + cut of ivm-lib-arm.bin
  * (IVML, same as .tap/.sim). No assembler or linker: the code is
@@ -628,7 +643,7 @@ int arm_host_image(uchar *blob, const char *outfile) {
   uchar rel[256], seen0 = 0;
   word libbeg, libend, floor, top;
   word need_putchar = 0, need_printstr = 0, need_putnum = 0;
-  word need_memset = 0, need_malloc = 0;
+  word need_memset = 0, need_malloc = 0, need_lib = 0;
   unsigned *lab = NULL, lib, size = 0, pass, hdr, text, d = 0, dmem;
   uchar *file = NULL, *fn = NULL, *tgt = NULL, saves = 0, dead = 0, fp = 0, bad = 0;
   FILE *f;
@@ -730,7 +745,11 @@ int arm_host_image(uchar *blob, const char *outfile) {
     if (op == '.' || op == 'W') need_putnum = 1;
     if (op == 'm') need_memset = 1;
     if (op == 'M') need_malloc = 1;
-    if ((op && strchr("\"PNEO.WMmR", op)) || op >= 0xC0)
+    if (op && strchr("KV$xy", op)) {
+      v = hl_sym(arm_lib(op, code[i + 1]));
+      if (v > need_lib) need_lib = v;
+    }
+    if ((op && strchr("\"PNEO.WMmRKV$xy", op)) || op >= 0xC0)
       fn[w] |= 2;
   }
   floor = hl_sym("_ivmlib_exit");
@@ -740,6 +759,7 @@ int arm_host_image(uchar *blob, const char *outfile) {
   if (need_printstr) top = hl_sym("_opprintstr");
   if (need_putnum) top = hl_sym("_opputnum");
   if (need_malloc) top = hl_sym("_opmalloc");
+  if (need_lib > top) top = need_lib;
   libbeg = hl_sym("_ivmlib_init");
   libend = hl_cut(top, floor);
 
@@ -968,6 +988,24 @@ int arm_host_image(uchar *blob, const char *outfile) {
         arm_bc(AR_BC | (code[t] == 'u' ? C_LO : C_LS), lab[t + 4]);
         break;
       }
+
+      // K: ACC = getchar(), -1 at EOF
+      case 'K': arm_br(AR_BL, LIB("_opgetchar")); break;
+
+      // V d s n: memmove, ACC = mem[d]. $ s: strlen
+      case 'V':
+        LD(0, w); LD(1, code[i + 2]); LD(2, code[i + 3]);
+        arm_br(AR_BL, LIB("_opmove"));
+        break;
+      case '$': LD(0, w); arm_br(AR_BL, LIB("_opstrlen")); break;
+
+      // x id a / y id a b: C's lib, ACC the last arg
+      case 'x': case 'y':
+        if (w < 16 || w >= 16 + 7) { bad = 1; break; }
+        if (op == 'x') { arm_em(AR_MOV1); LD(0, code[i + 2]); }
+        else { arm_em(AR_MOV2); LD(0, code[i + 2]); LD(1, code[i + 3]); }
+        arm_br(AR_BL, LIB(arm_lib(op, (uchar)w)));
+        break;
 
       // T nn f: tail call, a jump. R nn f fsz: real recursion
       //

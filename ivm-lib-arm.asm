@@ -306,41 +306,122 @@ _opfree:
 // ---- cut 5: ... no getchar ----
 _ivmlib_cut5:
 
+// _opgetchar: X0 = a byte from stdin, -1 at EOF (or an error)
 _opgetchar:
-	mov	x0, #-1			// EOF
+	sub	sp, sp, #16
+	mov	x0, #0			// stdin
+	mov	x1, sp
+	mov	x2, #1
+	mov	x8, #63			// SYS_read
+	svc	#0
+	cmp	x0, #1
+	ldrb	w0, [sp]
+	csinv	x0, x0, xzr, eq		// not 1 byte: -1
+	add	sp, sp, #16
 	ret
 
 // ---- cut 6: ... no string / memory routines ----
 _ivmlib_cut6:
 
 	.align 3
-_ivmlib_args:
-	.space	24			// a0 a1 a2 (8-byte slots for now)
+_ivmlib_args:				// 6502 only: here in X0 X1 X2
 
+// The C ones, called as C: the args in X0 X1 X2, the result in X0.
+// Pointers are real addresses, compares give -1 0 1. They use X0-X4.
+
+// _opmove: memmove(X0 dst, X1 src, X2 n), X0 = dst. Overlap: the
+// copy goes backwards when dst is above src
 _opmove:
-	ret
+	mov	x3, x0
+	cmp	x0, x1
+	b.hi	2f
+1:	cbz	x2, 3f
+	ldrb	w4, [x1], #1
+	strb	w4, [x3], #1
+	sub	x2, x2, #1
+	b	1b
+2:	cbz	x2, 3f
+	sub	x2, x2, #1
+	ldrb	w4, [x1, x2]
+	strb	w4, [x0, x2]
+	b	2b
+3:	ret
+
+// _opstrlen: X0 = strlen(X0)
 _opstrlen:
-	mov	x0, #0
+	mov	x1, x0
+1:	ldrb	w2, [x1], #1
+	cbnz	w2, 1b
+	sub	x0, x1, x0
+	sub	x0, x0, #1
 	ret
+
+// strcmp falls into strncmp, n: all
 _opstrcmp:
-	mov	x0, #0
-	ret
+	mov	x2, #-1
 _opstrncmp:
-	mov	x0, #0
+1:	cbz	x2, 8f
+	ldrb	w3, [x0], #1
+	ldrb	w4, [x1], #1
+	sub	x2, x2, #1
+	cmp	w3, w4
+	b.ne	9f
+	cbnz	w3, 1b
+8:	mov	x0, #0
 	ret
+9:	mov	x0, #1			// the first that differs, unsigned
+	cneg	x0, x0, lo
+	ret
+
 _opmemcmp:
-	mov	x0, #0
-	ret
+1:	cbz	x2, 8b
+	ldrb	w3, [x0], #1
+	ldrb	w4, [x1], #1
+	sub	x2, x2, #1
+	cmp	w3, w4
+	b.ne	9b
+	b	1b
+
+// _opstrchr: X0 = where the byte X1 is in X0, or 0 (the NUL is found)
 _opstrchr:
-	mov	x0, #0
-	ret
+	and	w1, w1, #0xff
+1:	ldrb	w3, [x0]
+	cmp	w3, w1
+	b.eq	2f
+	cbz	w3, 8b
+	add	x0, x0, #1
+	b	1b
+2:	ret
+
 _opmemchr:
-	mov	x0, #0
-	ret
+	and	w1, w1, #0xff
+1:	cbz	x2, 8b
+	ldrb	w3, [x0]
+	cmp	w3, w1
+	b.eq	2b
+	add	x0, x0, #1
+	sub	x2, x2, #1
+	b	1b
+
+// _opstrcpy: X0 = dst, the NUL copied too
 _opstrcpy:
+	mov	x3, x0
+1:	ldrb	w4, [x1], #1
+	strb	w4, [x3], #1
+	cbnz	w4, 1b
 	ret
+
+// _opstrncpy: n bytes: after the NUL, more NULs (src stays on it)
 _opstrncpy:
-	ret
+	mov	x3, x0
+1:	cbz	x2, 2f
+	ldrb	w4, [x1]
+	strb	w4, [x3], #1
+	sub	x2, x2, #1
+	cbz	w4, 1b
+	add	x1, x1, #1
+	b	1b
+2:	ret
 
 // ---- cut 7 ----
 _ivmlib_cut7:
