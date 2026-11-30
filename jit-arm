@@ -1,0 +1,88 @@
+#!/bin/sh
+# jit-arm — take a .ivm bytecode file and produce a Linux aarch64 ELF
+# that embeds the runtime library (ivm-lib-arm) and (later) the JIT
+# output. For now this is pure plumbing: assemble the lib, which itself
+# prints "HW" and exits. The .ivm argument is accepted but not yet
+# compiled.
+#
+# Usage:
+#   ./jit-arm [options] file.ivm
+#   ./jit-arm              # just build/run the bare lib (prints HW)
+#
+# Environment / tools:
+#   Prefers aarch64-linux-gnu-{as,ld}, falls back to native as/ld when
+#   already on aarch64, or to clang -target aarch64-linux-gnu.
+
+set -e
+
+DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+ASM="$DIR/ivm-lib-arm.asm"
+OUT="a.out"
+RUN=1
+IVM=""
+
+usage() {
+  echo "usage: $0 [-o outfile] [-r] [file.ivm]" >&2
+  echo "  -o outfile   write ELF here (default a.out)" >&2
+  echo "  -c           compilie only (unless say -r too)" >&2
+  echo "  -r           run the resulting binary after building (default)" >&2
+  exit 1
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) OUT="$2"; shift 2 ;;
+    -r) RUN=1; shift ;;
+    -h|--help) usage ;;
+    -*) echo "unknown option: $1" >&2; usage ;;
+    *)  IVM="$1"; shift ;;
+  esac
+done
+
+# --- locate assembler / linker ------------------------------------------
+AS=
+LD=
+CC=
+
+if command -v aarch64-linux-gnu-as >/dev/null 2>&1; then
+  AS=aarch64-linux-gnu-as
+  LD=aarch64-linux-gnu-ld
+elif [ "$(uname -m)" = "aarch64" ] || [ "$(uname -m)" = "arm64" ]; then
+  AS=as
+  LD=ld
+elif command -v clang >/dev/null 2>&1; then
+  CC="clang -target aarch64-linux-gnu"
+else
+  echo "jit-arm: need aarch64-linux-gnu-as/ld, native aarch64 as/ld, or clang" >&2
+  exit 1
+fi
+
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+
+OBJ="$TMP/lib.o"
+
+# --- assemble -----------------------------------------------------------
+if [ -n "$CC" ]; then
+  # clang can assemble+link in one go for a freestanding binary
+  $CC -nostdlib -static -o "$OUT" "$ASM"
+else
+  $AS -o "$OBJ" "$ASM"
+  $LD -o "$OUT" "$OBJ"
+fi
+
+echo "jit-arm: wrote $OUT (runtime only; .ivm compile not yet implemented)"
+if [ -n "$IVM" ]; then
+  echo "jit-arm: noted input $IVM (ignored for now)"
+fi
+
+# --- run (only works on aarch64 host or under qemu-user) -------
+if [ "$RUN" = 1 ]; then
+  if command -v qemu-aarch64 >/dev/null 2>&1 && [ "$(uname -m)" != "aarch64" ]; then
+    qemu-aarch64 "$OUT"
+  else
+    echo "--- RUN ARM ---"
+    "./$OUT"
+    echo "\n--- END ARM ---"
+  fi
+fi
