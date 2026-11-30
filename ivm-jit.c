@@ -3746,6 +3746,10 @@ word sim_run_blob(uchar *blob, uchar zp, uchar zp_at, word org) {
 #ifndef FR_VAL
 #define FR_VAL 1
 #endif
+#ifndef FR_RET
+#define FR_RET  0
+#define FR_PREV 2
+#endif
 
 /* AArch64 emit (same idea as 6502 em/em2): 32-bit words into arm_out */
 static uchar   *arm_out;
@@ -3930,6 +3934,7 @@ static unsigned *aj_lab;
 static uchar *aj_fn, *aj_tgt, *aj_dep, *aj_lbl, aj_bad;
 static double *aj_fw, *aj_nfw, aj_pw[8];
 static uchar aj_fp;                    // the frame base of the function
+static uchar aj_semi;                  // a ; in the code: FR_VAL is read
 static word  aj_ent;                   // the function's entry (its weight)
 
 static void arm_free(void) {
@@ -3949,7 +3954,7 @@ static word arm_scan(void) {
   memset(arm_reg, 0, sizeof arm_reg);
   memset(arm_noreg, 0, sizeof arm_noreg);
   memset(arm_score, 0, sizeof arm_score);
-  aj_bad = 0; aj_fp = 0; aj_ent = 0;
+  aj_bad = 0; aj_fp = 0; aj_ent = 0; aj_semi = 0;
 
   // functions: fn[entry] = 1, | 2 when it calls (then it saves x30)
   aj_lab = calloc((size_t)aj_len + 1, sizeof *aj_lab);
@@ -4001,6 +4006,7 @@ static word arm_scan(void) {
   for (i = 0; i < aj_len; i++) {
     if (aj_tgt[i] || aj_fn[i]) aj_lbl[i >> 3] |= (uchar)(1 << (i & 7));
     if (aj_code[i] == '`') lc_alias = 1;
+    if (aj_code[i] == ';') aj_semi = 1;
   }
 
   // function weights: 1 + its call sites' (caller's weight x 20^depth),
@@ -4731,11 +4737,17 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
       unsigned sz = ((unsigned)fsz * 8 + 15) & ~15u;
       if (f >= aj_ncall) { aj_bad = 1; break; }
       acc_need();
+      // R's save: the frame's slots arm reads (not FR_RET FR_PREV: return
+      // addresses are on sp; FR_VAL only if a ; reads it), a register
+      // stored as itself
+      #define RKEEP(v) ((v) != FR_RET && (v) != FR_PREV && ((v) != FR_VAL || aj_semi))
       if (sz) {
         arm_em(AR_SUBSP | sz << 10);
         for (v = 0; v < fsz; v++) {
-          arm_ld(9, (uchar)(nfp + v));
-          arm_em(AR_STRSP | (unsigned)v << 10);
+          if (!RKEEP(v)) continue;
+          r = (uchar)(nfp + v);
+          if (REG(r)) { arm_score[r] += arm_curw; arm_em((AR_STRSP & ~31u) | (unsigned)v << 10 | arm_reg[r]); }
+          else { arm_ld(9, r); arm_em(AR_STRSP | (unsigned)v << 10); }
         }
       }
       for (v = 0; v + 1 < nn; v++) {
@@ -4770,11 +4782,14 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
       arm_br(AR_BL, aj_lab[aj_vec[f]]);
       if (sz) {
         for (v = 0; v < fsz; v++) {
-          arm_em(AR_LDRSP | (unsigned)v << 10);
-          arm_st(9, (uchar)(nfp + v));
+          if (!RKEEP(v)) continue;
+          r = (uchar)(nfp + v);
+          if (REG(r)) { arm_score[r] += arm_curw; arm_em((AR_LDRSP & ~31u) | (unsigned)v << 10 | arm_reg[r]); }
+          else { arm_em(AR_LDRSP | (unsigned)v << 10); arm_st(9, r); }
         }
         arm_em(AR_ADDSP | sz << 10);
       }
+      #undef RKEEP
       acc_ax();
       break;
     }
