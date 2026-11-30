@@ -3762,6 +3762,8 @@ static void arm_b(uchar c) {
 #define AR_PUSH  0xA9BF7BFDu           // stp x29, x30, [sp, #-16]!
 #define AR_POP   0xA8C17BFDu           // ldp x29, x30, [sp], #16
 #define AR_RET   0xD65F03C0u           // ret
+#define AR_NOP   0xD503201Fu           // nop
+#define ARM_LOOPALIGN 16               // loop heads (arm_gen)
 #define AR_MOV   0xD2800000u           // movz xd, #imm16 (| d)
 #define AR_MOVK  0xF2800000u           // movk xd, #imm16, lsl hw * 16
 #define AR_MOVR  0xAA0003E0u           // mov xd, xm  (| m << 16 | d)
@@ -3953,9 +3955,12 @@ static word arm_scan(void) {
     v = ivm_jump(aj_code + i, i);
     if (v <= aj_len) aj_tgt[op == 'n' ? v + 4 : v] = 1;
 
-    // a jump back: its loop, one deeper (n: from its t / u)
-    if (v < i)
+    // a jump back: its loop, one deeper (n: from its t / u). Its target
+    // a loop head (aj_tgt | 2: aligned)
+    if (v < i) {
       for (k = v; k <= i; k++) if (aj_dep[k] < 7) aj_dep[k]++;
+      aj_tgt[op == 'n' ? v + 4 : v] |= 2;
+    }
 
     if (op == '"' || op == 'P') need_printstr = 1;
     if (op == 'N' || op == 'E' || op == 'O') need_putchar = 1;
@@ -4465,6 +4470,13 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
       else if (dead) acc_ax();
       else acc_label();
     }
+
+    // a loop head, -Or: at a 16 byte boundary (nops, run once on the way
+    // in; the jumps back skip them). The loop's speed then doesn't
+    // depend on where it lands (fetch blocks). Plain arm: its loops wait
+    // on memory (ldr / str), aligning them showed nothing
+    if ((aj_tgt[i] & 2) && !dead && arm_nregs)
+      while (arm_at & (ARM_LOOPALIGN - 1)) arm_em(AR_NOP);
 
     aj_lab[i] = arm_at;
 
