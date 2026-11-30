@@ -433,16 +433,21 @@ static void arm_b(uchar c) {
 
 // registers:
 // - x0  ACC
-// - x9  the operand (a slot's value), x10 scratch
+// - x9  the operand (a slot's value), x10 .. x12 scratch
 // - x19 mem base: slot s at [x19, #s * 8]
 //
 // mem[] is 64 bit words on the stack (_start), zero there.
+//
+// A word is 8 bytes on arm (no 2 byte type): pointers are real
+// addresses, word arrays step by 8. The blob's address consts (into
+// its data, or bss past its end) are relocated to the RW segment.
 
 // encodings used
 #define AR_PUSH  0xA9BF7BFDu           // stp x29, x30, [sp, #-16]!
 #define AR_POP   0xA8C17BFDu           // ldp x29, x30, [sp], #16
 #define AR_RET   0xD65F03C0u           // ret
 #define AR_MOV   0xD2800000u           // movz xd, #imm16 (| d)
+#define AR_MOVK  0xF2800000u           // movk xd, #imm16, lsl hw * 16
 #define AR_BL    0x94000000u           // bl  imm26
 #define AR_B     0x14000000u           // b   imm26
 #define AR_LDR   0xF9400260u           // ldr xd, [x19, #s * 8]  (| d, s << 10)
@@ -471,6 +476,22 @@ static void arm_b(uchar c) {
 #define AR_SAVE  0xAA0003F4u           // mov x20, x0  (W: ACC kept over putnum)
 #define AR_REST  0xAA1403E0u           // mov x0, x20
 
+// pointers: through x9 (a slot's value), index x10, x11
+#define AR_ADR   0x91000260u           // add x0, x19, #s * 8  (| s * 8 << 10)
+#define AR_LDP   0xF9400120u           // ldr x0, [x9]
+#define AR_STP   0xF9000120u           // str x0, [x9]
+#define AR_LDPB  0x39400120u           // ldrb w0, [x9]
+#define AR_STPB  0x39000120u           // strb w0, [x9]
+#define AR_LDPB1 0x38401520u           // ldrb w0, [x9], #1
+#define AR_STPB1 0x38001520u           // strb w0, [x9], #1
+#define AR_LDX   0xF86A7920u           // ldr x0, [x9, x10, lsl #3]
+#define AR_STX   0xF82A7920u           // str x0, [x9, x10, lsl #3]
+#define AR_LDXB  0x386A6920u           // ldrb w0, [x9, x10]
+#define AR_STXB  0x382A6920u           // strb w0, [x9, x10]
+#define AR_LDY   0xF86B792Cu           // ldr x12, [x9, x11, lsl #3]
+#define AR_STY12 0xF82A792Cu           // str x12, [x9, x10, lsl #3]
+#define AR_STY   0xF82B7920u           // str x0, [x9, x11, lsl #3]
+
 // compares: cmp, then cset x0 (its cond inverted in csinc)
 #define AR_CMP   0xEB09001Fu           // cmp x0, x9
 #define AR_CMP0  0xF100001Fu           // cmp x0, #0
@@ -480,21 +501,47 @@ static void arm_b(uchar c) {
 
 static void arm_mov(word imm) { arm_em(AR_MOV | ((unsigned)imm << 5)); }
 
+// xd = v: movz, then a movk per nonzero higher half
+static void arm_movx(uchar d, unsigned long v) {
+  unsigned k;
+
+  arm_em(AR_MOV | (unsigned)(v & 0xffff) << 5 | d);
+  for (k = 1; k < 4; k++)
+    if ((v >> 16 * k) & 0xffff)
+      arm_em(AR_MOVK | k << 21 | (unsigned)((v >> 16 * k) & 0xffff) << 5 | d);
+}
+
 // branch to a file offset (pc relative)
 static void arm_br(unsigned op, unsigned to) {
   arm_em(op | (((to - arm_at) >> 2) & 0x3FFFFFF));
 }
 
-// ELF64: header + one PT_LOAD of the whole file (R+X)
+// ELF64: header + a PT_LOAD of the text (R+X): header, code, lib.
+// With data or bss, a second (R+W): the data at file offset D, at
+// ARM_DATA + D (congruent mod the page). Its addresses all have a hi
+// half, so each is movz + movk: the same size in both passes.
 #define ARM_VADDR 0x200000u
-#define ARM_HDR   (64 + 56)
+#define ARM_DATA  0x10000000u
 
 static void arm_le(uchar *p, unsigned long v, int n) {
   while (n--) { *p++ = (uchar)v; v >>= 8; }
 }
 
-static void arm_elf(uchar *f, unsigned size, unsigned entry) {
-  uchar *ph = f + 64;
+static void arm_ph(uchar *ph, unsigned flags, unsigned off, unsigned long va,
+                   unsigned fsz, unsigned msz) {
+  arm_le(ph + 0, 1, 4);               // PT_LOAD
+  arm_le(ph + 4, flags, 4);
+  arm_le(ph + 8, off, 8);
+  arm_le(ph + 16, va, 8);             // vaddr
+  arm_le(ph + 24, va, 8);             // paddr
+  arm_le(ph + 32, fsz, 8);
+  arm_le(ph + 40, msz, 8);
+  arm_le(ph + 48, 0x10000, 8);        // align (16K pages ok)
+}
+
+// text: header .. lib end. d, dsz, dmem: the data segment (dmem 0: none)
+static void arm_elf(uchar *f, unsigned text, unsigned entry,
+                    unsigned d, unsigned dsz, unsigned dmem) {
 
   // ELF header
   memcpy(f, "\177ELF\2\1\1", 7);      // 64-bit, little endian, v1
@@ -505,16 +552,11 @@ static void arm_elf(uchar *f, unsigned size, unsigned entry) {
   arm_le(f + 32, 64, 8);              // phoff
   arm_le(f + 52, 64, 2);              // ehsize
   arm_le(f + 54, 56, 2);              // phentsize
-  arm_le(f + 56, 1, 2);               // phnum
+  arm_le(f + 56, dmem ? 2 : 1, 2);    // phnum
 
-  // program header
-  arm_le(ph + 0, 1, 4);               // PT_LOAD
-  arm_le(ph + 4, 5, 4);               // R + X
-  arm_le(ph + 16, ARM_VADDR, 8);      // vaddr
-  arm_le(ph + 24, ARM_VADDR, 8);      // paddr
-  arm_le(ph + 32, size, 8);           // filesz
-  arm_le(ph + 40, size, 8);           // memsz
-  arm_le(ph + 48, 0x10000, 8);        // align (16K pages ok)
+  // program headers
+  arm_ph(f + 64, 5, 0, ARM_VADDR, text, text);                // R + X
+  if (dmem) arm_ph(f + 120, 6, d, ARM_DATA + d, dsz, dmem);   // R + W
 }
 
 /*
@@ -529,10 +571,12 @@ int arm_host_image(uchar *blob, const char *outfile) {
   const BlobHeader *bh = (const BlobHeader *)blob;
   const uchar *code;
   word code_len, i, n, main_bc, hcall, hcon, hdata, ncall, v, w;
-  word memsz, cidx, vec_bc[64], img[256];
+  word memsz, cidx, vec_bc[64], bss_n = 0, data_n;
+  unsigned long img[256];
+  uchar rel[256], seen0 = 0;
   word libbeg, libend, floor, top;
   word need_putchar = 0, need_printstr = 0, need_putnum = 0;
-  unsigned *lab = NULL, lib, size = 0, pass;
+  unsigned *lab = NULL, lib, size = 0, pass, hdr, text, d = 0, dmem;
   uchar *file = NULL, *fn = NULL, saves = 0, dead = 0, fp = 0, bad = 0;
   FILE *f;
   int ok = 0;
@@ -558,13 +602,25 @@ int arm_host_image(uchar *blob, const char *outfile) {
     vec_bc[i] = (word)((blob[hcall + 2 * i] | (blob[hcall + 2 * i + 1] << 8))
                        - bh->code);
 
-  // constants
+  // constants: before the first 0 they are addresses (rel), into the
+  // data or past the blob's end (bss, the highest: its size)
   memset(img, 0, sizeof img);
+  memset(rel, 0, sizeof rel);
   if (memsz > 256) memsz = 256;
   for (i = 0; cidx + i < memsz; i++) {
     w = (word)(blob[hcon + 2 * i] | (blob[hcon + 2 * i + 1] << 8));
-    if (w) img[cidx + i] = w;
+    if (!w) seen0 = 1;
+    img[cidx + i] = w;
+    if (w && !seen0) {
+      rel[cidx + i] = 1;
+      if (w >= bh->len && (word)(w - bh->len) > bss_n) bss_n = (word)(w - bh->len);
+    }
   }
+
+  // the data segment: the blob's data, then bss (its 2 byte words: x4)
+  data_n = (word)(hdata < bh->len ? bh->len - hdata : 0);
+  dmem = (data_n || bss_n) ? ((data_n + 7u) & ~7u) + 4u * bss_n : 0;
+  hdr = dmem ? 64 + 2 * 56 : 64 + 56;
 
   // functions: fn[entry] = 1, | 2 when it calls (then it saves x30)
   lab = calloc((size_t)code_len + 1, sizeof *lab);
@@ -580,10 +636,10 @@ int arm_host_image(uchar *blob, const char *outfile) {
     n = ivm_oplen(code + i);
     if (!n) n = 1;
     if (fn[i]) w = i;
-    if (op == '"') need_printstr = 1;
+    if (op == '"' || op == 'P') need_printstr = 1;
     if (op == 'N' || op == 'E' || op == 'O') need_putchar = 1;
     if (op == '.' || op == 'W') need_putnum = 1;
-    if (op == '"' || op == 'N' || op == 'E' || op == '.' || op >= 0xC0)
+    if ((op && strchr("\"PNEO.W", op)) || op >= 0xC0)
       fn[w] |= 2;
   }
   floor = hl_sym("_ivmlib_exit");
@@ -601,14 +657,24 @@ int arm_host_image(uchar *blob, const char *outfile) {
   #define LIB(s) (lib + (unsigned)(hl_sym(s) - libbeg))
 
   for (pass = 0; pass < 2; pass++) {
+    // pass 1: the layout is known, relocate the address consts
     if (pass) {
       lib = arm_at;
-      size = lib + (unsigned)(libend - libbeg);
+      text = lib + (unsigned)(libend - libbeg);
+      d = dmem ? (text + 7) & ~7u : text;
+      size = d + (dmem ? data_n : 0);
       file = calloc(1, size);
       if (!file) goto done;
       arm_out = file;
     }
-    arm_at = ARM_HDR;
+    for (v = 0; v < 256; v++) {
+      if (!rel[v]) continue;
+      w = (word)(blob[hcon + 2 * (v - cidx)] | (blob[hcon + 2 * (v - cidx) + 1] << 8));
+      img[v] = ARM_DATA + d + (w >= bh->len
+        ? ((data_n + 7u) & ~7u) + 4u * (unsigned)(w - bh->len)
+        : (unsigned)(w - hdata));
+    }
+    arm_at = hdr;
 
     // _start: mem[] on the stack, never returns, so no save
     arm_em(AR_SUBSP | (((memsz * 8u + 15) & ~15u) << 10));
@@ -618,7 +684,7 @@ int arm_host_image(uchar *blob, const char *outfile) {
 
     // slot s: a const is an immediate, else from mem[]
     #define K(s)    ((s) >= cidx)
-    #define LD(d, s) do { if (K(s)) arm_em(AR_MOV | (unsigned)img[s] << 5 | (d)); \
+    #define LD(d, s) do { if (K(s)) arm_movx(d, img[s]); \
       else arm_em(AR_LDR | (unsigned)(s) << 10 | (d)); } while (0)
 
     // return: x30 back if saved, then up to the next function is dead
@@ -704,6 +770,31 @@ int arm_host_image(uchar *blob, const char *outfile) {
         arm_em(AR_STR | (unsigned)w << 10);
         break;
 
+      // pointers: the slot's value in x9
+      case '`': arm_em(AR_ADR | (unsigned)w * 8 << 10); break;
+      case '@': LD(9, w); arm_em(AR_LDP); break;
+      case '!': LD(9, w); arm_em(AR_STP); break;
+      case 'r': LD(9, w); arm_em(AR_LDPB); break;
+      case 'w': LD(9, w); arm_em(AR_STPB); break;
+      case '\'': case ',':
+        LD(9, w);
+        arm_em(op == ',' ? AR_STPB1 : AR_LDPB1);
+        arm_em(AR_STR | (unsigned)w << 10 | 9);
+        break;
+      case 'P': arm_br(AR_BL, LIB("_opputs")); break;
+
+      // arrays: base slot, index slot. ( ) words (8 bytes), [ ] bytes
+      case '(': case ')': case '[': case ']':
+        LD(9, w); LD(10, code[i + 2]);
+        arm_em(op == '(' ? AR_LDX : op == ')' ? AR_STX : op == '[' ? AR_LDXB : AR_STXB);
+        break;
+
+      // A b i j: swap words b[i] b[j], ACC = old b[i]
+      case 'A':
+        LD(9, w); LD(10, code[i + 2]); LD(11, code[i + 3]);
+        arm_em(AR_LDX); arm_em(AR_LDY); arm_em(AR_STY12); arm_em(AR_STY);
+        break;
+
       // byte slots: s keeps ACC, l reads the low byte
       case 's': arm_em(AR_AND8 | 9); arm_em(AR_STR | (unsigned)w << 10 | 9); break;
       case 'l': arm_em(AR_LDRB | (unsigned)w * 8 << 10); break;
@@ -763,9 +854,10 @@ int arm_host_image(uchar *blob, const char *outfile) {
   #undef RETURN
   #undef LIB
 
-  // lib cut, then the header
+  // lib cut, data, then the header
   memcpy(file + lib, HL(libbeg), (size_t)(libend - libbeg));
-  arm_elf(file, size, ARM_HDR);
+  if (dmem) memcpy(file + d, blob + hdata, data_n);
+  arm_elf(file, text, hdr, d, data_n, dmem);
 
   f = fopen(outfile, "wb");
   if (!f) { printf("%%JIT arm: cannot write %s\n", outfile); goto done; }
@@ -775,7 +867,9 @@ int arm_host_image(uchar *blob, const char *outfile) {
 
   if (bad) printf("%%JIT arm: some ops not done, it won't run right\n");
   printf("--- JIT: wrote %s (arm) %u B: lib %u B cut + code %u B ---\n",
-         outfile, size, (unsigned)(libend - libbeg), lib - ARM_HDR);
+         outfile, size, (unsigned)(libend - libbeg), lib - hdr);
+  if (dmem) printf("--- JIT arm: data %u B + bss %u B (rw) ---\n",
+                   (unsigned)data_n, dmem - ((data_n + 7u) & ~7u));
   ok = 1;
 
  done:
