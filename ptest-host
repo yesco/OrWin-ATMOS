@@ -11,6 +11,7 @@
 #                             older clone): .ivm bytes and output
 #   ./ptest-host -asan        build with the address / UB sanitizers
 #   ./ptest-host -v           show the first differing lines
+#   ./ptest-host -noarm       no arm track
 #
 # Variants, each compiles and runs on the host (parse.c -DRUN):
 #   run     no option
@@ -23,13 +24,23 @@
 # fails here too. A difference from gcc alone is listed as "gcc?", not
 # counted: gcc's int is not 16 bits.
 #
+# arm (on an aarch64 host only): the -O .ivm (and its .sym, from a
+# -DSYMS build) through jit-arm.x -tarm, the ELF run, its output
+# compared the same way. Tracked, not counted: its result is a column
+# and an "= arm:" summary line.
+#   ok      same output
+#   TODO    ops the arm codegen doesn't do yet
+#   DIFF    other output
+#   CRASH   a signal (segfault ...)
+#   NOJIT   no binary
+#
 # test-NAME-err.c must NOT compile. If lines are marked "// ERR", exactly
 # those must be reported.
 #
 # The = lines also go to ptest-host.out (a SPEC: ptest-host-SPEC.out).
 # Everything else is in a fresh temp dir, its name printed at the end.
 
-import glob, os, re, shutil, subprocess, sys, tempfile
+import glob, os, platform, re, shutil, subprocess, sys, tempfile
 
 TIMEOUT = 30
 CC = os.environ.get("CC", "gcc")
@@ -128,6 +139,57 @@ def expected(test, tmp):
     return None, "none"
 
 
+def arm_tools(here, tmp, extra):
+    """-> (the -DSYMS compiler, jit-arm.x), None if no arm here"""
+    if platform.machine() not in ("aarch64", "arm64"):
+        return None
+    lib, asm = "ivm-lib-arm.bin", "ivm-lib-arm.asm"
+    if (not os.path.exists(lib) or
+            os.path.getmtime(asm) > os.path.getmtime(lib)):
+        code, text = sh(["python3", "./mklib", "arm"], here)
+        if code != 0:
+            print("%%arm: mklib arm failed, no arm track\n" + text[-500:])
+            return None
+    syms = os.path.join(tmp, "syms.x")
+    build(here, syms, extra + ["-DSYMS"])
+    jit = os.path.join(tmp, "jit-arm.x")
+    code, text = sh([CC, "-DJIT", "-DHOSTSIM", "-O2", "-w", "-o", jit,
+                     "ivm.c"], here)
+    if code != 0:
+        print("%%arm: jit-arm.x build failed, no arm track\n" + text[-500:])
+        return None
+    return syms, jit
+
+
+def arm_run(tools, here, grammar, test, want, tmp):
+    """-> (result, ELF bytes or None)"""
+    syms, jit = tools
+    work = os.path.join(tmp, "arm")
+    _, _, _, size = compile_run(syms, grammar, test, ["-O"], work)
+    if size is None:
+        return "NOCOMPILE", None
+    ivm = os.path.join(work, os.path.basename(test)[:-2] + ".ivm")
+    exe = os.path.join(work, "a.x")
+    if os.path.exists(exe):
+        os.remove(exe)
+    _, text = sh([jit, "-tarm", "-o" + exe, ivm], here)
+    with open(ivm + ".jit.log", "w", encoding="latin-1") as f:
+        f.write(text)
+    if not os.path.exists(exe):
+        return "NOJIT", None
+    exesize = os.path.getsize(exe)
+    if "%JIT arm: op " in text:
+        return "TODO", exesize
+    code, out = sh([exe], work)
+    if code is None:
+        return "TIMEOUT", exesize
+    if code < 0:
+        return "CRASH", exesize
+    if want is not None and norm(out.split("\n")) != want:
+        return "DIFF", exesize
+    return "ok", exesize
+
+
 def first_diff(a, b):
     a, b = a or [], b or []
     for i in range(max(len(a), len(b))):
@@ -157,6 +219,7 @@ def err_test(test, exes, grammar, tmp):
 def main():
     args = sys.argv[1:]
     verbose = "-v" in args
+    noarm = "-noarm" in args
     asan = "-asan" in args
     ref = next((a[5:] for a in args if a.startswith("-ref=")), None)
     specs = [a for a in args if not a.startswith("-")]
@@ -181,6 +244,7 @@ def main():
     build(here, exes["pc"], extra)
     build(here, exes["noeval"], extra + ["-DIVM_NO_PEVAL"])
     grammar = os.path.join(here, "c.bnf")
+    arm = None if noarm else arm_tools(here, tmp, extra)
     if ref:
         ref = os.path.abspath(ref)
         exes["ref"] = os.path.join(tmp, "ref.x")
@@ -195,9 +259,11 @@ def main():
         if s.startswith("="):
             res.write(s + "\n")
 
-    say("= %-28s %-6s %s" % ("test", "result",
-                             "bytes: " + " ".join(v[0] for v in VARIANTS)))
+    say("= %-28s %-6s %s%s" % ("test", "result",
+                               "bytes: " + " ".join(v[0] for v in VARIANTS),
+                               "  arm: result bytes" if arm else ""))
     bad = []
+    armres = {}
     for t in tests:
         name = re.sub(r"^test-|\.c$", "", t)
 
@@ -247,8 +313,18 @@ def main():
         if (refname == "gcc" and fails and
                 all(f.endswith(":DIFF") for f in fails)):
             status, fails = "gcc?", []
-        say("= %-28s %-6s %s%s%s" % (
-            name, status, " ".join(sizes),
+
+        # arm: tracked, not counted
+        armcol = ""
+        if arm:
+            r, asize = arm_run(arm, here, grammar, t, want, tmp)
+            if r == "DIFF" and refname == "gcc":
+                r = "gcc?"
+            armres.setdefault(r, []).append(name)
+            armcol = "  arm:%s %s" % (r, "-" if asize is None else asize)
+
+        say("= %-28s %-6s %s%s%s%s" % (
+            name, status, " ".join(sizes), armcol,
             "" if refname == ".out" else "  (ref: %s)" % refname,
             "  " + " ".join(fails) if fails else ""))
         for n in notes:
@@ -258,6 +334,12 @@ def main():
 
     say("= %d tests, %d failed%s" % (len(tests), len(bad),
                                      ": " + " ".join(bad) if bad else ""))
+    if arm:
+        say("= arm: " + "  ".join("%s %d" % (k, len(v))
+                                  for k, v in sorted(armres.items())))
+        for k in ("ok", "DIFF", "CRASH", "TIMEOUT", "NOJIT"):
+            if k in armres:
+                say("= arm %-7s %s" % (k + ":", " ".join(armres[k])))
     print("logs: %s" % tmp)
     res.close()
     sys.exit(1 if bad else 0)

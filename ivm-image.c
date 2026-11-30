@@ -436,11 +436,12 @@ static void arm_b(uchar c) {
 // - x9  the operand (a slot's value), x10 .. x12 scratch
 // - x19 mem base: slot s at [x19, #s * 8]
 //
-// mem[] is 64 bit words on the stack (_start), zero there.
-//
 // A word is 8 bytes on arm (no 2 byte type): pointers are real
-// addresses, word arrays step by 8. The blob's address consts (into
-// its data, or bss past its end) are relocated to the RW segment.
+// addresses, word arrays step by 8 (H too).
+//
+// Consts are slots like the rest: mem[] is in the RW segment with
+// their values. A small number is still an immediate (movz, add #k),
+// an address (relocated) is loaded from its slot.
 
 // encodings used
 #define AR_PUSH  0xA9BF7BFDu           // stp x29, x30, [sp, #-16]!
@@ -452,8 +453,8 @@ static void arm_b(uchar c) {
 #define AR_B     0x14000000u           // b   imm26
 #define AR_LDR   0xF9400260u           // ldr xd, [x19, #s * 8]  (| d, s << 10)
 #define AR_STR   0xF9000260u           // str xd, [x19, #s * 8]  (| d, s << 10)
-#define AR_SUBSP 0xD10003FFu           // sub sp, sp, #imm12  (| imm << 10)
-#define AR_MEM   0x910003F3u           // mov x19, sp
+#define AR_ADRP  0x90000013u           // adrp x19, page  (| imm lo << 29, hi << 5)
+#define AR_ADD19 0x91000273u           // add x19, x19, #lo12  (| lo << 10)
 
 // ACC op x9 (x0 = x0 op x9)
 #define AR_ADD   0x8B090000u
@@ -517,9 +518,8 @@ static void arm_br(unsigned op, unsigned to) {
 }
 
 // ELF64: header + a PT_LOAD of the text (R+X): header, code, lib.
-// With data or bss, a second (R+W): the data at file offset D, at
-// ARM_DATA + D (congruent mod the page). Its addresses all have a hi
-// half, so each is movz + movk: the same size in both passes.
+// Then one (R+W): mem[], data, bss at file offset D, at ARM_DATA + D
+// (congruent mod the page). x19 = its start: adrp + add.
 #define ARM_VADDR 0x200000u
 #define ARM_DATA  0x10000000u
 
@@ -539,7 +539,7 @@ static void arm_ph(uchar *ph, unsigned flags, unsigned off, unsigned long va,
   arm_le(ph + 48, 0x10000, 8);        // align (16K pages ok)
 }
 
-// text: header .. lib end. d, dsz, dmem: the data segment (dmem 0: none)
+// text: header .. lib end. d, dsz, dmem: the RW segment
 static void arm_elf(uchar *f, unsigned text, unsigned entry,
                     unsigned d, unsigned dsz, unsigned dmem) {
 
@@ -552,11 +552,38 @@ static void arm_elf(uchar *f, unsigned text, unsigned entry,
   arm_le(f + 32, 64, 8);              // phoff
   arm_le(f + 52, 64, 2);              // ehsize
   arm_le(f + 54, 56, 2);              // phentsize
-  arm_le(f + 56, dmem ? 2 : 1, 2);    // phnum
+  arm_le(f + 56, 2, 2);               // phnum
 
   // program headers
   arm_ph(f + 64, 5, 0, ARM_VADDR, text, text);                // R + X
-  if (dmem) arm_ph(f + 120, 6, d, ARM_DATA + d, dsz, dmem);   // R + W
+  arm_ph(f + 120, 6, d, ARM_DATA + d, dsz, dmem);             // R + W
+}
+
+// NAME.sym next to the .ivm: the arrays' types. "  ss  A  name  scope
+// w[n]": arm_an[ss] = n, arm_aw[ss] = 1 for words (8 bytes)
+const char *arm_ivm;                   // the .ivm file (run_file sets it)
+static word  arm_an[256];
+static uchar arm_aw[256];
+
+static void arm_syms(void) {
+  char path[256], line[256], name[64], scope[16], type[32], *dot = 0, *q;
+  unsigned a, n;
+  char tag;
+  FILE *f;
+
+  memset(arm_an, 0, sizeof arm_an);
+  if (!arm_ivm || strlen(arm_ivm) > 200) return;
+  strcpy(path, arm_ivm);
+  for (q = path; *q; q++) if (*q == '.') dot = q;
+  strcpy(dot ? dot : q, ".sym");
+  if (!(f = fopen(path, "r"))) return;
+  while (fgets(line, sizeof line, f))
+    if (sscanf(line, " %x %c %63s %15s %31s", &a, &tag, name, scope, type) == 5 &&
+        tag == 'A' && a < 256 && sscanf(type + 1, "[%u]", &n) == 1) {
+      arm_an[a] = (word)n;
+      arm_aw[a] = type[0] == 'w';
+    }
+  fclose(f);
 }
 
 /*
@@ -571,8 +598,9 @@ int arm_host_image(uchar *blob, const char *outfile) {
   const BlobHeader *bh = (const BlobHeader *)blob;
   const uchar *code;
   word code_len, i, n, main_bc, hcall, hcon, hdata, ncall, v, w;
-  word memsz, cidx, vec_bc[64], bss_n = 0, data_n;
+  word memsz, cidx, vec_bc[64], data_n, raw[256];
   unsigned long img[256];
+  unsigned at[256], ms, dw, bss, wide, k;
   uchar rel[256], seen0 = 0;
   word libbeg, libend, floor, top;
   word need_putchar = 0, need_printstr = 0, need_putnum = 0;
@@ -603,24 +631,54 @@ int arm_host_image(uchar *blob, const char *outfile) {
                        - bh->code);
 
   // constants: before the first 0 they are addresses (rel), into the
-  // data or past the blob's end (bss, the highest: its size)
+  // data or past the blob's end (bss)
   memset(img, 0, sizeof img);
   memset(rel, 0, sizeof rel);
   if (memsz > 256) memsz = 256;
   for (i = 0; cidx + i < memsz; i++) {
     w = (word)(blob[hcon + 2 * i] | (blob[hcon + 2 * i + 1] << 8));
     if (!w) seen0 = 1;
-    img[cidx + i] = w;
-    if (w && !seen0) {
-      rel[cidx + i] = 1;
-      if (w >= bh->len && (word)(w - bh->len) > bss_n) bss_n = (word)(w - bh->len);
-    }
+    img[cidx + i] = raw[cidx + i] = w;
+    if (w && !seen0) rel[cidx + i] = 1;
   }
 
-  // the data segment: the blob's data, then bss (its 2 byte words: x4)
+  // the RW segment, offsets from x19:
+  // - mem[]: memsz slots of 8
+  // - the blob's data (strings, char arrays) as is
+  // - initialized word arrays (.sym w[n]), widened to 8 byte words
+  // - bss: by raw address, each array its .sym size, else its raw x4
+  arm_syms();
   data_n = (word)(hdata < bh->len ? bh->len - hdata : 0);
-  dmem = (data_n || bss_n) ? ((data_n + 7u) & ~7u) + 4u * bss_n : 0;
-  hdr = dmem ? 64 + 2 * 56 : 64 + 56;
+  ms = memsz * 8u;
+  dw = (ms + data_n + 7u) & ~7u;
+  for (v = cidx, wide = dw; v < memsz; v++)
+    if (rel[v] && raw[v] < bh->len && arm_aw[v] && arm_an[v]) {
+      at[v] = wide;
+      wide += 8u * arm_an[v];
+    } else if (rel[v] && raw[v] < bh->len)
+      at[v] = ms + (unsigned)(raw[v] - hdata);
+
+  // bss: walk its raw addresses up. A typed array: its new size, its
+  // raw one skipped (2 n / n). A gap, or an untyped one: raw x4
+  for (bss = wide, w = bh->len;;) {
+    word next = 0xffff;
+    for (v = cidx; v < memsz; v++)
+      if (rel[v] && raw[v] >= w && raw[v] < next) next = raw[v];
+    if (next == 0xffff) break;
+    bss += 4u * (unsigned)(next - w);
+    for (v = cidx, k = 0, w = next; v < memsz; v++)
+      if (rel[v] && raw[v] == next) {
+        at[v] = bss;
+        if (arm_an[v] && !k) {
+          k = arm_aw[v] ? 8u * arm_an[v] : (arm_an[v] + 7u) & ~7u;
+          w = (word)(next + (arm_aw[v] ? 2u : 1u) * arm_an[v]);
+        }
+      }
+    bss += k;
+    if (w == next) { w++; bss += 4; }           // untyped: its byte x4
+  }
+  dmem = (bss + 15) & ~15u;
+  hdr = 64 + 2 * 56;
 
   // functions: fn[entry] = 1, | 2 when it calls (then it saves x30)
   lab = calloc((size_t)code_len + 1, sizeof *lab);
@@ -661,29 +719,25 @@ int arm_host_image(uchar *blob, const char *outfile) {
     if (pass) {
       lib = arm_at;
       text = lib + (unsigned)(libend - libbeg);
-      d = dmem ? (text + 7) & ~7u : text;
-      size = d + (dmem ? data_n : 0);
+      d = (text + 7) & ~7u;
+      size = d + wide;
       file = calloc(1, size);
       if (!file) goto done;
       arm_out = file;
-    }
-    for (v = 0; v < 256; v++) {
-      if (!rel[v]) continue;
-      w = (word)(blob[hcon + 2 * (v - cidx)] | (blob[hcon + 2 * (v - cidx) + 1] << 8));
-      img[v] = ARM_DATA + d + (w >= bh->len
-        ? ((data_n + 7u) & ~7u) + 4u * (unsigned)(w - bh->len)
-        : (unsigned)(w - hdata));
+      for (v = cidx; v < memsz; v++)
+        if (rel[v]) img[v] = ARM_DATA + d + at[v];
     }
     arm_at = hdr;
 
-    // _start: mem[] on the stack, never returns, so no save
-    arm_em(AR_SUBSP | (((memsz * 8u + 15) & ~15u) << 10));
-    arm_em(AR_MEM);
+    // _start: x19 = mem[], never returns, so no save
+    k = (unsigned)(((ARM_DATA + d) >> 12) - ((ARM_VADDR + arm_at) >> 12));
+    arm_em(AR_ADRP | (k & 3) << 29 | ((k >> 2) & 0x7FFFF) << 5);
+    arm_em(AR_ADD19 | ((ARM_DATA + d) & 0xfff) << 10);
     arm_br(AR_BL, lab[main_bc]);
     arm_br(AR_B, LIB("_ivmlib_exit"));
 
-    // slot s: a const is an immediate, else from mem[]
-    #define K(s)    ((s) >= cidx)
+    // slot s: a number const is an immediate, else from mem[]
+    #define K(s)    ((s) >= cidx && !rel[s])
     #define LD(d, s) do { if (K(s)) arm_movx(d, img[s]); \
       else arm_em(AR_LDR | (unsigned)(s) << 10 | (d)); } while (0)
 
@@ -756,7 +810,7 @@ int arm_host_image(uchar *blob, const char *outfile) {
       // ++ --: ACC = the new value. i j: a byte (wraps at 255)
       case 'I': case 'J': case 'H': case 'i': case 'j':
         LD(0, w);
-        arm_em((op == 'J' || op == 'j' ? AR_SUBI : AR_ADDI) | (op == 'H' ? 2u : 1u) << 10);
+        arm_em((op == 'J' || op == 'j' ? AR_SUBI : AR_ADDI) | (op == 'H' ? 8u : 1u) << 10);
         if (op == 'i' || op == 'j') arm_em(AR_AND8);
         arm_em(AR_STR | (unsigned)w << 10);
         break;
@@ -854,10 +908,19 @@ int arm_host_image(uchar *blob, const char *outfile) {
   #undef RETURN
   #undef LIB
 
-  // lib cut, data, then the header
+  // lib cut
   memcpy(file + lib, HL(libbeg), (size_t)(libend - libbeg));
-  if (dmem) memcpy(file + d, blob + hdata, data_n);
-  arm_elf(file, text, hdr, d, data_n, dmem);
+
+  // RW: mem[] (the consts), data, the word arrays widened
+  for (v = cidx; v < memsz; v++) arm_le(file + d + 8u * v, img[v], 8);
+  memcpy(file + d + ms, blob + hdata, data_n);
+  for (v = cidx; v < memsz; v++)
+    if (rel[v] && raw[v] < bh->len && arm_aw[v])
+      for (k = 0; k < arm_an[v] && raw[v] + 2u * k + 1 < bh->len; k++)
+        arm_le(file + d + at[v] + 8u * k,
+               blob[raw[v] + 2 * k] | blob[raw[v] + 2 * k + 1] << 8, 8);
+
+  arm_elf(file, text, hdr, d, wide, dmem);
 
   f = fopen(outfile, "wb");
   if (!f) { printf("%%JIT arm: cannot write %s\n", outfile); goto done; }
@@ -868,8 +931,8 @@ int arm_host_image(uchar *blob, const char *outfile) {
   if (bad) printf("%%JIT arm: some ops not done, it won't run right\n");
   printf("--- JIT: wrote %s (arm) %u B: lib %u B cut + code %u B ---\n",
          outfile, size, (unsigned)(libend - libbeg), lib - hdr);
-  if (dmem) printf("--- JIT arm: data %u B + bss %u B (rw) ---\n",
-                   (unsigned)data_n, dmem - ((data_n + 7u) & ~7u));
+  printf("--- JIT arm: rw: mem %u B, data %u B, words %u B, bss %u B ---\n",
+         ms, (unsigned)data_n, wide - dw, dmem - wide);
   ok = 1;
 
  done:

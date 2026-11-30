@@ -2804,6 +2804,9 @@ int run_file(char* filename) {
 #ifdef MEMMAP
   mm_ivm = filename;
 #endif
+#ifdef HOSTSIM
+  arm_ivm = filename;                   // -tarm: its NAME.sym (types)
+#endif
   r = run_loaded_blob(img, len);
 #ifndef OSCAR64
   free(img);
