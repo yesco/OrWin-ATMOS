@@ -9,7 +9,7 @@
 #   ./ptest 06-sieve     raxiss's sample 06-sieve ('1?-*': a glob of them)
 #   ./ptest -host ...    only what runs without cc65 / sim65 / oscar64
 #                        (./ptest-host): ivm on the host VM (ops), hjit,
-#                        zpjit ztap (their size)
+#                        zpjit ztap (their size), arm (aarch64 host)
 #
 # What it prints:
 #
@@ -31,7 +31,9 @@
 # .result that isn't from the code it is committed / pushed with.
 #
 # Units: cycles (sim65, the host 6502 sim), ops (-host's ivm: VM ops run,
-# parse.x -DIVM_OPS), bytes (-host: B); norun: built, not run (its size).
+# parse.x -DIVM_OPS), native (arm: run, nothing counted), bytes (-host:
+# B); norun: built, not run (its size). The count is a fixed width
+# column (W), so the rows line up from test to test.
 #
 # Everything else goes to TMP/ (a symlink to the system's tmp, one per
 # clone; asked for the first time): each test runs on a copy there, so
@@ -50,6 +52,9 @@
 #   ztap   Atmos TAP from the same JIT      size: .tap
 #   hjit   ivm-jit.x   the same JIT on the host cpu sim (cpu6502.c):
 #          mem[] at $0300, not zp; lib calls 0 cycles  size: emitted code
+#   arm    jit-arm.x -tarm (the JIT's aarch64 ELF, its .sym for types),
+#          run natively; on an aarch64 host only.  size: the ELF
+#          TODO: ops the arm codegen doesn't do yet (not a FAILED)
 #   cc65   cl65 -Dputz=puts -Iptest-include -Cl -Os [putn.c]  size: .sim
 # -host: ivm is ./pc's own run (parse.x's VM on the host, ops), zpjit
 #   norun (no sim65), no asm fix cc65 oscar
@@ -69,8 +74,8 @@
 # (TMP/rax-io.c). The .out is what their own gcc command prints
 # (tools/test-samples.sh).
 
-import collections, difflib, glob, os, pty, re, shlex, shutil, signal
-import subprocess, sys, threading
+import collections, difflib, glob, os, platform, pty, re, shlex, shutil
+import signal, subprocess, sys, threading
 
 inc = os.path.abspath("ptest-include")
 # then
@@ -82,6 +87,8 @@ OSCAR64 = os.environ.get("OSCAR64",
                          os.path.expanduser("~/GIT/oscar64/bin/oscar64"))
 RAX = "../oricCompilerBenchmark/playground"
 TMP = "TMP"
+ARM = platform.machine() in ("aarch64", "arm64")   # the arm backend runs
+W = 13           # the count column: 6,900,000,000 (dispatch-loop's ivm)
 
 out = None       # the whole run's log (TMP)
 res_out = None   # the = lines (ptest.out)
@@ -267,6 +274,7 @@ def repro(name, t):
         "zpjit": "./ivm-jit.x -z -tsim6502 -o{t}.jit.sim {t}.ivm && sim65 -c {t}.jit.sim",
         "ztap":  "./ivm-jit.x -z -tatmos -o{t}.tap {t}.ivm",
         "hjit":  "./ivm-jit.x {t}.ivm",
+        "arm":   "./jit-arm.x -tarm -o{t}.arm.x {t}.ivm && {t}.arm.x",
         "cc65":  "cl65 -Dxputz=puts -Iptest-include -t sim6502 -Cl -Os -o {t}.sim {t}.c" + putn + " && sim65 -c {t}.sim",
         "oscar": "./oscar -O3 -Dxputz=puts -Os -ep" + putn + " {t}.c",
         "lib":   "cl65 -t sim6502 -o {t}.sim {t}.asm ivm-lib.asm && sim65 -c {t}.sim",
@@ -480,6 +488,22 @@ def test(t):
                     between(s, r"--- SIM: mem\[\]", r"--- SIM: \d+ cycles"),
                     t + ".hjit.log"))
 
+    if have_ivm and ARM:
+        # arm: the JIT's aarch64 ELF, run here (no counter: cycles 0)
+        step(t, "arm")
+        rm(t + ".arm.x")
+        run(["./jit-arm.x", "-tarm", "-o" + t + ".arm.x", t + ".ivm"],
+            t + ".arm-build.log")
+        s, o = "", None
+        if os.path.exists(t + ".arm.x"):
+            s = run(["bash", "-c", '"$0"; echo "--- ARM: exit $?"',
+                     t + ".arm.x"], t + ".arm.log")
+            code = last_int(r"^--- ARM: exit (\d+)", s)
+            if code is not None and code < 128:     # else a signal
+                o = between("--- RUN\n" + s, r"--- RUN", r"--- ARM: exit")
+        res.append(("arm", 0 if o is not None else None, fsize(t + ".arm.x"),
+                    t + ".arm.x", o, t + ".arm.log"))
+
     if host:
         return results(t, res, have_ivm)
 
@@ -568,6 +592,10 @@ def results(t, res, have_ivm):
             else:
                 status[name] = "norun"
             continue
+        if name == "arm" and "%JIT arm: op " in open(
+                t + ".arm-build.log", encoding="latin-1").read():
+            status[name] = "TODO"            # not done yet, not a FAILED
+            continue
         if cyc is None or o is None:
             status[name] = "FAILED"
             say("%%   Error: %s FAILED on %s" % (name, n))
@@ -599,45 +627,47 @@ def results(t, res, have_ivm):
 
     say()
     say("# results")
-    w = max([len("{:,}".format(c or 0)) for _, c, *_ in res] + [1])
-
-    # units: ops for -host's ivm, B for -host's sizes (+ its BC count)
+    # one layout for every row, every test: the count right aligned in W
+    # (wider only if a count is), its unit, the size; - BACKEND - TEST
+    # lines up. -host: ivm's BC count inside the parens, the others pad
+    w = max([len("{:,}".format(c or 0)) for _, c, *_ in res] + [W])
     bunit = "B" if host else "bytes"
     bc = last_int(r"\(BC: (\d+)\)",
                   open(t + ".jit-build.log", encoding="latin-1").read()
                   if host and os.path.exists(t + ".jit-build.log") else "")
+    ivm_size = fsize(t + ".ivm") if have_ivm else None
+
+    def row(num, unit, size, name, tail=""):
+        sz = "(%5s %s)" % ("?" if size is None else size, bunit)
+        if host:
+            sz = ("(%5s B, %5d BC)" % (size, bc) if name == "ivm" and bc
+                  else sz + " " * 10)
+        say("= %s %-6s %s - %-5s - %s%s" %
+            (num.rjust(w), unit, sz, name, n, tail))
+
+    def failed(name):
+        say("= %s %-*s - %-5s - %s" %
+            ("-".rjust(w), 6 + 1 + (19 if host else 13), "FAILED", name, n))
+        say("= %s %s" % (" " * w, repro(name, t)))
+
     if not have_ivm:
-        say("= %s %-21s - %-5s - %s" % ("-".rjust(w), "FAILED", "pc", n))
-        say("= %s %s" % (" " * w, repro("pc", t)))
+        failed("pc")
     for name, cyc, size, f, o, log in res:
         st = status.get(name)
+        # B/BC: native size / .ivm size, for non-interpreter backends
+        bbc = ("  %.2f B/BC" % (size / ivm_size)
+               if name not in ("ivm", "asm", "fix") and size and ivm_size
+               else "")
         if st == "FAILED":
-            say("= %s %-21s - %-5s - %s" % ("-".rjust(w), "FAILED", name, n))
-            say("= %s %s" % (" " * w, repro(name, t)))
+            failed(name)
         elif st == "norun":
-            bbc = ""
-            if size and have_ivm:
-                ivm_size = fsize(t + ".ivm")
-                if ivm_size:
-                    bbc = "  %.2f B/BC" % (size / ivm_size)
-            say("= %s%s (%5s %s) - %-5s - %s%s" %
-                ("norun".rjust(w), "" if host else " cycles",
-                 size if size is not None else "?", bunit, name, n, bbc))
+            row("norun", "" if host else "cycles", size, name, bbc)
         else:
-            # B/BC: native size / .ivm size, for non-interpreter backends
-            bbc = ""
-            if name not in ("ivm", "asm", "fix") and size and have_ivm:
-                ivm_size = fsize(t + ".ivm")
-                if ivm_size:
-                    bbc = "  %.2f B/BC" % (size / ivm_size)
-            unit = "ops" if host and name == "ivm" else "cycles"
-            sz = "%5s %s" % (size if size is not None else "?", bunit)
-            if host and name == "ivm" and bc:
-                sz += ", %d BC" % bc
-            say("= %s %s (%s) - %-5s - %s%s%s" %
-                ("{:,}".format(cyc).rjust(w) if cyc is not None else "-".rjust(w),
-                 unit, sz, name, n, "  " + st if st else "", bbc))
-            if st:
+            unit = ("ops" if host and name == "ivm" else
+                    "native" if name == "arm" else "cycles")
+            num = "-" if cyc is None or name == "arm" else "{:,}".format(cyc)
+            row(num, unit, size, name, ("  " + st if st else "") + bbc)
+            if st and st != "TODO":
                 say("= %s %s" % (" " * w, repro(name, t)))
     say()
     return res, status
@@ -659,7 +689,7 @@ def rel_table(allres, names, baseline, idx, label):
             r, st = row.get(n), status.get(n)
             if st == "FAILED":
                 cells.append("FAIL")
-            elif r is None or r[idx] is None or not bv:
+            elif r is None or r[idx] is None or not bv or n == "arm":
                 cells.append("-")
             else:
                 cells.append(ratio(r[idx], bv))
@@ -759,7 +789,11 @@ def main():
          "if stale ivm-jit.x $IVM_SRC jit; then "
          "clang -DMEMMAP -DVERBOSE -DJIT -g ivm.c -o ivm-jit.x || exit 1; fi; "
          "if stale ivm-lib-sim6502.bin ivm-lib.asm mklib || "
-         "stale ivm-lib-atmos.bin ivm-lib.asm mklib; then ./mklib; fi"],
+         "stale ivm-lib-atmos.bin ivm-lib.asm mklib; then ./mklib; fi"
+         + ("; if stale jit-arm.x $IVM_SRC; then "
+            "clang -DJIT -DHOSTSIM -O2 ivm.c -o jit-arm.x || exit 1; fi; "
+            "if stale ivm-lib-arm.bin ivm-lib-arm.asm mklib; then "
+            "./mklib arm; fi" if ARM else "")],
         os.path.join(TMP, "ptest-build.log"))
 
     # copies in TMP: everything they make lands there
@@ -778,6 +812,7 @@ def main():
         say("#" * 60)
         names = (["ivm", "zpjit", "ztap", "hjit"] if host else
                  ["ivm", "asm", "fix", "zpjit", "ztap", "hjit", "cc65", "oscar", "lib"])
+        names += ["arm"] if ARM else []
         say("= %-28s" % "test" + "".join("%15s" % n for n in names))
         for t, (res, status) in allres:
             row = {r[0]: r for r in res}
@@ -786,10 +821,13 @@ def main():
                 r, st = row.get(n), status.get(n)
                 cells.append("%15s" % ("- " if r is None else
                              "FAIL " if st == "FAILED" else
-                             "{:,}".format(r[1]) + ("*" if st else " ")))
+                             "TODO " if st == "TODO" else
+                             "norun " if st == "norun" else
+                             ("ok" if n == "arm" else "{:,}".format(r[1]))
+                             + ("*" if st else " ")))
             say("= %-28s" % base(t) + "".join(cells))
-        say("= (* output differs, FAIL: failed, -: not run; see each test's"
-            " results above)")
+        say("= (* output differs, FAIL: failed, -: not run, TODO: arm codegen"
+            " lacks an op; see each test's results above)")
         say()
 
         if host:                               # ops and cycles: no ratios

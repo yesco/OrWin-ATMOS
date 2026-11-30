@@ -113,7 +113,9 @@ Simplyfy function calling code:
 // this file: sim_run_blob). -DNOHOSTSIM turns it off.
 // (Not "SIM": that is the sim65 target in ivm-lib.asm.)
 #if !defined(__CC65__) && !defined(NOHOSTSIM)
+  #ifndef HOSTSIM
   #define HOSTSIM
+  #endif
 #endif
 
 // INSTRUCTION: Keep all OPS defined on 6502 here
@@ -3668,6 +3670,7 @@ word sim_run_blob(uchar *blob, uchar zp, uchar zp_at, word org) {
   free(img); free(map); free(out);
   return (word)(cpu.a | (cpu.x << 8));
 }
+
 #endif // HOSTSIM
 
 #endif

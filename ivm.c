@@ -2227,10 +2227,11 @@ char save_blob(const char *path, uchar *img, int len) {
 // hdr: 0 none, 1 sim65, 2 oric tap.  zptop: -z mem[] ends below this.
 typedef struct { const char *name; uchar hdr; word zptop; word heapend; } JitTarget;
 
-static const JitTarget jit_targets[3] = {
+static const JitTarget jit_targets[4] = {
   { "sim6502", 1, 0xFA, 0xF000 },   // sim65: C stack $F000-$FF00 (ivm-lib)
   { "atmos",   2, 0xE2, 0x9800 },   // cc65 atmos ZP is $E2-$FB; HIRES at $9800
   { "raw",     0, 0xFA, 0x9800 },
+  { "arm",     0, 0, 0 },           // aarch64 Linux ELF (ivm-lib-arm.asm)
 };
 #endif
 
@@ -2811,6 +2812,9 @@ int run_file(char* filename) {
 #ifdef MEMMAP
   mm_ivm = filename;
 #endif
+#ifdef HOSTSIM
+  arm_ivm = filename;                   // -tarm: its NAME.sym (types)
+#endif
   r = run_loaded_blob(img, len);
 #ifndef OSCAR64
   free(img);
@@ -2836,7 +2840,7 @@ static const char usage[] =
   " -z[XX]  mem in zero page (default below $FE, or start $XX)\n"
   " -aXXXX  code at hex address XXXX (implies -r0)\n"
   " -oFILE  save image to FILE (implies -r0)\n"
-  " -tNAME  target: sim6502 atmos raw\n"
+  " -tNAME  target: sim6502 atmos raw arm\n"
 #endif
   ;
 

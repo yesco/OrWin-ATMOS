@@ -6,6 +6,8 @@
 #   hjit   the JIT on the host 6502 sim           cycles, code B
 #   zpjit  the JIT's sim65 image, not run         norun, .jit.sim B
 #   ztap   the JIT's Atmos .tap, not run          norun, .tap B
+#   arm    the JIT's aarch64 ELF, run natively    native, ELF B
+#          (an aarch64 host only; TODO: ops the arm codegen lacks)
 #
 #   ./ptest-host              all: ptest-host.out
 #   ./ptest-host 'loop-*'     some: ptest-host-loop-ALL.out

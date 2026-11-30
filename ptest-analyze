@@ -53,8 +53,9 @@ signal.signal(signal.SIGPIPE, signal.SIG_DFL)
 # =     norun cycles ( 1003 bytes) - ztap  - test-addr  2.89 B/BC
 # =   162 ops (  343 B, 267 BC) - ivm   - test-addr     (./ptest-host)
 # = norun ( 1003 B) - zpjit - test-addr  2.92 B/BC
+# =             - native ( 9120 B)           - arm   - test-addr  TODO
 # =       - FAILED                - asm   - test-addr
-RES = re.compile(r"^= +(?:(?P<cyc>[\d,]+|norun|-)(?: +(?:cycles|ops))? +"
+RES = re.compile(r"^= +(?:(?P<cyc>[\d,]+|norun|-)(?: +(?:cycles|ops|native))? +"
                  r"\( *(?P<size>\d+|\?) (?:bytes|B)[^)]*\)"
                  r"|- FAILED) +- (?P<be>\w+) +- (?P<test>\S+)"
                  r"(?:  DIFFERS (?P<da>\d+)/(?P<db>\d+))?")
