@@ -4769,9 +4769,11 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
           else { arm_ld(9, r); arm_em(AR_STRSP | (unsigned)v << 10); }
         }
       }
+      // the earlier args: from the proxy frame, a register straight
       for (v = 0; v + 1 < nn; v++) {
-        arm_ld(9, (uchar)(pfp + FR_ACC + 1 + v));
-        arm_st(9, (uchar)(nfp + FR_ACC + 1 + v));
+        r = (uchar)(pfp + FR_ACC + 1 + v);
+        arm_st(REG(r) ? (arm_score[r] += arm_curw, arm_reg[r]) : (arm_ld(9, r), 9),
+               (uchar)(nfp + FR_ACC + 1 + v));
       }
       arm_st(0, (uchar)(nfp + FR_ACC));
 
