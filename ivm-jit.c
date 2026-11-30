@@ -3607,32 +3607,57 @@ word sim_run_blob(uchar *blob, uchar zp, uchar zp_at, word org) {
 int arm_host_image(uchar *blob, const char *outfile) {
   const BlobHeader *bh = (const BlobHeader *)blob;
   const uchar *code;
-  word code_len, i, n, main_bc, hcall, hcon, ncall, v;
-  word vec_bc[64];
+  word code_len, i, n, main_bc, hcall, hcon, hdata, ncall, v, w;
+  word len, memsz, cidx, vec_bc[64], img[256];
   char sfile[512], cmd[1024];
   FILE *f;
   const char *lib = "ivm-lib-arm.asm";
   int native, is_entry;
+  uchar seen0;
 
   if (!outfile) outfile = "a.x";
   remove(outfile);
 
+  len = bh->len;
+  memsz = bh->memsz;
+  cidx = bh->constidx;
+  hcall = bh->call;
+  hcon = bh->con;
+  hdata = bh->data;
   code = blob + bh->code;
-  code_len = (word)((bh->data > bh->code) ? (bh->data - bh->code)
-                                          : (bh->len - bh->code));
+  code_len = (word)((hdata > bh->code) ? (hdata - bh->code) : (len - bh->code));
   main_bc = (word)(bh->main - bh->code);
   if (main_bc >= code_len) main_bc = 0;
 
-  hcall = bh->call;
-  hcon = bh->con;
   ncall = (word)((hcon - hcall) / 2);
   if (ncall > 64) ncall = 64;
   for (i = 0; i < ncall; i++)
     vec_bc[i] = (word)((blob[hcall + 2 * i] | (blob[hcall + 2 * i + 1] << 8))
                        - bh->code);
 
+  /* mem[] / const pool: same layout as sim_run_blob (ints after the 0000) */
+  memset(img, 0, sizeof img);
+  if (memsz > 256) memsz = 256;
+  seen0 = 0;
+  for (i = 0; cidx + i < memsz; i++) {
+    w = (word)(blob[hcon + 2 * i] | (blob[hcon + 2 * i + 1] << 8));
+    if (!w) seen0 = 1;
+    /* before 0000: string offsets (skip for now); after: integer immediates */
+    if (seen0 && w)
+      img[cidx + i] = w;
+    else if (!seen0 && w)
+      img[cidx + i] = w; /* keep raw offset; string loads not handled yet */
+  }
+
   printf("--- JIT compiling IVM for arm (%u code bytes, main @%u, %u vecs) ---\n",
          (unsigned)code_len, (unsigned)main_bc, (unsigned)ncall);
+  {
+    word si;
+    printf("%%JIT arm: slots:");
+    for (si = 0; si < memsz && si < 16; si++)
+      if (img[si]) printf(" [%u]=%u", (unsigned)si, (unsigned)img[si]);
+    printf("\n");
+  }
 
   snprintf(sfile, sizeof sfile, "%s.arm.s", outfile);
   remove(sfile);
@@ -3647,7 +3672,6 @@ int arm_host_image(uchar *blob, const char *outfile) {
   fprintf(f, "\t.global _ivmlib_entry\n");
   fprintf(f, "\t.text\n\t.align 2\n\n");
 
-  /* save LR, call main, exit(X0) — never ret through a trashed LR */
   fprintf(f, "_ivmlib_entry:\n");
   fprintf(f, "\tstp\tx29, x30, [sp, #-16]!\n");
   fprintf(f, "\tbl\t_bc_%u\n", (unsigned)main_bc);
@@ -3664,7 +3688,6 @@ int arm_host_image(uchar *blob, const char *outfile) {
       if (vec_bc[v] == i) is_entry = 1;
 
     fprintf(f, "_bc_%u:\n", (unsigned)i);
-    /* call targets: keep LR on stack so _opprintstr cannot destroy it */
     if (is_entry)
       fprintf(f, "\tstp\tx29, x30, [sp, #-16]!\n");
 
@@ -3691,6 +3714,9 @@ int arm_host_image(uchar *blob, const char *outfile) {
         fprintf(f, "\tbl\t_bc_%u\n", (unsigned)vec_bc[v]);
       else
         fprintf(f, "\t// bad vector %u\n", (unsigned)v);
+      /* main is often only a vector call: return callee ACC to _ivmlib_entry */
+      if (i == main_bc)
+        fprintf(f, "\tldp\tx29, x30, [sp], #16\n\tret\n");
       continue;
     }
 
@@ -3710,13 +3736,14 @@ int arm_host_image(uchar *blob, const char *outfile) {
     case 'q':
       fprintf(f, "\tmov\tx0, #0\n\tldp\tx29, x30, [sp], #16\n\tret\n");
       break;
-    case 'L':
-      if (i + 1 < code_len)
-        fprintf(f, "\tmov\tx0, #%u\n", (unsigned)code[i + 1]);
+    case 'L': {
+      uchar s = (i + 1 < code_len) ? code[i + 1] : 0;
+      fprintf(f, "\tmov\tx0, #%u\n", (unsigned)img[s]);
       break;
+    }
     default:
       if (op < 32) {
-        fprintf(f, "\tmov\tx0, #%u\n", (unsigned)op);
+        fprintf(f, "\tmov\tx0, #%u\n", (unsigned)img[op]);
         break;
       }
       printf("%%JIT arm: unhandled op 0x%02X '%c' at %u — nop\n",
@@ -3726,8 +3753,8 @@ int arm_host_image(uchar *blob, const char *outfile) {
     }
   }
 
-  /* fall off a call target: return 0 */
-  fprintf(f, "\tmov\tx0, #0\n\tldp\tx29, x30, [sp], #16\n\tret\n");
+  /* fall off end of a function: return with X0 as-is (callee may have set it) */
+  fprintf(f, "\tldp\tx29, x30, [sp], #16\n\tret\n");
   fclose(f);
   printf("wrote %s\n", sfile);
 
