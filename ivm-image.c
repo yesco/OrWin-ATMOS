@@ -753,13 +753,16 @@ int arm_host_image(uchar *blob, const char *outfile) {
       fn[w] |= 2;
   }
   floor = hl_sym("_ivmlib_exit");
+  // the cut: past the highest routine it calls (any order in the lib)
+  #define NEED(c, s) do { if ((c) && hl_sym(s) > top) top = hl_sym(s); } while (0)
   top = floor;
-  if (need_memset) top = hl_sym("_opmemset");
-  if (need_putchar || need_printstr) top = hl_sym("_opputchar");
-  if (need_printstr) top = hl_sym("_opprintstr");
-  if (need_putnum) top = hl_sym("_opputnum");
-  if (need_malloc) top = hl_sym("_opmalloc");
+  NEED(need_putchar || need_printstr, "_opputchar");
+  NEED(need_printstr, "_opprintstr");
+  NEED(need_putnum, "_opputnum");
+  NEED(need_memset, "_opmemset");
+  NEED(need_malloc, "_opmalloc");
   if (need_lib > top) top = need_lib;
+  #undef NEED
   libbeg = hl_sym("_ivmlib_init");
   libend = hl_cut(top, floor);
 
