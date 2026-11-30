@@ -2843,7 +2843,7 @@ static const char usage[] =
   " -tNAME  target: sim6502 atmos raw arm\n"
 #endif
 #ifdef HOSTSIM
-  " -RN     arm: the hottest slots in N registers (default 16, -R0: none)\n"
+  " -Or[N]  arm: the hottest slots in registers (N of them, default 16)\n"
 #endif
   ;
 
@@ -2879,7 +2879,10 @@ int main(int argc, char** argv) {
       case 't': jit_target = s + 2; break;
     #endif
     #ifdef HOSTSIM
-      case 'R': arm_nregs = atoi(s + 2); break;   // -tarm: N slot registers
+      case 'O': if (s[2] == 'r')                  // -tarm: slots in registers
+                  arm_nregs = s[3] ? atoi(s + 3) : ARM_NREG;
+                else goto xusage;
+                break;
     #endif
     default: goto xusage;
     }

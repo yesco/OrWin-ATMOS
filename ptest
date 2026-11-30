@@ -93,7 +93,7 @@ W = 13           # the count column: 6,900,000,000 (dispatch-loop's ivm)
 out = None       # the whole run's log (TMP)
 res_out = None   # the = lines (ptest.out)
 host = False     # -host: only what runs without cc65 / sim65 / oscar64
-NATIVE = ("arm", "armR0", "clang")   # run here (aarch64): us, not cycles
+NATIVE = ("arm", "arm-Or", "clang")   # run here (aarch64): us, not cycles
 NORUN = ("ztap",)  # built, not run: its size only (-host: zpjit too)
 verbose = 0      # -v: progress, -v -v: everything
 step_n = (0, 0)  # [k/n] for the progress line
@@ -276,7 +276,7 @@ def repro(name, t):
         "ztap":  "./ivm-jit.x -z -tatmos -o{t}.tap {t}.ivm",
         "hjit":  "./ivm-jit.x {t}.ivm",
         "arm":   "./jit-arm.x -tarm -o{t}.arm.x {t}.ivm && {t}.arm.x",
-        "armR0": "./jit-arm.x -tarm -R0 -o{t}.armR0.x {t}.ivm && {t}.armR0.x",
+        "arm-Or": "./jit-arm.x -tarm -Or -o{t}.arm-Or.x {t}.ivm && {t}.arm-Or.x",
         "clang": "clang -O2 -s -w -o {t}.clang.x {t}.c putn.c '-Dputz(s)=fputs(s,stdout)' && {t}.clang.x",
         "cc65":  "cl65 -Dxputz=puts -Iptest-include -t sim6502 -Cl -Os -o {t}.sim {t}.c" + putn + " && sim65 -c {t}.sim",
         "oscar": "./oscar -O3 -Dxputz=puts -Os -ep" + putn + " {t}.c",
@@ -554,9 +554,9 @@ def native(t, res, io, have_ivm):
     (-O2 -s, the C: size and time to compare). Their time: bench, us"""
     if not ARM:
         return
-    # arm: the JIT's aarch64 ELF, run here. armR0: no slots in registers
-    # (-R0), what the registers win
-    for name, opt in (("arm", []), ("armR0", ["-R0"])) if have_ivm else ():
+    # arm: the JIT's aarch64 ELF, run here. arm-Or: the hottest slots in
+    # registers (-Or), what they win
+    for name, opt in (("arm", []), ("arm-Or", ["-Or"])) if have_ivm else ():
         step(t, name)
         x = "%s.%s.x" % (t, name)
         rm(x)
@@ -692,11 +692,11 @@ def results(t, res, have_ivm):
         if host:
             sz = ("(%5s B, %5d BC)" % (size, bc) if name == "ivm" and bc
                   else sz + " " * 10)
-        say("= %s %-6s %s - %-5s - %s%s" %
+        say("= %s %-6s %s - %-6s - %s%s" %
             (num.rjust(w), unit, sz, name, n, tail))
 
     def failed(name):
-        say("= %s %-*s - %-5s - %s" %
+        say("= %s %-*s - %-6s - %s" %
             ("-".rjust(w), 6 + 1 + (19 if host else 13), "FAILED", name, n))
         say("= %s %s" % (" " * w, repro(name, t)))
 
@@ -879,7 +879,7 @@ def main():
         say("= (* output differs, FAIL: failed, -: not run, TODO: arm codegen"
             " lacks an op; see each test's results above)")
         if ARM:
-            say("= (arm armR0 clang: us per run, user + sys, of runs back to back for 1 s; armR0: arm -R0, no registers)")
+            say("= (arm arm-Or clang: us per run, user + sys, of runs back to back for 1 s; arm-Or: arm -Or, slots in registers)")
         say()
 
         if host:                               # ops and cycles: no ratios

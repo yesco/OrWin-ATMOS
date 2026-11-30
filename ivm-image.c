@@ -537,7 +537,7 @@ static void arm_mov(word imm) { arm_em(AR_MOV | ((unsigned)imm << 5)); }
 #define ARM_NREG 16
 static const uchar arm_regs[ARM_NREG] =
   { 21, 22, 23, 24, 25, 26, 27, 28, 13, 14, 15, 16, 17, 5, 6, 7 };
-int arm_nregs = ARM_NREG;              // -RN: N of them (-R0: none)
+int arm_nregs = 0;                     // -Or[N]: N of them (-Or: all)
 static uchar  arm_reg[256];            // slot -> x register, 0: memory
 static uchar  arm_noreg[256];          // its address is taken
 static double arm_score[256], arm_curw;
