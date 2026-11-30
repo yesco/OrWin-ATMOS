@@ -58,7 +58,7 @@ signal.signal(signal.SIGPIPE, signal.SIG_DFL)
 RES = re.compile(r"^= +(?:(?P<cyc>[\d,]+|norun|-)"
                  r"(?: +(?:cycles|cyc|ops|native|us))? +"
                  r"\( *(?P<size>\d+|\?) (?:bytes|B)[^)]*\)"
-                 r"|- FAILED) +- (?P<be>[\w-]+) +- (?P<test>\S+)"
+                 r"|- FAILED) +- (?P<be>[\w.-]+) +- (?P<test>\S+)"
                  r"(?:.*?  DIFFERS (?P<da>\d+)/(?P<db>\d+))?")
 
 # Colors

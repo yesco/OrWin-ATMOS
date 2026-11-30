@@ -93,7 +93,7 @@ W = 11           # the count column (wider when one is: 6,900,000,000)
 out = None       # the whole run's log (TMP)
 res_out = None   # the = lines (ptest.out)
 host = False     # -host: only what runs without cc65 / sim65 / oscar64
-NATIVE = ("arm", "arm-Or", "clang")   # run here (aarch64): us, not cycles
+NATIVE = ("arm", "arm-Or", "clang", "clang.s")   # run here (aarch64): us, not cycles
 NORUN = ("ztap",)  # built, not run: its size only (-host: zpjit too)
 verbose = 0      # -v: progress, -v -v: everything
 step_n = (0, 0)  # [k/n] for the progress line
@@ -278,6 +278,7 @@ def repro(name, t):
         "arm":   "./jit-arm.x -tarm -o{t}.arm.x {t}.ivm && {t}.arm.x",
         "arm-Or": "./jit-arm.x -tarm -Or -o{t}.arm-Or.x {t}.ivm && {t}.arm-Or.x",
         "clang": "clang -O2 -s -w -o {t}.clang.x {t}.c putn.c '-Dputz(s)=fputs(s,stdout)' && {t}.clang.x",
+        "clang.s": "clang -O2 -s -w -static -nostdlib -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro -o {t}.clang.s.x {t}.c putn.c clang-mini.c '-Dputz(s)=fputs(s,stdout)' && {t}.clang.s.x",
         "cc65":  "cl65 -Dxputz=puts -Iptest-include -t sim6502 -Cl -Os -o {t}.sim {t}.c" + putn + " && sim65 -c {t}.sim",
         "oscar": "./oscar -O3 -Dxputz=puts -Os -ep" + putn + " {t}.c",
         "lib":   "cl65 -t sim6502 -o {t}.sim {t}.asm ivm-lib.asm && sim65 -c {t}.sim",
@@ -596,24 +597,32 @@ def native(t, res, io, have_ivm):
         res.append((name, bench(x) if o is not None else None, fsize(x),
                     x, o, "%s.%s.log" % (t, name)))
 
-    # clang: as the old host ref (gcc): putn.c when it uses putn / putz
-    step(t, "clang")
-    rm(t + ".clang.x")
-    cc = ["clang", "-O2", "-s", "-w", "-Wno-error=implicit-function-declaration",
-          "-o", t + ".clang.x", t + ".c"]
-    if needs_putn(t) or "putz" in open(t + ".c", encoding="latin-1").read():
-        cc += ["putn.c", "-Dputz(s)=fputs(s,stdout)"]
-    run(cc + [f for f in io if not f.endswith("_puts.c")], t + ".clang-build.log")
-    s, o, us = "", None, None
-    if os.path.exists(t + ".clang.x"):
-        s = run(["bash", "-c", '"$0"; c=$?; echo; echo "--- CLANG: exit $c"',
-                 t + ".clang.x"], t + ".clang.log")
-        code = last_int(r"^--- CLANG: exit (\d+)", s)
-        if code is not None and code < 128:
-            o = between("--- RUN\n" + s, r"--- RUN", r"--- CLANG: exit")
-            us = bench(t + ".clang.x")
-    res.append(("clang", us, fsize(t + ".clang.x"), t + ".clang.x", o,
-                t + ".clang.log"))
+    # clang: as the old host ref (gcc): putn.c when it uses putn / putz.
+    # clang.s: static, no libc but clang-mini.c (Termux has no static
+    # libc), unused functions dropped: what our arm image is like
+    ccs = ["clang", "-O2", "-s", "-w", "-Wno-error=implicit-function-declaration"]
+    small = ["-static", "-nostdlib", "-ffreestanding", "-fno-stack-protector",
+             "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections",
+             "-Wl,--build-id=none", "-Wl,-z,norelro"]
+    for name, opt, lib in (("clang", [], []),
+                           ("clang.s", small, ["clang-mini.c"])):
+        step(t, name)
+        x = "%s.%s.x" % (t, name)
+        rm(x)
+        cc = ccs + opt + ["-o", x, t + ".c"]
+        if needs_putn(t) or "putz" in open(t + ".c", encoding="latin-1").read():
+            cc += ["putn.c", "-Dputz(s)=fputs(s,stdout)"]
+        run(cc + [f for f in io if not f.endswith("_puts.c")] + lib,
+            "%s.%s-build.log" % (t, name))
+        s, o, us = "", None, None
+        if os.path.exists(x):
+            s = run(["bash", "-c", '"$0"; c=$?; echo; echo "--- CLANG: exit $c"',
+                     x], "%s.%s.log" % (t, name))
+            code = last_int(r"^--- CLANG: exit (\d+)", s)
+            if code is not None and code < 128:
+                o = between("--- RUN\n" + s, r"--- RUN", r"--- CLANG: exit")
+                us = bench(x)
+        res.append((name, us, fsize(x), x, o, "%s.%s.log" % (t, name)))
 
 
 def test_lib(t):
@@ -720,11 +729,11 @@ def results(t, res, have_ivm):
         sz = "(%5s B)" % ("?" if size is None else size)
         if host and name == "ivm" and bc:
             tail = "  %d BC" % bc + tail
-        say("= %s %-3s %s - %-6s - %s%s" %
+        say("= %s %-3s %s - %-7s - %s%s" %
             (num.rjust(w), unit, sz, name, n, tail))
 
     def failed(name):
-        say("= %s %-13s - %-6s - %s" % ("-".rjust(w), "FAILED", name, n))
+        say("= %s %-13s - %-7s - %s" % ("-".rjust(w), "FAILED", name, n))
         say("= %s %s" % (" " * w, repro(name, t)))
 
     if not have_ivm:
@@ -802,12 +811,14 @@ def size_table(allres, names):
                 cells.append("{:,}".format(r[2]))
         rows.append((base(t), cells))
     tw = max([len(n) for n, _ in rows] + [len("test")])
-    w = 6
+    w = [max(6, len(n)) for n in names]
     say("=")
     say("=== BYTES")
-    say("= %-*s%s" % (tw, "test", "".join(" %*s" % (w, n) for n in names)))
+    say("= %-*s%s" % (tw, "test", "".join(" %*s" % (w[i], n)
+                                          for i, n in enumerate(names))))
     for n, cells in rows:
-        say("= %-*s%s" % (tw, n, "".join(" %*s" % (w, c) for c in cells)))
+        say("= %-*s%s" % (tw, n, "".join(" %*s" % (w[i], c)
+                                         for i, c in enumerate(cells))))
     say()
 
 
@@ -906,7 +917,7 @@ def main():
         say("= (* output differs, FAIL: failed, -: not run, TODO: arm codegen"
             " lacks an op; see each test's results above)")
         if ARM:
-            say("= (arm arm-Or clang: us per run, user + sys, of runs back to back for 1 s; arm-Or: arm -Or, slots in registers)")
+            say("= (arm arm-Or clang clang.s: us per run, user + sys, of runs back to back for 1 s; arm-Or: arm -Or, slots in registers; clang.s: static, clang-mini.c)")
         say()
 
         if host:                               # ops and cycles: no ratios
