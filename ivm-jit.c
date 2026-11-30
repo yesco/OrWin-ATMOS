@@ -113,7 +113,9 @@ Simplyfy function calling code:
 // this file: sim_run_blob). -DNOHOSTSIM turns it off.
 // (Not "SIM": that is the sim65 target in ivm-lib.asm.)
 #if !defined(__CC65__) && !defined(NOHOSTSIM)
+  #ifndef HOSTSIM
   #define HOSTSIM
+  #endif
 #endif
 
 // INSTRUCTION: Keep all OPS defined on 6502 here
@@ -3605,20 +3607,35 @@ word sim_run_blob(uchar *blob, uchar zp, uchar zp_at, word org) {
 int arm_host_image(uchar *blob, const char *outfile) {
   const BlobHeader *bh = (const BlobHeader *)blob;
   const uchar *code;
-  word code_len, i, n;
+  word code_len, i, n, main_bc, hcall, hcon, ncall, v;
+  word vec_bc[64];
   char sfile[512], cmd[1024];
   FILE *f;
   const char *lib = "ivm-lib-arm.asm";
+  int native, is_entry;
 
-  if (!outfile) outfile = "a.out";
+  if (!outfile) outfile = "a.x";
+  remove(outfile);
+
   code = blob + bh->code;
   code_len = (word)((bh->data > bh->code) ? (bh->data - bh->code)
                                           : (bh->len - bh->code));
+  main_bc = (word)(bh->main - bh->code);
+  if (main_bc >= code_len) main_bc = 0;
 
-  printf("--- JIT compiling IVM for arm (%u code bytes) ---\n",
-         (unsigned)code_len);
+  hcall = bh->call;
+  hcon = bh->con;
+  ncall = (word)((hcon - hcall) / 2);
+  if (ncall > 64) ncall = 64;
+  for (i = 0; i < ncall; i++)
+    vec_bc[i] = (word)((blob[hcall + 2 * i] | (blob[hcall + 2 * i + 1] << 8))
+                       - bh->code);
+
+  printf("--- JIT compiling IVM for arm (%u code bytes, main @%u, %u vecs) ---\n",
+         (unsigned)code_len, (unsigned)main_bc, (unsigned)ncall);
 
   snprintf(sfile, sizeof sfile, "%s.arm.s", outfile);
+  remove(sfile);
   f = fopen(sfile, "w");
   if (!f) {
     printf("%%JIT: cannot write %s\n", sfile);
@@ -3629,15 +3646,29 @@ int arm_host_image(uchar *blob, const char *outfile) {
   fprintf(f, "\t.arch armv8-a\n");
   fprintf(f, "\t.global _ivmlib_entry\n");
   fprintf(f, "\t.text\n\t.align 2\n\n");
+
+  /* save LR, call main, exit(X0) — never ret through a trashed LR */
   fprintf(f, "_ivmlib_entry:\n");
+  fprintf(f, "\tstp\tx29, x30, [sp, #-16]!\n");
+  fprintf(f, "\tbl\t_bc_%u\n", (unsigned)main_bc);
+  fprintf(f, "\tldp\tx29, x30, [sp], #16\n");
+  fprintf(f, "\tb\t_ivmlib_exit\n\n");
 
   for (i = 0; i < code_len; i += n) {
     uchar op = code[i];
     n = ivm_oplen(code + i);
     if (!n) n = 1;
 
+    is_entry = (i == main_bc);
+    for (v = 0; v < ncall; v++)
+      if (vec_bc[v] == i) is_entry = 1;
+
+    fprintf(f, "_bc_%u:\n", (unsigned)i);
+    /* call targets: keep LR on stack so _opprintstr cannot destroy it */
+    if (is_entry)
+      fprintf(f, "\tstp\tx29, x30, [sp, #-16]!\n");
+
     if (op == '"') {
-      /* inline string: opcode " then bytes... NUL */
       fprintf(f, "\tbl\t_opprintstr\n\t.asciz\t\"");
       {
         word k;
@@ -3654,6 +3685,15 @@ int arm_host_image(uchar *blob, const char *outfile) {
       continue;
     }
 
+    if (op >= 0xC0) {
+      v = (word)(op - 0xC0);
+      if (v < ncall)
+        fprintf(f, "\tbl\t_bc_%u\n", (unsigned)vec_bc[v]);
+      else
+        fprintf(f, "\t// bad vector %u\n", (unsigned)v);
+      continue;
+    }
+
     switch (op) {
     case 'N':
       fprintf(f, "\tmov\tw0, #'\\n'\n\tbl\t_opputchar\n");
@@ -3665,20 +3705,17 @@ int arm_host_image(uchar *blob, const char *outfile) {
       fprintf(f, "\tbl\t_opputnum\n");
       break;
     case 'X':
-      /* ACC in X0 → exit status. Do not ret: _opprintstr ate LR. */
-      fprintf(f, "\tb\t_ivmlib_exit\n");
+      fprintf(f, "\tldp\tx29, x30, [sp], #16\n\tret\n");
       break;
     case 'q':
-      fprintf(f, "\tmov\tx0, #0\n\tb\t_ivmlib_exit\n");
+      fprintf(f, "\tmov\tx0, #0\n\tldp\tx29, x30, [sp], #16\n\tret\n");
       break;
     case 'L':
-      /* L <slot>: first-hack — immediate = slot index (not mem[slot]) */
       if (i + 1 < code_len)
         fprintf(f, "\tmov\tx0, #%u\n", (unsigned)code[i + 1]);
       break;
     default:
       if (op < 32) {
-        /* fast-load slot: same first-hack immediate */
         fprintf(f, "\tmov\tx0, #%u\n", (unsigned)op);
         break;
       }
@@ -3689,31 +3726,47 @@ int arm_host_image(uchar *blob, const char *outfile) {
     }
   }
 
-  /* fall off: exit with whatever is in X0 (do not ret — LR may be dead) */
-  fprintf(f, "\tb\t_ivmlib_exit\n");
+  /* fall off a call target: return 0 */
+  fprintf(f, "\tmov\tx0, #0\n\tldp\tx29, x30, [sp], #16\n\tret\n");
   fclose(f);
   printf("wrote %s\n", sfile);
 
-  /* link runtime lib + generated entry (native clang on aarch64/Termux) */
+  native = 0;
   {
-    const char *cc;
-#if defined(__aarch64__)
-    cc = "clang -nostdlib -static";
-#else
-    cc = "clang -target aarch64-linux-gnu -nostdlib -static";
-#endif
-    snprintf(cmd, sizeof cmd, "%s -o '%s' '%s' '%s'", cc, outfile, lib, sfile);
+    FILE *u = popen("uname -m", "r");
+    char m[64];
+    if (u && fgets(m, sizeof m, u)) {
+      if (strncmp(m, "aarch64", 7) == 0 || strncmp(m, "arm64", 5) == 0)
+        native = 1;
+    }
+    if (u) pclose(u);
   }
+  if (native)
+    snprintf(cmd, sizeof cmd,
+             "clang -nostdlib -static -o '%s' '%s' '%s'",
+             outfile, lib, sfile);
+  else
+    snprintf(cmd, sizeof cmd,
+             "clang -target aarch64-linux-gnu -nostdlib -static -o '%s' '%s' '%s'",
+             outfile, lib, sfile);
   printf("%%JIT arm: %s\n", cmd);
   if (system(cmd) != 0) {
     printf("%%JIT arm: link failed\n");
-    printf("%%JIT arm: assembly left in %s — link by hand with %s\n",
-           sfile, lib);
+    remove(outfile);
     return 0;
+  }
+  {
+    FILE *chk = fopen(outfile, "rb");
+    if (!chk) {
+      printf("%%JIT arm: %s missing after link\n", outfile);
+      return 0;
+    }
+    fclose(chk);
   }
   printf("wrote %s\n", outfile);
   return 1;
 }
+
 #endif // HOSTSIM
 
 #endif

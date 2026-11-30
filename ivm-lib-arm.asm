@@ -101,11 +101,12 @@ _ivmlib_start:
 	mov	x8, #93			// SYS_exit
 	svc	#0
 
-// Weak fallback if no JIT object defines _ivmlib_entry
+// Weak fallback if the JIT object is not linked (lib-only build).
+// JIT-generated object provides the strong _ivmlib_entry (overrides this).
 	.weak	_ivmlib_entry
 _ivmlib_entry:
 	mov	x0, #0
-	ret
+	b	_ivmlib_exit
 
 _ivmlib_exit:
 	mov	x8, #93

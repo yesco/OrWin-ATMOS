@@ -1,19 +1,8 @@
 #!/bin/sh
 # jit-arm — convenience script (host tools end in .x)
-#
-# Builds the host JIT binary jit-arm.x from ivm.c if needed, then:
-#   ./jit-arm.x -tarm -oOUT.x file.ivm
-#
-#   ./jit-arm                  # build runtime lib only → a.x
-#   ./jit-arm test-hello.ivm   # JIT-compile → a.x and run
-#   ./jit-arm -o hello.x f.ivm
-#   ./jit-arm -c f.ivm         # compile only
-#
-# First-time host build:
-#   clang -DJIT -DHOSTSIM -O2 -o jit-arm.x ivm.c
+# Rebuilds jit-arm.x when sources are newer. Removes outputs on failure.
 
 set -e
-
 echo "jit-arm: start"
 
 DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -21,12 +10,9 @@ ASM="$DIR/ivm-lib-arm.asm"
 OUT="a.x"
 RUN=1
 IVM=""
-HOSTX=""
+HOSTX="$DIR/jit-arm.x"
 
-usage() {
-  echo "usage: $0 [-o outfile.x] [-c|-r] [file.ivm]" >&2
-  exit 1
-}
+usage() { echo "usage: $0 [-o out.x] [-c|-r] [file.ivm]" >&2; exit 1; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -39,50 +25,48 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-echo "jit-arm: DIR=$DIR OUT=$OUT IVM=${IVM:-"(none)"} RUN=$RUN"
-echo "jit-arm: uname=$(uname -m)"
+echo "jit-arm: OUT=$OUT IVM=${IVM:-"(none)"} RUN=$RUN"
 
-# Prefer host binaries that end in .x
-for c in "$DIR/jit-arm.x" "$DIR/ivm.x" ./jit-arm.x ./ivm.x; do
-  if [ -x "$c" ]; then HOSTX=$c; break; fi
+need=0
+if [ ! -x "$HOSTX" ]; then need=1; fi
+for s in ivm.c ivm-jit.c ivm-image.c ivm-walk.c ivm-blob.c; do
+  if [ -f "$DIR/$s" ] && [ ! -x "$HOSTX" -o "$DIR/$s" -nt "$HOSTX" ]; then
+    need=1
+  fi
 done
-
-# Auto-build jit-arm.x if missing and sources are present
-if [ -z "$HOSTX" ] && [ -f "$DIR/ivm.c" ]; then
-  echo "jit-arm: building host $DIR/jit-arm.x (-DJIT -DHOSTSIM) ..."
-  ( CDPATH= cd -- "$DIR" && clang -DJIT -DHOSTSIM -O2 -o jit-arm.x ivm.c )
-  HOSTX="$DIR/jit-arm.x"
+if [ "$need" = 1 ]; then
+  echo "jit-arm: building $HOSTX (-DJIT -DHOSTSIM) ..."
+  rm -f "$HOSTX"
+  if ! ( CDPATH= cd -- "$DIR" && clang -DJIT -DHOSTSIM -O2 -o jit-arm.x ivm.c ); then
+    echo "jit-arm: host build failed" >&2
+    rm -f "$HOSTX"
+    exit 1
+  fi
+fi
+if [ ! -x "$HOSTX" ]; then
+  echo "jit-arm: no $HOSTX" >&2
+  exit 1
 fi
 
+rm -f "$OUT" "$OUT.arm.s"
+
 if [ -n "$IVM" ]; then
-  if [ ! -f "$IVM" ]; then
-    echo "jit-arm: no such file: $IVM" >&2
-    exit 1
-  fi
-  if [ -z "$HOSTX" ]; then
-    echo "jit-arm: no jit-arm.x / ivm.x — build with:" >&2
-    echo "  clang -DJIT -DHOSTSIM -O2 -o jit-arm.x ivm.c" >&2
-    exit 1
-  fi
-  if ! "$HOSTX" 2>&1 | grep -q -- '-oFILE'; then
-    echo "jit-arm: $HOSTX lacks JIT (rebuild: clang -DJIT -DHOSTSIM -O2 -o jit-arm.x ivm.c)" >&2
-    exit 1
-  fi
-  # ivm option style: -tNAME -oFILE (no space)
+  [ -f "$IVM" ] || { echo "jit-arm: no $IVM" >&2; exit 1; }
   echo "jit-arm: $HOSTX -tarm -o$OUT $IVM"
-  "$HOSTX" -tarm "-o$OUT" "$IVM" || {
+  if ! "$HOSTX" -tarm "-o$OUT" "$IVM"; then
     echo "jit-arm: host compile failed" >&2
-    exit 1
-  }
-else
-  if [ ! -f "$ASM" ]; then
-    echo "jit-arm: missing $ASM" >&2
+    rm -f "$OUT" "$OUT.arm.s"
     exit 1
   fi
+else
   echo "jit-arm: assembling runtime lib → $OUT"
   if ! clang -nostdlib -static -o "$OUT" "$ASM"; then
     echo "jit-arm: -static failed, retry without ..."
-    clang -nostdlib -o "$OUT" "$ASM"
+    if ! clang -nostdlib -o "$OUT" "$ASM"; then
+      echo "jit-arm: assemble failed" >&2
+      rm -f "$OUT"
+      exit 1
+    fi
   fi
 fi
 
@@ -93,9 +77,10 @@ fi
 ls -la "$OUT"
 
 if [ "$RUN" = 1 ]; then
-  printf -- "--- RUN ---\n"
+  printf -- "--- RUN ARM ---\n"
   code=0
   "./$OUT" || code=$?
-  printf -- "\n--- END --- => %s\n" "$code"
+  printf -- "\n--- END ARM ---\n"
+  printf "=> %s\n" "$code"
 fi
 echo "jit-arm: done"
