@@ -477,6 +477,12 @@ static void arm_b(uchar c) {
 #define AR_SAVE  0xAA0003F4u           // mov x20, x0  (W: ACC kept over putnum)
 #define AR_REST  0xAA1403E0u           // mov x0, x20
 
+// R: the frame saved on sp (imm12 << 10)
+#define AR_SUBSP 0xD10003FFu           // sub sp, sp, #imm
+#define AR_ADDSP 0x910003FFu           // add sp, sp, #imm
+#define AR_LDRSP 0xF94003E9u           // ldr x9, [sp, #imm*8]
+#define AR_STRSP 0xF90003E9u           // str x9, [sp, #imm*8]
+
 // pointers: through x9 (a slot's value), index x10, x11
 #define AR_ADR   0x91000260u           // add x0, x19, #s * 8  (| s * 8 << 10)
 #define AR_LDP   0xF9400120u           // ldr x0, [x9]
@@ -724,7 +730,7 @@ int arm_host_image(uchar *blob, const char *outfile) {
     if (op == '.' || op == 'W') need_putnum = 1;
     if (op == 'm') need_memset = 1;
     if (op == 'M') need_malloc = 1;
-    if ((op && strchr("\"PNEO.WMm", op)) || op >= 0xC0)
+    if ((op && strchr("\"PNEO.WMmR", op)) || op >= 0xC0)
       fn[w] |= 2;
   }
   floor = hl_sym("_ivmlib_exit");
@@ -960,6 +966,48 @@ int arm_host_image(uchar *blob, const char *outfile) {
         if (K(lim) && img[lim] < 4096) arm_em(AR_CMPI | (unsigned)img[lim] << 10);
         else { LD(9, lim); arm_em(AR_CMP); }
         arm_bc(AR_BC | (code[t] == 'u' ? C_LO : C_LS), lab[t + 4]);
+        break;
+      }
+
+      // T nn f: tail call, a jump. R nn f fsz: real recursion
+      //
+      // The args: the earlier ones from the proxy frame, ACC last,
+      // into f's frame (as a call's own entry). Return addresses are
+      // on sp, not in frames: T pops ours and jumps, f returns for us.
+      //
+      // R saves f's frame (fsz slots, sp 16 aligned) around a bl, so
+      // the caller's params and temps are back after (ACC: the result).
+      case 'T': case 'R': {
+        uchar nn = (uchar)w, f = code[i + 2], nfp = blob[bh->fp + f];
+        uchar pfp = blob[bh->fp + bh->pvec], fsz = op == 'R' ? code[i + 3] : 0;
+        unsigned sz = ((unsigned)fsz * 8 + 15) & ~15u;
+        if (f >= ncall) { bad = 1; break; }
+        if (sz) {
+          arm_em(AR_SUBSP | sz << 10);
+          for (v = 0; v < fsz; v++) {
+            arm_em(AR_LDR | (unsigned)(nfp + v) << 10 | 9);
+            arm_em(AR_STRSP | (unsigned)v << 10);
+          }
+        }
+        for (v = 0; v + 1 < nn; v++) {
+          arm_em(AR_LDR | (unsigned)(pfp + FR_ACC + 1 + v) << 10 | 9);
+          arm_em(AR_STR | (unsigned)(nfp + FR_ACC + 1 + v) << 10 | 9);
+        }
+        arm_em(AR_STR | (unsigned)(nfp + FR_ACC) << 10);
+        if (op == 'T') {
+          if (saves) arm_em(AR_POP);
+          arm_br(AR_B, lab[vec_bc[f]]);
+          dead = 1;
+          break;
+        }
+        arm_br(AR_BL, lab[vec_bc[f]]);
+        if (sz) {
+          for (v = 0; v < fsz; v++) {
+            arm_em(AR_LDRSP | (unsigned)v << 10);
+            arm_em(AR_STR | (unsigned)(nfp + v) << 10 | 9);
+          }
+          arm_em(AR_ADDSP | sz << 10);
+        }
         break;
       }
 
