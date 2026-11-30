@@ -225,6 +225,9 @@ int host_image(uchar *blob, const char *target, uchar zp, uchar zp_at,
   for (i = 0; i < sizeof(jit_targets) / sizeof(jit_targets[0]); i++)
     if (!strcmp(jit_targets[i].name, target)) tg = &jit_targets[i];
   if (!tg) { printf("%%JIT: unknown target '%s'\n", target); return 0; }
+  /* -tarm: first-hack path in ivm-jit.c (no ivm-lib-*.bin / mklib yet) */
+  if (!strcmp(target, "arm"))
+    return arm_host_image(blob, outfile);
   if (!hl_load(target)) return 0;
   if (ncall > 64) ncall = 64;
   if (memsz > 256) { printf("%%JIT: memsz %u\n", (unsigned)memsz); goto done; }

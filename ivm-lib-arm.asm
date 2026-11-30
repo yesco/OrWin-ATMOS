@@ -91,10 +91,33 @@ _ivmlib_zplen:
 	// fall through
 
 // =====================================================================
-// Startup: putchar HW, printstr "Hello World!\n", putnum 4711, exit 42.
-// Later the JIT patches _ivmlib_entry to the real generated code.
+// Startup: call generated code at _ivmlib_entry, then exit with X0.
+// The JIT (ivm-jit.c -tarm) supplies _ivmlib_entry; the lib's own
+// definition below is a weak fallback (exit 0) when linking the lib alone.
 // =====================================================================
 _ivmlib_start:
+	bl	_ivmlib_entry
+	// X0 = ACC / exit code from the program
+	mov	x8, #93			// SYS_exit
+	svc	#0
+
+// Weak fallback if no JIT object defines _ivmlib_entry
+	.weak	_ivmlib_entry
+_ivmlib_entry:
+	mov	x0, #0
+	ret
+
+_ivmlib_exit:
+	mov	x8, #93
+	svc	#0
+
+// =====================================================================
+// EXAMPLE - not part of the production startup. Build with
+//   clang ... -DEXAMPLE ivm-lib-arm.asm
+// to run the old hard-coded Hello / 4711 / exit 42 demo instead.
+// =====================================================================
+#ifdef EXAMPLE
+_example_start:
 	mov	w0, #'H'
 	bl	_opputchar
 	mov	w0, #'W'
@@ -111,16 +134,10 @@ _ivmlib_start:
 	mov	w0, #'\n'
 	bl	_opputchar
 
-	// eventual real entry point (will be a bl / br to JIT code)
-_ivmlib_entry:
-	mov	x0, #42
-	mov	x8, #93			// SYS_exit
-	svc	#0
-
-_ivmlib_exit:
 	mov	x0, #42
 	mov	x8, #93
 	svc	#0
+#endif
 
 // ---- cut 0: an -o image ends here if it calls nothing ----
 _ivmlib_cut0:

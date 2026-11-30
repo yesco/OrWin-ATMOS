@@ -1,31 +1,30 @@
 #!/bin/sh
-# jit-arm — take a .ivm bytecode file and produce a Linux aarch64 ELF
-# that embeds the runtime library (ivm-lib-arm) and (later) the JIT
-# output. For now this is pure plumbing: assemble the lib, which itself
-# prints "HW" and exits. The .ivm argument is accepted but not yet
-# compiled.
+# jit-arm — convenience script (host tools end in .x)
 #
-# Usage:
-#   ./jit-arm [options] file.ivm
-#   ./jit-arm              # just build/run the bare lib (prints HW)
+# Builds the host JIT binary jit-arm.x from ivm.c if needed, then:
+#   ./jit-arm.x -tarm -oOUT.x file.ivm
 #
-# Environment / tools:
-#   Prefers aarch64-linux-gnu-{as,ld}, falls back to native as/ld when
-#   already on aarch64, or to clang -target aarch64-linux-gnu.
+#   ./jit-arm                  # build runtime lib only → a.x
+#   ./jit-arm test-hello.ivm   # JIT-compile → a.x and run
+#   ./jit-arm -o hello.x f.ivm
+#   ./jit-arm -c f.ivm         # compile only
+#
+# First-time host build:
+#   clang -DJIT -DHOSTSIM -O2 -o jit-arm.x ivm.c
 
 set -e
 
+echo "jit-arm: start"
+
 DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ASM="$DIR/ivm-lib-arm.asm"
-OUT="a.out"
+OUT="a.x"
 RUN=1
 IVM=""
+HOSTX=""
 
 usage() {
-  echo "usage: $0 [-o outfile] [-r] [file.ivm]" >&2
-  echo "  -o outfile   write ELF here (default a.out)" >&2
-  echo "  -c           compile only (unless given -r)" >&2
-  echo "  -r           run the resulting binary after building" >&2
+  echo "usage: $0 [-o outfile.x] [-c|-r] [file.ivm]" >&2
   exit 1
 }
 
@@ -40,58 +39,63 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-# --- locate assembler / linker ------------------------------------------
-AS=
-LD=
-CC=
+echo "jit-arm: DIR=$DIR OUT=$OUT IVM=${IVM:-"(none)"} RUN=$RUN"
+echo "jit-arm: uname=$(uname -m)"
 
-if command -v aarch64-linux-gnu-as >/dev/null 2>&1; then
-  AS=aarch64-linux-gnu-as
-  LD=aarch64-linux-gnu-ld
-elif [ "$(uname -m)" = "aarch64" ] || [ "$(uname -m)" = "arm64" ]; then
-  AS=as
-  LD=ld
-elif command -v clang >/dev/null 2>&1; then
-  CC="clang -target aarch64-linux-gnu"
+# Prefer host binaries that end in .x
+for c in "$DIR/jit-arm.x" "$DIR/ivm.x" ./jit-arm.x ./ivm.x; do
+  if [ -x "$c" ]; then HOSTX=$c; break; fi
+done
+
+# Auto-build jit-arm.x if missing and sources are present
+if [ -z "$HOSTX" ] && [ -f "$DIR/ivm.c" ]; then
+  echo "jit-arm: building host $DIR/jit-arm.x (-DJIT -DHOSTSIM) ..."
+  ( CDPATH= cd -- "$DIR" && clang -DJIT -DHOSTSIM -O2 -o jit-arm.x ivm.c )
+  HOSTX="$DIR/jit-arm.x"
+fi
+
+if [ -n "$IVM" ]; then
+  if [ ! -f "$IVM" ]; then
+    echo "jit-arm: no such file: $IVM" >&2
+    exit 1
+  fi
+  if [ -z "$HOSTX" ]; then
+    echo "jit-arm: no jit-arm.x / ivm.x — build with:" >&2
+    echo "  clang -DJIT -DHOSTSIM -O2 -o jit-arm.x ivm.c" >&2
+    exit 1
+  fi
+  if ! "$HOSTX" 2>&1 | grep -q -- '-oFILE'; then
+    echo "jit-arm: $HOSTX lacks JIT (rebuild: clang -DJIT -DHOSTSIM -O2 -o jit-arm.x ivm.c)" >&2
+    exit 1
+  fi
+  # ivm option style: -tNAME -oFILE (no space)
+  echo "jit-arm: $HOSTX -tarm -o$OUT $IVM"
+  "$HOSTX" -tarm "-o$OUT" "$IVM" || {
+    echo "jit-arm: host compile failed" >&2
+    exit 1
+  }
 else
-  echo "jit-arm: need aarch64-linux-gnu-as/ld, native aarch64 as/ld, or clang" >&2
+  if [ ! -f "$ASM" ]; then
+    echo "jit-arm: missing $ASM" >&2
+    exit 1
+  fi
+  echo "jit-arm: assembling runtime lib → $OUT"
+  if ! clang -nostdlib -static -o "$OUT" "$ASM"; then
+    echo "jit-arm: -static failed, retry without ..."
+    clang -nostdlib -o "$OUT" "$ASM"
+  fi
+fi
+
+if [ ! -f "$OUT" ]; then
+  echo "jit-arm: ERROR: $OUT was not created" >&2
   exit 1
 fi
+ls -la "$OUT"
 
-TMP=$(mktemp -d)
-trap 'rm -rf "$TMP"' EXIT
-
-OBJ="$TMP/lib.o"
-
-# --- assemble -----------------------------------------------------------
-if [ -n "$CC" ]; then
-  # clang can assemble+link in one go for a freestanding binary
-  $CC -nostdlib -static -o "$OUT" "$ASM"
-else
-  $AS -o "$OBJ" "$ASM"
-  $LD -o "$OUT" "$OBJ"
-fi
-
-echo "jit-arm: wrote $OUT (runtime only; .ivm compile not yet implemented)"
-if [ -n "$IVM" ]; then
-  echo "jit-arm: noted input $IVM (ignored for now)"
-fi
-
-# --- optional run (only works on aarch64 host or under qemu-user) -------
 if [ "$RUN" = 1 ]; then
-  printf -- "--- RUN ARM ---\n"
-
-  if [ "$(uname -m)" != "aarch64" ]; then
-    if command -v qemu-aarch64 >/dev/null 2>&1; then
-      if qemu-aarch64 "$OUT"; then code=0; else code=$?; fi
-    else
-      printf "Error: not on aarch64 and qemu-aarch64 not found\n" >&2
-      exit 1
-    fi
-  else
-    if "./$OUT"; then code=0; else code=$?; fi
-  fi
-
-  printf -- "\n--- END ARM ---\n"
-  printf "=> %s\n" "$code"
+  printf -- "--- RUN ---\n"
+  code=0
+  "./$OUT" || code=$?
+  printf -- "\n--- END --- => %s\n" "$code"
 fi
+echo "jit-arm: done"
