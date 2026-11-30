@@ -7,6 +7,8 @@
 #   ./ptest 'dispatch*'  test-dispatch*.c    (quote it, or the shell globs)
 #   ./ptest sieve        no test-sieve.c: the literal sieve.c
 #   ./ptest 06-sieve     raxiss's sample 06-sieve ('1?-*': a glob of them)
+#   ./ptest 'big-*'      test-big-*.c: long native benchmarks (pc -c, arm
+#                        arm-Or clang clang.s only: too big for the 6502)
 #   ./ptest -host ...    only what runs without cc65 / sim65 / oscar64
 #                        (./ptest-host): ivm on the host VM (ops), hjit,
 #                        zpjit ztap (their size), arm (aarch64 host)
@@ -419,13 +421,22 @@ def test(t):
     if t.endswith("-asm") and os.path.exists(t + ".asm"):
         return test_lib(t)
 
+    # test-big-*: long runs (to time), too big for the 6502 (64K, 16 bit
+    # ints, sim65's time). ./pc only compiles it (-c: its VM would take
+    # minutes), then just the native ones
+    big = base(t).startswith("test-big-")
+
     step(t, "pc")
     rm(t + ".ivm")
-    run(["bash", "./pc", t], t + ".pc.log")
+    run(["bash", "./pc", t] + (["-c"] if big else []), t + ".pc.log")
     have_ivm = os.path.exists(t + ".ivm")
     if not have_ivm:
         say("%%   Error: ./pc %s: no %s.ivm" % (t, t))
         show_log(t + ".pc.log")
+
+    if big:
+        native(t, res, [], have_ivm)
+        return results(t, res, have_ivm)
 
     if have_ivm and host:
         # ivm: ./pc ran it on the host VM: its output, ops
