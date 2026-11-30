@@ -446,7 +446,7 @@ static void arm_b(uchar c) {
 #define AR_BL    0x94000000u           // bl  imm26
 #define AR_B     0x14000000u           // b   imm26
 #define AR_LDR   0xF9400260u           // ldr xd, [x19, #s * 8]  (| d, s << 10)
-#define AR_STR   0xF9000260u           // str x0, [x19, #s * 8]  (| s << 10)
+#define AR_STR   0xF9000260u           // str xd, [x19, #s * 8]  (| d, s << 10)
 #define AR_SUBSP 0xD10003FFu           // sub sp, sp, #imm12  (| imm << 10)
 #define AR_MEM   0x910003F3u           // mov x19, sp
 
@@ -466,6 +466,10 @@ static void arm_b(uchar c) {
 #define AR_ADDI  0x91000000u           // add x0, x0, #imm12
 #define AR_SUBI  0xD1000000u           // sub x0, x0, #imm12
 #define AR_MVN   0xAA2003E0u           // mvn x0, x0
+#define AR_AND8  0x92401C00u           // and xd, x0, #0xff  (| d)
+#define AR_LDRB  0x39400260u           // ldrb w0, [x19, #s * 8]  (| s * 8 << 10)
+#define AR_SAVE  0xAA0003F4u           // mov x20, x0  (W: ACC kept over putnum)
+#define AR_REST  0xAA1403E0u           // mov x0, x20
 
 // compares: cmp, then cset x0 (its cond inverted in csinc)
 #define AR_CMP   0xEB09001Fu           // cmp x0, x9
@@ -578,7 +582,7 @@ int arm_host_image(uchar *blob, const char *outfile) {
     if (fn[i]) w = i;
     if (op == '"') need_printstr = 1;
     if (op == 'N' || op == 'E' || op == 'O') need_putchar = 1;
-    if (op == '.') need_putnum = 1;
+    if (op == '.' || op == 'W') need_putnum = 1;
     if (op == '"' || op == 'N' || op == 'E' || op == '.' || op >= 0xC0)
       fn[w] |= 2;
   }
@@ -667,14 +671,42 @@ int arm_host_image(uchar *blob, const char *outfile) {
       case 'O': arm_em(AR_MOV | (unsigned)w << 5 | 9); arm_br(AR_BL, LIB("_opputc")); break;
       case 'E': arm_br(AR_BL, LIB("_opputchar")); break;
       case '.': arm_br(AR_BL, LIB("_opputnum")); break;
+      case 'W':
+        arm_em(AR_SAVE); LD(0, w); arm_br(AR_BL, LIB("_opputnum")); arm_em(AR_REST);
+        break;
 
-      // return, quit: with ACC
+      // return, quit: with ACC. Q: 0, ;: the frame's VAL
+      case 'Q': arm_mov(0); RETURN(); break;
+      case ';': LD(0, fp + FR_VAL); RETURN(); break;
       case 'q':
       case 'X': RETURN(); break;
 
       // load, store
       case 'L': LD(0, w); break;
       case 'S': arm_em(AR_STR | (unsigned)w << 10); break;
+      case 'Z': arm_em(AR_STR | (unsigned)w << 10 | 31); break;
+      case 'Y': arm_em(AR_MOV | 1 << 5 | 9); arm_em(AR_STR | (unsigned)w << 10 | 9); break;
+
+      // ++ --: ACC = the new value. i j: a byte (wraps at 255)
+      case 'I': case 'J': case 'H': case 'i': case 'j':
+        LD(0, w);
+        arm_em((op == 'J' || op == 'j' ? AR_SUBI : AR_ADDI) | (op == 'H' ? 2u : 1u) << 10);
+        if (op == 'i' || op == 'j') arm_em(AR_AND8);
+        arm_em(AR_STR | (unsigned)w << 10);
+        break;
+
+      // U a b: ACC = mem[a] += mem[b]
+      case 'U':
+        LD(0, w);
+        v = code[i + 2];
+        if (K(v) && img[v] < 4096) arm_em(AR_ADDI | (unsigned)img[v] << 10);
+        else { LD(9, v); arm_em(AR_ADD); }
+        arm_em(AR_STR | (unsigned)w << 10);
+        break;
+
+      // byte slots: s keeps ACC, l reads the low byte
+      case 's': arm_em(AR_AND8 | 9); arm_em(AR_STR | (unsigned)w << 10 | 9); break;
+      case 'l': arm_em(AR_LDRB | (unsigned)w * 8 << 10); break;
       case 'C': LD(0, code[i + 2]); arm_em(AR_STR | (unsigned)w << 10); break;
       case '8': LD(0, fp + FR_ACC); break;
       case '1': case '2': case '3': case '4': case '5': case '6': case '7':
@@ -715,7 +747,7 @@ int arm_host_image(uchar *blob, const char *outfile) {
       case '?': arm_em(AR_CMP0); arm_em(AR_CSEQ); break;
       case '~': arm_em(AR_MVN); break;
 
-      case ' ': case 0x7f: break;
+      case ' ': case 0x7f: case '#': break;
       default:
         if (op < 32) { LD(0, op); break; }
         if (!pass) printf("%%JIT arm: op '%c' ($%02X) @%u not done\n",
