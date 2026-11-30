@@ -1579,6 +1579,12 @@ static void loop_align_check(word ibc) {
 #define G_A_R1I2   GC(24)         // arm: slot 1 in a register, 2 an #imm12
 #define G_A_REG2   GC(25)         // arm: slot 2 in a register
 #define G_A_R2I1   GC(26)         // arm: slot 2 in a register, 1 an #imm12
+#define G_A_POW2   GC(27)         // arm: slot 1 a const 2^k
+#define G_A_POW2N1 GC(28)         // arm: slot 1 a const 2^k, k > 0
+#define G_A_MASK   GC(29)         // arm: slot 1 a const 2^m - 1, m > 0
+#define G_A_M2S1   GC(30)         // arm: slot 1 a const 2^s + 1, s > 0
+#define G_A_APOW2  GC(31)         // arm: ACC a pending const 2^k
+#define G_A_AM2S1  GC(32)         // arm: ACC a pending const 2^s + 1, s > 0
                                   // (p->f: (zp),Y with Y = 2k)
 #define R_NEED  0x01
 #define R_DROP  0x02
@@ -1875,6 +1881,8 @@ static const JitRule *lc_arm_rules;
 static int arm_k(uchar s);
 static unsigned long arm_kv(uchar s);
 static int arm_inreg(uchar s);
+static int arm_kform(uchar s, uchar f);
+static int arm_accform(uchar f);
 static void arm_tpl(const uchar *t, uchar len, const uchar *p, uchar op);
 #define RULES (lc_arm ? lc_arm_rules : jit_rules)
 #else
@@ -1934,6 +1942,12 @@ static int rule_guard(word g, const uchar *p) {
   case G_A_R1I2 >> 10:   return arm_inreg(s) && arm_k(p[1]) && arm_kv(p[1]) < 4096;
   case G_A_REG2 >> 10:   return arm_inreg(p[1]);
   case G_A_R2I1 >> 10:   return arm_inreg(p[1]) && arm_k(s) && arm_kv(s) < 4096;
+  case G_A_POW2 >> 10:   return arm_kform(s, 'p');
+  case G_A_POW2N1 >> 10: return arm_kform(s, 'p') && arm_kv(s) > 1;
+  case G_A_MASK >> 10:   return arm_kform(s, 'm');
+  case G_A_M2S1 >> 10:   return arm_kform(s, 's');
+  case G_A_APOW2 >> 10:  return arm_accform('p');
+  case G_A_AM2S1 >> 10:  return arm_accform('s');
 #endif
   case G_AI_BYTE >> 10:  return ai_hit('b', s, p[1]) != 0xff;
   }
@@ -3800,6 +3814,7 @@ static void arm_b(uchar c) {
 #define AR_CMPI  0xF100001Fu           // cmp x0, #imm12  (| imm << 10)
 #define AR_BC    0x54000000u           // b.cond imm19  (| cond)
 #define AR_CBZ   0xB4000000u           // cbz x0, imm19
+#define C_EQ 0
 #define C_NE 1
 #define C_HS 2
 #define C_LO 3
@@ -4043,6 +4058,23 @@ static unsigned long arm_kv(uchar s) { return aj_img[s]; }
 // in a register (-Or), not a number const
 static int arm_inreg(uchar s) { return !arm_k(s) && arm_reg[s]; }
 
+// v's form: 'p' 2^k, 'm' 2^m - 1 (m > 0), 's' 2^s + 1 (s > 0)
+static int arm_form(unsigned long v, uchar f) {
+  if (f == 'p') return v && !(v & (v - 1));
+  if (f == 'm') return v && !(v & (v + 1));
+  return v > 2 && !((v - 1) & (v - 2));
+}
+static int arm_kform(uchar s, uchar f) { return arm_k(s) && arm_form(arm_kv(s), f); }
+
+// ACC a pending number const of form f (its value: arm_accv)
+static unsigned long arm_accv(void) { return acc_hk ? acc_k : arm_kv(acc_s); }
+static int arm_accform(uchar f) {
+  return acc_at == ACC_PEND && (acc_hk || arm_k(acc_s)) && arm_form(arm_accv(), f);
+}
+
+// log2 of 2^k
+static unsigned arm_log2(unsigned long v) { unsigned k = 0; while (v > 1) v >>= 1, k++; return k; }
+
 // xd = mem[s]: the const, its register, or from mem[]
 static void arm_load(uchar d, uchar s) {
   if (!arm_k(s)) { arm_ld(d, s); return; }
@@ -4088,6 +4120,10 @@ static uchar arm_acc(void) {
 //   _ABLX          bl the x / y lib routine (operand 1: its id)
 //   _AMOVO         movz x9, #operand 1 (O: a char)
 //   _APS2          ACC = slot operand 2, pending (C)
+//   _ASH   f d n   by a const (slot 1's; f upper case: ACC's, a pending
+//                  one): f 'r' lsr #k (/ 2^k), 'l' lsl #k (* 2^k), 'm'
+//                  and #2^k - 1 (% 2^k), 'a' and #c (& 2^m - 1), 'x' add
+//                  d, n, n, lsl #s (* 2^s + 1)
 // Specs (each resolved once, in order: the loads they need come first):
 //   "\0" .. "\x1f"  that register (x0, x9, xzr ...)
 //   RACC           ACC: its register (pending in one), else x0 (loaded)
@@ -4111,6 +4147,7 @@ static uchar arm_acc(void) {
 #define _ABLX  "\xF9"
 #define _AMOVO "\xFA"
 #define _APS2  "\xFB"
+#define _ASH   "\xFC"
 #define AT_ALU  0xF0
 #define AT_ALUI 0xF1
 #define AT_CMP  0xF2
@@ -4123,6 +4160,7 @@ static uchar arm_acc(void) {
 #define AT_BLX  0xF9
 #define AT_MOVO 0xFA
 #define AT_PS2  0xFB
+#define AT_SH   0xFC
 #define RX0    "\0"
 #define RX1    "\x01"
 #define RX2    "\x02"
@@ -4215,6 +4253,16 @@ static const JitRule arm_rules[] = {
   RULE('*', G_NEXT_S | G_A_REG2, R_FUSED, _AALU RS2 RACC RS1),
   RULE('{', G_NEXT_S | G_A_REG2, R_FUSED, _AALU RS2 RACC RS1),
   RULE('}', G_NEXT_S | G_A_REG2, R_FUSED, _AALU RS2 RACC RS1),
+
+  // by a const: / % * by 2^k, & with 2^m - 1, * by 2^s + 1: shifts,
+  // an and, an add (not udiv mul). ACC the const: * slot (3 * x)
+  RULE('/', G_A_POW2, R_AX, _ASH "r" RX0 RACC),
+  RULE('%', G_A_POW2N1, R_AX, _ASH "m" RX0 RACC),
+  RULE('*', G_A_POW2, R_AX, _ASH "l" RX0 RACC),
+  RULE('*', G_A_M2S1, R_AX, _ASH "x" RX0 RACC),
+  RULE('*', G_A_APOW2, R_AX, _ASH "L" RX0 RS1),
+  RULE('*', G_A_AM2S1, R_AX, _ASH "X" RX0 RS1),
+  RULE('&', G_A_MASK, R_AX, _ASH "a" RX0 RACC),
 
   // + -: a small const an immediate. + - & | ^ * << >>: ACC op slot
   RULE('+', G_A_IMM1, R_AX, _AALUI RX0 RACC RK1),
@@ -4397,6 +4445,18 @@ static void arm_tpl(const uchar *t, uchar len, const uchar *p, uchar op) {
       break;
     case AT_MOVO: arm_em(AR_MOV | (unsigned)p[0] << 5 | 9); break;
     case AT_PS2: acc_ps(p[1]); break;
+    case AT_SH: {
+      unsigned long v;
+      c = *t++;
+      if (c < 'a') { v = arm_accv(); c = (uchar)(c + 32); } else v = arm_kv(p[0]);
+      d = arm_spec(*t++, p, &prev); n = arm_spec(*t++, p, &prev);
+      m = c == 'a' ? arm_log2(v + 1) : c == 'x' ? arm_log2(v - 1) : arm_log2(v);
+      if (c == 'r') arm_em(0xD340FC00u | m << 16 | n << 5 | d);
+      else if (c == 'l') arm_em(0xD3400000u | ((64 - m) & 63) << 16 | (63 - m) << 10 | n << 5 | d);
+      else if (c == 'm' || c == 'a') arm_em(0x92400000u | (m - 1) << 10 | n << 5 | d);
+      else arm_em(0x8B000000u | n << 16 | m << 10 | n << 5 | d);
+      break;
+    }
     }
   }
 }
@@ -4494,7 +4554,17 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
     if (dead) continue;
     arm_curw = aj_fw[aj_ent] * aj_pw[aj_dep[i]];
 
-    // zero jump: forward if ACC == 0 (ACC kept)
+    // zero jump: forward if ACC == 0 (ACC kept). ACC a pending const:
+    // known now, 0 a b (the code after it dead), else nothing
+    if (op >= 0x80 && op < 0xC0 && acc_at == ACC_PEND &&
+        (acc_hk || arm_k(acc_s))) {
+      v = ivm_jump(aj_code + i, i);
+      if (arm_accv()) { acc_keep(); continue; }
+      arm_to(v);
+      arm_br(AR_B, aj_lab[v]);
+      dead = 1;
+      continue;
+    }
     if (op >= 0x80 && op < 0xC0) {
       v = ivm_jump(aj_code + i, i);
       arm_to(v);
@@ -4535,6 +4605,23 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
 
     // the rules (arm_rules) for the ops they have
     if ((op == 'x' || op == 'y') && (w < 16 || w >= 16 + 7)) { aj_bad = 1; continue; }
+    // < = > then a zero jump or G (? between: each inverts), ACC dead on
+    // both ways (fuse_branch, as the 6502's): cmp, b.cond. No 0 / 1
+    if (op == '<' || op == '=' || op == '>') {
+      uchar skip, brc, c = op == '<' ? C_LO : op == '=' ? C_EQ : C_HI;
+      word t = fuse_branch((word)(i + n), &skip, &brc);
+      if (t != 0xffff) {
+        r = arm_acc();
+        if (K(w) && aj_img[w] < 4096) arm_em(AR_CMPI | (unsigned)aj_img[w] << 10 | r << 5);
+        else arm_em(RN(RM(AR_CMP, SRC(9, w)), r));
+        // BCS: it jumps if the compare is false
+        arm_bc(AR_BC | (brc == BCC ? c : c ^ 1u), aj_lab[t]);
+        n += skip;
+        acc_lost();
+        continue;
+      }
+    }
+
     // + - & | ^ * { }: slot 2 = the next op's operand ("op v; S d": the
     // fused rules); the S eaten: lc_rskip
     if (op >= 32 && strchr("+-&|^*{}", op)) {
