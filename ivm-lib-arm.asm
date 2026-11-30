@@ -4,6 +4,13 @@
 //
 // Equivalent of ivm-lib.asm but for -tarm (Linux aarch64 ELF).
 //
+// (<) No copyright claimed. Dedicated to the public domain (CC0 1.0).
+
+
+// Use script:
+//	
+//   ./jit-arm hello.c
+//	
 // Assemble + link (on aarch64 or with a cross toolchain):
 //
 //   aarch64-linux-gnu-as -o ivm-lib-arm.o ivm-lib-arm.asm
@@ -12,49 +19,26 @@
 // Or with clang:
 //   clang -target aarch64-linux-gnu -nostdlib -static -o ivm-lib-arm.bin ivm-lib-arm.asm
 //
-// Calling convention for helpers (for now):
-//   opputchar : character in x17 (w17), all other regs preserved
+// Calling convention (aligned with OS / AAPCS64, mapped from 6502 JIT):
+//
+//   X0  = ACC   (was AX on 6502: A=lo X=hi). Primary value register.
+//   X19 = MEM   recommended base pointer for the IVM memory image
+//               (callee-saved, survives svc and helper calls).
+//
+// Helpers:
+//   _opputchar   : char in W0 (low byte of ACC). X0 preserved.
+//   _opputs      : C string address in X0. Prints it. X0 preserved.
+//   _opprintstr  : inline string after the BL. Prints until NUL, then
+//                  resumes at the next 4-byte-aligned word after the
+//                  string. X0 preserved. (6502 used the JSR return
+//                  address the same way.)
 //
 // An -o image will later copy a slice of _ivmlib_init .. _ivmlib_end
 // (from the startup it needs up to a cut). Labels and cuts mirror the
 // 6502 library so the same plumbing in ivm-jit.c can select ranges.
 //
-// For this first plumbing step the "program" is just:
-//   call opputchar('H'); call opputchar('W'); exit(0)
-
-
-// TYPICAL CALLING CONVENTION and REGISER USER
-// ===========================================	
-// 1. 64-bit ARM (AArch64 / arm64-v8a) — Most likely on Termux
-//
-// • Arguments & Return: Passed in X0–X7. For putchar(int c), you put
-//   the character in W0 (the lower 32 bits of X0), and the return value
-//   comes back in W0.
-//
-// • Caller-Saved (Trashed): X0–X18 (plus X30/LR). putchar is
-//   completely free to overwrite these. If you have important data in
-//   X0 through X18, you must push them to the stack before bl putchar.
-//
-//  • Callee-Saved (Preserved): X19–X28, X29 (Frame Pointer), and SP
-//    (Stack Pointer). putchar guarantees these will have the exact same
-//    values when it returns.
-//
-//  • Stack Alignment: SP must be 16-byte aligned at the moment you
-//    execute bl putchar, or the program will crash with a bus
-//   error/alignment fault.
-	
-// Quick Summary Table
-// ===================
-//
-// Role                     64-bit ARM (AArch64)
-// ----------------------   ------------------------
-// Function Arguments	    X0 – X7 (W0 for putchar)
-// Return Value             X0      (W0 for putchar)
-// Trashed (Caller-Saved)   X0 – X18, X30 (LR)
-// Safe (Callee-Saved)      X19 – X28, X29 (FP)
-//
-// Stack Alignment	    16 bytes
-
+// For this plumbing step the "program" prints HW via putchar, then
+// exercises opprintstr with an inline string, then exits.
 
 	.arch armv8-a
 	.global _start
@@ -90,7 +74,6 @@ _ivmlib_bssp:
 _ivmlib_bssr:
 	// fall through
 
-
 _ivmlib_zpclr:
 	// -z zero: dummy
 	mov	w0, #0
@@ -100,28 +83,28 @@ _ivmlib_zpcn:
 _ivmlib_zpcdst:
 	// fall through
 
-
 _ivmlib_zpinit:
 	// -z copy: dummy
 	mov	w0, #0
 _ivmlib_zplen:
 	// fall through
 
-
 // =====================================================================
-// Startup: for now just print "HW" via opputchar, then exit to the OS.
-// Later the JIT will patch _ivmlib_entry to the real generated code.
+// Startup: print "HW" via putchar, then an inline string via printstr.
+// Later the JIT patches _ivmlib_entry to the real generated code.
 // =====================================================================
 _ivmlib_start:
-	// temporary "main": print H then W
-	mov	w17, #'H'
+	mov	w0, #'H'
 	bl	_opputchar
-	mov	w17, #'W'
+	mov	w0, #'W'
 	bl	_opputchar
+
+	bl	_opprintstr
+	.asciz	"!\n"
+	.align	2
 
 	// eventual real entry point (will be a bl / br to JIT code)
 _ivmlib_entry:
-	// exit(0)
 	mov	x0, #0
 	mov	x8, #93			// SYS_exit
 	svc	#0
@@ -149,17 +132,15 @@ _ivmlib_cut1:
 // =====================================================================
 // Character I/O
 //
-// _opputchar: character in w17 / x17.
-//             All other registers preserved.
-//             Uses Linux write(1, &byte, 1).
+// _opputchar: character in W0 (low byte of ACC / X0).
+//             X0 preserved (and we restore the other temps we use).
+//             Linux write(1, &byte, 1).
 // =====================================================================
 _opputchar:
-	// save caller-saved regs we touch (x0-x2, x8)
 	stp	x0, x1, [sp, #-32]!
 	stp	x2, x8, [sp, #16]
 
-	// store the byte so we have an address for write
-	strb	w17, [sp, #15]
+	strb	w0, [sp, #15]		// char from ACC
 
 	mov	x0, #1			// fd = stdout
 	add	x1, sp, #15		// buf
@@ -168,39 +149,75 @@ _opputchar:
 	svc	#0
 
 	ldp	x2, x8, [sp, #16]
-	ldp	x0, x1, [sp], #32
-
+	ldp	x0, x1, [sp], #32	// X0 = ACC restored
 	ret
-
-
 
 // ---- cut 2 ----
 _ivmlib_cut2:
 
+// =====================================================================
+// String output
+//
+// _opputs:      X0 = address of NUL-terminated string. X0 preserved.
+// _opprintstr:  string bytes follow the BL that called us. Print until
+//               NUL, then continue at the next 4-byte-aligned address
+//               after the string. X0 (ACC) preserved.
+//
+// Both use a shared print loop; temps are x1/x2/x3/x8 only.
+// =====================================================================
 
+// Shared: print C string at x1, clobbers x1/x2/x3/x8. Does not touch x0.
+// Returns with x1 advanced past the NUL.
+_puts_loop:
+	ldrb	w3, [x1]
+	cbz	w3, 1f
 
-// dummy puts / printstr for label presence
+	stp	x0, x1, [sp, #-32]!	// keep ACC + cursor across svc
+	stp	x2, x8, [sp, #16]
+	strb	w3, [sp, #15]
+
+	mov	x0, #1
+	add	x1, sp, #15
+	mov	x2, #1
+	mov	x8, #64
+	svc	#0
+
+	ldp	x2, x8, [sp, #16]
+	ldp	x0, x1, [sp], #32
+	add	x1, x1, #1
+	b	_puts_loop
+1:
+	add	x1, x1, #1		// skip NUL
+	ret
+
+// Address in X0. Preserve X0.
 _opputs:
-	ret
+	stp	x30, xzr, [sp, #-16]!	// save LR
+	mov	x1, x0
+	bl	_puts_loop
+	ldp	x30, xzr, [sp], #16
+	ret				// X0 still the original pointer
+
+// Inline string after the call site.
+// LR (x30) points at the first string byte on entry.
 _opprintstr:
-	ret
-
-
+	stp	x0, x30, [sp, #-16]!	// save ACC + return-into-string
+	mov	x1, x30			// string starts at call return addr
+	bl	_puts_loop
+	// x1 now past NUL — align up to 4-byte word
+	add	x1, x1, #3
+	and	x1, x1, #~3
+	ldp	x0, xzr, [sp], #16	// restore ACC; drop old LR
+	br	x1			// continue after the string
 
 // ---- cut 3 ----
 _ivmlib_cut3:
 
-
-
 _opputnum:
 	ret
 
-
-
 // ---- cut 4 ----
 _ivmlib_cut4:
-
-
 
 // heap (placeholders the C side may reference)
 	.align 3
@@ -215,23 +232,15 @@ _opmalloc:
 _opfree:
 	ret
 
-
-
 // ---- cut 5: ... no getchar ----
 _ivmlib_cut5:
-
-
 
 _opgetchar:
 	mov	x0, #-1			// EOF
 	ret
 
-
-
 // ---- cut 6: ... no string / memory routines ----
 _ivmlib_cut6:
-
-
 
 	.align 3
 _ivmlib_args:
@@ -262,12 +271,8 @@ _opstrcpy:
 _opstrncpy:
 	ret
 
-
-
 // ---- cut 7 ----
 _ivmlib_cut7:
-
-
 
 // mul/div/mod dummies (will be real later)
 _opmul:
@@ -276,7 +281,6 @@ _opdiv:
 	ret
 _opmod:
 	ret
-
 
 // =====================================================================
 // Data the 6502 library exports (stubs so symbols resolve)

@@ -24,8 +24,8 @@ IVM=""
 usage() {
   echo "usage: $0 [-o outfile] [-r] [file.ivm]" >&2
   echo "  -o outfile   write ELF here (default a.out)" >&2
-  echo "  -c           compilie only (unless say -r too)" >&2
-  echo "  -r           run the resulting binary after building (default)" >&2
+  echo "  -c           compile only (unless given -r)" >&2
+  echo "  -r           run the resulting binary after building" >&2
   exit 1
 }
 
@@ -33,6 +33,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     -o) OUT="$2"; shift 2 ;;
     -r) RUN=1; shift ;;
+    -c) RUN=0; shift ;;
     -h|--help) usage ;;
     -*) echo "unknown option: $1" >&2; usage ;;
     *)  IVM="$1"; shift ;;
@@ -76,7 +77,7 @@ if [ -n "$IVM" ]; then
   echo "jit-arm: noted input $IVM (ignored for now)"
 fi
 
-# --- run (only works on aarch64 host or under qemu-user) -------
+# --- optional run (only works on aarch64 host or under qemu-user) -------
 if [ "$RUN" = 1 ]; then
   if command -v qemu-aarch64 >/dev/null 2>&1 && [ "$(uname -m)" != "aarch64" ]; then
     qemu-aarch64 "$OUT"
