@@ -1573,6 +1573,10 @@ static void loop_align_check(word ibc) {
 #define G_ZP_K2    GC(18)         // slot 1 in zp, slot 2 a const < 128
 #define G_SIM      GC(19)         // HOSTSIM, running in cpu6502.c (no image)
 #define G_A_IMM1   GC(20)         // arm: slot 1 a number const < 4096 (#imm12)
+#define G_A_REG1   GC(21)         // arm: slot 1 in a register (-Or)
+#define G_A_K1     GC(22)         // arm: slot 1 a number const
+#define G_A_IMM2   GC(23)         // arm: slot 2 a number const < 4096
+#define G_A_R1I2   GC(24)         // arm: slot 1 in a register, 2 an #imm12
                                   // (p->f: (zp),Y with Y = 2k)
 #define R_NEED  0x01
 #define R_DROP  0x02
@@ -1868,6 +1872,7 @@ static word rule_ref(uchar n) {
 static const JitRule *lc_arm_rules;
 static int arm_k(uchar s);
 static unsigned long arm_kv(uchar s);
+static int arm_inreg(uchar s);
 static void arm_tpl(const uchar *t, uchar len, const uchar *p, uchar op);
 #define RULES (lc_arm ? lc_arm_rules : jit_rules)
 #else
@@ -1921,6 +1926,10 @@ static int rule_guard(word g, const uchar *p) {
 #ifdef HOSTSIM
   case G_SIM >> 10:      return !hl_lib;
   case G_A_IMM1 >> 10:   return arm_k(s) && arm_kv(s) < 4096;
+  case G_A_REG1 >> 10:   return arm_inreg(s);
+  case G_A_K1 >> 10:     return arm_k(s);
+  case G_A_IMM2 >> 10:   return arm_k(p[1]) && arm_kv(p[1]) < 4096;
+  case G_A_R1I2 >> 10:   return arm_inreg(s) && arm_k(p[1]) && arm_kv(p[1]) < 4096;
 #endif
   case G_AI_BYTE >> 10:  return ai_hit('b', s, p[1]) != 0xff;
   }
@@ -4045,6 +4054,8 @@ static int arm_k(uchar s) { return s >= aj_cidx && !aj_rel[s]; }
 
 // its value (a const)
 static unsigned long arm_kv(uchar s) { return aj_img[s]; }
+// in a register (-Or), not a number const
+static int arm_inreg(uchar s) { return !arm_k(s) && arm_reg[s]; }
 
 // xd = mem[s]: the const, its register, or from mem[]
 static void arm_load(uchar d, uchar s) {
@@ -4079,40 +4090,127 @@ static uchar arm_acc(void) {
 //   _AALUI d n k   d = n op #k (+ -)
 //   _ACMP  n m     cmp n, m
 //   _ACMP0 n       cmp n, #0
-//   _AST   r s     slot s = r (its register, else str)
+//   _AST   r k     slot operand k (1..3) = r (its register, else str)
+//   _ALD   d k     xd = slot operand k (a const: movz ..., else ldr / mov)
+//   _AE    w d n x the encoding w (4 bytes, little endian), its fields
+//                  from specs, in this order: Rd, Rn, x: Rm (a register
+//                  spec) or imm12 (RK1 RK2 RO1). ANONE: the field as is
 //   _AW    w       a fixed instruction: its 4 bytes, little endian
-// Specs:
+//   _ABL   n       bl the lib routine n (ARM_LIB_*)
+//   _ABLX          bl the x / y lib routine (operand 1: its id)
+//   _AMOVO         movz x9, #operand 1 (O: a char)
+//   _APS2          ACC = slot operand 2, pending (C)
+// Specs (each resolved once, in order: the loads they need come first):
 //   "\0" .. "\x1f"  that register (x0, x9, xzr ...)
 //   RACC           ACC: its register (pending in one), else x0 (loaded)
-//   RS1 RS2        slot operand 1 / 2: its register, else x9 / x10 loaded
-//   RK1            slot 1's const (an immediate)
-// _AST's s: "\1" / "\2", slot operand 1 / 2
+//   RS1 RS2 RS3    slot operand 1 2 3: its register, else x9 x10 x11
+//   RT2            slot operand 2, else x9
+//   RS1W           RS1, and stored back after (a pointer it steps)
+//   RPREV          the register the spec before was
+//   RK1 RK2        slot 1 / 2's const, an immediate
+//   RO1            slot 1's offset in mem[] (ldrb from x19), an immediate
 #define _AALU  "\xF0"
 #define _AALUI "\xF1"
 #define _ACMP  "\xF2"
 #define _ACMP0 "\xF3"
 #define _AST   "\xF4"
 #define _AW    "\xF5"
+#define _ALD   "\xF6"
+#define _AE    "\xF7"
+#define _ABL   "\xF8"
+#define _ABLX  "\xF9"
+#define _AMOVO "\xFA"
+#define _APS2  "\xFB"
 #define AT_ALU  0xF0
 #define AT_ALUI 0xF1
 #define AT_CMP  0xF2
 #define AT_CMP0 0xF3
 #define AT_ST   0xF4
 #define AT_W    0xF5
+#define AT_LD   0xF6
+#define AT_E    0xF7
+#define AT_BL   0xF8
+#define AT_BLX  0xF9
+#define AT_MOVO 0xFA
+#define AT_PS2  0xFB
 #define RX0    "\0"
+#define RX1    "\x01"
+#define RX2    "\x02"
 #define RX9    "\x09"
+#define RX10   "\x0a"
+#define RX11   "\x0b"
 #define RXZR   "\x1f"
 #define RACC   "\x40"
 #define RS1    "\x41"
 #define RS2    "\x42"
+#define RS3    "\x43"
+#define RT2    "\x44"
+#define RS1W   "\x45"
+#define RPREV  "\x4f"
 #define RK1    "\x51"
-#define SP_ACC 0x40
-#define SP_S1  0x41
-#define SP_K1  0x51
+#define RK2    "\x52"
+#define RO1    "\x61"
+#define ANONE  "\xff"
+#define SP_ACC  0x40
+#define SP_S1   0x41
+#define SP_T2   0x44
+#define SP_S1W  0x45
+#define SP_PREV 0x4f
+#define SP_K1   0x51
+#define SP_K2   0x52
+#define SP_O1   0x61
+#define SP_NONE 0xff
+// the lib routines (_ABL)
+#define ARM_LIB_PUTCHAR "\0"
+#define ARM_LIB_PUTC    "\x01"
+#define ARM_LIB_PUTNUM  "\x02"
+#define ARM_LIB_PUTS    "\x03"
+#define ARM_LIB_MALLOC  "\x04"
+#define ARM_LIB_MEMSET  "\x05"
+#define ARM_LIB_GETCHAR "\x06"
+#define ARM_LIB_MOVE    "\x07"
+#define ARM_LIB_STRLEN  "\x08"
+static const char *const arm_libn[] = {
+  "_opputchar", "_opputc", "_opputnum", "_opputs", "_opmalloc",
+  "_opmemset", "_opgetchar", "_opmove", "_opstrlen" };
+// the lib cut's file offset, its first symbol (arm_gen sets them)
+static unsigned aj_lib;
+static word aj_libbeg;
 #define _CSLO  _AW "\xE0\x27\x9F\x9A"           // cset x0, lo
 #define _CSEQ  _AW "\xE0\x17\x9F\x9A"           // cset x0, eq
 #define _CSHI  _AW "\xE0\x97\x9F\x9A"           // cset x0, hi
 #define _MOV91 _AW "\x29\x00\x80\xD2"           // movz x9, #1
+#define _MOV9N _AW "\x49\x01\x80\xD2"           // movz x9, #10 ('\\n')
+#define _SAVE  _AW "\xF4\x03\x00\xAA"           // mov x20, x0
+#define _REST  _AW "\xE0\x03\x14\xAA"           // mov x0, x20
+#define _MOV1  _AW "\xE1\x03\x00\xAA"           // mov x1, x0
+#define _MOV2  _AW "\xE2\x03\x00\xAA"           // mov x2, x0
+#define _INC0  _AW "\x00\x04\x00\x91"           // add x0, x0, #1
+#define _DEC0  _AW "\x00\x04\x00\xD1"           // sub x0, x0, #1
+#define _ADD80 _AW "\x00\x20\x00\x91"           // add x0, x0, #8
+#define _AND80 _AW "\x00\x1C\x40\x92"           // and x0, x0, #0xff
+// encodings for _AE (fields from specs)
+#define E_ADD1  "\x00\x04\x00\x91"              // add d, n, #1
+#define E_SUB1  "\x00\x04\x00\xD1"              // sub d, n, #1
+#define E_ADD8  "\x00\x20\x00\x91"              // add d, n, #8
+#define E_ADDI  "\x00\x00\x00\x91"              // add d, n, #imm12
+#define E_ADD   "\x00\x00\x09\x8B"              // add d, n, m
+#define E_AND8  "\x00\x1C\x40\x92"              // and d, n, #0xff
+#define E_LDRB  "\x60\x02\x40\x39"              // ldrb wd, [x19, #imm]
+#define E_LDP   "\x20\x01\x40\xF9"              // ldr d, [n]
+#define E_STP   "\x20\x01\x00\xF9"              // str d, [n]
+#define E_LDPB  "\x20\x01\x40\x39"              // ldrb wd, [n]
+#define E_STPB  "\x20\x01\x00\x39"              // strb wd, [n]
+#define E_LDPB1 "\x20\x15\x40\x38"              // ldrb wd, [n], #1
+#define E_STPB1 "\x20\x15\x00\x38"              // strb wd, [n], #1
+#define E_LDX   "\x20\x79\x6A\xF8"              // ldr d, [n, m, lsl #3]
+#define E_STX   "\x20\x79\x2A\xF8"              // str d, [n, m, lsl #3]
+#define E_LDXB  "\x20\x69\x6A\x38"              // ldrb wd, [n, m]
+#define E_STXB  "\x20\x69\x2A\x38"              // strb wd, [n, m]
+#define E_UDIV  "\x00\x08\xC9\x9A"              // udiv d, n, m
+#define E_UDIVT "\x0A\x08\xC9\x9A"              // udiv d, n, m
+#define E_MSUB  "\x40\x81\x09\x9B"              // msub d, n, m, x0
+#define E_CBZ   "\x49\x00\x00\xB4"              // cbz d, +8
 
 static const JitRule arm_rules[] = {
   // + -: a small const an immediate. + - & | ^ * << >>: ACC op slot
@@ -4134,6 +4232,85 @@ static const JitRule arm_rules[] = {
   RULE('S', 0, R_WRITE | R_KEEPS, _AST RACC "\1"),
   RULE('Z', 0, R_WRITE, _AST RXZR "\1"),
   RULE('Y', 0, R_WRITE, _MOV91 _AST RX9 "\1"),
+  // C a b: mem[a] = mem[b], ACC = it
+  RULE('C', 0, R_WRITE | R_KEEPS, _APS2 _AST RACC "\1"),
+
+  // ++ --: in its register (ACC: pending as the slot), else in x0
+  // (= the slot). i j: a byte (wraps at 255)
+  RULE('I', G_A_REG1, R_WRITE | R_DROP | R_SLOT, _AE E_ADD1 RS1 RS1 ANONE),
+  RULE('J', G_A_REG1, R_WRITE | R_DROP | R_SLOT, _AE E_SUB1 RS1 RS1 ANONE),
+  RULE('H', G_A_REG1, R_WRITE | R_DROP | R_SLOT, _AE E_ADD8 RS1 RS1 ANONE),
+  RULE('i', G_A_REG1, R_WRITE | R_DROP | R_SLOT,
+    _AE E_ADD1 RS1 RS1 ANONE _AE E_AND8 RS1 RS1 ANONE),
+  RULE('j', G_A_REG1, R_WRITE | R_DROP | R_SLOT,
+    _AE E_SUB1 RS1 RS1 ANONE _AE E_AND8 RS1 RS1 ANONE),
+  RULE('I', 0, R_WRITE | R_DROP | R_AXSLOT, _ALD RX0 "\1" _INC0 _AST RX0 "\1"),
+  RULE('J', 0, R_WRITE | R_DROP | R_AXSLOT, _ALD RX0 "\1" _DEC0 _AST RX0 "\1"),
+  RULE('H', 0, R_WRITE | R_DROP | R_AXSLOT, _ALD RX0 "\1" _ADD80 _AST RX0 "\1"),
+  RULE('i', 0, R_WRITE | R_DROP | R_AXSLOT,
+    _ALD RX0 "\1" _INC0 _AND80 _AST RX0 "\1"),
+  RULE('j', 0, R_WRITE | R_DROP | R_AXSLOT,
+    _ALD RX0 "\1" _DEC0 _AND80 _AST RX0 "\1"),
+  // U a b: ACC = mem[a] += mem[b]
+  RULE('U', G_A_R1I2, R_WRITE | R_DROP | R_SLOT, _AE E_ADDI RS1 RS1 RK2),
+  RULE('U', G_A_REG1, R_WRITE | R_DROP | R_SLOT, _AE E_ADD RS1 RS1 RT2),
+  RULE('U', G_A_IMM2, R_WRITE | R_DROP | R_AXSLOT,
+    _ALD RX0 "\1" _AE E_ADDI RX0 RX0 RK2 _AST RX0 "\1"),
+  RULE('U', 0, R_WRITE | R_DROP | R_AXSLOT,
+    _ALD RX0 "\1" _AE E_ADD RX0 RX0 RT2 _AST RX0 "\1"),
+
+  // / %: by 0 keeps ACC (as the VM), so ACC in x0. msub does that for %
+  RULE('/', G_A_K1, R_NEED | R_AX, _AE E_UDIV RX0 RX0 RS1),
+  RULE('/', 0, R_NEED | R_AX, _AE E_CBZ RS1 ANONE ANONE _AE E_UDIV RX0 RX0 RPREV),
+  RULE('%', 0, R_NEED | R_AX,
+    _AE E_UDIVT RX10 RX0 RS1 _AE E_MSUB RX0 RX10 RPREV),
+
+  // byte slots: s keeps ACC, l reads the low byte
+  RULE('s', 0, R_WRITE, _AE E_AND8 RX9 RACC ANONE _AST RX9 "\1"),
+  RULE('l', G_A_REG1, R_DROP | R_AX, _AE E_AND8 RX0 RS1 ANONE),
+  RULE('l', 0, R_DROP | R_AX, _AE E_LDRB RX0 ANONE RO1),
+
+  // pointers: the slot's value (its register, else x9) the base.
+  // ' , step it: in its register the ldrb / strb does, else stored back
+  RULE('@', 0, R_DROP | R_AX, _AE E_LDP RX0 RS1 ANONE),
+  RULE('r', 0, R_DROP | R_AX, _AE E_LDPB RX0 RS1 ANONE),
+  RULE('!', 0, 0, _AE E_STP RACC RS1 ANONE),
+  RULE('w', 0, 0, _AE E_STPB RACC RS1 ANONE),
+  RULE('\'', 0, R_WRITE | R_DROP | R_AX, _AE E_LDPB1 RX0 RS1W ANONE),
+  RULE(',', 0, R_WRITE, _AE E_STPB1 RACC RS1W ANONE),
+  // arrays: base, index. ( ) words (8 bytes), [ ] bytes
+  RULE('(', 0, R_DROP | R_AX, _AE E_LDX RX0 RS1 RS2),
+  RULE('[', 0, R_DROP | R_AX, _AE E_LDXB RX0 RS1 RS2),
+  RULE(')', 0, 0, _AE E_STX RACC RS1 RS2),
+  RULE(']', 0, 0, _AE E_STXB RACC RS1 RS2),
+  // A b i j: swap words b[i] b[j], ACC = old b[i]
+  RULE('A', 0, R_DROP | R_AX,
+    _ALD RX9 "\1" _ALD RX10 "\2" _ALD RX11 "\3"
+    _AW "\x20\x79\x6A\xF8"                        // ldr x0, [x9, x10, lsl #3]
+    _AW "\x2C\x79\x6B\xF8"                        // ldr x12, [x9, x11, lsl #3]
+    _AW "\x2C\x79\x2A\xF8"                        // str x12, [x9, x10, lsl #3]
+    _AW "\x20\x79\x2B\xF8"),                      // str x0, [x9, x11, lsl #3]
+
+  // print (ACC kept: the lib keeps x0). W: x0 saved if it is ACC
+  RULE('N', 0, 0, _MOV9N _ABL ARM_LIB_PUTC),
+  RULE('O', 0, 0, _AMOVO _ABL ARM_LIB_PUTC),
+  RULE('E', 0, R_NEED, _ABL ARM_LIB_PUTCHAR),
+  RULE('.', 0, R_NEED, _ABL ARM_LIB_PUTNUM),
+  RULE('P', 0, R_NEED, _ABL ARM_LIB_PUTS),
+  RULE('W', G_ACC_AX | G_ACC_LIVE, 0,
+    _SAVE _ALD RX0 "\1" _ABL ARM_LIB_PUTNUM _REST),
+  RULE('W', 0, 0, _ALD RX0 "\1" _ABL ARM_LIB_PUTNUM),
+
+  // the lib: M malloc, m memset (ACC kept), K getchar, V memmove, $
+  // strlen, x y C's (ACC the last arg)
+  RULE('M', 0, R_WRITE | R_NEED | R_AXSLOT, _ABL ARM_LIB_MALLOC _AST RX0 "\1"),
+  RULE('m', 0, R_NEED, _ALD RX10 "\1" _ALD RX11 "\2" _ABL ARM_LIB_MEMSET),
+  RULE('K', 0, R_DROP | R_AX, _ABL ARM_LIB_GETCHAR),
+  RULE('V', 0, R_DROP | R_AX,
+    _ALD RX0 "\1" _ALD RX1 "\2" _ALD RX2 "\3" _ABL ARM_LIB_MOVE),
+  RULE('$', 0, R_DROP | R_AX, _ALD RX0 "\1" _ABL ARM_LIB_STRLEN),
+  RULE('x', 0, R_NEED | R_AX, _MOV1 _ALD RX0 "\2" _ABLX),
+  RULE('y', 0, R_NEED | R_AX, _MOV2 _ALD RX0 "\2" _ALD RX1 "\3" _ABLX),
   { 0, 0, 0, 0, 0 }
 };
 
@@ -4144,48 +4321,80 @@ static unsigned arm_alu(uchar op) {
          op == '{' ? AR_LSL : op == '}' ? AR_LSR : AR_MVN;
 }
 
-// a spec: its register (loads what it needs), or for RK1 the immediate
-static unsigned arm_spec(uchar c, const uchar *p, uchar scratch) {
+// a spec: its register (loads what it needs), or for RK1 RK2 RO1 the
+// immediate. *prev: the register the last ACC / slot spec resolved to
+// (RPREV; a literal register doesn't change it)
+static unsigned arm_spec(uchar c, const uchar *p, unsigned *prev) {
+  uchar k;
   if (c < 32) return c;
-  if (c == SP_ACC) return arm_acc();
-  if (c == SP_K1) return (unsigned)arm_kv(p[0]);
-  return arm_src(scratch, p[c - SP_S1], arm_k(p[c - SP_S1]), arm_kv(p[c - SP_S1]));
+  if (c == SP_ACC) return *prev = arm_acc();
+  if (c == SP_PREV) return *prev;
+  if (c == SP_K1 || c == SP_K2) return (unsigned)arm_kv(p[c - SP_K1]);
+  if (c == SP_O1) { arm_score[p[0]] += arm_curw; return (unsigned)p[0] * 8; }
+  k = c == SP_T2 ? 1 : c == SP_S1W ? 0 : (uchar)(c - SP_S1);
+  return *prev = arm_src(c == SP_T2 || c == SP_S1W ? 9 : (uchar)(9 + k), p[k],
+                         arm_k(p[k]), arm_kv(p[k]));
 }
 
 // emit arm template t (len bytes) on the slot operands p; op: _AALU's
 static void arm_tpl(const uchar *t, uchar len, const uchar *p, uchar op) {
   const uchar *e = t + len;
-  unsigned d, n, m;
-  uchar b;
+  unsigned d, n, m, w, prev = 0;
+  uchar b, c;
 
   while (t < e) {
     b = *t++;
     switch (b) {
     case AT_ALU:                                     // d n m: in order
-      d = *t++; n = arm_spec(*t++, p, 9); m = arm_spec(*t++, p, 9);
+      d = *t++; n = arm_spec(*t++, p, &prev); m = arm_spec(*t++, p, &prev);
       arm_em(RM(RN((arm_alu(op) & ~31u) | d, n), m));
       break;
     case AT_ALUI:
-      d = *t++; n = arm_spec(*t++, p, 9); m = arm_spec(*t++, p, 9);
+      d = *t++; n = arm_spec(*t++, p, &prev); m = arm_spec(*t++, p, &prev);
       arm_em((op == '-' ? AR_SUBI : AR_ADDI) | m << 10 | n << 5 | d);
       break;
     case AT_CMP:
-      n = arm_spec(*t++, p, 9); m = arm_spec(*t++, p, 9);
+      n = arm_spec(*t++, p, &prev); m = arm_spec(*t++, p, &prev);
       arm_em(RN(RM(AR_CMP, m), n));
       break;
-    case AT_CMP0: arm_em(RN(AR_CMP0, arm_spec(*t++, p, 9))); break;
+    case AT_CMP0: arm_em(RN(AR_CMP0, arm_spec(*t++, p, &prev))); break;
     case AT_ST:
-      n = arm_spec(*t++, p, 9);
+      n = arm_spec(*t++, p, &prev);
       arm_st((uchar)n, p[*t++ - 1]);
       break;
+    case AT_LD: d = *t++; arm_load((uchar)d, p[*t++ - 1]); break;
     case AT_W:
-      arm_em((unsigned)t[0] | (unsigned)t[1] << 8 | (unsigned)t[2] << 16 |
-             (unsigned)t[3] << 24);
+    case AT_E:
+      w = (unsigned)t[0] | (unsigned)t[1] << 8 | (unsigned)t[2] << 16 |
+          (unsigned)t[3] << 24;
       t += 4;
+      if (b == AT_W) { arm_em(w); break; }
+
+      // the fields, in order: Rd, Rn, Rm / imm12. RS1W: stored back
+      c = *t++;
+      if (c != SP_NONE) w = (w & ~31u) | arm_spec(c, p, &prev);
+      c = *t++;
+      if (c != SP_NONE) w = RN(w, arm_spec(c, p, &prev));
+      m = c == SP_S1W && prev == 9;
+      c = *t++;
+      if (c == SP_K1 || c == SP_K2 || c == SP_O1)
+        w = (w & ~(0xFFFu << 10)) | arm_spec(c, p, &prev) << 10;
+      else if (c != SP_NONE) w = RM(w, arm_spec(c, p, &prev));
+      arm_em(w);
+      if (m) arm_st(9, p[0]);
       break;
+    case AT_BL: arm_br(AR_BL, aj_lib + (unsigned)(hl_sym(arm_libn[*t++]) - aj_libbeg)); break;
+    case AT_BLX:
+      arm_br(AR_BL, aj_lib + (unsigned)(hl_sym(arm_lib(op, p[0])) - aj_libbeg));
+      break;
+    case AT_MOVO: arm_em(AR_MOV | (unsigned)p[0] << 5 | 9); break;
+    case AT_PS2: acc_ps(p[1]); break;
     }
   }
 }
+
+// the ops arm_rules has (the rest: arm_gen's switch)
+#define ARM_RULED "+-&|^*{}~<=>?SZYCIJHijU/%slr@!w',()[]ANOE.PWMmKV$xy"
 
 // a jump to bc: its label wants ACC in x0, unless its first op doesn't
 // read it
@@ -4236,6 +4445,7 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
   lc_vec_bc = aj_vec; lc_ncall = (uchar)aj_ncall;
   lc_constidx = 255; lc_lbl = aj_lbl;
   lc_arm_rules = arm_rules;
+  aj_lib = lib; aj_libbeg = libbeg;
   acc_ax();
 
   for (i = 0, saves = dead = 0; i < aj_len; i += n) {
@@ -4309,23 +4519,11 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
     if (lc_alias && strchr("!,w)]mAVxy", op) && acc_at == ACC_AX) acc_s = 0xff;
 
     // the rules (arm_rules) for the ops they have
-    if (op >= 32 && strchr("+-&|^*{}~<=>?SZY", op) &&
-        jit_rule(op, aj_code + i + 1))
+    if ((op == 'x' || op == 'y') && (w < 16 || w >= 16 + 7)) { aj_bad = 1; continue; }
+    if (op >= 32 && strchr(ARM_RULED, op) && jit_rule(op, aj_code + i + 1))
       continue;
 
     switch (op) {
-
-    // print (ACC kept)
-    case 'N': arm_em(AR_MOV | '\n' << 5 | 9); arm_br(AR_BL, LIB("_opputc")); acc_keep(); break;
-    case 'O': arm_em(AR_MOV | (unsigned)w << 5 | 9); arm_br(AR_BL, LIB("_opputc")); acc_keep(); break;
-    case 'E': acc_need(); arm_br(AR_BL, LIB("_opputchar")); break;
-    case '.': acc_need(); arm_br(AR_BL, LIB("_opputnum")); break;
-    case 'W':
-      if (acc_at == ACC_AX) {                  // x0 is ACC: kept over it
-        arm_em(AR_SAVE); LD(0, w); arm_br(AR_BL, LIB("_opputnum")); arm_em(AR_REST);
-      } else { LD(0, w); arm_br(AR_BL, LIB("_opputnum")); }
-      acc_keep();
-      break;
 
     // return, quit: with ACC. Q: 0, ;: the frame's VAL
     case 'Q': arm_mov(0); acc_ax(); RETURN(); break;
@@ -4333,146 +4531,18 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
     case 'q':
     case 'X': acc_need(); RETURN(); break;
 
-    // load: pending (no code until an op wants it). S Z Y: the rules
+    // loads: pending (no code until an op wants it). The other ops:
+    // arm_rules (ARM_RULED)
     case 'L': acc_ps((uchar)w); break;
 
-    // ++ --: ACC = the new value (in its register: pending as the slot).
-    // i j: a byte (wraps at 255)
-    case 'I': case 'J': case 'H': case 'i': case 'j':
-      acc_write((uchar)w);
-      if (REG(w)) {
-        r = arm_reg[w];
-        arm_score[w] += arm_curw;
-        arm_em((op == 'J' || op == 'j' ? AR_SUBI : AR_ADDI) |
-               (op == 'H' ? 8u : 1u) << 10 | r << 5 | r);
-        if (op == 'i' || op == 'j') arm_em(AR_AND8 | r << 5 | r);
-        acc_drop(); acc_ps((uchar)w);
-        break;
-      }
-      LD(0, w);
-      arm_em((op == 'J' || op == 'j' ? AR_SUBI : AR_ADDI) | (op == 'H' ? 8u : 1u) << 10);
-      if (op == 'i' || op == 'j') arm_em(AR_AND8);
-      arm_st(0, (uchar)w);
-      acc_ax_slot((uchar)w);
-      break;
-
-    // U a b: ACC = mem[a] += mem[b]
-    case 'U':
-      v = aj_code[i + 2];
-      acc_write((uchar)w);
-      if (REG(w)) {
-        r = arm_reg[w];
-        arm_score[w] += arm_curw;
-        if (K(v) && aj_img[v] < 4096)
-          arm_em(AR_ADDI | (unsigned)aj_img[v] << 10 | r << 5 | r);
-        else arm_em(RM(AR_ADD, SRC(9, v)) | r << 5 | r);
-        acc_drop(); acc_ps((uchar)w);
-        break;
-      }
-      LD(0, w);
-      if (K(v) && aj_img[v] < 4096) arm_em(AR_ADDI | (unsigned)aj_img[v] << 10);
-      else arm_em(RM(AR_ADD, SRC(9, v)));
-      arm_st(0, (uchar)w);
-      acc_ax_slot((uchar)w);
-      break;
-
-    // pointers: the slot's value (its register, else x9) the base.
-    // ' , step it: in its register, the ldrb / strb does
+    // ` a: ACC = &mem[a] (never in a register: it has an address)
     case '`': arm_noreg[w] = 1; arm_em(AR_ADR | (unsigned)w * 8 << 10); acc_ax(); break;
-    case '@': acc_drop(); arm_em(RN(AR_LDP, SRC(9, w))); acc_ax(); break;
-    case 'r': acc_drop(); arm_em(RN(AR_LDPB, SRC(9, w))); acc_ax(); break;
-    case '!': r = arm_acc(); arm_em(RN(AR_STP, SRC(9, w)) | r); acc_keep(); break;
-    case 'w': r = arm_acc(); arm_em(RN(AR_STPB, SRC(9, w)) | r); acc_keep(); break;
-    case '\'': case ',': {
-      uchar a, p;
-      acc_write((uchar)w);
-      a = op == ',' ? arm_acc() : 0;
-      if (op == '\'') acc_drop();
-      p = SRC(9, w);
-      arm_em(RN(op == ',' ? AR_STPB1 : AR_LDPB1, p) | a);
-      if (p == 9) arm_st(9, (uchar)w);
-      if (op == '\'') acc_ax(); else acc_keep();
-      break;
-    }
-    case 'P': acc_need(); arm_br(AR_BL, LIB("_opputs")); break;
-
-    // M p: ACC = mem[p] = zeroed block of ACC bytes
-    case 'M':
-      acc_write((uchar)w); acc_need();
-      arm_br(AR_BL, LIB("_opmalloc")); arm_st(0, (uchar)w);
-      acc_ax_slot((uchar)w);
-      break;
-
-    // m p b: memset(mem[p], mem[b], ACC), ACC kept
-    case 'm':
-      acc_need();
-      LD(10, w); LD(11, aj_code[i + 2]);
-      arm_br(AR_BL, LIB("_opmemset"));
-      break;
-
-    // arrays: base slot, index slot. ( ) words (8 bytes), [ ] bytes
-    case '(': case '[':
-      acc_drop();
-      v = SRC(9, w);
-      arm_em(RM(RN(op == '(' ? AR_LDX : AR_LDXB, v), SRC(10, aj_code[i + 2])));
-      acc_ax();
-      break;
-    case ')': case ']':
-      r = arm_acc();
-      v = SRC(9, w);
-      arm_em(RM(RN(op == ')' ? AR_STX : AR_STXB, v), SRC(10, aj_code[i + 2])) | r);
-      acc_keep();
-      break;
-
-    // A b i j: swap words b[i] b[j], ACC = old b[i]
-    case 'A':
-      acc_drop();
-      LD(9, w); LD(10, aj_code[i + 2]); LD(11, aj_code[i + 3]);
-      arm_em(AR_LDX); arm_em(AR_LDY); arm_em(AR_STY12); arm_em(AR_STY);
-      acc_ax();
-      break;
-
-    // byte slots: s keeps ACC, l reads the low byte
-    case 's':
-      acc_write((uchar)w);
-      arm_em(RN(AR_AND8 | 9, arm_acc())); arm_st(9, (uchar)w); acc_keep();
-      break;
-    case 'l':
-      acc_drop();
-      arm_score[w] += arm_curw;
-      if (arm_reg[w]) arm_em(AR_AND8 | (unsigned)arm_reg[w] << 5);
-      else arm_em(AR_LDRB | (unsigned)w * 8 << 10);
-      acc_ax();
-      break;
-
-    // C a b: mem[a] = mem[b], ACC = it
-    case 'C':
-      acc_write((uchar)w);
-      acc_ps(aj_code[i + 2]);
-      arm_st(arm_acc(), (uchar)w);
-      if (acc_at == ACC_AX) acc_s = (uchar)w;
-      break;
     case '8': acc_ps((uchar)(aj_fp + FR_ACC)); break;
     case '1': case '2': case '3': case '4': case '5': case '6': case '7':
       acc_ps((uchar)(aj_fp + FR_ACC + (op - '0')));
       break;
     case '0': acc_pk(0); break;
     case '9': acc_pk(0xffff); break;
-
-    // / %: by 0 keeps ACC (as the VM), so ACC in x0. msub does that for %
-    case '/':
-      acc_need();
-      v = SRC(9, w);
-      if (!K(w)) arm_em((AR_CBZ9 & ~31u) | v);
-      arm_em(RM(AR_UDIV, v));
-      acc_ax();
-      break;
-    case '%':
-      acc_need();
-      v = SRC(9, w);
-      arm_em(RM(AR_UDIVT, v)); arm_em(RM(AR_MSUB, v));
-      acc_ax();
-      break;
 
     // jumps
     case 'B':
@@ -4518,28 +4588,6 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
       arm_bc(AR_BC | (aj_code[t] == 'u' ? C_LO : C_LS), aj_lab[t + 4]);
       break;
     }
-
-    // K: ACC = getchar(), -1 at EOF
-    case 'K': acc_drop(); arm_br(AR_BL, LIB("_opgetchar")); acc_ax(); break;
-
-    // V d s n: memmove, ACC = mem[d]. $ s: strlen
-    case 'V':
-      acc_drop();
-      LD(0, w); LD(1, aj_code[i + 2]); LD(2, aj_code[i + 3]);
-      arm_br(AR_BL, LIB("_opmove"));
-      acc_ax();
-      break;
-    case '$': acc_drop(); LD(0, w); arm_br(AR_BL, LIB("_opstrlen")); acc_ax(); break;
-
-    // x id a / y id a b: C's lib, ACC the last arg
-    case 'x': case 'y':
-      if (w < 16 || w >= 16 + 7) { aj_bad = 1; break; }
-      acc_need();
-      if (op == 'x') { arm_em(AR_MOV1); LD(0, aj_code[i + 2]); }
-      else { arm_em(AR_MOV2); LD(0, aj_code[i + 2]); LD(1, aj_code[i + 3]); }
-      arm_br(AR_BL, LIB(arm_lib(op, (uchar)w)));
-      acc_ax();
-      break;
 
     // T nn f: tail call, a jump. R nn f fsz: real recursion
     //
