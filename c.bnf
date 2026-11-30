@@ -10,8 +10,8 @@
 # Type Uvardecl Var WprintitemJ Z H
 #
 # $A..$Z: all 26 taken (see above).
-# $a..$z taken (minor helpers): a c d e f g h j k n o p q x y
-# $a..$z free: b i l m r s t u v w z
+# $a..$z taken (minor helpers): a c d e f g h j k l n o p q x y
+# $a..$z free: b i m r s t u v w z
 # (keep this current when a letter is claimed or freed - grep:
 #  grep -oE "^[a-z]=" c.bnf | sort -u)
 
@@ -166,7 +166,8 @@ K=$Y
 |break;[0?G\/]
 |continue;[0?G\~]
 
-|for($L
+# for (int i = ..): the whole for is a scope (\{ \}), i is gone after it
+|for(\{$L\}
 
 # while (v <= lim): the VM 't' is the test itself, 'B' jumps back to it
 |while (\i<=\d) [\(\mt\1\2\x] $K[\-B\z\y\)]
@@ -295,19 +296,20 @@ K=$Y
 
 # - memset: for (i = 0; i < n; i++) p[i] = v
 #   char*: any v. int*: only 0 and -1 (all bytes the same): 2n bytes,
-#   * 2 (\#02 const; the JIT makes it ASL/ROL). int* with another v: no
+#   * 2 (\#0002 const; the JIT makes it ASL/ROL). int* with another v: no
 #   memset rule matches, a normal loop below does it.
 #   scoped (for (int i = ..): no end value for i -> no S i (cheaper)
 #   captures: 1=I (a rule's result is a capture too) 2=i 3=i 4=E 5=i
 #             6=ptr 7=i 8=val 9=const 2
-L=$I\{ \+=0; \2<$E; \2++) \i\?\C\[\2\]=\d;\}[m\6\8]
-|$I\{ \+=0; \2<$E; \2++) \i\?\W\[\2\]=0;\#00\#02\}[*\9m\6\8]
-|$I\{ \+=0; \2<$E; \2++) \i\?\W\[\2\]=-1;\#ff\#02\}[*\9m\6\8]
+L=$I\+=0; \2<$E; \2++) \i\?\C\[\2\]=\d;[m\6\8]
+|$I\+=0; \2<$E; \2++) \i\?\W\[\2\]=0;\#0000\#0002[*\9m\6\8]
+|$I\+=0; \2<$E; \2++) \i\?\W\[\2\]=-1;\#00ff\#0002[*\9m\6\8]
 #   not scoped: i ends at n (C)
 #   captures: 1=i 2=i 3=E 4=i 5=ptr 6=i 7=val 8=const 2
-|\i=0; \1<$E; \1++) \i\?\C\[\1\]=\d;[S\1m\5\7]
-|\i=0; \1<$E; \1++) \i\?\W\[\1\]=0;\#00\#02[S\1*\8m\5\7]
-|\i=0; \1<$E; \1++) \i\?\W\[\1\]=-1;\#ff\#02[S\1*\8m\5\7]
+#   ($l: from here on the loop var may also be declared: int i)
+|$l=0; \1<$E; \1++) \i\?\C\[\1\]=\d;[S\1m\5\7]
+|$l=0; \1<$E; \1++) \i\?\W\[\1\]=0;\#0000\#0002[S\1*\8m\5\7]
+|$l=0; \1<$E; \1++) \i\?\W\[\1\]=-1;\#00ff\#0002[S\1*\8m\5\7]
 
 # - dangerous: for(i=0; i<42; i++) arr[i]=i; // lol!
 #|\i=0; \1<E; \1++) \i\[\1\]=\i;[m\5\7]
@@ -321,43 +323,43 @@ L=$I\{ \+=0; \2<$E; \2++) \i\?\C\[\2\]=\d;\}[m\6\8]
 
 # for(i=0; i<n; i++) a[i]=v;   captures: 1=i 2=i 3=E 4=i 5=ptr 6=i 7=val
 
-|\i=0; [\(Z\1]   \1<=\d; \1++) [\mt\1\3\x] $K [\-n\z\y\)]
-|\i=0; [\(Z\1]   \1<=\d; ++\1) [\mt\1\3\x] $K [\-n\z\y\)]
-|\i=\d;[\(C\1\2] \1<=\d; \1++) [\mt\1\4\x] $K [\-n\z\y\)]
-|\i=\d;[\(C\1\2] \1<=\d; ++\1) [\mt\1\4\x] $K [\-n\z\y\)]
-|\i=\i;[\(C\1\2] \1<=\d; \1++) [\mt\1\4\x] $K [\-n\z\y\)]
-|\i=\i;[\(C\1\2] \1<=\d; ++\1) [\mt\1\4\x] $K [\-n\z\y\)]
+|$l=0; [\(Z\1]   \1<=\d; \1++) [\mt\1\3\x] $K [\-n\z\y\)]
+|$l=0; [\(Z\1]   \1<=\d; ++\1) [\mt\1\3\x] $K [\-n\z\y\)]
+|$l=\d;[\(C\1\2] \1<=\d; \1++) [\mt\1\4\x] $K [\-n\z\y\)]
+|$l=\d;[\(C\1\2] \1<=\d; ++\1) [\mt\1\4\x] $K [\-n\z\y\)]
+|$l=\i;[\(C\1\2] \1<=\d; \1++) [\mt\1\4\x] $K [\-n\z\y\)]
+|$l=\i;[\(C\1\2] \1<=\d; ++\1) [\mt\1\4\x] $K [\-n\z\y\)]
 
 # limit is a name (#define const or variable): use its slot directly, no
 # copy. t/n read the limit slot every round, so a variable limit that the
 # body changes behaves like C (the E[S\t] copy below is a snapshot)
-|\i=0; [\(Z\1]   \1<=\i; \1++) [\mt\1\3\x] $K [\-n\z\y\)]
-|\i=0; [\(Z\1]   \1<=\i; ++\1) [\mt\1\3\x] $K [\-n\z\y\)]
-|\i=\d;[\(C\1\2] \1<=\i; \1++) [\mt\1\4\x] $K [\-n\z\y\)]
-|\i=\d;[\(C\1\2] \1<=\i; ++\1) [\mt\1\4\x] $K [\-n\z\y\)]
-|\i=\i;[\(C\1\2] \1<=\i; \1++) [\mt\1\4\x] $K [\-n\z\y\)]
-|\i=\i;[\(C\1\2] \1<=\i; ++\1) [\mt\1\4\x] $K [\-n\z\y\)]
+|$l=0; [\(Z\1]   \1<=\i; \1++) [\mt\1\3\x] $K [\-n\z\y\)]
+|$l=0; [\(Z\1]   \1<=\i; ++\1) [\mt\1\3\x] $K [\-n\z\y\)]
+|$l=\d;[\(C\1\2] \1<=\i; \1++) [\mt\1\4\x] $K [\-n\z\y\)]
+|$l=\d;[\(C\1\2] \1<=\i; ++\1) [\mt\1\4\x] $K [\-n\z\y\)]
+|$l=\i;[\(C\1\2] \1<=\i; \1++) [\mt\1\4\x] $K [\-n\z\y\)]
+|$l=\i;[\(C\1\2] \1<=\i; ++\1) [\mt\1\4\x] $K [\-n\z\y\)]
 
 # i < lim: the 'u' loop op (exclusive), same layout as 't'
-|\i=0; [\(Z\1]   \1<\d; \1++) [\mu\1\3\x] $K [\-n\z\y\)]
-|\i=0; [\(Z\1]   \1<\d; ++\1) [\mu\1\3\x] $K [\-n\z\y\)]
-|\i=\d;[\(C\1\2] \1<\d; \1++) [\mu\1\4\x] $K [\-n\z\y\)]
-|\i=\d;[\(C\1\2] \1<\d; ++\1) [\mu\1\4\x] $K [\-n\z\y\)]
-|\i=\i;[\(C\1\2] \1<\d; \1++) [\mu\1\4\x] $K [\-n\z\y\)]
-|\i=\i;[\(C\1\2] \1<\d; ++\1) [\mu\1\4\x] $K [\-n\z\y\)]
-|\i=0; [\(Z\1]   \1<\i; \1++) [\mu\1\3\x] $K [\-n\z\y\)]
-|\i=0; [\(Z\1]   \1<\i; ++\1) [\mu\1\3\x] $K [\-n\z\y\)]
-|\i=\d;[\(C\1\2] \1<\i; \1++) [\mu\1\4\x] $K [\-n\z\y\)]
-|\i=\d;[\(C\1\2] \1<\i; ++\1) [\mu\1\4\x] $K [\-n\z\y\)]
-|\i=\i;[\(C\1\2] \1<\i; \1++) [\mu\1\4\x] $K [\-n\z\y\)]
-|\i=\i;[\(C\1\2] \1<\i; ++\1) [\mu\1\4\x] $K [\-n\z\y\)]
+|$l=0; [\(Z\1]   \1<\d; \1++) [\mu\1\3\x] $K [\-n\z\y\)]
+|$l=0; [\(Z\1]   \1<\d; ++\1) [\mu\1\3\x] $K [\-n\z\y\)]
+|$l=\d;[\(C\1\2] \1<\d; \1++) [\mu\1\4\x] $K [\-n\z\y\)]
+|$l=\d;[\(C\1\2] \1<\d; ++\1) [\mu\1\4\x] $K [\-n\z\y\)]
+|$l=\i;[\(C\1\2] \1<\d; \1++) [\mu\1\4\x] $K [\-n\z\y\)]
+|$l=\i;[\(C\1\2] \1<\d; ++\1) [\mu\1\4\x] $K [\-n\z\y\)]
+|$l=0; [\(Z\1]   \1<\i; \1++) [\mu\1\3\x] $K [\-n\z\y\)]
+|$l=0; [\(Z\1]   \1<\i; ++\1) [\mu\1\3\x] $K [\-n\z\y\)]
+|$l=\d;[\(C\1\2] \1<\i; \1++) [\mu\1\4\x] $K [\-n\z\y\)]
+|$l=\d;[\(C\1\2] \1<\i; ++\1) [\mu\1\4\x] $K [\-n\z\y\)]
+|$l=\i;[\(C\1\2] \1<\i; \1++) [\mu\1\4\x] $K [\-n\z\y\)]
+|$l=\i;[\(C\1\2] \1<\i; ++\1) [\mu\1\4\x] $K [\-n\z\y\)]
 
 
-|\i=$E[\(S\1]; \1<=$E[S\t];  \1++) [\mt\1\5\x] $K [\-n\z\y\)]
-|\i=$E[\(S\1]; \1<=$E[S\t];  ++\1) [\mt\1\5\x] $K [\-n\z\y\)]
+|$l=$E[\(S\1]; \1<=$E[S\t];  \1++) [\mt\1\5\x] $K [\-n\z\y\)]
+|$l=$E[\(S\1]; \1<=$E[S\t];  ++\1) [\mt\1\5\x] $K [\-n\z\y\)]
 # -- TODO: \t is wrong, it's taking a snapshot like PASCAL!
-|\i=$E[\(S\1]; \1<$E[S\t];   \1++) [\mu\1\5\x] $K [\-n\z\y\)]
-|\i=$E[\(S\1]; \1<$E[S\t];   ++\1) [\mu\1\5\x] $K [\-n\z\y\)]
+|$l=$E[\(S\1]; \1<$E[S\t];   \1++) [\mu\1\5\x] $K [\-n\z\y\)]
+|$l=$E[\(S\1]; \1<$E[S\t];   ++\1) [\mu\1\5\x] $K [\-n\z\y\)]
 
 # counting-down-to-zero (very common in C)
 #   (commented out: needs a down-loop op, \mu below is from before 'u' = <)
@@ -381,32 +383,32 @@ L=$I\{ \+=0; \2<$E; \2++) \i\?\C\[\2\]=\d;\}[m\6\8]
 # body runs N times for N>0, i ends at 0
 # for (i = N; i--; )          and  for (i = N; i-->0; )
 #   C: test the old i, then i-1; the exit path decrements too (i = -1)
-|\i=$E[\(S\1];\1--;)     [\mL\1?G\xJ\1] $K[\-B\z\yJ\1\)]
-|\i=$E[\(S\1];\1-->0;)   [\mL\1G\x0?G\x\w\yJ\1] $K[\-B\z\yJ\1\)]
+|$l=$E[\(S\1];\1--;)     [\mL\1?G\xJ\1] $K[\-B\z\yJ\1\)]
+|$l=$E[\(S\1];\1-->0;)   [\mL\1G\x0?G\x\w\yJ\1] $K[\-B\z\yJ\1\)]
 # for (i = N; --i; )          (runs N-1 times — keep if you want it)
-|\i=$E[\(S\1];--\1;)     [\mJ\1?G\x] $K[\-B\z\y\)]
+|$l=$E[\(S\1];--\1;)     [\mJ\1?G\x] $K[\-B\z\y\)]
 # for (i = N; i; i--)         and  for (i = N; i>0; i--)
-|\i=$E[\(S\1];\1;\i--)   [\mL\1?G\x] $K[\-J\1B\z\y\)]
-|\i=$E[\(S\1];\1>0;\i--) [\mL\1G\x0?G\x\w\y] $K[\-J\1B\z\y\)]
+|$l=$E[\(S\1];\1;\i--)   [\mL\1?G\x] $K[\-J\1B\z\y\)]
+|$l=$E[\(S\1];\1>0;\i--) [\mL\1G\x0?G\x\w\y] $K[\-J\1B\z\y\)]
 
-|\i\?c=$E[\(s\1]; [\m]$E[?G\x] ;\1++) $K[\-i\4B\z\y\)]
-|\i\?c=$E[\(s\1]; [\m]$E[?G\x] ;\1--) $K[\-j\4B\z\y\)]
-|\i=$E[\(S\1]; [\m]$E[?G\x] ;\i++) $K[\-I\4B\z\y\)]
-|\i=$E[\(S\1]; [\m]$E[?G\x] ;\i--) $K[\-J\4B\z\y\)]
+|$l\?c=$E[\(s\1]; [\m]$E[?G\x] ;\1++) $K[\-i\4B\z\y\)]
+|$l\?c=$E[\(s\1]; [\m]$E[?G\x] ;\1--) $K[\-j\4B\z\y\)]
+|$l=$E[\(S\1]; [\m]$E[?G\x] ;\i++) $K[\-I\4B\z\y\)]
+|$l=$E[\(S\1]; [\m]$E[?G\x] ;\i--) $K[\-J\4B\z\y\)]
 
-|\i=$E[\(S\1]; [\m]$E[?G\x]; \i+=\i) $K[\-U\1\5B\z\y\)]
+|$l=$E[\(S\1]; [\m]$E[?G\x]; \i+=\i) $K[\-U\1\5B\z\y\)]
 
 # ++i --i: as i++ i-- (the t / u loops above have a ++\1 twin each)
-|\i\?c=$E[\(s\1]; [\m]$E[?G\x] ;++\1) $K[\-i\4B\z\y\)]
-|\i\?c=$E[\(s\1]; [\m]$E[?G\x] ;--\1) $K[\-j\4B\z\y\)]
-|\i=$E[\(S\1]; [\m]$E[?G\x] ;++\i) $K[\-I\4B\z\y\)]
-|\i=$E[\(S\1]; [\m]$E[?G\x] ;--\i) $K[\-J\4B\z\y\)]
+|$l\?c=$E[\(s\1]; [\m]$E[?G\x] ;++\1) $K[\-i\4B\z\y\)]
+|$l\?c=$E[\(s\1]; [\m]$E[?G\x] ;--\1) $K[\-j\4B\z\y\)]
+|$l=$E[\(S\1]; [\m]$E[?G\x] ;++\i) $K[\-I\4B\z\y\)]
+|$l=$E[\(S\1]; [\m]$E[?G\x] ;--\i) $K[\-J\4B\z\y\)]
 
 # i += n, i -= n (n a number or a name)   captures: 1=i 2=E 3=E 4=i 5=n
-|\i\?c=$E[\(s\1]; [\m]$E[?G\x]; \1+=$S) $K[\-L\1+\5s\1B\z\y\)]
-|\i\?c=$E[\(s\1]; [\m]$E[?G\x]; \1-=$S) $K[\-L\1-\5s\1B\z\y\)]
-|\i=$E[\(S\1]; [\m]$E[?G\x]; \1+=$S) $K[\-U\1\5B\z\y\)]
-|\i=$E[\(S\1]; [\m]$E[?G\x]; \1-=$S) $K[\-L\1-\5S\1B\z\y\)]
+|$l\?c=$E[\(s\1]; [\m]$E[?G\x]; \1+=$S) $K[\-L\1+\5s\1B\z\y\)]
+|$l\?c=$E[\(s\1]; [\m]$E[?G\x]; \1-=$S) $K[\-L\1-\5s\1B\z\y\)]
+|$l=$E[\(S\1]; [\m]$E[?G\x]; \1+=$S) $K[\-U\1\5B\z\y\)]
+|$l=$E[\(S\1]; [\m]$E[?G\x]; \1-=$S) $K[\-L\1-\5S\1B\z\y\)]
 
 # no init: for (; c; ), for (;;), for (; c; i++)   captures: 1=E 2=i
 |; [\(\m]$E[?G\x] ;) $K[\-B\z\y\)]
@@ -414,13 +416,17 @@ L=$I\{ \+=0; \2<$E; \2++) \i\?\C\[\2\]=\d;\}[m\6\8]
 |; [\(\m]$E[?G\x] ;\i++) $K[\-I\2B\z\y\)]
 |; [\(\m]$E[?G\x] ;++\i) $K[\-I\2B\z\y\)]
 
-|\i=$E[\(S\1]; \1<=$E[S\t]; \1++) [\mt\1\5\x] $K [\-n\z\y\)]
-|\i=$E[\(S\1]; \1<=$E[S\t]; ++\1) [\mt\1\5\x] $K [\-n\z\y\)]
+|$l=$E[\(S\1]; \1<=$E[S\t]; \1++) [\mt\1\5\x] $K [\-n\z\y\)]
+|$l=$E[\(S\1]; \1<=$E[S\t]; ++\1) [\mt\1\5\x] $K [\-n\z\y\)]
 
 # the last resort: E; E; and no step (an init x = .. is an E too, x = E
 #   is one). TODO: E; E; E: the step's code would come BEFORE the body
 #   (emitted where it is parsed): needs a second mark to jump around it
 |$E; [\(\m] $E [?G\x] ;) $K[\-B\z\y\)]
+
+# the loop var: declared here (for (int i = ..), K's \{ \} scopes it)
+#   or an existing one. The result (slot + type) is the caller's capture
+l=$I\+|\i
 
 # END FOR
 
@@ -461,6 +467,19 @@ G=$V\<
 #   bigger k: the generic if (as small, = is commutative: R stays in ACC)
 Y=if ($S==\d\?c)[v\1\c2\x] $K else[0?G\x\w\y] $K[\y]
 |if ($S==\d\?c)[v\1\c2\x] $K[\y]
+# if (x OP 0): signed, as in O (before the t / u ones, they'd take it).
+#   < 0 and >= 0 stay one u op: u 7fff x, u x 8000. > 0 and <= 0: G
+#   (jump if signed ACC > 0)
+#   <= 0:  L x G skip                    3 B
+#   > 0:   L x G over 0?G skip over:     5 B (the peephole: 0 zj)
+|if ($S< 0\;x\#7fff\"W:using SIGNED compare")[u\2\1\x] $K else[0?G\x\w\y] $K[\y]
+|if ($S< 0\;x\#7fff\"W:using SIGNED compare")[u\2\1\x] $K[\y]
+|if ($S>=0\;x\#8000\"W:using SIGNED compare")[u\1\2\x] $K else[0?G\x\w\y] $K[\y]
+|if ($S>=0\;x\#8000\"W:using SIGNED compare")[u\1\2\x] $K[\y]
+|if ($S> 0\;x\"W:using SIGNED compare")[L\1G\x0?G\x\w\y] $K else[0?G\x\w\y] $K[\y]
+|if ($S> 0\;x\"W:using SIGNED compare")[L\1G\x0?G\x\w\y] $K[\y]
+|if ($S<=0\;x\"W:using SIGNED compare")[L\1G\x] $K else[0?G\x\w\y] $K[\y]
+|if ($S<=0\;x\"W:using SIGNED compare")[L\1G\x] $K[\y]
 |if ($S<=$S)[t\1\2\x] $K else[0?G\x\w\y] $K[\y]
 |if ($S<=$S)[t\1\2\x] $K[\y]
 |if ($S>=$S)[t\2\1\x] $K else[0?G\x\w\y] $K[\y]
@@ -478,7 +497,12 @@ Y=if ($S==\d\?c)[v\1\c2\x] $K else[0?G\x\w\y] $K[\y]
 |if ($S>$R[S\t])[u\3\1\x] $K else[0?G\x\w\y] $K[\y]
 |if ($S>$R[S\t])[u\3\1\x] $K[\y]
 
-X=while ([\(\m]$S<=$S) [t\1\2\x] $K[\-B\z\y\)]
+# while (x OP 0): signed, as Y
+X=while ([\(\m]$S< 0\;x\#7fff\"W:using SIGNED compare") [u\2\1\x] $K[\-B\z\y\)]
+|while ([\(\m]$S>=0\;x\#8000\"W:using SIGNED compare") [u\1\2\x] $K[\-B\z\y\)]
+|while ([\(\m]$S> 0\;x\"W:using SIGNED compare") [L\1G\x0?G\x\w\y] $K[\-B\z\y\)]
+|while ([\(\m]$S<=0\;x\"W:using SIGNED compare") [L\1G\x] $K[\-B\z\y\)]
+|while ([\(\m]$S<=$S) [t\1\2\x] $K[\-B\z\y\)]
 |while ([\(\m]$S>=$S) [t\2\1\x] $K[\-B\z\y\)]
 |while ([\(\m]$S<$S) [u\1\2\x] $K[\-B\z\y\)]
 |while ([\(\m]$S>$S) [u\2\1\x] $K[\-B\z\y\)]
@@ -516,8 +540,8 @@ H=\i=\i\?\W\[\i\]; \2\[\3\]=\2\[\i\]; \2\[\7\]=\1;[A\2\3\7S\1]
 # below (type-unaware, would otherwise claim this first and skip the
 # scaling).
 #   captures: 1=dest 2=p 3=E 4=const 1 / 5=temp (p-E only)
-|\i=\i\?\W+$S\#01;[L\3\{\4+\2S\1]
-|\i=\i\?\W-$S\#01;[L\3\{\4S\tL\2-\5S\1]
+|\i=\i\?\W+$S\#0001;[L\3\{\4+\2S\1]
+|\i=\i\?\W-$S\#0001;[L\3\{\4S\tL\2-\5S\1]
 |\i+=\i;[U\1\2]
 # x = x + y, x = y + x (x an int): the same U (matching \1 is a capture too: y is 3, 2)
 |\i\?w=\1+\i;[U\1\3]
@@ -601,16 +625,16 @@ a=\i\?c*=$E;[*\1s\1]
 #   striped (\?Z): the b op, f's lo (its hi: the next const slot)
 h=\i\[$S\]\&\?c=$E;[\]\3\2]
 |\i\[$S\]\&\?c+=$E;[S\j\[\3\2+\5\]\3\2]
-|\i\[$S\]\&\?c++;\#01[\[\3\2+\4\]\3\2]
-|\i\[$S\]\&\?c--;\#01[\[\3\2-\4\]\3\2]
+|\i\[$S\]\&\?c++;\#0001[\[\3\2+\4\]\3\2]
+|\i\[$S\]\&\?c--;\#0001[\[\3\2-\4\]\3\2]
 |\i\?Z\[$S\]\&=$E;[b\3\2]
 |\i\?Z\[$S\]\&+=$E;[S\ja\3\2+\5b\3\2]
-|\i\?Z\[$S\]\&++;\#01[a\3\2+\4b\3\2]
-|\i\?Z\[$S\]\&--;\#01[a\3\2-\4b\3\2]
+|\i\?Z\[$S\]\&++;\#0001[a\3\2+\4b\3\2]
+|\i\?Z\[$S\]\&--;\#0001[a\3\2-\4b\3\2]
 |\i\[$S\]\&=$E;[)\3\2]
 |\i\[$S\]\&+=$E;[S\j(\3\2+\5)\3\2]
-|\i\[$S\]\&++;\#01[(\3\2+\4)\3\2]
-|\i\[$S\]\&--;\#01[(\3\2-\4)\3\2]
+|\i\[$S\]\&++;\#0001[(\3\2+\4)\3\2]
+|\i\[$S\]\&--;\#0001[(\3\2-\4)\3\2]
 #   a[expr].f = E   captures: 1=a 2=expr 3=temp 4=f / its lo 5=E
 |\i\[$E[S\j]\]\&\?c=$E;[\]\4\3]
 |\i\?Z\[$E[S\j]\]\&=$E;[b\4\3]
@@ -620,12 +644,12 @@ h=\i\[$S\]\&\?c=$E;[\]\3\2]
 #   a char field (\?c): k is its byte index: [ ]
 |\i\m\?c=$E;[\]\1\2]
 |\i\m\?c+=$E;[S\j\[\1\2+\4\]\1\2]
-|\i\m\?c++;\#01[\[\1\2+\3\]\1\2]
-|\i\m\?c--;\#01[\[\1\2-\3\]\1\2]
+|\i\m\?c++;\#0001[\[\1\2+\3\]\1\2]
+|\i\m\?c--;\#0001[\[\1\2-\3\]\1\2]
 |\i\m=$E;[)\1\2]
 |\i\m+=$E;[S\j(\1\2+\4)\1\2]
-|\i\m++;\#01[(\1\2+\3)\1\2]
-|\i\m--;\#01[(\1\2-\3)\1\2]
+|\i\m++;\#0001[(\1\2+\3)\1\2]
+|\i\m--;\#0001[(\1\2-\3)\1\2]
 # a chain: the pointer in ACC, then $c   (a.next->v = ps[i]->x = mk()->x =)
 |\i\m[(\1\2]$c
 |\i\?\W\[$S\][(\1\2]$c
@@ -661,8 +685,8 @@ E=\i\?c=\;=$E[s\1l\1]
 |(int*) $E
 |(word*)$E
 # (char): binds tighter than the operators: (char)x + y casts x only
-|(char)$R\#ff[&\2]$O
-|(char)$S\#ff[\l1&\2]$O
+|(char)$R\#00ff[&\2]$O
+|(char)$S\#00ff[\l1&\2]$O
 
 |(uint16_t)$E
 |(int)$E
@@ -700,19 +724,19 @@ R=getchar()[K]
 |--\i[J\1]
 |\i\?c++[l\1S\ti\1L\2]
 |\i\?c--[l\1S\tj\1L\2]
-|\i++\#01[I\1-\2]
-|\i--\#01[J\1+\2]
+|\i++\#0001[I\1-\2]
+|\i--\#0001[J\1+\2]
 # - &p[E], p+E, p-E on a word* (int*) p: the element is 2 bytes, so the
-#   offset is E<<1 (\#01: a const 1, the shift amount - {: ACC <<= mem[]).
+#   offset is E<<1 (\#0001: a const 1, the shift amount - {: ACC <<= mem[]).
 #   Works right on ACC, no temp needed for the add case. char* needs
 #   none of this - plain + / - (rule O) already does the right thing
 #   for 1-byte elements. Before &\i below: a static array's &\i\$\=1
 #   alt would otherwise match just "&cb", leaving "[2]" dangling.
 #   captures: 1=p 2=E raw (unused) 3=const 1 / 4=temp (p-E only)
 |&\i\?\C\[$E\][+\1]
-|&\i\?\W\[$E\]\#01[\{\3+\1]
-|\i\?\W +$E\#01[\{\3+\1]
-|\i\?\W -$E\#01[\{\3S\tL\1-\4]
+|&\i\?\W\[$E\]\#0001[\{\3+\1]
+|\i\?\W +$E\#0001[\{\3+\1]
+|\i\?\W -$E\#0001[\{\3S\tL\1-\4]
 
 # - &x: the address of a variable (` op; the VM / JIT know mem[]'s). A
 #   static array: its address is the slot's value (also rule S) - true
@@ -720,7 +744,7 @@ R=getchar()[K]
 #   address even for a "static" / const array); the JIT may bake a
 #   const array's address in directly, knowing it never changes.
 |&\i\$\=1[\l1]
-|&\i\"%Warning: &var of a slot-var will not work in optimized interpreter -asm and -fix."[`\1]
+|&\i\"W:&var of a slot-var will not work in optimized interpreter -asm and -fix."[`\1]
 |malloc($E)[M\t]
 # - Library calls: V memmove (memcpy too), $ strlen, x / y id: by the
 #   vector (ivm.c ivm_libv, ivm-lib.asm _ivmlib_libv), the last argument in
@@ -782,9 +806,9 @@ R=getchar()[K]
 |! $S[\l1?]
 
 # - Simple Expression: \s = string const, \d = number
-# sizeof: by the type's guard: char 1, int / word / any pointer 2 (\#xx:
-# the result is the const xx); a static array: its size (\$)
-S=\d|&\i\$\=1|sizeof(struct \i\$)|sizeof($T\?c)\#01|sizeof($T)\#02|sizeof(\^\i\$)|sizeof(\i\?c)\#01|sizeof(\i)\#02|\s|\i
+# sizeof: by the type's guard: char 1, int / word / any pointer 2 (\#xxxx:
+# the result is the const xxxx); a static array: its size (\$)
+S=\d|&\i\$\=1|sizeof(struct \i\$)|sizeof($T\?c)\#0001|sizeof($T)\#0002|sizeof(\^\i\$)|sizeof(\i\?c)\#0001|sizeof(\i)\#0002|\s|\i
 
 # - List of expressions (limited, TODO: get rid of?)
 # TODO: think it'll parse E twice?
@@ -820,6 +844,13 @@ O=
 |>=[S\j] $R[>\a1?]\<
 |< [S\j] $R[>\a1]\<
 |> [S\j] $R[<\a1]\<
+# x OP 0, signed: one unsigned compare with a const (0\;x: not 0x..)
+#   x < 0  = x >u 7fff     x >= 0 = x <u 8000
+#   x > 0  = x-1 <u 7fff   x <= 0 = x-1 >u 7ffe   (INT_MIN too)
+|<=0\;x\#0001\#7ffe\"W:using SIGNED compare"[-\a1>\a2]\<
+|>=0\;x\#8000\"W:using SIGNED compare"[<\a1]\<
+|< 0\;x\#7fff\"W:using SIGNED compare"[>\a1]\<
+|> 0\;x\#0001\#7fff\"W:using SIGNED compare"[-\a1<\a2]\<
 |<=$S[>\a1?]\<
 |>=$S[<\a1?]\<
 |< $S[<\a1]\<
@@ -866,7 +897,7 @@ Control:
   \o    commit, truncate input, no use backtrace beyond here
   \{ \} scope  start end
   \> \< tail-till-here tail-recurse rule (till \> or first alt)
-  \#xx  result := hex xx  (same as \d having matched that number)
+  \#xxxx result := hex xxxx, always 4 digits (as \d having matched it)
   \xHH  match the byte HH exactly (no ws skipped)
   \@    the ident just declared (\1) becomes a static array of \2 elements
   \$    the ident \i matched is a static array: result := its size (bytes)
@@ -891,7 +922,7 @@ Generate:
   \v       emit 0xC0|vec for the function matched by \i in this rule
   \k       emit param slot of the next call argument (rule Z)
   \x       emit jump placeholder, push on patch stack
-  \xHH     emit the byte HH (\x then two hex digits; \#xx too)
+  \xHH     emit the byte HH (\x then two hex digits; \#xx too: 2 here)
   \y       patch top placeholder to jump to here    \w swap top two
   \m       mark loop start    \z emit backward delta to the mark
   \[ \]    emit a literal [ or ]

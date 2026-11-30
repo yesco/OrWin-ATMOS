@@ -226,7 +226,7 @@
 // Alts are HIBIT-ENCODED (build_one_rule): a byte < 0x80 is a LITERAL (match it
 // / emit it as is), a byte >= 0x80 is a DIRECTIVE: HIBIT('A'..'Z') call rule,
 // HIBIT(' ') ws-gap, HIDIR('i') is \i, HIBIT('[') HIBIT(']') production,
-// HIBIT(1..31) alt jump (from \> \<). Quoted \| \\ \[ \] \  \; \A are just the
+// HIBIT('<') + $20 + alt (1..58) alt jump (from \> \<). Quoted \| \\ \[ \] \  \; \A are just the
 // plain byte. \C \S are stored as \o \u (they would be the rule calls C S).
 
 
@@ -905,6 +905,9 @@ static uchar vn_again;
 
 // \": the furthest place already printed.
 static word  said_at;
+
+// \"W:text": a warning at the current place (in ERROR SUPPORT)
+static void say_here(uchar kind, uchar *t);
 
 static uchar pending_register; // set by \r after literal "register" in BNF
 static uchar pending_const;    // set by \c after literal "const"
@@ -2630,10 +2633,13 @@ int run() {
   }
 
   // SET # RETURN VALUE OF RULE
+  // \#xxxx: the value xxxx (four hex digits, a word) as a const, the
+  //   alt's next capture. Always four: \#0f is not 15, write \#000f
+  //   (in a production \#xx is a raw byte, two digits)
   else if (c == HIBIT('#')) {
-    if (!a[1] || !a[2]) FAIL("bad \\# in grammar");
-    record_capture(const_slot(hex2(a + 1)));
-    adv = 3;
+    if (!a[1] || !a[2] || !a[3] || !a[4]) FAIL("bad \\# in grammar");
+    record_capture(const_slot((word)hex2(a + 1) << 8 | hex2(a + 3)));
+    adv = 5;
   }
 
   // SET other result than LAST
@@ -2678,6 +2684,8 @@ int run() {
   else if (c == HIBIT('_')) static_decl = 1;
 
   // \"text": print the text on its own line (a warning).
+  // \"W:text" \"E:text" \"I:text": as an error is printed (file:line:
+  //   warning: text, the line, a ^ where we are). E: counts as an error.
   // Once per place: backtracking may match it again.
   else if (c == HIBIT('"')) {
     word at = abs_pos();
@@ -2685,9 +2693,13 @@ int run() {
 
     if (!vn_again && at > said_at) {
       said_at = at;
-      eputc('\n');
-      while (*t && *t != '"') eputc(*t++);
-      eputc('\n');
+      if (t[0] && t[1] == ':' && strchr("WEI", t[0]))
+        say_here(t[0], t + 2);
+      else {
+        eputc('\n');
+        while (*t && *t != '"') eputc(*t++);
+        eputc('\n');
+      }
     }
     for (t = a + 1; *t && *t != '"'; t++) ;
     adv = (uchar)(t - a + (*t == '"'));
@@ -2897,6 +2909,28 @@ static void err_here(const char *msg) {
   err_prefix(line);
   eprintf("error: %s\n", msg);
   show_line(line, start);
+}
+
+// \"W:text": "file:line: warning: text", the line, a ^ at the place
+//   kind  W warning, E error (counted: no .ivm), I info
+//   t     the text, up to its "
+static void say_here(uchar kind, uchar *t) {
+  word start, line, i, at = abs_pos();
+
+  at = at > line_abs ? (word)(at - line_abs) : 0;
+  if (kind == 'E') nerr++;
+  line = err_line(at, &start);
+  err_prefix(line);
+  eprintf(kind == 'E' ? "error: " : kind == 'W' ? "warning: " : "info: ");
+  while (*t && *t != '"') eputc(*t++);
+  eputc('\n');
+  show_line(line, start);
+
+  // caret
+  err_prefix(line);
+  for (i = start; i < at && i < line_len; i++)
+    eputc(line_buf[i] == '\t' ? '\t' : ' ');
+  eprintf("^\n");
 }
 
 static void check_consts(word from) {

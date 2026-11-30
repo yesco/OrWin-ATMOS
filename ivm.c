@@ -370,7 +370,7 @@ static word ivm_lib(uchar *m, uchar id, word a0, word a1, word a2) {
 // --- Method of DISPATCH
 // 
 // (default: switch linear search - very slow on cc65: 66c - 550c)
-// = byte-sieve-prime =
+// = test-byte-sieve-prime =
 // 629379221 c - default (/ 385844385 629379221.0) = 39% faster
 // 385844385 c - USE_BTABLE - binary if-tree dispatch w goto
 

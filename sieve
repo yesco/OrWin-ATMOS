@@ -12,7 +12,7 @@
 #   ivm          731,302,528 cycles          303 bytes
 #   ivm-asm      199,459,095 cycles          303 bytes
 #
-# --- (byte-sieve-prime.c from mc) ---
+# --- (test-byte-sieve-prime.c from mc) ---
 #
 # - byte-sieve.. 696,771,860     ./ivm       122 bytes
 # - byte .. asm  199,637,579     ./ivm-asm   122 bytes
@@ -34,7 +34,7 @@
 # --- JIT ASM ---
 #
 # (values are too big, as they include compile time!)
-#./ivm-jit byte-sieve-prime
+#./ivm-jit test-byte-sieve-prime
 #
 # jit@byte.: (/ 198149017 60969255.0) 3.25x faster w JIT
 # jit/cc65 : (/ 60969255 85204077.0)  71.6% time of cc65!
@@ -61,7 +61,7 @@
 
 #name="sieve"
 
-name="byte-sieve-prime"
+name="test-byte-sieve-prime"
 
 echo "-- `uname -a` --"
 clang -Dputz=printf $name.c && time ./a.out

@@ -2399,6 +2399,22 @@ static word ivm_jit1(const uchar *code, word code_len,
         // zjp 0x80+rel: jump forward rel if ACC == 0 (ACC kept)
         //   CMP #0; BNE skip; CPX #0; BEQ dest; skip:
         word dest = (word)((p - code) + (op & 0x3f));
+
+        // ACC is mem[s]: test the slot, ACC stays (or becomes) pending
+        //   pending:   LDA lo; ORA hi; BEQ dest        (no load)
+        //   AX == it:  ORA hi; BEQ dest                (A gone, mem[s] not)
+        // Only if dest doesn't read ACC: a label wants it in AX
+        if (!lc_z && !acc_hk && acc_s != 0xff && acc_free_label(dest) &&
+            (acc_at == ACC_PEND || (acc_at == ACC_AX && !acc_x0))) {
+          uchar s = acc_s;
+          if (acc_at == ACC_PEND) emop2(LDA, slotlo(s));
+          emop2(ORA, slothi(s));
+          emjump(BEQ, dest);
+          acc_keep();
+          acc_at = ACC_PEND; acc_s = s;
+          goto report;
+        }
+
         acc_need();                      // in, KEEP
         if (lc_z) {                                         // Z is ACC == 0
           emjump(BEQ, dest);
@@ -2617,6 +2633,40 @@ static word ivm_jit1(const uchar *code, word code_len,
       break;
     }
 
+    // ?: ACC = !ACC. Then zjp / G (after more ?s), ACC read by neither
+    //   path: just the branch on Z of lo | hi (fuse_branch: C = !cond,
+    //   here Z = (ACC == 0): BCS -> BEQ, BCC -> BNE)
+    //   pending slot: LDA lo; ORA hi, no load (the 0/1 by the rules' tail)
+    case '?': {
+      uchar skip, brc;
+      word t = fuse_branch((word)(p - 1 - code), &skip, &brc);
+      if (t != 0xffff) {
+        if (acc_at == ACC_PEND && !acc_hk) {
+          emop2(LDA, slotlo(acc_s));
+          emop2(ORA, slothi(acc_s));
+        } else {
+          acc_need();
+          if (acc_x0) { if (!lc_z) em2(CMPN, 0); }
+          else if (!acc_hk && acc_s != 0xff) emop2(ORA, slothi(acc_s));
+          else TPL(_STXZ _TMP1 _ORAZ _TMP1, 0);
+        }
+        p += skip - 1;
+        emjump(brc == BCS ? BEQ : BNE, t);
+        acc_lost();
+        break;
+      }
+      if (acc_at == ACC_PEND && !acc_hk) {
+        emop2(LDA, slotlo(acc_s));
+        emop2(ORA, slothi(acc_s));
+        acc_ax();
+        TPL(_CMPN "\x01" _LDAN "\0" _TAX _ROLA _EORN "\x01", 0);
+        acc_ax_byte(1);
+        break;
+      }
+      jit_rule(op, p);
+      break;
+    }
+
     // ~: ACC = ~ACC
     case '~':                                      // in, NEW
       if (acc_at == ACC_PEND && acc_hk) { acc_pk((word)~acc_k); break; }
@@ -2627,6 +2677,39 @@ static word ivm_jit1(const uchar *code, word code_len,
     case 'G': {
       word rel = PAR;
       word dest = (word)((p - code) + rel);
+
+      // ACC is mem[s] (pending, or AX == it): the sign from its hi byte,
+      // ACC stays (or becomes) pending. Only if the jump's target doesn't
+      // read ACC (a label wants it in AX)
+      if (!acc_hk && acc_s != 0xff && acc_at != ACC_LOST) {
+        uchar s = acc_s;
+        word bc0 = (word)(p - code), skip;
+        word fix;
+
+        // G over; 0 zj skip; over: = jump to skip if ACC <= 0 (if (x > 0))
+        //   LDA hi; BMI skip; ORA lo; BEQ skip
+        if (rel == 2 && p[0] == '0' && (uchar)(p[1] - 0x80) < 64 &&
+            !is_label(bc0) && !is_label((word)(bc0 + 1))) {
+          skip = (word)(bc0 + 2 + (p[1] & 0x3f));
+          if (acc_free_label(skip)) {
+            emop2(LDA, slothi(s)); emjump(BMI, skip);
+            emop2(ORA, slotlo(s)); emjump(BEQ, skip);
+            p += 2;
+            acc_keep(); acc_at = ACC_PEND; acc_s = s;
+            break;
+          }
+        }
+
+        // G dest: LDA hi; BMI no; ORA lo; BNE dest; no:
+        if (acc_free_label(dest)) {
+          emop2(LDA, slothi(s)); fix = emrel(BMI);
+          emop2(ORA, slotlo(s)); emjump(BNE, dest);
+          empatch(fix);
+          acc_keep(); acc_at = ACC_PEND; acc_s = s;
+          break;
+        }
+      }
+
       acc_need();
       if (acc_x0) {                       // X == 0: ACC > 0 <=> A != 0
         if (!lc_z) em2(CMPN, 0);

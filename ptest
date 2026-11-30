@@ -5,7 +5,7 @@
 #   ./ptest              all test-*.c, test-*-asm.asm, raxiss's samples
 #   ./ptest empty        test-empty.c        (test-empty.c, test-empty ok too)
 #   ./ptest 'dispatch*'  test-dispatch*.c    (quote it, or the shell globs)
-#   ./ptest byte-sieve-prime   no test-byte-sieve-prime.c: byte-sieve-prime.c
+#   ./ptest sieve        no test-sieve.c: the literal sieve.c
 #   ./ptest 06-sieve     raxiss's sample 06-sieve ('1?-*': a glob of them)
 #
 # What it prints:
@@ -683,7 +683,7 @@ def main():
         if re.match(r"^([0-9]|\?\?-|\[)", s) and rax_samples(s):   # 06-sieve '1?-*'
             raxs += [d for d in rax_samples(s) if d not in raxs]
             continue
-        # test-NAME.c, else the literal NAME.c (./ptest byte-sieve-prime)
+        # test-NAME.c, else the literal NAME.c (./ptest sieve)
         got = (sorted(glob.glob("test-%s.c" % s) + glob.glob("test-%s.asm" % s))
                or sorted(glob.glob(s + ".c")))
         if not got: print("%%Error: no test-%s.c or %s.c" % (s, s))

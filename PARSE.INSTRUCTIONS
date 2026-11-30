@@ -116,7 +116,7 @@ GRAMMAR ENCODING (parse.c, current)
   Bytes: plain ASCII literal; $81-$9A letter directives \a..\z (HIDIR);
   $A0-$C0 ws gap + punct/digit directives (HIBIT); $C1-$DA / $E1-$FA rule
   calls (HIBIT(letter), IS_RULE); $DB $DD production [ ]; $FB $FD \{ \}.
-  \< = 2 bytes: HIBIT('<'), $20 + alt (1..31; $20 = whole rule again).
+  \< = 2 bytes: HIBIT('<'), $20 + alt (1..58; $20 = whole rule again).
   \> marks the jump target alt. \! statement error recovery. \% skip a
   false #if branch. \j no temp after a plain load. \xHH exact byte.
   \@ \$ \: \, \. arrays (make, sizeof, init). \c const, \g init.
@@ -234,7 +234,7 @@ JIT / IMAGE STATE
         $FC-$FF   JIT, as sim65
     pvio: a static arg frame, no C stack.
   - Results: test-empty.ivm.sim 33 B (cl65 191, Oscar 137), test-const
-    63 B, byte-sieve-array 437 B.
+    63 B, test-byte-sieve-array 437 B.
 
 TESTS
   ./ptest: the main one. Every test on every backend (ivm asm fix zpjit
@@ -357,7 +357,8 @@ OPEN / NEXT (imacs.c port; easiest first)
     T name[] params; puts(E); #define NAME (expr).
   - Small C: break/continue (patch stack per loop); printf format split at
     compile time (%d %u %s %c, widths ignored); real static locals.
-  - Bigger: signed compares (x < 0 hi bit; int vs unsigned type), structs
+  - Bigger: signed compares (int vs unsigned type; x OP 0 is done:
+    signed, warns, test-compare-signed.c), structs
     (fields as consts in their own namespace, p->f = word index;
     constructor = call-like store of args, last in ACC), #include, a small
     libc in our C (strlen memmove memcpy strncpy isalnum isspace atoi).

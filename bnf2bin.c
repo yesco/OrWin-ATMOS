@@ -93,7 +93,7 @@
 #define HIDIR(c)    (0x80 | ((c) & 31))  // a..z only (a case label: no ?:)
 #define IS_RULE(c)  ((uchar)(((c) | 32) - HIBIT('a')) < 26)   // c: hibit
 #define ALT_JUMP    0x20         // printable, not | [ ] \ \n: scans keep working
-#define MAX_JUMP    31           // \< to alt 1..31
+#define MAX_JUMP    58           // \< to alt 1..58: up to $5A 'Z', below [ \ ]
 
 
 // ---- comment styles ----
@@ -190,7 +190,7 @@ static void comments_set_default(void) {
 
 // \X is a directive (stored with the hibit) or a quoted literal char e
 // note: '>' is load-time only (not stored)
-//       '<' becomes HIBIT('<') + ALT_JUMP + alt (1..31, 0: restart)
+//       '<' becomes HIBIT('<') + ALT_JUMP + alt (1..58, 0: restart)
 static uchar is_dir(uchar e) {
   return isdigit(e) || strchr("insfdprlxywmzkcahvgetoubjq+{}#='?*@$:,.!%&^()-/~;_\"`", e) != NULL;
 }
@@ -231,8 +231,8 @@ static void build_one_rule(uchar r, char *rhs) {
       // Generic copy next "hex" bytes - rename
       // A: renamed to verbatim (only \# uses it so far)
 
-      // \#xx: the two hex digits are data (may be A-F),
-      // stored as they are
+      // \#xxxx (pattern) \#xx (production): the hex digits are data
+      // (may be A-F), stored as they are
       verbatim--;
 
     } else if (quoted) {
@@ -251,11 +251,11 @@ static void build_one_rule(uchar r, char *rhs) {
 
       if (e == '<') {
 
-        // \< : HIBIT('<'), then the \> target alt (1..31), else 0: the
+        // \< : HIBIT('<'), then the \> target alt (1..58), else 0: the
         //   whole rule again
         if (taildest > MAX_JUMP) {
           eprintf("\nrule %c: ", 'A' + r);
-          FAIL("\\< to an alt past 31");
+          FAIL("\\< to an alt past 58");
         }
         blob[bi++] = HIBIT('<');
         e = (uchar)(ALT_JUMP + taildest);
@@ -307,8 +307,10 @@ static void build_one_rule(uchar r, char *rhs) {
     // \"text": the text up to its " as it is
     if (e == HIBIT('"')) quoted = 1;
 
-    // \#xx \xHH => copy next two chars verbatim
-    if (e == HIBIT('#') ||
+    // \#xxxx => copy the next four chars verbatim (a pattern's value)
+    // \#xx \xHH => the next two (a production's byte, a byte to match)
+    if (e == HIBIT('#') && !inprod) verbatim = 4;
+    else if (e == HIBIT('#') ||
         (e == HIDIR('x') && isxdigit(p[1]) && isxdigit(p[2]))) verbatim = 2;
     
   }

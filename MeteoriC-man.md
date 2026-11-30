@@ -1157,7 +1157,7 @@ image in full.
 | prototypes                                                             | define callee first          |
 | `long` `float` `typedef` `enum` `union`                                |                              |
 | unary `-` on variables, `~`                                            | `0 - x`, `x ^ 0xffff`        |
-| signed compares / printing                                             | test `x & 0x8000`            |
+| signed compares (but `x OP 0` is signed: a warning) / printing         | test `x & 0x8000`            |
 | `a + b * c` (tighter after looser)                                     | `a + (b * c)` or `b * c + a` |
 | assignment inside expressions                                          | separate statements          |
 | `a[i]++` `a[i] += n` (`op=` on an element)                             | `a[i] = a[i] + n;`           |
