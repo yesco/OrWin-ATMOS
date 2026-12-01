@@ -1,13 +1,16 @@
 #!/bin/sh
-# run-err.sh : te/*.c must NOT compile: the lines marked "// ERR" are the
+# run-err.sh : te/*.c (or the args) must NOT compile: the lines marked "// ERR" are the
 # errors the parser must report ("file:N: error"), no others, and no .ivm.
-# Prints per file the expected and the reported line numbers.
+# Prints per file the expected and the reported line numbers. parse.x:
+# what ./pc builds (./parse can be stale: an older c.bnf).
 fails=0
-for c in te/*.c; do
+# files: the args (./pc-test-err test-*-err.c), else te/*.c
+[ $# -gt 0 ] || set -- te/*.c
+for c in "$@"; do
   n=$(basename $c .c)
   d=$(mktemp -d)
   cp $c $d/
-  ( cd $d && "$OLDPWD/parse" "$OLDPWD/c.bnf" $n.c > out 2>&1 )
+  ( cd $d && "$OLDPWD/parse.x" "$OLDPWD/c.bnf" $n.c > out 2>&1 )
   want=$(grep -n '// ERR' $c | cut -d: -f1 | tr '\n' ' ')
   got=$(grep -o "^$n.c:[0-9]*: error" $d/out | cut -d: -f2 | tr '\n' ' ')
   if [ "$want" = "$got" ] && [ ! -f $d/$n.ivm ]; then r=ok; else r=DIFF; fails=$((fails+1)); fi

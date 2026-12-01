@@ -11,8 +11,6 @@
 
 int *a;
 int seed;
-int r;                // global: a local r shares its slot with the proxy
-                      // frame (sort's staged args): ./pc's frame packing
 
 int rnd() {
   seed = (seed * 75 + 74) & 32767;
@@ -38,7 +36,7 @@ void sort(int lo, int hi) {
 }
 
 int main() {
-  int i, bad, sum;
+  int r, i, bad, sum;
 
   a = malloc(N * sizeof(int));
   seed = 4711;

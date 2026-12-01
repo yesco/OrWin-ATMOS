@@ -1,4 +1,5 @@
-# Usage: ./pc [test-char] [-c]   # defaults to test(.c); -c: don't run it
+# Usage: ./pc [test-char] [-c] [-O0]  # defaults to test(.c); -c: don't run it,
+#                                      -O0: no optimizations (else -O)
 
 if [ -z "$1" ]; then
     name="test"
@@ -16,7 +17,15 @@ if stale parse.x $PARSE_SRC pc; then
 fi
 
 shift 2>/dev/null   # the rest: parse.x options, e.g. -c: don't run it
-time ./parse.x -O -v "$@" c.bnf $name.c
+
+# -O0: no optimizations (the baseline: no -O, so no partial evaluation,
+# no frame packing ...); else -O
+opt=-O
+for a in "$@"; do
+  shift
+  if [ "$a" = -O0 ]; then opt=; else set -- "$@" "$a"; fi
+done
+time ./parse.x $opt -v "$@" c.bnf $name.c
 
 echo
 echo "=== $name.c: `./wcode $name.c` LOC ==="

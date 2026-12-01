@@ -110,6 +110,7 @@ uchar nvector;
 // Not an operand anywhere: it's one constant for the whole program,
 // so it rides in the blob header (h.pvec) instead — see build_blob.
 uchar recurse_vec;
+void slot_past_proxy(uchar n);
 
 // -O frame packing: frames of functions never active at the same time
 // share cells. Callees are compiled before callers, so when a call is
@@ -120,6 +121,11 @@ uchar recurse_vec;
 // Backtracking can only make it bigger (safe, just less packing).
 
 uchar fneed[MAX_VECTORS];
+// -O: a frame whose staged args stay live across another call (a
+// straddle: f(x, g(y)), x staged in f's frame while g runs; f and g
+// don't call each other, so packing would share their cells): its own
+// cells, as the tail proxy's (parse.c call_check sets it)
+uchar fexcl[MAX_VECTORS];
 uchar func_live[MAX_VECTORS]; // 1 = reachable from main (set by gen_drop_unused)
 uchar cur_func;           // function being emitted (gen_func_entry), 0xff none
 uchar next_slot; // frames/locals bump (and all slots when !optimize)
@@ -641,6 +647,7 @@ uchar func_begin(const char *name) {
   // -O: frames start at FRAME_BASE (96), after the global bands 0..95
   if (optimize && next_slot < FRAME_BASE)
     next_slot = FRAME_BASE;
+  slot_past_proxy(4 + MAX_PARAMS);                 // header + params
 
   base = next_slot;
   if (base >= CONST_TOP - 40) IVM_GEN_FAIL("out of slots");
@@ -688,6 +695,21 @@ void params_end(uchar v) {
     next_slot--;
   }
   frame_nparams[v] = n;
+}
+
+// slot_past_proxy — n slots from next_slot, not on the tail proxy.
+// The proxy (recurse_ensure) stays made when the parse alt that made
+// it fails, but that alt's next_slot is rolled back (recurse_vec isn't):
+// then what comes next steps over its cells, or a frame lands on them
+// and T R's staged args overwrite its slots (test-big-qsort's main).
+//
+//   n  how many slots in a row (a frame: its header and params)
+void slot_past_proxy(uchar n) {
+  uchar b, e;
+  if (recurse_vec == 0xff) return;
+  b = frame_base[recurse_vec];
+  e = (uchar)(b + 4 + MAX_PARAMS);
+  if (next_slot < e && (word)next_slot + n > b) next_slot = e;
 }
 
 // recurse_ensure — lazily carve out the tail-call proxy frame.
@@ -815,6 +837,7 @@ void gen_reset(void) {
   ginit_acc = 0xff;
   cur_func = 0xff;
   recurse_vec = 0xff;
+  memset(fexcl, 0, sizeof(fexcl));
   memset(fneed, 0, sizeof(fneed));
   memset(func_live, 1, sizeof(func_live)); // optimistic until drop_unused
   memset(static_slot, 0, sizeof(static_slot));
@@ -1603,7 +1626,7 @@ static uchar gen_pack(uchar *map) {
     // tail proxy: never share (a self-tail copies proxy -> live frame;
     // sharing it with anything would alias one or the other). Packed
     // in its own exclusive band below, not here.
-    if (recurse_vec != 0xff && v == recurse_vec)
+    if ((recurse_vec != 0xff && v == recurse_vec) || (fexcl[v] && func_live[v]))
       continue;
     if (!func_live[v]) {
       // still give map entries (any residual refs) but share one dummy cell
@@ -1622,13 +1645,15 @@ static uchar gen_pack(uchar *map) {
   for (s = FRAME_BASE; s < e; s++)
     map[s] = top++;
 
-  // tail proxy: private cells, its own exclusive band (see above)
-  if (recurse_vec != 0xff) {
-    b = frame_base[recurse_vec];
-    e = (recurse_vec + 1 < nvector) ? frame_base[recurse_vec + 1] : next_slot;
-    for (s = b; s < e; s++)
-      map[s] = top++;
-  }
+  // tail proxy, straddled frames (fexcl): private cells, each its own
+  // exclusive band (see above)
+  for (v = 0; v < nvector; v++)
+    if ((recurse_vec != 0xff && v == recurse_vec) || (fexcl[v] && func_live[v])) {
+      b = frame_base[v];
+      e = (v + 1 < nvector) ? frame_base[v + 1] : next_slot;
+      for (s = b; s < e; s++)
+        map[s] = top++;
+    }
 
   return top;
 }

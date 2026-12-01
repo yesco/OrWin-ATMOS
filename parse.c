@@ -586,6 +586,8 @@ static char  last_undef[NAME_LEN]; // furthest undefined ident (for reject msg)
 static uchar undef_kind;           // sticky: 0 none, 1 undefined var, 2 function
 static word  nerr;                 // \! errors reported (no .ivm then)
 static word  err_at;               // the last one's position (+1): reported
+static word  err_num;              // a number > 65535: where reported (+1)
+static word  err_call;             // a nested call: its code (+1) reported
 static void  err_statement(word s0);
 static void  check_consts(word from);
 static void  err_here(const char *msg);
@@ -927,6 +929,7 @@ static uchar alloc_slot(void) {
 
   if (next_slot >= CONST_TOP - 32) FAIL("out of slots");
 
+  slot_past_proxy(1);                      // a failed alt left it there
   s = next_slot;
   next_slot++;
 
@@ -1100,6 +1103,10 @@ static int fold_call(word from, uchar tmp) {
   // as gen_fold: main's global inits are not ours
   if (main_vec != 0xff && main_offset == from) from += ginit_len;
 
+  // an optimization: -O only. Without it the code is the code (the
+  // baseline: a call nested in a call's args shows its bug, not 10)
+  if (!optimize) return -1;
+
   fold_from = from;
   if (!pure_code(from, (word)bin_ptr, 0xff, tmp)) return -1;
 
@@ -1163,6 +1170,72 @@ static void fold_return(word from, uchar tmp) {
 }
 
 #endif // IVM_PEVAL
+
+// ------------------------------------------------------------
+// NESTED CALLS
+
+// call_check - a call nested in a call's args, both staging into one
+// frame: f(a, f(b, c)), ack(m - 1, ack(m, n - 1)). The args but the
+// last are stored in the callee's frame (a self call: the tail proxy)
+// before the call; the inner call's overwrite the outer's. An error.
+//
+// Run as a call is emitted (\v): its function's code so far, the calls
+// before it judged. A call to that frame takes its own staged args; one
+// finding more staged than it takes: an outer call's are there too.
+// The call being emitted isn't judged: a pure inner call may still be
+// folded (-O, fold_call) and its code gone; its outer call sees it if
+// it stays.
+//
+//   v  the function being called
+static void call_check(uchar v) {
+  extern uchar recurse_vec, fexcl[];
+  word pc, n;
+  uchar op, b, e, k, i, pend = 0, f = v;
+
+  if (v == 0xff || last_func_vec == 0xff) return;
+  if (v == last_func_vec) f = recurse_vec;      // staged on the proxy
+  if (f == 0xff) return;
+  // its staged args: its params (the proxy's: MAX_PARAMS)
+  b = (uchar)(frame_base[f] + 4);
+  e = (uchar)(b + (f == recurse_vec ? MAX_PARAMS : frame_nparams[f]));
+  pc = vectors[last_func_vec];
+  if (pc > (word)bin_ptr) return;
+  for (; pc < (word)bin_ptr; pc += n) {
+    op = bin[pc];
+    if (!(n = ivm_oplen(bin + pc))) n = 1;
+    k = 0xff;                                    // a call into f: its args
+    if (op == 'S' && bin[pc + 1] >= b && bin[pc + 1] < e)
+      pend++;
+    else if (op >= 0xC0 && f != recurse_vec && (op & 0x3f) == f)
+      k = frame_nparams[f];
+    else if ((op == 'R' || op == 'T') && f == recurse_vec)
+      k = bin[pc + 1];
+    if (k == 0xff) continue;
+    k = k ? (uchar)(k - 1) : 0;                  // the last: in ACC
+    if (pend > k && pc >= err_call) {          // each scan sees it again
+      err_call = (word)(pc + 1);
+      err_here("nested call: f(a, f(b, c)) overwrites a (use a variable)");
+    }
+    pend = pend > k ? (uchar)(pend - k) : 0;
+  }
+
+  // a straddle: args staged for another function i (its calls after
+  // this one) while this call runs: i's frame its own cells (-O)
+  for (i = 0; i < nvector; i++) {
+    if (i == f || i == recurse_vec || fexcl[i]) continue;
+    b = (uchar)(frame_base[i] + 4);
+    e = (uchar)(b + frame_nparams[i]);
+    for (pc = vectors[last_func_vec], k = 0; pc < (word)bin_ptr; pc += n) {
+      op = bin[pc];
+      if (!(n = ivm_oplen(bin + pc))) n = 1;
+      if (op == 'S' && bin[pc + 1] >= b && bin[pc + 1] < e)
+        k++;
+      else if (op >= 0xC0 && (op & 0x3f) == i)
+        k = 0;                                   // its call: they're used
+    }
+    if (k) fexcl[i] = 1;
+  }
+}
 
 // ------------------------------------------------------------
 // CONSTANT FOLDING
@@ -1297,6 +1370,7 @@ static uchar *run_production(uchar *p) {
       // still unprocessed) is exactly "am I that rule": T there, R
       // everywhere else self-referential. Not self: a normal call.
       case HIDIR('v'):
+        call_check(cur.func_vec);
         if (cur.func_vec != 0xff && cur.func_vec == last_func_vec) {
           if (p[1] == 'X') {
             extern void emit_self_tail(uchar vec);
@@ -1457,6 +1531,7 @@ static uchar *run_production(uchar *p) {
           recurse_ensure();
           cv = recurse_vec;
         }
+
         // (the "S" opcode is not missing: the BNF has [S\k], \k is only the slot)
         emit(arg_slot(cv, cur.arg_i++));
         break;
@@ -2226,7 +2301,7 @@ static uchar match_str(uchar emit_code) {
 }
 
 static uchar match_num(void) {
-  word ty;
+  word ty, lim;
   uchar c;
   uchar base = 10;
   word v = 0;
@@ -2270,7 +2345,9 @@ static uchar match_num(void) {
       }
     }
 
-    // parse number (or cont of 0...)
+    // parse number (or cont of 0...). Too big for 16 bits: an error, not
+    // cut (100000 was 34464). lim: the most v may be before * base
+    lim = (word)(0xFFFF / base);
     for (;;) {
 
       // Convert (HEX) character to its numeric value
@@ -2285,6 +2362,10 @@ static uchar match_num(void) {
       if (c >= base) break;
 
       n++;
+      if ((v > lim || (word)(v * base + c) < c) && abs_pos() >= err_num) {
+        err_num = (word)(abs_pos() + 1);       // backtracking reads it again
+        err_here("number > 65535");
+      }
       v = v * base + c;
       skip();
     }
@@ -3176,7 +3257,7 @@ static void init(char *src_path) {
 
   // statements, loops, errors, declarations, the last matches
   nloop = nbrk = 0;
-  nerr = err_at = err_code = 0;
+  nerr = err_at = err_code = err_num = err_call = 0;
   cur_type = TY_WORD;
   pending_const = static_decl = any_name = 0;
   last_sym = pl_end = 0xffff;
