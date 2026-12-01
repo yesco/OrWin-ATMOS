@@ -228,6 +228,20 @@ def last_int(pat, text):
     return int(m[-1]) if m else None
 
 
+def bc_of(f):
+    """the bytecode bytes in .ivm f (its code .. data, as ivm-image.c), or
+    None"""
+    try:
+        b = open(f, "rb").read(0x18)
+    except OSError:
+        return None
+    w = lambda a: b[a] | b[a + 1] << 8
+    if len(b) < 0x18 or b[:3] != b"IVM":
+        return None
+    code, data, n = w(0x0e), w(0x16), w(0x04)
+    return (data if data > code else n) - code
+
+
 def fsize(f):
     return os.path.getsize(f) if os.path.exists(f) else None
 
@@ -271,6 +285,7 @@ def repro(name, t):
     
     return {
         "pc":    "./pc {t}",
+        "pc-O0": "./pc {t} -O0",
         "ivm":   "./ivm {t}",
         "asm":   "./ivm-asm {t}",
         "fix":   "./ivm-fix {t}",
@@ -425,6 +440,25 @@ def test(t):
     # ints, sim65's time). ./pc only compiles it (-c: its VM would take
     # minutes), then just the native ones
     big = base(t).startswith("test-big-")
+
+    # pc-O0: the baseline, no optimizations (./pc -O0), run on the host
+    # VM by ./pc: its output, ops. First: what -O does (or hides, as
+    # partial evaluation hid a nested call's bug) shows against it. Its
+    # .ivm kept as NAME.O0.ivm (the next ./pc writes NAME.ivm)
+    if not big:
+        step(t, "pc-O0")
+        rm(t + ".ivm")
+        s = run(["bash", "./pc", t, "-O0"], t + ".pc-O0.log")
+        o = None
+        if os.path.exists(t + ".ivm"):
+            os.replace(t + ".ivm", t + ".O0.ivm")
+            o = between(re.sub(r"(?<=[^\n])--- END acc=", "\n--- END acc=", s),
+                        r"--- RUN ---", r"--- END acc=")
+        else:
+            rm(t + ".O0.ivm")
+        res.append(("pc-O0", last_int(r"--- END acc=\d+ ops=(\d+)", s)
+                    if o is not None else None, fsize(t + ".O0.ivm"),
+                    t + ".O0.ivm", o, t + ".pc-O0.log"))
 
     step(t, "pc")
     rm(t + ".ivm")
@@ -738,8 +772,10 @@ def results(t, res, have_ivm):
 
     def row(num, unit, size, name, tail=""):
         sz = "(%5s B)" % ("?" if size is None else size)
-        if host and name == "ivm" and bc:
-            tail = "  %d BC" % bc + tail
+        k = bc_of(t + (".O0.ivm" if name == "pc-O0" else ".ivm")) \
+            if name in ("ivm", "pc-O0") else None
+        if k:
+            tail = "  %d BC" % k + tail
         say("= %s %-3s %s - %-7s - %s%s" %
             (num.rjust(w), unit, sz, name, n, tail))
 
@@ -751,16 +787,21 @@ def results(t, res, have_ivm):
         failed("pc")
     for name, cyc, size, f, o, log in res:
         st = status.get(name)
-        # B/BC: native size / .ivm size, for non-interpreter backends
-        bbc = ("  %5.2f B/BC" % (size / ivm_size)
-               if name not in ("ivm", "asm", "fix") and size and ivm_size
-               else "")
+        # the size per bytecode, for non-interpreter backends:
+        # - hjit: B/BC, its code (only what the JIT made) / the bytecode
+        # - the others: B/ivm, all of the image (the lib, the loader ...)
+        #   / the .ivm file (the VM it needs is not counted either)
+        bbc = ""
+        if name not in ("ivm", "asm", "fix", "pc-O0") and size:
+            k = bc_of(t + ".ivm") if name == "hjit" else ivm_size
+            if k:
+                bbc = "  %5.2f %s" % (size / k, "B/BC " if name == "hjit" else "B/ivm")
         if st == "FAILED":
             failed(name)
         elif st == "norun":
             row("norun", "" if host else "cyc", size, name, bbc)
         else:
-            unit = ("ops" if host and name == "ivm" else
+            unit = ("ops" if (host and name == "ivm") or name == "pc-O0" else
                     "us" if name in NATIVE else "cyc")
             num = "-" if cyc is None else "{:,}".format(cyc)
             row(num, unit, size, name, bbc + ("  " + st if st else ""))
@@ -786,7 +827,7 @@ def rel_table(allres, names, baseline, idx, label):
             r, st = row.get(n), status.get(n)
             if st == "FAILED":
                 cells.append("FAIL")
-            elif r is None or r[idx] is None or not bv or n in NATIVE:
+            elif r is None or r[idx] is None or not bv or n in NATIVE or n == "pc-O0":
                 cells.append("-")
             else:
                 cells.append(ratio(r[idx], bv))
@@ -909,8 +950,8 @@ def main():
         say("=== ./ptest %s   (%d tests)" %
             (" ".join(shlex.quote(a) for a in specs), len(tests)))
         say("#" * 60)
-        names = (["ivm", "zpjit", "ztap", "hjit"] if host else
-                 ["ivm", "asm", "fix", "zpjit", "ztap", "hjit", "cc65", "oscar", "lib"])
+        names = (["pc-O0", "ivm", "zpjit", "ztap", "hjit"] if host else
+                 ["pc-O0", "ivm", "asm", "fix", "zpjit", "ztap", "hjit", "cc65", "oscar", "lib"])
         names += list(NATIVE) if ARM else []
         say("= %-28s" % "test" + "".join("%15s" % n for n in names))
         for t, (res, status) in allres:

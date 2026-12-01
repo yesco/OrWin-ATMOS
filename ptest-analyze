@@ -49,11 +49,11 @@ import difflib, os, re, signal, subprocess, sys
 signal.signal(signal.SIGPIPE, signal.SIG_DFL)
 
 # A result line, as ptest's results() prints it (and the older ones:
-# cycles / bytes, DIFFERS before the B/BC):
+# cycles / bytes, DIFFERS before the B/BC or B/ivm):
 # = 257,604 cyc (  343 B) - ivm    - test-addr  DIFFERS 6/6
-# =   norun cyc ( 1003 B) - ztap   - test-addr   2.89 B/BC
+# =   norun cyc ( 1003 B) - ztap   - test-addr   2.89 B/ivm
 # =     162 ops (  343 B) - ivm    - test-addr  267 BC     (./ptest-host)
-# =   1,549 us  ( 1025 B) - arm-Or - test-addr   7.71 B/BC  DIFFERS 1/6
+# =   1,549 us  ( 1025 B) - arm-Or - test-addr   7.71 B/ivm  DIFFERS 1/6
 # =       - FAILED        - asm    - test-addr
 RES = re.compile(r"^= +(?:(?P<cyc>[\d,]+|norun|-)"
                  r"(?: +(?:cycles|cyc|ops|native|us))? +"
