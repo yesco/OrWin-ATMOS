@@ -397,6 +397,45 @@ What stands out to me, most important first:
   that it only works for tests that use nothing beyond those few
   functions; for the rest it could fall back to the dynamic build.
 
+-- seee if can improve...
+
++- jit: the same JIT on the host's 6502 sim, mem[] not in zero page
+       990
+       989 -| test          |  ivm | asm | fix | zpjit | hjit | cc65 | oscar | loop
+           -                       |
+       990 -| ------------- | ---: | --: | --: | ----: | ---: | ---: | ----: | -----
+           ----------------------- |
+       991 -| `for-lt`      | 1095 | 239 | 213 |    39 |   48 |   82 |    33 | `for
+           -(i = 0; i < N; i++)`   |
+       992 -| `for-le`      | 1095 | 239 | 213 |    39 |   48 |   82 |    35 | `i <=
+           - 9999`                 |
+       993 -| `for-le-expr` | 1095 | 239 | 213 |    45 |   55 |   82 |    35 | `i <=
+           - N - 1`                |
+       994 -| `for-var`     | 1095 | 239 | 213 |    43 |   53 |   86 |    33 | `i <
+           -n`                     |
+       995 -| `for-acc`     | 1095 | 239 | 213 |    39 |   48 |   82 |    29 | body
+           -`s = i + s`            |
+       996 -| `for-pluseq`  | 1095 | 239 | 213 |    40 |   48 |   82 |    33 | body
+           -`s += i`               |
+       997 -| `while`       | 1233 | 367 | 277 |    39 |   48 |   80 |    33 | `whil
+           -e (i < N) {...; i++;}` |
+       998 -| `while-expr`  | 1604 | 490 | 396 |    59 |   67 |  101 |    54 | `whil
+           -e (i + 1 <= N)`        |
+       999 -| `down`        | 1059 | 348 | 268 |    45 |   55 |   75 |    30 | `for
+           -(i = N; i; i--)`       |
+      1000 -| `postdec`     | 1153 | 368 | 291 |    53 |   62 |   87 |    52 | `for
+           -(i = N; i-- > 0; )`    |
+      1001 -| `count`       | 1015 | 206 | 183 |    27 |   31 |   91 |   0.5 | `for
+           -(...) n++`             |
+      1002 -| `while-count` | 1153 | 335 | 249 |    28 |   31 |   89 |   0.5 | `whil
+           -e (...) {n++; i++;}`   |
+       991 +| test          |  ivm | asm | fix | zsim | jit | cc65 | oscar | loop
+           +                     |
+       992 +| ------------- | ---: | --: | --: | ---: | --: | ---: | ----: | -------
+           +-------------------- |
+       993 +| `for-lt`      | 1095 | 239 | 213 |   39 |  48 |   82 |    33 | `for (i
+           + = 0; i < N; i++)`   |
+       994 +| `for-le`      | 1095 | 239 | 213 |   39 |  48 |   82 |    35 |
 
 --------- register alocation
 
