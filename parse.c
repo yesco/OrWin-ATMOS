@@ -382,7 +382,16 @@ static const char *fail_msg;
 static const char *fail_file;   // optional: file name for "cannot open"
 
 // a function, not inline longjmp(): each FAIL() is then just "msg; jsr"
+static void eprintf(const char *fmt, ...);
 static void fail(const char *msg) {
+  // a FAIL while the first one is reported (out of memory again, its
+  // report needing memory): out at once, else back to the handler, and
+  // the same report again, forever
+  static uchar failing;
+  if (failing++) {
+    eprintf("\n%%ERROR: %s (reporting an error)\n", msg);
+    exit(1);
+  }
 #ifdef __CC65__
   longjmp(fail_jmp, (int)msg);
 #else
