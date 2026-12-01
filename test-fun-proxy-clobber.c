@@ -1,10 +1,10 @@
 // test-fun-proxy-clobber.c - a self call's staged arg, clobbered by
 // another function's own calls (the proxy is shared)
 //
-// KNOWN BUG (to fix): every backend prints 707 710 (0e51062). The
-// fix (in the works, RECURSE.md): R is an APPLY with its own args, T
-// owns the proxy; a self T whose args call something reaching @TAIL
-// (a T anywhere) gets T's buffer saved around that call.
+// Was a bug: every backend printed 707 710 (0e51062). Fixed in
+// parse.c (call_save): a call in a self call's args that reaches
+// @TAIL (a T anywhere: reaches() counts a T as a call to the proxy)
+// gets the proxy saved around it: R proxy ... R g|$C0.
 //
 // f(a + 1, g(b, 2), n - 1) in f: a + 1 is staged in the proxy (f
 // calls itself, its frame is live), then g runs. g never reaches f,

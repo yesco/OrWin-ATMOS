@@ -1195,6 +1195,9 @@ static void fold_return(word from, uchar tmp) {
 // reaches - does v's code call f, itself or deeper (h -> g -> f)?
 // Callees are compiled first: their code is there to look at.
 //
+// A T counts as a call to the proxy (@TAIL, recurse_vec): T and R
+// stage their args there, a function that does a T overwrites them.
+//
 //   v  the function about to be called
 //   f  the one whose frame has staged args
 static uchar reaches(uchar v, uchar f) {
@@ -1220,6 +1223,7 @@ static uchar reaches(uchar v, uchar f) {
       if (!(k = ivm_oplen(bin + pc))) k = 1;
       if (op >= 0xC0) c = op & 0x3f;
       else if (op == 'R' && (bin[pc + 1] & 0x80)) c = bin[pc + 1] & 0x3f;
+      else if (op == 'T') c = recurse_vec;          // @TAIL
       else continue;
       if (c == f) return 1;
       if (c < nvector && !(seen[c >> 3] & (1 << (c & 7)))) {
@@ -1240,6 +1244,9 @@ static word err_call;           // ... or reported (+1)
 //   foo(a, foo(b, c)), ack(m - 1, ack(m, n - 1))
 // - nested in the args of a call to another function it reaches:
 //   foo(x, g(y)), g calls foo (h -> g -> foo too)
+// - nested in the args of a self call (T or R: staged on the proxy),
+//   reaching @TAIL (a T anywhere): return f(x, g(y)), g does a T. The
+//   proxy is saved (test-fun-proxy-clobber)
 //
 // Then R's save goes here, before the args, and \v emits the call
 // (cur.rsave pairs them: 1 the args on the proxy, 2 a plain call's).
@@ -1273,7 +1280,14 @@ static void call_save(const uchar *a) {
   for (j = 1; j < sp; j++) {
     f = stack[j - 1].func_vec;
     if (!stack[j].arg_i || f == 0xff || f == sf) continue;
-    if (f != v && !reaches(v, f)) continue;
+    if (f != v && !reaches(v, f)) {
+
+      // a self call's args (T, R) are staged on the proxy: kept if v
+      // reaches @TAIL (does a T, itself or deeper)
+      if ((f != last_func_vec && stack[j - 1].rsave != 1) ||
+          recurse_vec == 0xff || !reaches(v, recurse_vec)) continue;
+      f = recurse_vec;
+    }
     if (sf != 0xff) {
       if (abs_pos() >= err_call) {                  // backtracking: again
         err_call = (word)(abs_pos() + 1);
