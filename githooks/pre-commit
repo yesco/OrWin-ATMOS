@@ -12,6 +12,29 @@
 # Docs only: nothing runs. Skip it all: git commit --no-verify
 
 cd "$(git rev-parse --show-toplevel)" || exit 1
+
+# 0. a binary over a text file (a script): refused. A build that wrote
+#    -o NAME over the script NAME (./parse, 2026-11-29: gcc -o parse
+#    parse.c) got committed with the rest. Local builds: NAME.x
+text() {                          # OBJ: no NUL in its first 8000 bytes
+  cmp -s <(git cat-file -p "$1" | head -c 8000) \
+         <(git cat-file -p "$1" | head -c 8000 | tr -d '\000')
+}
+bad=0
+for f in $(git diff --cached --name-only --diff-filter=M); do
+  if text "HEAD:$f" && ! text ":$f"; then
+    echo "pre-commit: $f was text (a script?), the staged one is binary" >&2
+    bad=1
+  fi
+done
+if [ $bad = 1 ]; then
+  cat >&2 <<M
+A build wrote over it? Back: git restore --staged FILE; git restore FILE
+(and build to NAME.x). On purpose: git commit --no-verify
+M
+  exit 1
+fi
+
 code=$(./ptest-stamp --index)
 
 # 1. the staged results: from the staged code

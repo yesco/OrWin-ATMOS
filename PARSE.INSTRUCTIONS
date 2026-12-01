@@ -97,8 +97,9 @@ FILES
   ivm-lib.asm   runtime lib (ca65), tiers + cuts, startup parts.
   ivm-vm.asm    6502 VM (asm).
   cpu6502.c drv.c  host 6502 sim + JIT test driver (gcc -O2 -DHOSTSIM).
-  parse.c       grammar engine + C/Pascal front end (gcc -O2 -o parse;
-                -DSYMS writes NAME.sym).
+  parse.c       grammar engine + C/Pascal front end. ./pc builds the host
+                one (parse.x, -DSYMS writes NAME.sym); ./parse (a script:
+                never -o parse over it) the cc65 one, run on sim65.
   bnf2bin.c     the grammar: format, rule[], loads c.bnf.bin (all
                 targets). BNF_TEXT (host only): reads c.bnf, writes
                 the .bin (./parse.x -B c.bnf, or ./bnf2bin.x c.bnf).
