@@ -3,6 +3,59 @@
 
 # MeteoriC-65 (parse.c c.bnf): next, after the manual (MeteoriC-man.md)
 
+-- fib inline second call!
+
+
+  fib (-Or 98 ms, clang.s 65 ms): most of the gap is that clang changed the
+  algorithm.
+  - What clang does: it keeps the first recursive call, fib(n-1), but turns the
+    second, fib(n-2), into a loop with an accumulator:
+  loop: sub  w0, w20, #1
+        bl   fib              // fib(n-1): a real call
+        add  w19, w8, w19     // acc += it
+        sub  w0, w20, #2      // n -= 2
+        ...
+        b.hi loop             // fib(n-2): no call, the loop goes on
+    So it makes about half the calls. This is "tail recursion modulo
+    accumulator": return f(a) + f(b) keeps one call and loops on the other,
+    accumulating the +.
+  - What we do: two real calls per level, as written. Each R costs:
+    - sub sp, str of n (and the temporary), mov x21, x0, bl, ldr back, add sp
+    - the entry's stp x29, x30 / ldp
+
+    That's about 9–10 instructions of overhead per call, against clang's ~4.
+  - Options:
+    a. In ./pc: generalize your T to the accumulator form: return f(x) + e /
+       return e + f(x) with + (or *), compiled as "acc += e; loop with T". The
+       VM and the 6502 JIT would gain too. That's the ~2× on fib.
+    b. In the JIT: reserve R's save area once per function, at entry, instead
+       of a sub sp/add sp around each call, and use stp/ldp pairs. That saves
+       ~3–4 instructions per call, maybe 10–15%.
+    c. A real calling convention, params in callee-saved registers rather than
+       static frame copies. That fights the static frames R exists to save, so
+       it's a much bigger design question.
+
+--- tail
+tail (-Or 59 ms, clang.s 41 ms): the loop is already tight; the gap is the
+  arithmetic.
+  - clang's loop (it inlined walk into main), 4 instructions:
+  loop: madd w12, w19, w9, w10    // x * 75 + 74 in one instruction
+        adds w11, w11, #1
+        and  w19, w12, #0xffff
+        b.lo loop
+  - Ours, 7 instructions: mul, add #74, and, the counter sub, two movs, cmp/b.
+  - Why it matters: as found above, the loop is bound by the chain through x.
+    clang's chain is madd → and; ours is mul → add → and, one step longer, and
+    our mul is 64-bit, which is slower than a 32-bit one on many cores. We
+    can't use 32-bit, since a word is 8 bytes on arm.
+  - The JIT fix: a rule fusing * v followed by + c or + slot into a madd. That
+    takes one step out of the chain, perhaps 15–20% on tail, and it helps any a
+    * b + c (matmul's index arithmetic too: i * 60 + k becomes one madd).
+
+  My suggestion: the madd fusion next. It's small and fits the rule machinery,
+  and it helps tail and matmul. Option 1 for fib is your compiler's side, and
+  arguably the bigger win overall, since all the backends would benefit.
+
 -- static vs dynamic load time (7.7ms)
 
 
