@@ -2,7 +2,10 @@
 # ptest-stamp - one hash over the files a full ./ptest depends on: the
 # "= src HASH" first line of ptest.out. The same files, three ways:
 #
-#   ./ptest-stamp            the working tree (what ./ptest runs)
+#   ./ptest-stamp            the working tree (what ./ptest runs): the
+#                            files in git, and the new ones (a test not
+#                            added yet: ptest runs it, the commit will
+#                            have it, so a run before git add matches)
 #   ./ptest-stamp --index    the staged files (githooks/pre-commit)
 #   ./ptest-stamp REV        a commit (githooks/pre-push)
 #
@@ -21,7 +24,8 @@ paths="$PARSE_SRC c.bnf ivm-lib.asm mklib ptest pc deps putn.c
 # "hash path" per file, sorted by path (git ls-files order)
 case "$1" in
   "")
-    f=$(git ls-files -- $paths)
+    f=$( (git ls-files -- $paths
+          git ls-files --others --exclude-standard -- $paths) | LC_ALL=C sort -u)
     paste -d' ' <(git hash-object --stdin-paths <<< "$f") <(echo "$f") ;;
   --index)
     git ls-files -s -- $paths | awk '{ print $2, $4 }' ;;
