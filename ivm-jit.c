@@ -474,6 +474,11 @@ static uchar lc_ncall;
 static uchar lc_cur_frame;    // frame_base of function being compiled
 static const uchar *lc_fbase; // frame_base[v]
 static uchar lc_pvec;         // the proxy vector (T uses it; see h.pvec)
+static uchar lc_semi;         // a ; in the code: FR_VAL is read
+static uchar lc_rs[16][4], lc_nrs; // R's saves waiting for their call: fsz nn frame push
+#ifdef JIT_R_SWAP
+static uchar lc_rpush;        // R saves whose args S pushes (proxy -> stack)
+#endif
 static const word  *lc_vec_bc;// bytecode entry pc per vector
 
 
@@ -823,6 +828,7 @@ static void emit_load_slot(uchar s) {
 }
 static void emit_store_slot(uchar s) { TPL(_STA RLO1 _STX RHI1, &s); }
 static void emit_load0(void) { em2(LDAN, 0); em(TAX); }
+
 
 #ifdef JIT_TAIL_PHA
 // emit_tail_unstack — emit the shared T-tailcall argument unstacker.
@@ -1429,6 +1435,82 @@ static int is_fn_entry(word bc) {
 // Call = JSR abs from vec[v]. No call fixup list.
 // Frames: frame_base[v] known at transpile; entry stores AX to fp+FR_ACC.
 #define FR_ACC 3
+#ifndef FR_VAL
+#define FR_VAL 1
+#endif
+#ifndef FR_RET
+#define FR_RET  0
+#define FR_PREV 2
+#endif
+
+// JSR to vector v's function (its entry patched into lc_vecmark)
+static void emit_jsr_vec(uchar v) {
+  word dest = 0;
+  if (lc_vecmark + v * 2 + 1 < lc_max)
+    dest = (word)(lc_out[lc_vecmark + v * 2]
+               | (lc_out[lc_vecmark + v * 2 + 1] << 8));
+  if (!dest)
+    printf("%%JIT: call vec %u before definition\n", v);
+  ema(JSR, dest);
+}
+
+// R: frame slot v is saved (not FR_RET FR_PREV: JSR's return is on
+// the stack; FR_VAL only if a ; reads it)
+static int r_keep(uchar v) {
+  return v != FR_RET && v != FR_PREV && (v != FR_VAL || lc_semi);
+}
+
+// R: slot s onto the stack / back. Lo then hi, a byte slot's hi (0)
+// not at all. A only
+static void emit_rpush(uchar s) {
+  emop2(LDA, slotlo(s)); em(PHA);
+  if (!is_byte(s)) { emop2(LDA, slothi(s)); em(PHA); }
+}
+static void emit_rpop(uchar s) {
+  if (!is_byte(s)) { em(PLA); emop2(STA, slothi(s)); }
+  em(PLA); emop2(STA, slotlo(s));
+}
+
+// R's save: frame sfp's kept slots (fsz), then the proxy's nn - 1
+// staged args (an outer call's, nested). A only: AX kept (Y holds A)
+static void emit_rsave(uchar sfp, uchar fsz, uchar pfp, uchar nn) {
+  uchar k, y = acc_at == ACC_AX;
+  if (y) em(TAY);
+  for (k = 0; k < fsz; k++) if (r_keep(k)) emit_rpush((uchar)(sfp + k));
+  for (k = 0; (uchar)(k + 1) < nn; k++) emit_rpush((uchar)(pfp + FR_ACC + 1 + k));
+  if (y) em(TYA);
+}
+// ... its restore after the call, the reverse. AX the result (Y holds A)
+static void emit_rrest(uchar sfp, uchar fsz, uchar pfp, uchar nn) {
+  uchar k;
+  em(TAY);
+  for (k = (uchar)(nn ? nn - 1 : 0); k--; ) emit_rpop((uchar)(pfp + FR_ACC + 1 + k));
+  for (k = fsz; k--; ) if (r_keep(k)) emit_rpop((uchar)(sfp + k));
+  em(TYA);
+}
+
+#ifdef JIT_R_SWAP
+// R's save at bc (its operands at p): does its call have |$40 (args in
+// the frame already)? The matching call: saves and calls nest
+static int r_call_infr(const uchar *p) {
+  word bc = (word)(p - lc_code - 1), n;
+  uchar d = 0;
+  for (; bc < lc_len; bc += n) {
+    n = ivm_oplen(lc_code + bc);
+    if (!n) n = 1;
+    if (lc_code[bc] != 'R') continue;
+    if (!(lc_code[bc + 1] & 0x80)) d++;
+    else if (!--d) return lc_code[bc + 1] & 0x40;
+  }
+  return 1;
+}
+
+// a proxy arg slot (S into it pushes while an R is pending)
+static int r_isarg(uchar s) {
+  uchar a = (uchar)(lc_fbase[lc_pvec] + FR_ACC + 1);
+  return s >= a && s < a + 8;
+}
+#endif
 
 static uchar lc_retry;        // a short forward branch didn't fit
 
@@ -1911,6 +1993,9 @@ static int rule_guard(word g, const uchar *p) {
   if ((g & G_ACC_IS2) && acc_s != p[1]) return 0;
   if ((g & G_X_0) && !acc_x0) return 0;
   if ((g & G_NEXT_S) && !(lc_code[nb] == 'S' && !is_label(nb))) return 0;
+  #ifdef JIT_R_SWAP
+  if ((g & G_NEXT_S) && lc_rpush && r_isarg(lc_code[nb + 1])) return 0;
+  #endif
   if ((g & G_ZJP_DEAD) &&
       !(nb + 1 < lc_len && (uchar)(lc_code[nb] - 0x80) < 64 &&
         !is_label(nb) && acc_unread((word)(nb + 1)) &&
@@ -2267,6 +2352,10 @@ static word ivm_jit1(const uchar *code, word code_len,
   lc_ncall = ncall;
   lc_fbase = frame_base;
   lc_pvec = pvec;
+  lc_semi = 0; lc_nrs = 0;
+  #ifdef JIT_R_SWAP
+  lc_rpush = 0;
+  #endif
   lc_vec_bc = vec_bc;
   lc_cur_frame = frame_base ? frame_base[0] : 0;
   lc_main_vec = lc_initmem ? main_once() : 0xff;
@@ -2291,6 +2380,7 @@ static word ivm_jit1(const uchar *code, word code_len,
       n = ivm_oplen(code + i);
       if (!n) n = 1;
       if (code[i] == '`') lc_alias = 1;            // & of a variable
+      if (code[i] == ';') lc_semi = 1;             // FR_VAL read (R saves it)
       if (strchr("SIJUCMH',tu", code[i]) && i + 1 < code_len)
         wword(code[i + 1]);                        // word write (byte slots)
       if (IS_LOOP(code[i]) && is_loop_head(i)) {
@@ -2393,6 +2483,10 @@ static word ivm_jit1(const uchar *code, word code_len,
             lc_out[at + 1] = (uchar)(abs >> 8);
           }
           lc_cur_frame = frame_base[i];
+          lc_nrs = 0;
+          #ifdef JIT_R_SWAP
+          lc_rpush = 0;
+          #endif
           // first in function: mem[fp+FR_ACC] = AX (incoming arg / ACC home)
           emit_store_slot((uchar)(lc_cur_frame + FR_ACC));
           acc_ax_slot((uchar)(lc_cur_frame + FR_ACC));
@@ -2422,7 +2516,7 @@ static word ivm_jit1(const uchar *code, word code_len,
 
     // element cache: drop it at joins, calls ($C0+), jumps (n B k),
     // sys calls (x y z), returns (q X ; Q), tail calls (T), loop heads
-    if (is_label(bc_pc) || op >= 0xC0 || strchr("nBkxyzqXT;Q", op) ||
+    if (is_label(bc_pc) || op >= 0xC0 || strchr("nBkxyzqXTR;Q", op) ||
         (IS_LOOP(op) && is_loop_head(bc_pc)))
       ai_drop();
 
@@ -2461,6 +2555,19 @@ static word ivm_jit1(const uchar *code, word code_len,
     #ifdef JIT_TRACE
       printf("------- %02x '%c' %02x %02x %02x %02x ------\n",
         op, isprint(op) ? op : ' ', p[0], p[1], p[2], p[3]);
+    #endif
+
+    #ifdef JIT_R_SWAP
+    // an R's arg (S proxy.k, an R pending): pushed, lo then hi (A kept
+    // through Y, unless the next op doesn't read ACC)
+    if (op == 'S' && lc_rpush && r_isarg(*p)) {
+      acc_need();
+      em(PHA);
+      if (acc_unread((word)(bc_pc + 2))) { em(TXA); em(PHA); acc_lost(); }
+      else { em(TAY); em(TXA); em(PHA); em(TYA); acc_ax(); }
+      p++;
+      goto report;
+    }
     #endif
 
     // 0..31: fast load mem[op] (lazily; nothing if AX already holds it)
@@ -2507,15 +2614,8 @@ static word ivm_jit1(const uchar *code, word code_len,
         // Only vectors that exist in the call table are real calls.
         uchar v = (uchar)(op - 0xC0);
         acc_need();                      // arg in AX -> result in AX
-        if (v < lc_ncall) {
-          word dest = 0;
-          if (lc_vecmark + v * 2 + 1 < lc_max)
-            dest = (word)(lc_out[lc_vecmark + v * 2]
-                       | (lc_out[lc_vecmark + v * 2 + 1] << 8));
-          if (!dest)
-            printf("%%JIT: call vec %u before definition\n", v);
-          ema(JSR, dest);
-        } else {
+        if (v < lc_ncall) emit_jsr_vec(v);
+        else {
           // not a real call — dump context so we can see what this byte is
           word pc = (word)(p - code - 1);
           printf("%%JIT: not-a-call 0x%02X (vec %u) at bc %u  ctx:",
@@ -3158,6 +3258,105 @@ static word ivm_jit1(const uchar *code, word code_len,
       break;
     }
 #endif
+
+    // R f nn fsz: R's save. R f|$80: its call (real recursion, a
+    // nested call). R f|$C0: the same, f's args in its frame already
+    // (a plain call's; the save was another function's frame)
+    //
+    // The save pushes the frame's slots and the proxy's staged args
+    // (an outer call's); the call stages f's args (the proxy's, ACC
+    // last: f's entry stores AX), JSRs, and pops them back. Saves
+    // nest: lc_rs, a call takes the last one. Source of truth: op_R
+    // in ivm.c.
+    //
+    // JIT_R_SWAP: the args are pushed instead (S proxy.k, see above);
+    // the call swaps them with f's params on the stack, pushes the
+    // rest of the frame, JSRs, and pops it all back.
+    case 'R': {
+      uchar f = PAR, v = (uchar)(f & 0x3f), nn, fsz, sfp, pfp, k;
+      if (!lc_fbase || v >= lc_ncall) { lc_err = 1; break; }
+      sfp = lc_fbase[v];
+      pfp = lc_fbase[lc_pvec];
+
+      // the save
+      if (!(f & 0x80)) {
+        nn = PAR; fsz = PAR;
+        if (lc_nrs >= 16) { lc_err = 1; break; }
+        lc_rs[lc_nrs][0] = fsz; lc_rs[lc_nrs][1] = nn; lc_rs[lc_nrs][2] = sfp;
+        lc_rs[lc_nrs][3] = 0;
+        #ifdef JIT_R_SWAP
+        if (!r_call_infr(p - 3)) {
+          lc_rs[lc_nrs++][3] = 1;
+          lc_rpush++;
+          acc_keep();
+          break;
+        }
+        #endif
+        lc_nrs++;
+        emit_rsave(sfp, fsz, pfp, nn);
+        acc_keep();
+        break;
+      }
+
+      // the call
+      if (!lc_nrs) { lc_err = 1; break; }
+      fsz = lc_rs[--lc_nrs][0]; nn = lc_rs[lc_nrs][1]; sfp = lc_rs[lc_nrs][2];
+      acc_need();
+
+      #ifdef JIT_R_SWAP
+      // the args on the stack (k = 0 deepest, lo under hi): swapped
+      // with f's params, so the old ones stay there. AX (the last arg)
+      // in tmp1 tmp2 meanwhile (no args: A in Y); then the rest of the frame pushed, and
+      // the proxy's nn - 1 (an outer T's or call's staged args)
+      if (lc_rs[lc_nrs][3]) {
+        uchar d = (uchar)(lc_fbase[v] + FR_ACC + 1), o;
+        lc_rpush--;
+        if (nn > 1) { em2(STAZ, tmp1); em2(STXZ, tmp2); em(TSX); }
+        else em(TAY);
+        for (k = 0; (uchar)(k + 1) < nn; k++) {
+          o = (uchar)(2 * (nn - 2 - k) + 1);
+          ema(LDAX, (word)(0x0101 + o)); emop2(LDY, slotlo((uchar)(d + k)));
+          emop2(STA, slotlo((uchar)(d + k))); em(TYA); ema(STAX, (word)(0x0101 + o));
+          ema(LDAX, (word)(0x0100 + o)); emop2(LDY, slothi((uchar)(d + k)));
+          emop2(STA, slothi((uchar)(d + k))); em(TYA); ema(STAX, (word)(0x0100 + o));
+        }
+        for (k = 0; k < fsz; k++)
+          if (r_keep(k) && (k <= FR_ACC || k >= FR_ACC + nn))
+            emit_rpush((uchar)(sfp + k));
+        for (k = 0; (uchar)(k + 1) < nn; k++) emit_rpush((uchar)(pfp + FR_ACC + 1 + k));
+        if (nn > 1) { em2(LDAZ, tmp1); em2(LDXZ, tmp2); }
+        else em(TYA);
+        emit_jsr_vec(v);
+        em(TAY);
+        for (k = (uchar)(nn - 1); k--; ) emit_rpop((uchar)(pfp + FR_ACC + 1 + k));
+        for (k = fsz; k--; )
+          if (r_keep(k) && (k <= FR_ACC || k >= FR_ACC + nn))
+            emit_rpop((uchar)(sfp + k));
+        for (k = (uchar)(nn - 1); k--; ) {
+          em(PLA); emop2(STA, slothi((uchar)(d + k)));
+          em(PLA); emop2(STA, slotlo((uchar)(d + k)));
+        }
+        em(TYA);
+        acc_ax();
+        break;
+      }
+      #endif
+
+      // f's args: the proxy's (A kept in Y), ACC last
+      if (!(f & 0x40) && nn > 1) {
+        uchar d = (uchar)(lc_fbase[v] + FR_ACC + 1);
+        em(TAY);
+        for (k = 0; (uchar)(k + 1) < nn; k++) {
+          emop2(LDA, slotlo((uchar)(pfp + FR_ACC + 1 + k))); emop2(STA, slotlo((uchar)(d + k)));
+          emop2(LDA, slothi((uchar)(pfp + FR_ACC + 1 + k))); emop2(STA, slothi((uchar)(d + k)));
+        }
+        em(TYA);
+      }
+      emit_jsr_vec(v);
+      emit_rrest(sfp, fsz, pfp, nn);
+      acc_ax();
+      break;
+    }
 
     // { }: ACC <<= / >>= mem[s].
     // Const: emit_shift; else a loop on Y
@@ -3826,6 +4025,10 @@ static void arm_b(uchar c) {
 #define AR_ADDSP 0x910003FFu           // add sp, sp, #imm
 #define AR_LDRSP 0xF94003E9u           // ldr x9, [sp, #imm*8]
 #define AR_STRSP 0xF90003E9u           // str x9, [sp, #imm*8]
+#define AR_STPSP 0xA90003E0u           // stp xt, xt2, [sp, #imm7*8]
+#define AR_LDPSP 0xA94003E0u           // ldp xt, xt2, [sp, #imm7*8]
+#define AR_IMM7  (0x7Fu << 15)         // stp / ldp's offset field (in 8s)
+#define AR_MAXP7 504                   // its largest offset (bytes)
 
 // compares, branches: one word each (the same size in every pass)
 #define AR_CMP   0xEB09001Fu           // cmp x0, x9
@@ -3947,7 +4150,8 @@ static uchar *aj_fn, *aj_tgt, *aj_dep, *aj_lbl, aj_bad;
 static double *aj_fw, *aj_nfw, aj_pw[8];
 static uchar aj_fp;                    // the frame base of the function
 static uchar aj_semi;                  // a ; in the code: FR_VAL is read
-static uchar aj_rs[16][3], aj_nrs;     // R's saves waiting for their call: fsz nn frame
+static uchar aj_rs[16][4], aj_nrs;     // R's saves waiting for their call: fsz nn frame at
+static unsigned aj_rsa, aj_rbase;      // R's save area (bytes), its offset on sp
 static word  aj_ent;                   // the function's entry (its weight)
 
 static void arm_free(void) {
@@ -4525,6 +4729,97 @@ static void arm_to(word bc) { if (!acc_free_label(bc)) acc_need(); }
 // it (acc_need), one that takes an operand uses its register (arm_acc).
 // A label: what every path into it has, x0 (loaded before its address,
 // so jumps skip that; they load it before they jump)
+// R's save area: one per function, reserved at its entry (with x29
+// x30), not a sub sp / add sp around each call.
+//
+// A save keeps the slots RKEEP says, packed: the frame's (fsz) then
+// the proxy's staged args (nn - 1). Saves nest (f(a, f(b, c))): each
+// one's slots go after the pending ones'.
+#define RKEEP(v) ((v) != FR_RET && (v) != FR_PREV && ((v) != FR_VAL || aj_semi))
+
+// the slots R's save keeps
+static uchar arm_rkept(uchar fsz, uchar nn) {
+  uchar v, n = (uchar)(nn > 1 ? nn - 1 : 0);
+  for (v = 0; v < fsz; v++) if (RKEEP(v)) n++;
+  return n;
+}
+
+// the function at e: its save area in bytes (16 aligned)
+//
+// The most slots its pending saves hold at once, the code walked up
+// to the next function (a call takes the last save, as arm_gen)
+static unsigned arm_rarea(word e) {
+  word j, n;
+  uchar st[16], d = 0;
+  unsigned cur = 0, top = 0;
+  for (j = e; j < aj_len && (j == e || !aj_fn[j]); j += n) {
+    n = ivm_oplen(aj_code + j);
+    if (!n) n = 1;
+    if (aj_code[j] != 'R') continue;
+    if (!(aj_code[j + 1] & 0x80)) {
+      if (d >= 16) break;
+      st[d] = arm_rkept(aj_code[j + 3], aj_code[j + 2]);
+      if ((cur += st[d++]) > top) top = cur;
+    } else if (d) cur -= st[--d];
+  }
+  return (top * 8 + 15) & ~15u;
+}
+
+// entry / return: x29 x30 and the save area. One stp / ldp, the area
+// past them (aj_rbase 16); too big for its offset: a sub / add more
+static void arm_push(void) {
+  unsigned a = aj_rsa + 16;
+  if (a <= AR_MAXP7) {
+    aj_rbase = 16;
+    arm_em((AR_PUSH & ~AR_IMM7) | ((0u - a / 8) & 0x7F) << 15);
+    return;
+  }
+  aj_rbase = 0;
+  if (aj_rsa > 4095) aj_bad = 1;
+  arm_em(AR_PUSH);
+  arm_em(AR_SUBSP | aj_rsa << 10);
+}
+static void arm_pop(void) {
+  unsigned a = aj_rsa + 16;
+  if (a <= AR_MAXP7) { arm_em((AR_POP & ~AR_IMM7) | (a / 8) << 15); return; }
+  arm_em(AR_ADDSP | aj_rsa << 10);
+  arm_em(AR_POP);
+}
+
+// slot s for R's save: its register, else x (loaded: ld 0)
+static uchar arm_rreg(uchar s, uchar x, uchar ld) {
+  if (arm_reg[s] && !arm_k(s)) { arm_score[s] += arm_curw; return arm_reg[s]; }
+  if (!ld) arm_ld(x, s);
+  return x;
+}
+
+// R's save (ld 0) / restore (ld 1): slots rl[0..n-1], at area slot at
+//
+// Two at a time: stp / ldp (in range), else str / ldr. A slot in
+// memory goes through x9 x10, a register as itself
+static void arm_rsave(const uchar *rl, uchar n, unsigned at, uchar ld) {
+  uchar j, a, b;
+  unsigned o;
+  for (j = 0; j < n; j += 2) {
+    o = aj_rbase / 8 + at + j;
+    a = arm_rreg(rl[j], 9, ld);
+
+    // a pair
+    if (j + 1 < n && (o + 1) * 8 <= AR_MAXP7) {
+      b = arm_rreg(rl[j + 1], 10, ld);
+      arm_em((ld ? AR_LDPSP : AR_STPSP) | o << 15 | (unsigned)b << 10 | a);
+      if (ld && a == 9) arm_st(9, rl[j]);
+      if (ld && b == 10) arm_st(10, rl[j + 1]);
+      continue;
+    }
+
+    // one
+    arm_em(((ld ? AR_LDRSP : AR_STRSP) & ~31u) | o << 10 | a);
+    if (ld && a == 9) arm_st(9, rl[j]);
+    j--;
+  }
+}
+
 static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass) {
   word i, n, v, w;
   unsigned k;
@@ -4552,7 +4847,7 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
   // return: ACC in x0, x30 back if saved, then up to the next
   // function is dead
   #define RETURN() do { \
-    if (saves) arm_em(AR_POP); \
+    if (saves) arm_pop(); \
     arm_em(AR_RET); dead = 1; } while (0)
 
   // the shared tracking's view: this code, its labels, no consts (an
@@ -4594,7 +4889,8 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
     if (aj_fn[i]) {
       aj_ent = i; aj_nrs = 0;
       saves = (uchar)(aj_fn[i] & 2); dead = 0;
-      if (saves) arm_em(AR_PUSH);
+      aj_rsa = saves ? arm_rarea(i) : 0;
+      if (saves) arm_push();
       for (v = 0; v < aj_ncall; v++)
         if (aj_vec[v] == i) aj_fp = aj_blob[aj_bh->fp + v];
       if (i == aj_main) acc_ax(); else acc_ax_slot((uchar)(aj_fp + FR_ACC));
@@ -4781,42 +5077,39 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
     // into f's frame (as a call's own entry). Return addresses are
     // on sp, not in frames: T pops ours and jumps, f returns for us.
     //
-    // R's save puts f's frame (fsz slots) and the proxy's staged args
-    // (nn-1) on sp (16 aligned); its call takes them back after the
-    // bl, so the caller's params and temps are back (ACC: the
-    // result). Saves nest: aj_rs, the call takes the last one.
+    // R's save puts f's frame and the proxy's staged args (nn-1) into
+    // the function's save area (arm_rarea: RKEEP's slots, packed);
+    // its call takes them back after the bl, so the caller's params
+    // and temps are back (ACC: the result). Saves nest: aj_rs, the
+    // call takes the last one, its slots after the pending ones'
     case 'T': case 'R': {
       uchar f = op == 'R' ? aj_code[i + 1] & 0x3f : aj_code[i + 2];
-      uchar nn = (uchar)w, fsz = 0, nfp, pfp, sfp;
-      unsigned sz;
+      uchar nn = (uchar)w, fsz = 0, nfp, pfp, sfp, at = 0, nk = 0, rl[256];
       if (f >= aj_ncall) { aj_bad = 1; break; }
       nfp = aj_blob[aj_bh->fp + f];
       pfp = aj_blob[aj_bh->fp + aj_bh->pvec];
-      // R's save: the frame's slots arm reads (not FR_RET FR_PREV: return
-      // addresses are on sp; FR_VAL only if a ; reads it), a register
-      // stored as itself
-      #define RKEEP(v) ((v) != FR_RET && (v) != FR_PREV && ((v) != FR_VAL || aj_semi))
+      // R's slots: the frame's (fsz) then the proxy's staged args, a
+      // register as itself
       #define RSLOT(v) ((v) < fsz ? (uchar)(sfp + (v)) : (uchar)(pfp + FR_ACC + 1 + (v) - fsz))
       sfp = nfp;
       if (op == 'R') {
         if (!(aj_code[i + 1] & 0x80)) {
           if (aj_nrs >= 16) { aj_bad = 1; break; }
           nn = aj_code[i + 2]; fsz = aj_code[i + 3];
-          aj_rs[aj_nrs][0] = fsz; aj_rs[aj_nrs][1] = nn; aj_rs[aj_nrs++][2] = nfp;
+          at = aj_nrs ? (uchar)(aj_rs[aj_nrs - 1][3] + arm_rkept(aj_rs[aj_nrs - 1][0], aj_rs[aj_nrs - 1][1])) : 0;
+          aj_rs[aj_nrs][0] = fsz; aj_rs[aj_nrs][1] = nn; aj_rs[aj_nrs][2] = nfp;
+          aj_rs[aj_nrs++][3] = at;
         } else {
           if (!aj_nrs) { aj_bad = 1; break; }
           fsz = aj_rs[--aj_nrs][0]; nn = aj_rs[aj_nrs][1]; sfp = aj_rs[aj_nrs][2];
+          at = aj_rs[aj_nrs][3];
         }
+        for (v = 0; v < fsz + (nn > 1 ? nn - 1 : 0); v++)
+          if (v >= fsz || RKEEP(v)) rl[nk++] = RSLOT(v);
       }
-      sz = ((unsigned)(fsz + (nn > 1 ? nn - 1 : 0)) * 8 + 15) & ~15u;
+      #undef RSLOT
       if (op == 'R' && !(aj_code[i + 1] & 0x80)) {
-        arm_em(AR_SUBSP | sz << 10);
-        for (v = 0; v < fsz + (nn > 1 ? nn - 1 : 0); v++) {
-          if (v < fsz && !RKEEP(v)) continue;
-          r = RSLOT(v);
-          if (REG(r)) { arm_score[r] += arm_curw; arm_em((AR_STRSP & ~31u) | (unsigned)v << 10 | arm_reg[r]); }
-          else { arm_ld(9, r); arm_em(AR_STRSP | (unsigned)v << 10); }
-        }
+        arm_rsave(rl, nk, at, 0);
         acc_keep();
         break;
       }
@@ -4848,23 +5141,13 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
         break;
       }
       if (op == 'T') {
-        if (saves) arm_em(AR_POP);
+        if (saves) arm_pop();
         arm_br(AR_B, aj_lab[aj_vec[f]]);
         dead = 1;
         break;
       }
       arm_br(AR_BL, aj_lab[aj_vec[f]]);
-      if (sz) {
-        for (v = 0; v < fsz + (nn > 1 ? nn - 1 : 0); v++) {
-          if (v < fsz && !RKEEP(v)) continue;
-          r = RSLOT(v);
-          if (REG(r)) { arm_score[r] += arm_curw; arm_em((AR_LDRSP & ~31u) | (unsigned)v << 10 | arm_reg[r]); }
-          else { arm_em(AR_LDRSP | (unsigned)v << 10); arm_st(9, r); }
-        }
-        arm_em(AR_ADDSP | sz << 10);
-      }
-      #undef RKEEP
-      #undef RSLOT
+      arm_rsave(rl, nk, at, 1);
       acc_ax();
       break;
     }

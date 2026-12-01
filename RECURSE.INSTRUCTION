@@ -5,23 +5,53 @@ ivm-walk.c, test-fun-recurse.c/.out. Read PARSE.INSTRUCTIONS first for
 the project's general rules (comment style, file layout, build/test).
 ===========================================================================
 
-STATUS
-  Done, verified (./ptest -v fun-recurse clean on these):
+STATUS (2026-12-01, commit 232e12f: R in two forms)
+  Done, verified by ./ptest:
     - ivm.c            the plain C interpreter - the design's source
                         of truth
-    - ivm-vm.asm        the 6502 asm interpreter
-    - ivm-fixed.asm     the 6502 asm interpreter, fixed mem[] layout
-  Not done:
-    - ivm-jit.c         JIT to native 6502 (zpjit, hjit). Still
-                        DIFFERS 2/4 on test-fun-recurse. See "JIT: NOT
-                        DONE" below - a fork was mid-flight on this
-                        when the session ended; check for it (agent
-                        a3272031a0fa8c583, subagent_type fork) before
-                        redoing the work - it may have already landed
-                        a design or a diff worth reading first.
-  test-fun-tail / test-fun-nested-call-bug unaffected by any of this
-  (re-verify with ./ptest -v fun-tail and -v fun-nested-call-bug
-  anyway after touching shared code like op_X/the return path).
+    - ivm-vm.asm        the 6502 asm interpreter (op_R: jsr recurse_op)
+    - ivm-fixed.asm     the same, fixed mem[] layout
+    - ivm-jit.c (ARM)   arm, arm-Or: both forms, saves on sp
+    - parse.c           call_save / reaches(): self, nested and
+                        indirect (foo(x, g(y)), g calls foo) calls
+
+  NEXT 1 - ARM bug (pre-existing): test-fun-recurse-array fails on
+    arm and arm-Or (the VMs get it right). rev(arr, i + 1, j - 1)
+    after swap(&arr[i], &arr[j]): prints 9 6 6 8 5 4 3 2 1 0, not
+    9 0 1 2 3 4 5 6 7 8. Same bug: rax 16-quick-sort, 20-heap-sort
+    (array unsorted, first ~64 values huge 64-bit garbage). Plain arm
+    fails too, so not (only) slots in registers (-Or). Suspects: the
+    ARM R save/restore set (RKEEP / RSLOT in ivm-jit.c case 'T' 'R'),
+    3 params, & of array elements. Find the cause first.
+
+  NEXT 2 - the 6502 JIT (zpjit, hjit): no R at all ("unimpl op",
+    skipped). Every test that really recurses fails there:
+    test-fun-recurse, test-fun-nested-recurse, test-call-nested,
+    test-fun-straddle-indirect, test-fun-recurse-array. Jonas's design
+    (from his own 6502 compiler), agreed:
+    - the args are PUSHED on the stack, not staged in the callee's
+      frame: S proxy.k -> push (only call_stage reads the proxy;
+      nesting order = stack order)
+    - R f nn fsz (the save): remember fsz / nn, emit nothing
+    - R f|$80 (the call): SWAP the nn-1 stack entries with the callee's
+      params (not pull/push), ACC -> last param, push the live locals
+      (fsz past the params), JSR; after: pop and restore
+    - R f|$C0 (indirect): f's args are in its frame already (a plain
+      call's), the save was another function's frame: save that one
+      at the save point as now
+    - the 6502 stack is 256 B (2 B a slot): fib(15) ~200 B; deeper
+      (ack) needs a software stack ((zp),y) or a heap fallback
+    Later, maybe: the bytecode itself push-style (no proxy, no early
+    save, no |$C0, no "two frames" error) - needs a push op: a letter,
+    ask Jonas.
+
+  Benchmarks (ptest.result, native only):
+    test-big-fib   fib(35)   arm-Or 97,808 us  clang.s 65,144 (1.50x)
+    test-big-ack   ack(3,9)  arm-Or 43,091 us  clang.s 25,192 (1.71x)
+    The small tests (~500 us on arm) are process start, not timing.
+
+  Testing: ./ptest NAME on the tests above first, ./ptest-host often,
+  a full ./ptest only at the end (PARSE.INSTRUCTIONS TESTS).
 
 THE FEATURE
   Self-recursion (a function calling itself, NOT in tail position, so
