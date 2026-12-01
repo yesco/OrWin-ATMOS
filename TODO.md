@@ -3,7 +3,7 @@
 
 # MeteoriC-65 (parse.c c.bnf): next, after the manual (MeteoriC-man.md)
 
--- fib inline second call!
+--- fib inline second call!
 
 
   fib (-Or 98 ms, clang.s 65 ms): most of the gap is that clang changed the
@@ -55,6 +55,188 @@ tail (-Or 59 ms, clang.s 41 ms): the loop is already tight; the gap is the
   My suggestion: the madd fusion next. It's small and fits the rule machinery,
   and it helps tail and matmul. Option 1 for fib is your compiler's side, and
   arguably the bigger win overall, since all the backends would benefit.
+
+--- 
+  1a, nested calls, not included: checking while the arguments are
+  staged also rejected foo(1, foo(2, foo(3, 4))), which compiles
+  correctly today by folding. I'd also misread a stale .ivm there at
+  first. A correct check would scan the code when the outer call is
+  emitted, after any folding. Your push/swap design would fix it
+  properly instead.
+
+  A separate bug the tests turned up, in the 6502 JIT, already there
+  before my change: a global changed inside a recursive function is
+  lost.
+  int n;
+  void f(int k) { if (k == 0) return; n++; f(k - 1); f(k - 1); }
+  With f(3), the VM and arm give n = 7; the 6502 JIT (zpjit, hjit)
+  gives 1. The committed compiler gives the same, so it's not from
+  this work. I kept it out of the new test, which now prints only r.
+
+
+
+--- Ran 1 shell command
+
+
+    ❯ 3 a R is a misunderstanding. I don't understand why it pushes the value on
+      the stack on by one inside R. I'd just expect it to A) after it's been
+      called and R's frame is filled, it allocates N bytes, size of frame of
+      callee function. It then copies it's own frame params to callee, setting
+      return to itself-copy back, then just "goto callee". callee returns, R
+      copies the values back to callee and then it "returns" to caller. You seem
+      to have added a stack there... Which is one stack function used by everyone?
+      Or are you inlining it's functionality? Now, what I did on 6502 my assembly
+      BNF parser variant compiler -  in this case "recursive call, or
+      nested/straddled": Normally I'd use static frame slots to call functions,
+      however in these cases callee frame need to be saved and we have a mixup
+      problem. Since we're exclusive (assumption in compilation to asm and jit)
+      instead parameters are pushed on the stack, the R function is hte called
+      with nn = number of paramerters and function to be called (and it knows it's
+      frame address). it then just SWAPS callee-frame with the stack elements
+      (not pullig not popping). At exit it gets back to R that just pops and
+      restores to callee. Simple and always correct and solves all the problems!
+
+
+● About R on arm: it matches your description A. It isn't a shared stack
+  routine; each R site has the sequence inline:
+  sub  sp, sp, #N          // allocate N bytes: the callee's frame size (fsz)
+  str  x21, [sp, #...]     // save the callee's frame (the live slots), one str
+  each
+  mov  x21, ...            // copy the args from the proxy into the callee's
+  params
+  bl   callee              // "goto callee"; its ret comes back here
+  ldr  x21, [sp, #...]     // copy the saved values back into the callee's
+  frame
+  add  sp, sp, #N          // free the N bytes
+  The "stack" is just the hardware stack, used as the N-byte save area for that
+  one call, and nothing else uses it. There's no return-address slot in the
+  frame because bl/ret handle that. One step per slot, because arm has no block
+  copy; with -Or most slots are registers, so it's a str per register. My
+  earlier "3a" only meant the sub sp/add sp could happen once per function
+  instead of once per R; the structure stays the same.
+
+  Your 6502 design (arguments pushed on the stack, R nn f swaps the callee's
+  frame with those stack cells, and swaps back at exit) is better on the point
+  that matters. Each call's arguments get their own stack cells, so nested and
+  straddled calls can't overwrite each other, and the ack problem can't happen.
+  In the bytecode, all callers share one proxy frame, and that's the root of
+  1a. The swap also saves a copy: the frame's old values land where the
+  arguments were.
+
+  Porting that to the bytecode would mean the arguments of R/T (or every call)
+  are pushed rather than staged in the proxy. That's a change in the bytecode
+  convention, the VM and ivm-gen, so it's your design call, and it would take
+  new or changed op letters. Until then, the detection makes it fail loudly
+  instead of computing wrong numbers.
+  
+
+
+--- 
+
+What stands out to me, most important first:
+
+  1. The proxy-frame bug in ./pc: wrong results, on every backend. It showed up
+  twice:
+  - ack(m-1, ack(m, n-1)): the inner call stages its arguments into the same
+    proxy slot as the outer call, so the outer call gets the wrong argument
+    (prints 6, should be 9).
+  - qsort: main's local loop counter shares a slot with the proxy frame, so
+    sort's recursive calls overwrite it. The loop ran once.
+
+  It's silent: the program runs and prints wrong numbers. It's also the one
+  item here that's about correctness rather than speed, and it affects the 6502
+  too. I'd look at this first.
+
+  2. Gaps in the C the compiler accepts, all found by the big tests:
+  - s + t * b[kj] doesn't parse, while t * b[kj] alone does.
+  - A for increment like i = i + 100 isn't accepted (i += 100 is).
+  - A braceless for nested inside another for doesn't parse.
+  - Constants are 16-bit: 100000 silently becomes 34464 with no error. You
+    mentioned having an idea for large constants. At least an error message
+    would help in the meantime.
+
+  3. Small, cheap JIT wins, if you want more speed:
+  - R's save area reserved once per function instead of a sub sp/add sp around
+    each recursive call, with stp/ldp pairs. Maybe 10–15% on fib.
+  - ptest's small tests: subtracting the startup time (an empty program's)
+    would make their arm timings readable. They're mostly noise now.
+
+  4. Parked earlier: pointer arithmetic on arm. The compiler scales by 2 for
+  int*, where arm needs 8, which is why addr, pluseq, incdec and memset differ.
+
+  My pick would be 1: it can make any program silently compute the wrong thing.
+  Should I dig into how ./pc assigns the proxy frame, and come back with what
+  I find before changing anything?
+
+
+    ──────────────────────────────────────────────────────────────────────────────
+    ❯ 1 b qsort sounds bad. I don't see how that BUG happened, must be wrong
+      during packing? 1 a bug is known, I thought naively that R woudl fix this.
+      R is basically APPLY? That was only true when I though of it s form: "R n
+      fidx para parb parc..." I think. Hmmm.... Any ideas? For now I'd be happy
+      with detecting it and give error w reason. qsort has straddled calls?  2. a
+      we have a priority enforcement but requireing a train of ops. You can add
+      paraentesis (). The idea if it compiles it's correct. Otherwise it won't
+      accept it.  for should have a general form tha allows any epxressions
+      staetemenbts? for inside for, ah, yes I though so. It's on a burner list
+      (TODO) 2 b. Large constans overflow - fine. Do it. 3. describe R's win
+      again.... 3. ptest subtract overhead (sure, maybe with a 4711+cyc note,
+      like the * ?
+
+--- BUGS:
+
+What stands out to me, most important first:
+
+  1. The proxy-frame bug in ./pc: wrong results, on every backend. It showed up
+  twice:
+  - ack(m-1, ack(m, n-1)): the inner call stages its arguments into the same
+    proxy slot as the outer call, so the outer call gets the wrong argument
+    (prints 6, should be 9).
+  - qsort: main's local loop counter shares a slot with the proxy frame, so
+    sort's recursive calls overwrite it. The loop ran once.
+
+  It's silent: the program runs and prints wrong numbers. It's also the one
+  item here that's about correctness rather than speed, and it affects the 6502
+  too. I'd look at this first.
+
+-- clang fib recursion while loop inlined and recrusive call:
+
+  3. "T can't be generalized; it would have to know about the +?" Agreed, and T
+  should stay generic. I meant a transformation in ./pc, not a new op or
+  anything in the VM. The compiler would rewrite
+  return fib(n - 1) + fib(n - 2);   // base: n < 2 -> n
+  into ordinary code, roughly:
+  acc = 0;
+  while (n >= 2) { acc += fib(n - 1); n = n - 2; }   // one call per turn: a
+  normal R
+  return acc + n;
+  That's plain bytecode: a loop, one normal recursive call, +. It's what clang
+  does, and it's specialized in the compiler, which knows + is associative, not
+  in the VM. Whether it's worth adding to ./pc is your call: fib-style
+  recursion gains ~2×, other code nothing.
+  
+
+---- madd
+
+● The madd fusion and test-big-calls are committed and pushed as cb1d671.
+
+  ARM_MADDV:
+  - Off (default): the build produces exactly the binaries I measured.
+  - On (-DARM_MADDV): matmul gets its three madds, ready to measure on another
+    core.
+
+  3. The accumulator transform: you already have the right shape for it in
+  c.bnf. Self tail calls come from a syntax rule:
+  |return \i($Z);[\vX]
+  \v turns a call to the current function into T. So the fib case could be
+  another alternative tried before it: return \i($Z) + \i($Z); when both are
+  the current function. It would emit the loop form: accumulate the first call
+  through a normal R, step the argument, loop. Where it doesn't match, it falls
+  through to the normal rule. That keeps it a pattern, compilable on the 6502,
+  and it only matters for doubly recursive functions like fib. Low priority
+  unless such code turns up in real programs.
+
+
 
 -- static vs dynamic load time (7.7ms)
 
