@@ -16,6 +16,7 @@ time; the ~500 us tests are process start, noise.
 
 <!-- toc -->
 
+- [Goals](#goals)
 - [6502 JIT: R, two ways (B wins)](#6502-jit-r-two-ways-b-wins)
   - [A vs B](#a-vs-b)
   - [The code: test-fun-recurse-two](#the-code-test-fun-recurse-two)
@@ -26,9 +27,30 @@ time; the ~500 us tests are process start, noise.
 
 <!-- /toc -->
 
+## Goals
+
+1. -Os: a small variant, R's save / restore as shared routines (a
+   JSR, not inline code). Jonas has templates with experiments that
+   may help keep the overhead down.
+
+2. Where we're substantially slower than oscar64: investigate each,
+   account for the cycles in detail (as of 2ff3d07, zpjit vs oscar):
+
+   | test                   | zpjit cyc | oscar cyc | x     |
+   |------------------------|----------:|----------:|------:|
+   | call-nested            |     5,497 |     2,320 | 2.37x |
+   | fun-straddle-indirect  |     5,306 |     3,526 | 1.50x |
+   | fun-recurse-array      |    16,026 |    11,927 | 1.34x |
+   | fun-recurse-two        |     3,703 |     3,135 | 1.18x |
+   | fun-nested-recurse     |    19,469 |    18,557 | 1.05x |
+
+   Known parts so far: the proxy saved for nothing, its copy into
+   the params (see Next), printing (test-hello: zpjit 1,378, oscar
+   562 cycles)
+
 ## 6502 JIT: R, two ways (B wins)
 
-Change: uncommitted, on top of cc07954 (2026-12-01).
+Change: 2ff3d07 (2026-12-01).
 
 The 6502 JIT (zpjit, hjit) had no R: every test that really recurses
 DIFFERED there. Now R is done, two ways, both pass every R test:
@@ -145,7 +167,7 @@ zpjit (B), cc65, oscar64: sim65 cycles, whole image bytes.
 
 ## ARM JIT: R's save area once per function
 
-Change: uncommitted, on top of cc07954 (2026-12-01).
+Change: 2ff3d07 (2026-12-01).
 
 R's save area reserved at the function's entry (with x29 x30: one stp
 / ldp), not a sub sp / add sp around each call. The slots RKEEP keeps,
