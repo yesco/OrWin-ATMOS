@@ -3,6 +3,119 @@
 
 # MeteoriC-65 (parse.c c.bnf): next, after the manual (MeteoriC-man.md)
 
+Your swap method, in the JIT
+
+  Arguments are pushed on the stack instead of staged into the callee's frame.
+  At the call, R swaps the top nn stack entries with the callee's parameter
+  slots, then calls, and on return pops and restores. Per parameter that's one
+  push, one swap, one pop. With a slot in a register, the swap is ldr x9,[sp] /
+  str reg,[sp] / mov reg,x9.
+
+  It's faster, and it removes the whole class of bugs rather than patching it.
+  The outer call's x sits on the stack, not in foo's frame, so neither foo(x,
+  foo(y, z)) nor foo(x, g(y)) can overwrite it. No save at foo(, no proxy, no
+  reaches() needed for this.
+
+  For self-recursion, locals and temps that are live across the call still need
+  saving. They get pushed at the call too (the fsz beyond the params).
+
+  Can the 6502 JIT do it from today's bytecode?
+
+  Mostly yes. The JIT can read today's bytecode as:
+  - S proxy.k → push. Nothing but call_stage reads the proxy, and nesting order
+    matches stack order.
+  - R f nn fsz (save) → remember fsz, emit nothing.
+  - R f|$80 → swap nn-1 params with the stack, ACC → last param, push the live
+    locals, JSR, then restore.
+
+  The exception is R g|$C0, the indirect case. There the outer foo(x, ...) was
+  a plain call that stored x straight into foo's frame, so the JIT must still
+  save foo's frame at the save point, as it does now.
+
+  The clean fix is in the compiler: stage those calls' arguments the same way.
+  That would remove |$C0 and the "two frames" error, and the VM and JITs would
+  all agree.
+
+  The 6502 stack
+
+  It's 256 bytes, and every slot is 2 bytes. fib(15) (depth 15, about 6 slots
+  plus the return address) uses about 200 bytes. ack or deeper sorts would
+  overflow it. Options:
+  - a software stack in memory (a zero-page pointer and (zp),y), slightly
+    slower
+  - or the hardware stack while there's room, then fall back to the heap
+
+  Suggestion
+
+  1. Implement the 6502 JIT's R with your swap method, reading today's bytecode
+     as above.
+  2. Then consider making the bytecode match: push-style argument staging for
+     these calls instead of the proxy and the early save. The VMs get simpler
+     too. It would likely need a push op, so a letter, which is your call.
+
+  Should I start on 1 once the regression run is in and this is committed?
+
+
+
+
+--- 
+Here are both tests on the new code:
+
+  ┌────────────────┬─────┬────────┬────────┬──────┬──────┬──────┬──────┐
+  │                │ pc- │  ivm   │  asm   │ zpji │      │ cc65 │ osca │
+  │      Test      │ O0  │  cyc   │  cyc   │  t   │ hjit │  cyc │  r   │
+  │                │ ops │        │        │      │      │      │ cyc  │
+  ├────────────────┼─────┼────────┼────────┼──────┼──────┼──────┼──────┤
+  │ test-fun-recur │ 16, │ 242,81 │ 327,83 │ ok   │ ok   │ 515, │ 15,2 │
+  │ se-const       │ 730 │      2 │      7 │      │      │  410 │   69 │
+  ├────────────────┼─────┼────────┼────────┼──────┼──────┼──────┼──────┤
+  │ test-fun-recur │ 16, │ 17,637 │ 18,737 │ DIFF │ DIFF │ 516, │ 583, │
+  │ se             │ 759 │   ,739 │   ,332 │ ERS  │ ERS  │  121 │  032 │
+  │                │     │        │        │ 2/4  │ 2/4  │      │      │
+  └────────────────┴─────┴────────┴────────┴──────┴──────┴──────┴──────┘
+
+  test-fun-recurse-const passes everywhere. With -O no R is left (134 BC), so
+  the ivm and JIT columns only print constants. pc-O0 still runs the recursion.
+
+  test-fun-recurse really recurses on every backend now:
+  - ivm, asm, fix, arm: correct.
+  - zpjit, hjit: DIFFERS 2/4. That's the missing R in the 6502 JITs, the same
+    failure your unmodified run showed.
+    
+
+test-fun-recurse really recurses on every backend now:
+  - ivm, asm, fix, arm: correct.
+  - zpjit, hjit: DIFFERS 2/4. That's the missing R in the 6502 JITs, the same
+    failure your unmodified run showed.
+
+  Compared with your run of the same source on the old code:
+
+  ┌────────────┬─────────────┬────────────┬────────┐
+  │            │ old (yours) │    new     │ change │
+  ├────────────┼─────────────┼────────────┼────────┤
+  │ ivm cycles │  14,135,076 │ 17,637,739 │   +25% │
+  ├────────────┼─────────────┼────────────┼────────┤
+  │ ivm BC     │         169 │        175 │   +6 B │
+  ├────────────┼─────────────┼────────────┼────────┤
+  │ pc-O0 ops  │      14,543 │     16,759 │   +15% │
+  └────────────┴─────────────┴────────────┴────────┘
+
+  That's the cost of the split: two R dispatches per call instead of one, plus
+  copying the proxy slot into the record. The +6 B is 2 B more at each of the 3
+  call sites.
+
+  The VM columns are about 35x slower than cc65 here. That isn't new: each
+  recursion level does a malloc and a free through the VM.
+
+  If the speed matters, there are two cheap options:
+  - Skip the save when it isn't needed: a 1-parameter self-call has no staged
+    arguments to protect. Moving the save back to the call itself would make
+    those sites cost what they did before.
+  - Allocate from an arena instead of malloc/free per level.
+
+  The rax baseline is still running.
+
+
 --- fib inline second call!
 
 
