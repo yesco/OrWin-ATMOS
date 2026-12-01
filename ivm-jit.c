@@ -3143,7 +3143,7 @@ static word ivm_jit1(const uchar *code, word code_len,
     // 3*(nn-1) bytes — real, but small for low-arity calls. One nn=2
     // and one nn=3 self-tail site (test-fun-tail.c) only save 9 bytes
     // total, short of that 23: the default path came out smaller
-    // (916 vs 952 B on zpjit) and faster (37,393 vs 47,178 cycles) —
+    // (916 vs 952 B on zsim) and faster (37,393 vs 47,178 cycles) —
     // a couple of unrolled stores beat a JSR + loop at this scale.
     // The nn=1 loop benchmark is worse still (344 vs 305 B, 7.8M vs
     // 2.2M cycles): nothing to amortize at all. Needs several call

@@ -10,8 +10,8 @@
 #   ./ptest 'big-*'      test-big-*.c: long native benchmarks (pc -c, arm
 #                        arm-Or clang clang.s only: too big for the 6502)
 #   ./ptest -host ...    only what runs without cc65 / sim65 / oscar64
-#                        (./ptest-host): ivm on the host VM (ops), hjit,
-#                        zpjit ztap (their size), arm (aarch64 host)
+#                        (./ptest-host): ivm on the host VM (ops), jit, zit,
+#                        zsim ztap (their size), arm (aarch64 host)
 #
 # What it prints:
 #
@@ -42,23 +42,25 @@
 # its .ivm .sim .log .got .expect land there, and the whole run's log:
 # TMP/ptest.log (TMP/ptest-SPEC.log).
 #
-# Per test, logs: test-NAME.{pc,ivm,asm,fix,jit,hjit,cc65-build,cc65,oscar}.log
+# Per test, logs: test-NAME.{pc,ivm,asm,fix,zsim,jit,zit,cc65-build,cc65,oscar}.log
 #   outputs:      test-NAME.expect (.out or majority), test-NAME.VARIANT.got
 #
 # Variants:
 #   ivm    ./ivm       cc65 C VM            size: .ivm
 #   asm    ./ivm-asm   asm VM               size: .ivm
 #   fix    ./ivm-fix   asm VM, fixed mem[]  size: .ivm
-#   zpjit  the host compiler's image (ivm-jit.x -z -o .jit.sim), sim65:
+#   zsim   the host compiler's image (ivm-jit.x -z -o .jit.sim), sim65:
 #          mem[] in zero page               size: .jit.sim
 #   ztap   Atmos TAP from the same JIT      size: .tap
-#   hjit   ivm-jit.x   the same JIT on the host cpu sim (cpu6502.c):
+#   jit    ivm-jit.x   the same JIT on the host cpu sim (cpu6502.c):
 #          mem[] at $0300, not zp; lib calls 0 cycles  size: emitted code
+#   zit    ivm-jit.x -z   the same, mem[] in zero page (as zsim; jit
+#          vs zit: what zp slots buy)  size: emitted code
 #   arm    jit-arm.x -tarm (the JIT's aarch64 ELF, its .sym for types),
 #          run natively; on an aarch64 host only.  size: the ELF
 #          TODO: ops the arm codegen doesn't do yet (not a FAILED)
 #   cc65   cl65 -Dputz=puts -Iptest-include -Cl -Os [putn.c]  size: .sim
-# -host: ivm is ./pc's own run (parse.x's VM on the host, ops), zpjit
+# -host: ivm is ./pc's own run (parse.x's VM on the host, ops), zsim
 #   norun (no sim65), no asm fix cc65 oscar
 #   oscar  oscar64 -Iptest-include -Os -ep [putn.c] ...       size: .prg
 #
@@ -96,7 +98,13 @@ out = None       # the whole run's log (TMP)
 res_out = None   # the = lines (ptest.out)
 host = False     # -host: only what runs without cc65 / sim65 / oscar64
 NATIVE = ("arm", "arm-Or", "clang", "clang.s")   # run here (aarch64): us, not cycles
-NORUN = ("ztap",)  # built, not run: its size only (-host: zpjit too)
+
+# the summary tables' columns, in this order (as our focus changes):
+# -host shows the ones it runs (HOSTRUN), NATIVE only on aarch64
+ORDER = ["pc-O0", "asm", "zit", "zsim", "ztap", "cc65", "oscar",
+         "arm-Or", "clang.s", "clang", "arm", "ivm", "fix", "jit", "lib"]
+HOSTRUN = ("pc-O0", "ivm", "zsim", "ztap", "jit", "zit") + NATIVE
+NORUN = ("ztap",)  # built, not run: its size only (-host: zsim too)
 verbose = 0      # -v: progress, -v -v: everything
 step_n = (0, 0)  # [k/n] for the progress line
 
@@ -289,9 +297,10 @@ def repro(name, t):
         "ivm":   "./ivm {t}",
         "asm":   "./ivm-asm {t}",
         "fix":   "./ivm-fix {t}",
-        "zpjit": "./ivm-jit.x -z -tsim6502 -o{t}.jit.sim {t}.ivm && sim65 -c {t}.jit.sim",
+        "zsim":  "./ivm-jit.x -z -tsim6502 -o{t}.jit.sim {t}.ivm && sim65 -c {t}.jit.sim",
         "ztap":  "./ivm-jit.x -z -tatmos -o{t}.tap {t}.ivm",
-        "hjit":  "./ivm-jit.x {t}.ivm",
+        "jit":   "./ivm-jit.x {t}.ivm",
+        "zit":   "./ivm-jit.x -z {t}.ivm",
         "arm":   "./jit-arm.x -tarm -o{t}.arm.x {t}.ivm && {t}.arm.x",
         "arm-Or": "./jit-arm.x -tarm -Or -o{t}.arm-Or.x {t}.ivm && {t}.arm-Or.x",
         "clang": "clang -O2 -s -w -o {t}.clang.x {t}.c putn.c '-Dputz(s)=fputs(s,stdout)' && {t}.clang.x",
@@ -480,13 +489,13 @@ def test(t):
         res.append(("ivm", last_int(r"--- END acc=\d+ ops=(\d+)", s),
                     fsize(t + ".ivm"), t + ".ivm", o, t + ".pc.log"))
 
-        # zpjit: only built (no sim65)
-        step(t, "zpjit")
+        # zsim: only built (no sim65)
+        step(t, "zsim")
         rm(t + ".jit.sim")
         run(["./ivm-jit.x", "-z", "-tsim6502", "-o" + t + ".jit.sim",
              t + ".ivm"], t + ".jit-build.log")
         size = fsize(t + ".jit.sim")
-        res.append(("zpjit", 0 if size else None, size, t + ".jit.sim",
+        res.append(("zsim", 0 if size else None, size, t + ".jit.sim",
                     [] if size else None, t + ".jit-build.log"))
 
     if have_ivm and not host:
@@ -505,17 +514,17 @@ def test(t):
         res.append(("fix", last_int(r"^(\d+) cycles$", s),
                     fsize(t + ".ivm"), t + ".ivm", ivm_out(s), t + ".fix.log"))
 
-        # jit: the host compiler writes the image, sim65 runs it
-        step(t, "zpjit")
+        # zsim: the host compiler writes the image, sim65 runs it
+        step(t, "zsim")
         rm(t + ".jit.sim")
         run(["./ivm-jit.x", "-z", "-tsim6502", "-o" + t + ".jit.sim",
              t + ".ivm"], t + ".jit-build.log")
         s, o = "", None
         if os.path.exists(t + ".jit.sim"):
-            s = run(["sim65", "-c", t + ".jit.sim"], t + ".jit.log")
+            s = run(["sim65", "-c", t + ".jit.sim"], t + ".zsim.log")
             o = sim_out(s)
-        res.append(("zpjit", last_int(r"^(\d+) cycles$", s),
-                    fsize(t + ".jit.sim"), t + ".jit.sim", o, t + ".jit.log"))
+        res.append(("zsim", last_int(r"^(\d+) cycles$", s),
+                    fsize(t + ".jit.sim"), t + ".jit.sim", o, t + ".zsim.log"))
 
     if have_ivm:
         # ztap: Atmos TAP generated by the same JIT
@@ -528,14 +537,23 @@ def test(t):
         res.append(("ztap", 0 if tapsize else None, tapsize, t + ".tap",
                     [] if tapsize else None, t + ".ztap.log"))
 
-        # hjit: the same JIT run in cpu6502.c on the host
-        step(t, "hjit")
-        s = run(["./ivm-jit.x", t + ".ivm"], t + ".hjit.log")
+        # jit: the same JIT run in cpu6502.c on the host
+        step(t, "jit")
+        s = run(["./ivm-jit.x", t + ".ivm"], t + ".jit.log")
         m = re.search(r"code \$\w+-\$\w+ \((\d+) B\)", s)
-        res.append(("hjit", last_int(r"^--- SIM: (\d+) cycles", s),
+        res.append(("jit", last_int(r"^--- SIM: (\d+) cycles", s),
                     int(m.group(1)) if m else None, "code",
                     between(s, r"--- SIM: mem\[\]", r"--- SIM: \d+ cycles"),
-                    t + ".hjit.log"))
+                    t + ".jit.log"))
+
+        # zit: the same, mem[] in zero page (-z)
+        step(t, "zit")
+        s = run(["./ivm-jit.x", "-z", t + ".ivm"], t + ".zit.log")
+        m = re.search(r"code \$\w+-\$\w+ \((\d+) B\)", s)
+        res.append(("zit", last_int(r"^--- SIM: (\d+) cycles", s),
+                    int(m.group(1)) if m else None, "code",
+                    between(s, r"--- SIM: mem\[\]", r"--- SIM: \d+ cycles"),
+                    t + ".zit.log"))
 
     # a raxiss sample: its I/O too (rax_io)
     io = ([os.path.join(TMP, f) for f in RAX_IO]
@@ -720,7 +738,7 @@ def results(t, res, have_ivm):
         say()
         say("-- %s --" % name.upper())
         o = norm(o)
-        if name in NORUN or (host and name == "zpjit"):
+        if name in NORUN or (host and name == "zsim"):
             if size is None:
                 status[name] = "FAILED"
             else:
@@ -788,14 +806,15 @@ def results(t, res, have_ivm):
     for name, cyc, size, f, o, log in res:
         st = status.get(name)
         # the size per bytecode, for non-interpreter backends:
-        # - hjit: B/BC, its code (only what the JIT made) / the bytecode
+        # - jit zit: B/BC, its code (only what the JIT made) / the bytecode
         # - the others: B/ivm, all of the image (the lib, the loader ...)
         #   / the .ivm file (the VM it needs is not counted either)
         bbc = ""
         if name not in ("ivm", "asm", "fix", "pc-O0") and size:
-            k = bc_of(t + ".ivm") if name == "hjit" else ivm_size
+            hj = name in ("jit", "zit")
+            k = bc_of(t + ".ivm") if hj else ivm_size
             if k:
-                bbc = "  %5.2f %s" % (size / k, "B/BC " if name == "hjit" else "B/ivm")
+                bbc = "  %5.2f %s" % (size / k, "B/BC " if hj else "B/ivm")
         if st == "FAILED":
             failed(name)
         elif st == "norun":
@@ -921,7 +940,7 @@ def main():
         say("= src " + subprocess.run(["./ptest-stamp"], capture_output=True,
                                       text=True).stdout.strip())
 
-    # the host compiler and its lib (jit, hjit): when a source changed.
+    # the host compiler and its lib (ivm-jit.x, jit-arm.x): when a source changed.
     # Both targets' .bin need checking, not just sim6502's (see ./jit,
     # which has the same check): a one-target-only rebuild leaves the
     # other stale with nothing to catch it next time.
@@ -950,9 +969,8 @@ def main():
         say("=== ./ptest %s   (%d tests)" %
             (" ".join(shlex.quote(a) for a in specs), len(tests)))
         say("#" * 60)
-        names = (["pc-O0", "ivm", "zpjit", "ztap", "hjit"] if host else
-                 ["pc-O0", "ivm", "asm", "fix", "zpjit", "ztap", "hjit", "cc65", "oscar", "lib"])
-        names += list(NATIVE) if ARM else []
+        names = [n for n in ORDER if (not host or n in HOSTRUN) and
+                 (ARM or n not in NATIVE)]
         say("= %-28s" % "test" + "".join("%15s" % n for n in names))
         for t, (res, status) in allres:
             row = {r[0]: r for r in res}

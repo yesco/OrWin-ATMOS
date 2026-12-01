@@ -5,49 +5,47 @@ ivm-walk.c, test-fun-recurse.c/.out. Read PARSE.INSTRUCTIONS first for
 the project's general rules (comment style, file layout, build/test).
 ===========================================================================
 
-STATUS (2026-12-01, commit 232e12f: R in two forms)
+STATUS (2026-12-01, commit 2ff3d07: R on the 6502 JIT, arm R area)
+  Results, change by change: RECURSE.md (newest first; its Goals).
+
   Done, verified by ./ptest:
     - ivm.c            the plain C interpreter - the design's source
                         of truth
     - ivm-vm.asm        the 6502 asm interpreter (op_R: jsr recurse_op)
     - ivm-fixed.asm     the same, fixed mem[] layout
-    - ivm-jit.c (ARM)   arm, arm-Or: both forms, saves on sp
+    - ivm-jit.c (6502)  zsim, jit, zit: R's save pushes the frame's
+                        kept slots and the proxy's staged args, the
+                        call copies the proxy into the params, JSR,
+                        pops back. -DJIT_R_SWAP: Jonas's swap design
+                        (args pushed, swapped with the params): measured
+                        slower and bigger (RECURSE.md)
+    - ivm-jit.c (ARM)   arm, arm-Or: both forms, R's save area reserved
+                        once at the function's entry, stp / ldp pairs
     - parse.c           call_save / reaches(): self, nested and
-                        indirect (foo(x, g(y)), g calls foo) calls
+                        indirect (foo(x, g(y)), g calls foo) calls;
+                        two frames to save: an error
+                        (test-fun-straddle-*-err.c)
 
-  NEXT 1 - ARM bug (pre-existing): test-fun-recurse-array fails on
-    arm and arm-Or (the VMs get it right). rev(arr, i + 1, j - 1)
-    after swap(&arr[i], &arr[j]): prints 9 6 6 8 5 4 3 2 1 0, not
-    9 0 1 2 3 4 5 6 7 8. Same bug: rax 16-quick-sort, 20-heap-sort
-    (array unsorted, first ~64 values huge 64-bit garbage). Plain arm
-    fails too, so not (only) slots in registers (-Or). Suspects: the
-    ARM R save/restore set (RKEEP / RSLOT in ivm-jit.c case 'T' 'R'),
-    3 params, & of array elements. Find the cause first.
-
-  NEXT 2 - the 6502 JIT (zpjit, hjit): no R at all ("unimpl op",
-    skipped). Every test that really recurses fails there:
-    test-fun-recurse, test-fun-nested-recurse, test-call-nested,
-    test-fun-straddle-indirect, test-fun-recurse-array. Jonas's design
-    (from his own 6502 compiler), agreed:
-    - the args are PUSHED on the stack, not staged in the callee's
-      frame: S proxy.k -> push (only call_stage reads the proxy;
-      nesting order = stack order)
-    - R f nn fsz (the save): remember fsz / nn, emit nothing
-    - R f|$80 (the call): SWAP the nn-1 stack entries with the callee's
-      params (not pull/push), ACC -> last param, push the live locals
-      (fsz past the params), JSR; after: pop and restore
-    - R f|$C0 (indirect): f's args are in its frame already (a plain
-      call's), the save was another function's frame: save that one
-      at the save point as now
-    - the 6502 stack is 256 B (2 B a slot): fib(15) ~200 B; deeper
-      (ack) needs a software stack ((zp),y) or a heap fallback
+  NEXT (RECURSE.md Goals):
+    - -Os: R's save / restore as shared routines
+    - where oscar64 is faster: account for it (call-nested: ~60%
+      printing; the R outside f saves f's whole frame, only its
+      staged args are live: compile the inner call first instead)
+    - skip the proxy's save when nothing is staged in it
+    - the 6502 stack is 256 B: deep recursion (ack) needs a software
+      stack ((zp),y) or a heap fallback
     Later, maybe: the bytecode itself push-style (no proxy, no early
     save, no |$C0, no "two frames" error) - needs a push op: a letter,
     ask Jonas.
 
-  Benchmarks (ptest.result, native only):
-    test-big-fib   fib(35)   arm-Or 97,808 us  clang.s 65,144 (1.50x)
-    test-big-ack   ack(3,9)  arm-Or 43,091 us  clang.s 25,192 (1.71x)
+  Not R (parked): test-fun-recurse-array, rax 16-quick-sort and
+    20-heap-sort DIFFER on arm. arm's words are 8 B in memory, the
+    compiler's &a[i] is a + i * 2. A fix: ldrh / strh, the blob's
+    layout kept (slower: matmul +8%, qsort +5%). Not before Jonas asks.
+
+  Benchmarks (native, arm-Or vs clang.s; RECURSE.md):
+    test-big-fib   fib(35)   arm-Or 84,790 us  clang.s 65,953 (1.29x)
+    test-big-ack   ack(3,9)  arm-Or 36,939 us  clang.s 25,443 (1.45x)
     The small tests (~500 us on arm) are process start, not timing.
 
   Testing: ./ptest NAME on the tests above first, ./ptest-host often,
@@ -178,8 +176,8 @@ PORTING TO ivm-vm.asm / ivm-fixed.asm
 JIT: NOT DONE - why it's a different problem, not just a port
   ivm-jit.c compiles IVM bytecode straight to native 6502 (em()/em2()/
   ema()/emop2(): a hand-rolled in-C 6502 assembler). Two run modes
-  share the file: "zpjit" emits a real 6502 binary and hands it to
-  sim65; "hjit" runs the SAME emitted bytes through an in-process 6502
+  share the file: "zsim" emits a real 6502 binary and hands it to
+  sim65; "jit" runs the SAME emitted bytes through an in-process 6502
   simulator (cpu6502.c, sim_run_blob()) instead.
 
   Constraint (stated at the top of both ivm-jit.c and ivm-lib.asm):
@@ -189,12 +187,12 @@ JIT: NOT DONE - why it's a different problem, not just a port
   ivm-lib-sim6502.bin / ivm-lib-atmos.bin and linked/loaded at a fixed
   address; JIT-emitted JSRs target those fixed addresses via a vector
   table in ivm-jit.c (grep "ivm-lib routines: trap addresses"). For
-  hjit, those same addresses are NOT simulated as real 6502 code -
+  jit, those same addresses are NOT simulated as real 6502 code -
   cpu6502.c's trap mechanism (cpu_trap, sim_trap, SIM_opputnum,
   sim_traps) intercepts a JSR to one of them and calls an equivalent C
   function directly (0 simulated cycles). Anything new added to
   ivm-lib.asm needs a matching C trap wired into that same dispatch,
-  or hjit executes garbage.
+  or jit executes garbage.
 
   ivm-lib.asm DOES have _opmalloc/_opfree already (a bump allocator,
   calloc-like, free is a documented no-op - see its own comment:
@@ -269,7 +267,7 @@ JIT: NOT DONE - why it's a different problem, not just a port
 
 HOW TO TEST
   ./ptest -v fun-recurse     the feature itself - factorial/fib.
-                             Currently: ivm/asm/fix clean, zpjit/hjit
+                             Currently: ivm/asm/fix clean, zsim/jit
                              DIFFERS 2/4 (JIT not done).
   ./ptest -v fun-tail        T, unaffected - must stay clean (op_X is
                              shared code; a mistake there breaks this

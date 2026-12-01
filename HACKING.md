@@ -72,9 +72,10 @@ git commit -m "ptest.result: after the pull" ptest.result
 | ivm   | the C VM: cc65-built in sim65 (ptest), host build | yes       | yes        | cycles; ptest-host: ops |
 | asm   | the asm VM, in sim65                              | yes       | -          | cycles                  |
 | fix   | the asm VM, mem[] at a fixed place, in sim65      | yes       | -          | cycles                  |
-| zpjit | the JIT's sim65 image, mem[] in zero page         | yes       | size only  | cycles                  |
+| zsim  | the JIT's sim65 image, mem[] in zero page         | yes       | size only  | cycles                  |
 | ztap  | the JIT's Atmos .tap                              | size only | size only  | -                       |
-| hjit  | the same JIT on the host's 6502 sim (cpu6502.c)   | yes       | yes        | cycles                  |
+| jit   | the same JIT on the host's 6502 sim (cpu6502.c)   | yes       | yes        | cycles                  |
+| zit   | the same, mem[] in zero page (-z)                 | yes       | yes        | cycles                  |
 | cc65  | cc65's own build of the test (cl65 -Os)           | yes       | -          | cycles                  |
 | oscar | oscar64's build (-Os)                             | yes       | -          | cycles                  |
 | lib   | a test-NAME-asm.asm: ivm-lib's routines alone     | yes       | -          | cycles                  |
@@ -89,8 +90,8 @@ A result line, the same in both (ptest-analyze reads them):
 ```
 = 257,604 cycles (  343 bytes) - ivm   - test-addr                ptest
 =   162 ops (  343 B, 267 BC) - ivm   - test-addr                 ptest-host
-= norun ( 1003 B) - zpjit - test-addr  2.92 B/BC                  ptest-host
-=   1,746 cycles (  995 B) - hjit  - test-addr  2.90 B/BC
+= norun ( 1003 B) - zsim  - test-addr  2.92 B/BC                  ptest-host
+=   1,746 cycles (  995 B) - jit   - test-addr  2.90 B/BC
 =       - FAILED            - asm   - test-addr
 = 267,694 cycles (  343 bytes) - asm   - test-addr  DIFFERS 6/6
 ```

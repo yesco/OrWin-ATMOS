@@ -18,6 +18,7 @@
   - [Assignment forms](#assignment-forms)
 - [Statements](#statements)
 - [Functions](#functions)
+  - [Recursion](#recursion)
 - [Arrays](#arrays)
 - [Pointers and strings](#pointers-and-strings)
 - [Structs](#structs)
@@ -36,6 +37,7 @@
   - [Loop forms, measured (test-loop-*.c)](#loop-forms-measured-test-loop-c)
   - [memset loops](#memset-loops)
   - [Calls](#calls)
+  - [Recursion (op `R`)](#recursion-op-r)
   - [Tail calls](#tail-calls)
 - [Optimizations](#optimizations)
   - [Unused functions optimizations (`gen_drop_unused`, under `-O`)](#unused-functions-optimizations-gen_drop_unused-under--o)
@@ -983,23 +985,23 @@ The same work, 10000 rounds of `s = s + i` (`n++` in the two count
 ones), in each loop form: `./ptest 'loop-*'` tracks them. Cycles per
 round (2026-11, `s = s + i` is one `U` op, the JIT keeps i in A/X):
 
-- zpjit: the JIT's image on sim65, mem[] in zero page (`-z`)
-- hjit: the same JIT on the host's 6502 sim, mem[] not in zero page
+- zsim: the JIT's image on sim65, mem[] in zero page (`-z`)
+- jit: the same JIT on the host's 6502 sim, mem[] not in zero page
 
-| test          |  ivm | asm | fix | zpjit | hjit | cc65 | oscar | loop                        |
-| ------------- | ---: | --: | --: | ----: | ---: | ---: | ----: | --------------------------- |
-| `for-lt`      | 1095 | 239 | 213 |    39 |   48 |   82 |    33 | `for (i = 0; i < N; i++)`   |
-| `for-le`      | 1095 | 239 | 213 |    39 |   48 |   82 |    35 | `i <= 9999`                 |
-| `for-le-expr` | 1095 | 239 | 213 |    45 |   55 |   82 |    35 | `i <= N - 1`                |
-| `for-var`     | 1095 | 239 | 213 |    43 |   53 |   86 |    33 | `i < n`                     |
-| `for-acc`     | 1095 | 239 | 213 |    39 |   48 |   82 |    29 | body `s = i + s`            |
-| `for-pluseq`  | 1095 | 239 | 213 |    40 |   48 |   82 |    33 | body `s += i`               |
-| `while`       | 1233 | 367 | 277 |    39 |   48 |   80 |    33 | `while (i < N) {...; i++;}` |
-| `while-expr`  | 1604 | 490 | 396 |    59 |   67 |  101 |    54 | `while (i + 1 <= N)`        |
-| `down`        | 1059 | 348 | 268 |    45 |   55 |   75 |    30 | `for (i = N; i; i--)`       |
-| `postdec`     | 1153 | 368 | 291 |    53 |   62 |   87 |    52 | `for (i = N; i-- > 0; )`    |
-| `count`       | 1015 | 206 | 183 |    27 |   31 |   91 |   0.5 | `for (...) n++`             |
-| `while-count` | 1153 | 335 | 249 |    28 |   31 |   89 |   0.5 | `while (...) {n++; i++;}`   |
+| test          |  ivm | asm | fix | zsim | jit | cc65 | oscar | loop                        |
+| ------------- | ---: | --: | --: | ---: | --: | ---: | ----: | --------------------------- |
+| `for-lt`      | 1095 | 239 | 213 |   39 |  48 |   82 |    33 | `for (i = 0; i < N; i++)`   |
+| `for-le`      | 1095 | 239 | 213 |   39 |  48 |   82 |    35 | `i <= 9999`                 |
+| `for-le-expr` | 1095 | 239 | 213 |   45 |  55 |   82 |    35 | `i <= N - 1`                |
+| `for-var`     | 1095 | 239 | 213 |   43 |  53 |   86 |    33 | `i < n`                     |
+| `for-acc`     | 1095 | 239 | 213 |   39 |  48 |   82 |    29 | body `s = i + s`            |
+| `for-pluseq`  | 1095 | 239 | 213 |   40 |  48 |   82 |    33 | body `s += i`               |
+| `while`       | 1233 | 367 | 277 |   39 |  48 |   80 |    33 | `while (i < N) {...; i++;}` |
+| `while-expr`  | 1604 | 490 | 396 |   59 |  67 |  101 |    54 | `while (i + 1 <= N)`        |
+| `down`        | 1059 | 348 | 268 |   45 |  55 |   75 |    30 | `for (i = N; i; i--)`       |
+| `postdec`     | 1153 | 368 | 291 |   53 |  62 |   87 |    52 | `for (i = N; i-- > 0; )`    |
+| `count`       | 1015 | 206 | 183 |   27 |  31 |   91 |   0.5 | `for (...) n++`             |
+| `while-count` | 1153 | 335 | 249 |   28 |  31 |   89 |   0.5 | `while (...) {n++; i++;}`   |
 
 - Interpreters: the fused `for` (`u` ... `n`) is the fastest form on
   asm / fix, 2x faster than a loop the loop ops don't know
@@ -1093,8 +1095,8 @@ param) vs [`test-fun-tail-loop-norec.c`](test-fun-tail-loop-norec.c)
 | ivm     |      79,489,367 |  65,858,599 |  +208 cyc |             74 |         69 |
 | asm     |      25,437,210 |  19,343,108 |   +93 cyc |             74 |         69 |
 | fix     |      21,965,142 |  17,507,089 |   +68 cyc |             74 |         69 |
-| hjit    |       2,688,819 |   2,951,477 |    -4 cyc |             98 |        106 |
-| zpjit   |       2,232,102 |   2,560,298 |    -5 cyc |            305 |        314 |
+| jit     |       2,688,819 |   2,951,477 |    -4 cyc |             98 |        106 |
+| zsim    |       2,232,102 |   2,560,298 |    -5 cyc |            305 |        314 |
 
 - Interpreters pay a modest fixed cost per `T` (the copy, FR_ACC
   store, dispatch via `FIXIPC` + the `fptab`/`callv` lookups) on top of
@@ -1225,7 +1227,7 @@ image in full.
 
 |                                                                        | instead                      |
 | ---------------------------------------------------------------------- | ---------------------------- |
-| nested calls needing two frames saved: `foo(x, bar(y, g(z)))`         | `t = g(z);` first (error)    |
+| nested calls needing two frames saved: `foo(x, bar(y, g(z)))`          | `t = g(z);` first (error)    |
 | prototypes                                                             | define callee first          |
 | `long` `float` `typedef` `enum` `union`                                |                              |
 | unary `-` on variables, `~`                                            | `0 - x`, `x ^ 0xffff`        |

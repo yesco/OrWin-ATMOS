@@ -14,6 +14,10 @@ Reproduce an entry:
 Timing on arm (us): run trees one after the other, never at the same
 time; the ~500 us tests are process start, noise.
 
+ptest's 6502 JIT names (renamed after 59cfc11; older commits print
+the old ones): zsim (was zpjit), jit (was hjit), zit (the jit with
+mem[] in zero page, -z).
+
 <!-- toc -->
 
 - [Goals](#goals)
@@ -34,9 +38,9 @@ time; the ~500 us tests are process start, noise.
    may help keep the overhead down.
 
 2. Where we're substantially slower than oscar64: investigate each,
-   account for the cycles in detail (as of 2ff3d07, zpjit vs oscar):
+   account for the cycles in detail (as of 2ff3d07, zsim vs oscar):
 
-   | test                   | zpjit cyc | oscar cyc | x     |
+   | test                   | zsim cyc | oscar cyc | x     |
    |------------------------|----------:|----------:|------:|
    | call-nested            |     5,497 |     2,320 | 2.37x |
    | fun-straddle-indirect  |     5,306 |     3,526 | 1.50x |
@@ -45,14 +49,14 @@ time; the ~500 us tests are process start, noise.
    | fun-nested-recurse     |    19,469 |    18,557 | 1.05x |
 
    Known parts so far: the proxy saved for nothing, its copy into
-   the params (see Next), printing (test-hello: zpjit 1,378, oscar
+   the params (see Next), printing (test-hello: zsim 1,378, oscar
    562 cycles)
 
 ## 6502 JIT: R, two ways (B wins)
 
 Change: 2ff3d07 (2026-12-01).
 
-The 6502 JIT (zpjit, hjit) had no R: every test that really recurses
+The 6502 JIT (zsim, jit) had no R: every test that really recurses
 DIFFERED there. Now R is done, two ways, both pass every R test:
 
 - B (default): R's save pushes the frame's slots (and the proxy's
@@ -69,14 +73,14 @@ before the R save, the recursive call clobbers it otherwise.
 
 nn = 1 (fib): nothing to swap, A and B the same code.
 
-| test                 |  nn | hjit B cyc | hjit A cyc |   B B |   A B | zpjit B cyc | zpjit A cyc | B .sim | A .sim |
-| -------------------- | --: | ---------: | ---------: | ----: | ----: | ----------: | ----------: | -----: | -----: |
-| fun-recurse          |   1 |    266,010 |    266,010 |   494 |   494 |     253,189 |     253,189 |    757 |    757 |
-| fun-nested-recurse   |   2 |      8,620 |      9,036 | 1,525 | 1,615 |      19,469 |      20,001 |  1,519 |  1,657 |
-| fun-proxy-frame      |   2 |     10,116 |     10,620 |   426 |   442 |      12,569 |      13,220 |    781 |    805 |
-| fun-recurse-array    |   3 |      8,286 |      8,572 |   937 |   959 |      16,026 |      16,416 |    965 |  1,003 |
-| call-nested          |   2 |        855 |        873 |   385 |   395 |       5,497 |       5,519 |    669 |    683 |
-| fun-recurse-two (r2) |   2 |      1,055 |      1,125 |       |       |             |             |        |        |
+| test                 |  nn | jit B cyc | jit A cyc |   B B |   A B | zsim B cyc | zsim A cyc | B .sim | A .sim |
+| -------------------- | --: | --------: | --------: | ----: | ----: | ---------: | ---------: | -----: | -----: |
+| fun-recurse          |   1 |   266,010 |   266,010 |   494 |   494 |    253,189 |    253,189 |    757 |    757 |
+| fun-nested-recurse   |   2 |     8,620 |     9,036 | 1,525 | 1,615 |     19,469 |     20,001 |  1,519 |  1,657 |
+| fun-proxy-frame      |   2 |    10,116 |    10,620 |   426 |   442 |     12,569 |     13,220 |    781 |    805 |
+| fun-recurse-array    |   3 |     8,286 |     8,572 |   937 |   959 |     16,026 |     16,416 |    965 |  1,003 |
+| call-nested          |   2 |       855 |       873 |   385 |   395 |      5,497 |      5,519 |    669 |    683 |
+| fun-recurse-two (r2) |   2 |     1,055 |     1,125 |       |       |            |            |        |        |
 
 The JIT itself (cc65: cl65 -DMEMMAP -DJIT -Oirs, as ./ivm-jit):
 
@@ -89,7 +93,7 @@ The JIT itself (cc65: cl65 -DMEMMAP -DJIT -Oirs, as ./ivm-jit):
 ### The code: test-fun-recurse-two
 
 f(a, b): f(a + 1, b - 1) + 1. Bytecode: R000205 <05> +15 S0e <04>
--15 R80 +15 X. hjit (abs slots): b $0308 (FR_ACC, the last arg), a
+-15 R80 +15 X. jit (abs slots): b $0308 (FR_ACC, the last arg), a
 $030a, proxy.0 $031c.
 
     R save    B: tay                    A: (nothing)
@@ -118,22 +122,22 @@ cycles a call): nothing is staged in it at the save.
 
 ### vs cc65, oscar64
 
-zpjit (B), cc65, oscar64: sim65 cycles, whole image bytes.
+zsim (B), cc65, oscar64: sim65 cycles, whole image bytes.
 
-| test                   | zpjit cyc | cc65 cyc | oscar cyc | zpjit B | cc65 B | oscar B |
-| ---------------------- | --------: | -------: | --------: | ------: | -----: | ------: |
-| fun-recurse (fib fact) |   253,189 |  516,121 |   583,032 |     757 |  1,342 |     994 |
-| fun-nested-recurse     |    19,469 |   61,350 |    18,557 |   1,519 |  1,611 |     798 |
-| fun-recurse-array      |    16,026 |   56,088 |    11,927 |     965 |  1,621 |   1,030 |
-| fun-proxy-frame        |    12,569 |   39,628 |    15,702 |     781 |  1,350 |     932 |
-| call-nested            |     5,497 |   30,643 |     2,320 |     669 |  1,287 |     435 |
-| fun-straddle-indirect  |     5,306 |   24,363 |     3,526 |     495 |    998 |     495 |
-| fun-recurse-two        |     3,703 |   14,258 |     3,135 |     384 |    888 |     604 |
+| test                   | zsim cyc | cc65 cyc | oscar cyc | zsim B | cc65 B | oscar B |
+| ---------------------- | -------: | -------: | --------: | -----: | -----: | ------: |
+| fun-recurse (fib fact) |  253,189 |  516,121 |   583,032 |    757 |  1,342 |     994 |
+| fun-nested-recurse     |   19,469 |   61,350 |    18,557 |  1,519 |  1,611 |     798 |
+| fun-recurse-array      |   16,026 |   56,088 |    11,927 |    965 |  1,621 |   1,030 |
+| fun-proxy-frame        |   12,569 |   39,628 |    15,702 |    781 |  1,350 |     932 |
+| call-nested            |    5,497 |   30,643 |     2,320 |    669 |  1,287 |     435 |
+| fun-straddle-indirect  |    5,306 |   24,363 |     3,526 |    495 |    998 |     495 |
+| fun-recurse-two        |    3,703 |   14,258 |     3,135 |    384 |    888 |     604 |
 
 - fib (nn = 1): 2.0x faster than cc65, 2.3x than oscar64, smallest
 - cc65: beaten everywhere, 3-6x fewer cycles
 - oscar64 wins nn >= 2 cycles: the proxy saved for nothing, its copy
-  into the params. Small tests are partly printing (test-hello: zpjit
+  into the params. Small tests are partly printing (test-hello: zsim
   1,378, oscar 562 cycles)
 
 ### test-fun-recurse-two, every backend
@@ -146,8 +150,8 @@ zpjit (B), cc65, oscar64: sim65 cycles, whole image bytes.
 | ivm     |  181,711 |    95 |
 | asm     |  273,653 |    95 |
 | fix     |  272,908 |    95 |
-| zpjit   |    3,703 |   384 |
-| hjit    |    1,077 |   202 |
+| zsim    |    3,703 |   384 |
+| jit     |    1,077 |   202 |
 | cc65    |   14,258 |   888 |
 | oscar   |    3,135 |   604 |
 | arm     |   493 us |   913 |

@@ -85,6 +85,7 @@ def parse(line):
     if not m:
         return None
     r = m.groupdict()
+    r["be"] = RENAMED.get(r["be"], r["be"])
     r["line"] = line.rstrip("\n")
     r["failed"] = r["cyc"] is None
     r["cyc"] = (int(r["cyc"].replace(",", ""))
@@ -282,8 +283,11 @@ def report(test, new, old):
             print("    + " + col("green", n["line"]))
     sys.stdout.flush()
 
-BACKENDS = ["pc", "ivm", "asm", "fix", "zpjit", "ztap", "hjit",
-            "cc65", "oscar", "lib"]
+BACKENDS = ["pc", "pc-O0", "asm", "zit", "zsim", "ztap", "cc65", "oscar",
+            "arm-Or", "clang.s", "clang", "arm", "ivm", "fix", "jit", "lib"]
+
+# old backend names (older results, git log): their new ones
+RENAMED = {"zpjit": "zsim", "hjit": "jit", "hzjit": "zit"}
 
 def order(be):
     return (BACKENDS.index(be) if be in BACKENDS else 99, be)

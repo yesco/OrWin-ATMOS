@@ -246,14 +246,14 @@ TESTS
       checks we didn't break anything else. Never start one in the
       middle of a discussion, and never wait on one to go on: it takes
       long and blocks nothing we're doing
-  ./ptest: the main one. Every test on every backend (ivm asm fix zpjit
-  hjit, cc65 oscar for comparison, lib for test-*-asm.asm):
+  ./ptest: the main one. Every test on every backend (ivm asm fix zsim
+  jit, cc65 oscar for comparison, lib for test-*-asm.asm):
     ./ptest              all: test-*.c, test-*-asm.asm, raxiss's samples
     ./ptest loop-for-lt  one (test-loop-for-lt.c); 'loop-*': a glob
     ./ptest 06-sieve     a raxiss sample; '1?-*', '??-*': a glob of them
   What it prints:
     ./ptest              only the = lines (results, the summary table)
-    ./ptest -v           and one progress line on stderr ([5/17] t: zpjit)
+    ./ptest -v           and one progress line on stderr ([5/17] t: zsim)
     ./ptest -v -v        everything: each command and its output
   Where things go:
     ptest.out            the = lines (ptest-SPEC.out): the run, not in
@@ -275,7 +275,7 @@ TESTS
     - -s PCT -b N thresholds, -x cc65,oscar skips backends
     - exit 1 on any regression; every one needs my OK
   ./ptest-host: ./ptest -host, the fast one (~1 min, no cc65 sim65
-  oscar64): ivm on the host VM (ops), hjit, zpjit ztap (sizes);
+  oscar64): ivm on the host VM (ops), jit, zsim ztap (sizes);
   ptest-host.out, checked in as ptest-host.result. git commit runs it
   (githooks/pre-commit) when the code changed. See HACKING.md
   raxiss's samples (../oricCompilerBenchmark/playground/samples):

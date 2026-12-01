@@ -59,7 +59,8 @@ ptest*.log
 *.ivm.log
 *.asm.log
 *.jit.log
-*.hjit.log
+*.zsim.log
+*.zit.log
 *.cc65.log
 *.cc65-build.log
 *.oscar.log
