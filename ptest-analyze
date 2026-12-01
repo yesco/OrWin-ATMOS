@@ -8,7 +8,8 @@
 #   ./ptest-analyze -30             the run vs ptest.result 30 lines down
 #                                   in git log
 #   ./ptest-analyze -1 -30          HEAD's ptest.result vs that
-#   ./ptest | ./ptest-analyze -     live: each test reported as it finishes
+#   ./ptest | ./ptest-analyze       live: each test reported as it finishes
+#                                   (piped: - is implied)
 #
 # A run (./ptest: ptest.out, ./ptest-host: ptest-host.out) never changes
 # the checked in .result: OK? cp ptest.out ptest.result
@@ -40,6 +41,9 @@
 #
 # Each change prints the old and the new = line, a word diff: the
 # words that changed in red (old) and green (new).
+#
+# A test not in OLD is new: listed in the summary, with the backends
+# it fails or differs on (yellow: not a regression).
 #
 # Exit status: 1 if any regression, else 0.
 
@@ -157,18 +161,23 @@ def run(spec, file):
 
 # Compare
 
-def judge(o, n):
+def judge(o, n, known):
     """what changed in one backend of one test
 
-        o  old result (None: new backend)
-        n  new result (None: lost, the test didn't get this far)
+        o      old result (None: new backend)
+        n      new result (None: lost, the test didn't get this far)
+        known  the test is in old (else it's a new test)
 
     Returns: list of (kind, key, text), kind in BAD GOOD INFO,
     key what the summary counts
     """
     if o is None:
-        if n["failed"] and n["be"] == "pc":
+        if n["failed"] and n["be"] == "pc" and known:
             return [("BAD", "break", "BREAK")]
+        if n["failed"]:
+            return [("WARN", "new failed", "NEW, FAILED")]
+        if n["da"]:
+            return [("WARN", "new differs", "NEW, DIFFERS %d/%d" % (n["da"], int(n["db"])))]
         return [("INFO", "new", "NEW")]
     if n is None:
         return [("BAD", "lost", "LOST")] if not o["failed"] else []
@@ -241,7 +250,7 @@ def report(test, new, old):
         o, n = old.get(be), new.get(be)
         if o is None and n is None:
             continue
-        ch = judge(o, n)
+        ch = judge(o, n, bool(old))
         if pc and n is None:
             if ch: lost.append(be)
             continue
@@ -258,7 +267,7 @@ def report(test, new, old):
         return
     print(col("bold", "== " + test))
     for be, ch, o, n in shown:
-        tag = ", ".join(col({"BAD": "red", "GOOD": "green",
+        tag = ", ".join(col({"BAD": "red", "GOOD": "green", "WARN": "yellow",
                              "INFO": "blue"}[k], w) for k, w in ch)
         if be == "pc" and lost:
             tag += col("red", ", no " + " ".join(lost))
@@ -279,14 +288,21 @@ BACKENDS = ["pc", "ivm", "asm", "fix", "zpjit", "ztap", "hjit",
 def order(be):
     return (BACKENDS.index(be) if be in BACKENDS else 99, be)
 
-def summary(seen, total_old):
+def summary(seen, total_old, newt):
+    """newt: the new tests, (test, the backends it fails or differs on)"""
     print()
     print(col("bold", "== summary") + "  %d tests (%d in old)  slower > %g%%  bigger > %d B"
           % (seen, total_old, slower, bigger))
-    for kind, c in (("BAD", "red"), ("GOOD", "green")):
+    for kind, c in (("BAD", "red"), ("GOOD", "green"), ("WARN", "yellow")):
         ks = sorted((k, v) for (kd, k), v in tally.items() if kd == kind)
         if ks:
             print("  " + "  ".join(col(c, "%s %d" % (k.lower(), v)) for k, v in ks))
+    if newt:
+        print("  " + col("blue", "new tests %d:" % len(newt)))
+        w = max(len(t) for t, _ in newt)
+        for t, bad in newt:
+            print("    %-*s %s" % (w, t, col("yellow", "fails: " + " ".join(bad))
+                                   if bad else col("green", "ok")))
     if not any(kd == "BAD" for kd, _ in tally):
         print("  " + col("green", "no regressions"))
 
@@ -309,6 +325,10 @@ def main():
             print(open(__file__).read().split("\nimport")[0]); return 0
         else: args.append(x)
 
+    # ./ptest | ./ptest-analyze: the pipe is NEW
+    if not args and not sys.stdin.isatty():
+        args = ["-"]
+
     # Which runs
     file = next((x for x in args if x.endswith(".out") and os.path.isfile(x)),
                 "ptest.out")
@@ -325,11 +345,14 @@ def main():
     lines, nlabel, ncmd = run(new, file)
 
     print(col("dim", "ptest-analyze: %s vs %s" % (nlabel, olabel)))
-    seen = 0
+    seen, newt = 0, []
     for test, res in blocks(lines):
         seen += 1
         report(test, res, oldres.get(test, {}))
-    summary(seen, len(oldres))
+        if test not in oldres:
+            newt.append((test, [be for be in sorted(res, key=order)
+                                if res[be]["failed"] or res[be]["da"]]))
+    summary(seen, len(oldres), newt)
 
     # The two files, to look at them
     print()

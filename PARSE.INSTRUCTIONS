@@ -238,6 +238,14 @@ JIT / IMAGE STATE
     63 B, test-byte-sieve-array 437 B.
 
 TESTS
+  While working on a change (Claude: always):
+    - first the tests the change is about: ./ptest NAME (a few, a glob),
+      to find problems in what we're implementing
+    - often: ./ptest-host (~1 min), as many times as useful
+    - a full ./ptest only when the change is done and discussed: it
+      checks we didn't break anything else. Never start one in the
+      middle of a discussion, and never wait on one to go on: it takes
+      long and blocks nothing we're doing
   ./ptest: the main one. Every test on every backend (ivm asm fix zpjit
   hjit, cc65 oscar for comparison, lib for test-*-asm.asm):
     ./ptest              all: test-*.c, test-*-asm.asm, raxiss's samples
