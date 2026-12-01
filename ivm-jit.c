@@ -1586,6 +1586,7 @@ static void loop_align_check(word ibc) {
 #define G_A_APOW2  GC(31)         // arm: ACC a pending const 2^k
 #define G_A_AM2S1  GC(32)         // arm: ACC a pending const 2^s + 1, s > 0
 #define G_A_REG3   GC(33)         // arm: slot 3 in a register
+#define G_A_NADD   GC(34)         // arm: next op + a const (not a label): madd
                                   // (p->f: (zp),Y with Y = 2k)
 #define R_NEED  0x01
 #define R_DROP  0x02
@@ -1603,6 +1604,7 @@ static void loop_align_check(word ibc) {
 #define R_FUSED 0xA0
 #define R_KEEPS 0xB0              // arm: kept, and = mem[slot 1] if in x0
 #define R_FUSED3 0xC0             // arm: R_FUSED, d slot 3 (op b i; S d)
+#define R_AXSKIP 0xD0             // arm: R_AX, the next op eaten (* v; + c)
 // rule keys: the op ($20..$7F), BINOP, MULDIV: not bytecode ops ($80..
 // are zjp / calls, but those never get here: only the switch's default
 // and the C below look rules up)
@@ -1951,6 +1953,14 @@ static int rule_guard(word g, const uchar *p) {
   case G_A_APOW2 >> 10:  return arm_accform('p');
   case G_A_AM2S1 >> 10:  return arm_accform('s');
   case G_A_REG3 >> 10:   return arm_inreg(p[2]);
+  case G_A_NADD >> 10: {
+    word nb = (word)(lc_bc + ivm_oplen(lc_code + lc_bc));
+    return nb + 1 < lc_len && lc_code[nb] == '+' && !is_label(nb)
+    #ifndef ARM_MADDV
+           && arm_k(lc_code[nb + 1])
+    #endif
+           ;
+  }
 #endif
   case G_AI_BYTE >> 10:  return ai_hit('b', s, p[1]) != 0xff;
   }
@@ -2005,6 +2015,7 @@ again:
 #ifdef HOSTSIM
   case R_KEEPS:  acc_keep(); if (acc_at == ACC_AX) acc_s = p[0]; break;
   case R_FUSED3: acc_drop(); acc_ps(p[2]); lc_rskip = 2; break;
+  case R_AXSKIP: acc_ax(); lc_rskip = 2; break;
 #endif
   case R_FUSED:                              // op v; S d: d pending, Y A
     acc_drop(); acc_ps(p[1]);
@@ -4133,6 +4144,7 @@ static uchar arm_acc(void) {
 //   _ABLX          bl the x / y lib routine (operand 1: its id)
 //   _AMOVO         movz x9, #operand 1 (O: a char)
 //   _APS2          ACC = slot operand 2, pending (C)
+//   _AMADD d n m a madd d, n, m, a: d = n * m + a
 //   _ASH   f d n   by a const (slot 1's; f upper case: ACC's, a pending
 //                  one): f 'r' lsr #k (/ 2^k), 'l' lsl #k (* 2^k), 'm'
 //                  and #2^k - 1 (% 2^k), 'a' and #c (& 2^m - 1), 'x' add
@@ -4161,6 +4173,7 @@ static uchar arm_acc(void) {
 #define _AMOVO "\xFA"
 #define _APS2  "\xFB"
 #define _ASH   "\xFC"
+#define _AMADD "\xFD"
 #define AT_ALU  0xF0
 #define AT_ALUI 0xF1
 #define AT_CMP  0xF2
@@ -4174,6 +4187,7 @@ static uchar arm_acc(void) {
 #define AT_MOVO 0xFA
 #define AT_PS2  0xFB
 #define AT_SH   0xFC
+#define AT_MADD 0xFD
 #define RX0    "\0"
 #define RX1    "\x01"
 #define RX2    "\x02"
@@ -4276,6 +4290,13 @@ static const JitRule arm_rules[] = {
   RULE('*', G_A_APOW2, R_AX, _ASH "L" RX0 RS1),
   RULE('*', G_A_AM2S1, R_AX, _ASH "X" RX0 RS1),
   RULE('&', G_A_MASK, R_AX, _ASH "a" RX0 RACC),
+
+  // * v; + c, c a const (the + not a label): madd, the + eaten. The
+  // driver: slot 2 = c. After the shifts: 3 * x + 1 stays add ..., lsl
+  // #1; add #1. Not + a variable: matmul's i * 60 + k as a madd feeding
+  // a load's address measured 2x slower (mul, add: fine). -DARM_MADDV:
+  // + a variable too (to measure on another core)
+  RULE('*', G_A_NADD, R_AXSKIP, _AMADD RX0 RACC RS1 RS2),
 
   // ( [ b i; S d (d in a register): loaded straight into it, ACC = d
   // pending, the S eaten. The driver: slot 3 = d
@@ -4463,6 +4484,13 @@ static void arm_tpl(const uchar *t, uchar len, const uchar *p, uchar op) {
       break;
     case AT_MOVO: arm_em(AR_MOV | (unsigned)p[0] << 5 | 9); break;
     case AT_PS2: acc_ps(p[1]); break;
+    case AT_MADD: {
+      unsigned a;
+      d = arm_spec(*t++, p, &prev); n = arm_spec(*t++, p, &prev);
+      m = arm_spec(*t++, p, &prev); a = arm_spec(*t++, p, &prev);
+      arm_em(0x9B000000u | m << 16 | a << 10 | n << 5 | d);
+      break;
+    }
     case AT_SH: {
       unsigned long v;
       c = *t++;
