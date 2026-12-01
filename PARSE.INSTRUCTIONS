@@ -241,7 +241,9 @@ TESTS
   While working on a change (Claude: always):
     - first the tests the change is about: ./ptest NAME (a few, a glob),
       to find problems in what we're implementing
-    - often: ./ptest-host (~1 min), as many times as useful
+    - often: ./ptest-host (~10 min with arm's timings), as many times
+      as useful. NOT a check of the VMs' speed: its ivm counts ops, it
+      has no asm / fix / zsim cycles, no cc65 oscar
     - a full ./ptest only when the change is done and discussed: it
       checks we didn't break anything else. Never start one in the
       middle of a discussion, and never wait on one to go on: it takes
@@ -298,6 +300,44 @@ TESTS
   tested, why, the expected results; each case
      printf("name:\texpected\n\t\t");  then the actual values, printf("\n")
   gcc on the same file is the reference where possible.
+
+BUGS AND CHANGES (Claude: always)
+  A bug found (even outside the task, even a known limitation):
+    - a test for it right away: test-NAME.c, the RIGHT expected output
+      in test-NAME.out, header "KNOWN BUG (to fix)": what goes wrong,
+      the fix idea. Variables, not consts (-O folds them away)
+    - see it fail, then check it in BY ITSELF (no fix, no other files):
+      that's the OK. Tracked from then on by ./ptest, not by notes
+
+  Explaining a bug or a fix, in this order (things I can see,
+  reproduce, from the source):
+    - one plain sentence first: what the compiler / JIT did wrong, what
+      it does now ("g(b, 2) was an unprotected plain call inside ft's
+      staged tail call; g's own T overwrote the staged a + 1; now it's
+      an R"). Not mechanisms first (bands, @TAIL ...)
+    - the C source line it's about
+    - the bytecode, before / after (parse.x -O -c c.bnf: BYTECODE after
+      opt), the bytes that changed marked
+    - the code that decides it (file:line, the few lines)
+    - the commands to reproduce it, the ptest lines they print
+
+  Before "check in?" (a change must convince me):
+    - HEAD vs new, built and run one after the other: HEAD in a
+      scratch git worktree (the checked-in .result files can be older
+      than HEAD). The full ./ptest, all backends, on everything the
+      change can touch (compiler / VM / ivm-gen.c: everything)
+    - every output checked against the expected one (.out / .expect /
+      clang / oscar64), right <-> wrong per test and backend; never
+      just "DIFFERS went away"
+    - the report: regressions FIRST (right -> wrong, slower, bigger:
+      every backend, the VMs too), then what got better, then the
+      evidence: per test the expected output and every backend's
+      ptest line, HEAD and new, each row naming its test
+    - a claim without its ptest line is not a claim. A known
+      regression: not ready, say so
+    - one fix per change: if part of it alone fixes the bug, say so
+      and ask before bundling the rest (its cost may be the regression)
+    - I shouldn't have to run ptest to find what the report missed
 
 OPEN / NEXT: JIT loops (test-loop-*.c, ./ptest 'loop-*')
   - The family: one loop form each, same work (10000 rounds). Cycles
