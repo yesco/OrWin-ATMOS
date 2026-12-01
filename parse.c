@@ -544,6 +544,8 @@ typedef struct {
   uchar reg_save;
   uchar func_vec;     // vector of the function matched by \i in THIS frame (for \v)
   uchar arg_i;        // call args stored so far (rule Z, for \k)
+  uchar rsave;        // \i emitted R's save for this call, \v the call:
+                      // 1 its args on the proxy, 2 in its frame
   uchar rec;          // the symbol \i / \m matched here (0xff none): its
                       // struct (ret_slot) is \m's start (here or parent)
   uchar rec_save;     // rec at alt entry (a failed "\m\?c" alt: undone)
@@ -596,7 +598,6 @@ static uchar undef_kind;           // sticky: 0 none, 1 undefined var, 2 functio
 static word  nerr;                 // \! errors reported (no .ivm then)
 static word  err_at;               // the last one's position (+1): reported
 static word  err_num;              // a number > 65535: where reported (+1)
-static word  err_call;             // a nested call: its code (+1) reported
 static void  err_statement(word s0);
 static void  check_consts(word from);
 static void  err_here(const char *msg);
@@ -1050,10 +1051,18 @@ static uchar pure_code(word pc, word end, uchar self, uchar tmp) {
     op = *p;
     if (!(n = ivm_oplen(p))) return 0;
 
-    // itself: "T nn vec", "R nn vec size", adds nothing new
-    if (op == 'T' || op == 'R') {
+    // itself: "T nn vec", adds nothing new
+    if (op == 'T') {
       if (self == 0xff || p[2] != self) return 0;
       continue;
+    }
+
+    // R vec nn fsz (the save), R vec|0x80 (the call): itself adds
+    // nothing new, another function's call is a call (below)
+    if (op == 'R') {
+      v = p[1] & 0x3f;
+      if (v == self || !(p[1] & 0x80)) continue;
+      op = (uchar)(0xC0 | v);
     }
 
     // call: only to an earlier pure one (asks it: once, then known)
@@ -1183,55 +1192,131 @@ static void fold_return(word from, uchar tmp) {
 // ------------------------------------------------------------
 // NESTED CALLS
 
-// call_check - a call nested in a call's args, both staging into one
-// frame: f(a, f(b, c)), ack(m - 1, ack(m, n - 1)). The args but the
-// last are stored in the callee's frame (a self call: the tail proxy)
-// before the call; the inner call's overwrite the outer's. An error.
+// reaches - does v's code call f, itself or deeper (h -> g -> f)?
+// Callees are compiled first: their code is there to look at.
 //
-// Run as a call is emitted (\v): its function's code so far, the calls
-// before it judged. A call to that frame takes its own staged args; one
-// finding more staged than it takes: an outer call's are there too.
-// The call being emitted isn't judged: a pure inner call may still be
-// folded (-O, fold_call) and its code gone; its outer call sees it if
-// it stays.
+//   v  the function about to be called
+//   f  the one whose frame has staged args
+static uchar reaches(uchar v, uchar f) {
+  uchar seen[MAX_VECTORS / 8], st[MAX_VECTORS], n = 0, u, c, op;
+  word pc, s, e, k;
+
+  memset(seen, 0, sizeof(seen));
+  seen[v >> 3] |= (uchar)(1 << (v & 7));
+  st[n++] = v;
+  while (n) {
+    u = st[--n];
+    s = vectors[u];
+    if (s >= (word)bin_ptr) continue;             // the proxy, not compiled
+
+    // its body: up to the next function, or the code so far
+    e = bin_ptr;
+    for (c = 0; c < nvector; c++)
+      if (vectors[c] > s && vectors[c] < e) e = vectors[c];
+
+    // its calls: plain, R's
+    for (pc = s; pc < e; pc += k) {
+      op = bin[pc];
+      if (!(k = ivm_oplen(bin + pc))) k = 1;
+      if (op >= 0xC0) c = op & 0x3f;
+      else if (op == 'R' && (bin[pc + 1] & 0x80)) c = bin[pc + 1] & 0x3f;
+      else continue;
+      if (c == f) return 1;
+      if (c < nvector && !(seen[c >> 3] & (1 << (c & 7)))) {
+        seen[c >> 3] |= (uchar)(1 << (c & 7));
+        st[n++] = c;
+      }
+    }
+  }
+  return 0;
+}
+
+static word warn_call;          // a nested call warned (+1): once per place
+static word err_call;           // ... or reported (+1)
+
+// call_save - \i on "f(": does this call need a frame given back?
+// - a self-call, not a tail one (recursion: R, not T)
+// - nested in the args of another call to f that has staged some:
+//   foo(a, foo(b, c)), ack(m - 1, ack(m, n - 1))
+// - nested in the args of a call to another function it reaches:
+//   foo(x, g(y)), g calls foo (h -> g -> foo too)
+//
+// Then R's save goes here, before the args, and \v emits the call
+// (cur.rsave pairs them: 1 the args on the proxy, 2 a plain call's).
+// The save is f's frame: the self or nested call's own, else the one
+// it reaches. Nested: a warning, it works but is slow.
+//
+// The save is the frame of a self-call so far (header, params,
+// locals, temps): what's allocated later isn't live across the call.
+// Another function's: its header and params, the staged args.
+//
+//   a  the grammar at \i: a tail call's alt has \v X, return f(...);
+static void call_save(const uchar *a) {
+  extern void emit_recurse_save(uchar vec, uchar fsz);
+  uchar v = cur.func_vec, j, f, sf = 0xff, n;
+  word at;
+
+  // not a call, or outside a function
+  cur.rsave = 0;
+  if (v == 0xff || last_func_vec == 0xff) return;
+
+  // self: R, unless a tail call (T)
+  if (v == last_func_vec) {
+    while (*a && *a != HIDIR('v')) a++;
+    if (*a && a[1] == 'X') return;
+    cur.rsave = 1;
+    sf = v;
+  }
+
+  // nested: an outer call (its \i frame) with staged args (its Z), to
+  // v or to a function v reaches. One frame to save.
+  for (j = 1; j < sp; j++) {
+    f = stack[j - 1].func_vec;
+    if (!stack[j].arg_i || f == 0xff || f == sf) continue;
+    if (f != v && !reaches(v, f)) continue;
+    if (sf != 0xff) {
+      if (abs_pos() >= err_call) {                  // backtracking: again
+        err_call = (word)(abs_pos() + 1);
+        err_here("nested calls: two frames to save (use a variable)");
+      }
+      return;
+    }
+    sf = f;
+    cur.rsave = f == v ? 1 : 2;
+    at = abs_pos();
+    if (!vn_again && at >= warn_call) {
+      warn_call = (word)(at + 1);
+      say_here('W', (uchar *)"nested call: a frame saved and restored, slow (a variable is faster)");
+    }
+  }
+  if (!cur.rsave) return;
+
+  n = (uchar)(3 + frame_nparams[sf]);           // the last param: FR_ACC (3)
+  if (sf == last_func_vec) n = (uchar)(next_slot - frame_base[sf]);
+  emit_recurse_save(sf, n);
+}
+
+// call_check - the frames whose staged args stay live across this
+// call (a straddle: f(x, g(y)), x staged in f's frame while g runs)
+// get their own cells (-O: fexcl, not packed).
+//
+// Run as a call is emitted (\v): its function's code so far.
+//
+// The same function nested (f(a, f(b, c))) isn't one: R saves and
+// restores, see call_save.
 //
 //   v  the function being called
 static void call_check(uchar v) {
   extern uchar recurse_vec, fexcl[];
   word pc, n;
-  uchar op, b, e, k, i, pend = 0, f = v;
+  uchar op, b, e, k, i;
 
   if (v == 0xff || last_func_vec == 0xff) return;
-  if (v == last_func_vec) f = recurse_vec;      // staged on the proxy
-  if (f == 0xff) return;
-  // its staged args: its params (the proxy's: MAX_PARAMS)
-  b = (uchar)(frame_base[f] + 4);
-  e = (uchar)(b + (f == recurse_vec ? MAX_PARAMS : frame_nparams[f]));
-  pc = vectors[last_func_vec];
-  if (pc > (word)bin_ptr) return;
-  for (; pc < (word)bin_ptr; pc += n) {
-    op = bin[pc];
-    if (!(n = ivm_oplen(bin + pc))) n = 1;
-    k = 0xff;                                    // a call into f: its args
-    if (op == 'S' && bin[pc + 1] >= b && bin[pc + 1] < e)
-      pend++;
-    else if (op >= 0xC0 && f != recurse_vec && (op & 0x3f) == f)
-      k = frame_nparams[f];
-    else if ((op == 'R' || op == 'T') && f == recurse_vec)
-      k = bin[pc + 1];
-    if (k == 0xff) continue;
-    k = k ? (uchar)(k - 1) : 0;                  // the last: in ACC
-    if (pend > k && pc >= err_call) {          // each scan sees it again
-      err_call = (word)(pc + 1);
-      err_here("nested call: f(a, f(b, c)) overwrites a (use a variable)");
-    }
-    pend = pend > k ? (uchar)(pend - k) : 0;
-  }
+  if (vectors[last_func_vec] > (word)bin_ptr) return;
 
-  // a straddle: args staged for another function i (its calls after
-  // this one) while this call runs: i's frame its own cells (-O)
+  // args staged for another function i (its calls after this one)
   for (i = 0; i < nvector; i++) {
-    if (i == f || i == recurse_vec || fexcl[i]) continue;
+    if (i == v || i == recurse_vec || fexcl[i]) continue;
     b = (uchar)(frame_base[i] + 4);
     e = (uchar)(b + frame_nparams[i]);
     for (pc = vectors[last_func_vec], k = 0; pc < (word)bin_ptr; pc += n) {
@@ -1371,23 +1456,21 @@ static uchar *run_production(uchar *p) {
         }
       } else switch (e) {
 
-      // \v - call: same function as current => T or R (self-tail or
-      // self-recurse). Shared by plain call-expressions too, e.g.
-      // f(g()) — the "return f();" rule in c.bnf (the only place this
-      // is really a tail call) adds its own trailing X, not here, so
-      // p[1]=='X' (peeking at the byte right after this directive,
-      // still unprocessed) is exactly "am I that rule": T there, R
-      // everywhere else self-referential. Not self: a normal call.
+      // \v - call:
+      // - R's call, when \i emitted its save (recursion, nested calls:
+      //   see call_save)
+      // - T, a self-tail call: the "return f();" rule in c.bnf adds
+      //   its own trailing X, so p[1]=='X' (the byte right after this
+      //   directive) is exactly "am I that rule"
+      // - else a normal call
       case HIDIR('v'):
         call_check(cur.func_vec);
-        if (cur.func_vec != 0xff && cur.func_vec == last_func_vec) {
-          if (p[1] == 'X') {
-            extern void emit_self_tail(uchar vec);
-            emit_self_tail(cur.func_vec);
-          } else {
-            extern void emit_self_recurse(uchar vec);
-            emit_self_recurse(cur.func_vec);
-          }
+        if (cur.rsave) {
+          extern void emit_recurse_call(uchar vec, uchar staged);
+          emit_recurse_call(cur.func_vec, cur.rsave == 1);
+        } else if (cur.func_vec != 0xff && cur.func_vec == last_func_vec) {
+          extern void emit_self_tail(uchar vec);
+          emit_self_tail(cur.func_vec);
         } else {
           emitop(0xC0 | (cur.func_vec & 0x3f));
 #ifdef IVM_PEVAL
@@ -1530,11 +1613,13 @@ static uchar *run_production(uchar *p) {
       case HIDIR('k'):
         cv = (sp >= 1) ? stack[sp - 1].func_vec : 0xff;
         if (cv == 0xff) FAIL("call of unknown function");
-        if (cv == last_func_vec) {
-          // self-tail: args can't land directly in cv's own param slots —
-          // a later arg may still need the old value of an earlier one
-          // this call is overwriting. Stage them on the tail proxy frame
-          // instead; T itself copies proxy -> real params. See emit_self_tail.
+        if (cv == last_func_vec || stack[sp - 1].rsave == 1) {
+          // self (T, R) or nested (R): args can't land directly in cv's
+          // own param slots — a later arg may still need the old value
+          // of an earlier one this call is overwriting, or an outer
+          // call's staged args are there. Stage them on the tail proxy
+          // frame instead; T R copy proxy -> real params. See
+          // emit_self_tail, call_save.
           extern void recurse_ensure(void);
           extern uchar recurse_vec;
           recurse_ensure();
@@ -2470,6 +2555,7 @@ static void push(uchar r) {
   cur.func_vec = 0xff;
   cur.rec = 0xff;
   cur.arg_i = 0;
+  cur.rsave = 0;
   cur.npatch = 0;
   cur.mark = 0;
   cur.result = 0;
@@ -2801,7 +2887,10 @@ int run() {
     adv = 2;
   }
 
-  else if (c == HIDIR('i')) ok = match_ident();
+  else if (c == HIDIR('i')) {
+    ok = match_ident();
+    if (ok) call_save(a);
+  }
   else if (c == HIBIT('+')) ok = match_ident_decl();
   else if (c == HIDIR('f')) ok = match_ident_func_decl();
   else if (c == HIDIR('p')) ok = match_param_decl();

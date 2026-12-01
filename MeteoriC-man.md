@@ -126,7 +126,8 @@ compiler. It's now, working for generating .sim files for `sim65`.
 ### Non-goals
 
 - NO: Full ANSI C, or compiling existing C programs unchanged.
-- NO: Dynamic stack: recursion, reentrant functions.
+- NO: A call stack. Recursion works, but by copying a frame out to the
+  heap ([Recursion](#recursion)): slow, not reentrant.
 - NO: `long`, floating point, signed arithmetic.
 - NO: Full standard library.
 - NO: Classic optimizing compiler (AST, IR, register allocation).
@@ -519,21 +520,33 @@ struct pt *mk(int x) { ... return p; }      /* a pointer result */
   dropped (body → `X` stub, frame slots freed; the vector table entry
   remains). See [Unused functions](#unused-functions-gen_drop_unused-under--o).
 
-**NOTE: no recursion, except a pure self-tail call.** A function
-calling itself (directly or not) in a non-tail position overwrites its
-own frame and does not come back:
+### Recursion
+
+A function may call itself. Each function still has one fixed frame:
+a recursive call saves it to the heap first and puts it back when the
+call returns (op `R`, [see below](#recursion-op-r)).
 
 ```c
 int fact(int n) { if (n <= 1) return 1; return n * fact(n - 1); }
-/* fact(5) runs forever: the multiply, not the call, is the last thing */
+int fib(int n)  { if (n <= 1) return n; return fib(n - 1) + fib(n - 2); }
 ```
 
-Write it as a loop ([`man-func.c`](Tests/Compiler/man-func.c): `fact` with a `while`).
+A call nested in the arguments of another call to the same function
+works the same way:
 
-A **self-tail call** — `return f(...);` where the call is the whole
-statement and `f` is the function currently being compiled — is
-recognized and compiled as a jump instead: the function's own frame is
-reused in place, so this one works at any depth, on every backend:
+```c
+int foo(int a, int b) { return a + b; }
+int ack(int m, int n) {
+  if (m == 0) return n + 1;
+  if (n == 0) return ack(m - 1, 1);
+  return ack(m - 1, ack(m, n - 1));
+}
+foo(x, foo(y, foo(z, w)));      /* x + y + z + w */
+```
+
+A **self-tail call**, `return f(...);` where the call is the whole
+statement and `f` is the function being compiled, is cheaper: a jump
+reusing the frame in place (op `T`), no heap, any depth:
 
 ```c
 int gcd(int a, int b) {
@@ -542,11 +555,47 @@ int gcd(int a, int b) {
 }
 ```
 
-See [`test-fun-tail.c`](test-fun-tail.c), and [Tail calls](#tail-calls)
-for the op (`T`) and its cost on each backend.
+A call nested in the args of a call to a function it reaches (calls,
+or calls something that calls) works too: the compiler sees `g`'s code
+(callees are compiled first) and saves `foo`'s frame around `g`:
 
-*TODO: report any other call of a function to itself as an error;
-later, maybe: general recursion with frames on a stack.*
+```c
+int g(int a) { return foo(a, a); }
+foo(x, g(y));                   /* warning: nested call ... slow */
+```
+
+**Don't nest calls when you can avoid it: it's safer and faster.**
+Every nested call that needs a frame saved gets a warning (it works,
+but it's a `malloc`, a copy out and a copy back). A variable costs
+nothing:
+
+```c
+t = g(y);
+foo(x, t);                      /* no save, no warning */
+foo(g(y), x);                   /* fine too: g runs before any arg is staged */
+```
+
+Limitations:
+
+- Two different frames to save around one call is an error:
+  `foo(x, bar(y, g(z)))` where `g` calls both `foo` and `bar`
+  ([`test-fun-straddle-two-err.c`](test-fun-straddle-two-err.c)).
+- Mutual recursion can't be written: no prototypes.
+- Slow: each level is a `malloc` and a `free` in the VM, and copies
+  the frame (header, params, locals so far) out and back. fib on the
+  VM: about 35x cc65 ([`test-fun-recurse.c`](test-fun-recurse.c)).
+- The depth is limited by the heap ("[IVM] R: out of memory").
+- The 6502 JIT doesn't do `R` yet: recursion that isn't folded at
+  compile time gives wrong results there. With constant args `-O`
+  usually runs it at compile time
+  ([`test-fun-recurse-const.c`](test-fun-recurse-const.c)).
+
+See [`test-fun-recurse.c`](test-fun-recurse.c),
+[`test-fun-nested-recurse.c`](test-fun-nested-recurse.c),
+[`test-fun-straddle-indirect.c`](test-fun-straddle-indirect.c),
+[`test-call-nested.c`](test-call-nested.c) and
+[`test-fun-tail.c`](test-fun-tail.c), and [Tail calls](#tail-calls)
+for `T`'s cost on each backend.
 
 Examples: [`man-func.c`](Tests/Compiler/man-func.c), errors: [`man-stmt-err.c`](Tests/Compiler/man-stmt-err.c).
 
@@ -1001,6 +1050,28 @@ this form.
 
 A call is cheap in bytecode; on the VMs it costs about two loop rounds.
 
+### Recursion (op `R`)
+
+A recursive call, or one nested in the args of another call to the
+same function, is two ops:
+
+```
+R vec nn fsz    at "f(": save f's frame (fsz slots) and the args the
+                outer call has staged on the proxy (nn-1)
+...             the args, staged on the proxy (as for T)
+R vec|$80       the call: proxy -> params, ACC last; its return puts
+                the frame and the proxy's args back
+R vec|$C0       the same, vec's args in its frame (a plain call's): the
+                save was another function's, one vec reaches
+```
+
+The parser pairs them: saves nest, each call takes the latest. 6 bytes
+a call site (a plain call is 1). Backends:
+
+- `ivm`, `asm`, `fix`: a malloc'd record per level (`recurse_stack`)
+- `arm`: the saved slots on the native stack
+- 6502 JIT: not yet
+
 ### Tail calls
 
 A self-tail call (see [Functions](#functions)) compiles to `T nn vec
@@ -1118,8 +1189,9 @@ built, `-DIVM_OPT`), value numbering 2.1 KB, CSE 3.5 KB (not built,
 
 ### Unused functions optimizations (`gen_drop_unused`, under `-O`)
 
-Because frames are a static FORTRAN-style stack and there is no
-recursion or forward calls, the call graph is a DAG. From `main` (or
+Because frames are a static FORTRAN-style stack and there are no
+forward calls, the call graph is a DAG (but for self-recursion: a
+function calling itself). From `main` (or
 the program entry) the compiler marks every reachable function; the
 rest are unused.
 
@@ -1153,7 +1225,7 @@ image in full.
 
 |                                                                        | instead                      |
 | ---------------------------------------------------------------------- | ---------------------------- |
-| recursion (except a pure self-tail call, [see above](#tail-calls))     | loops (silent: hangs)        |
+| nested calls needing two frames saved: `foo(x, bar(y, g(z)))`         | `t = g(z);` first (error)    |
 | prototypes                                                             | define callee first          |
 | `long` `float` `typedef` `enum` `union`                                |                              |
 | unary `-` on variables, `~`                                            | `0 - x`, `x ^ 0xffff`        |

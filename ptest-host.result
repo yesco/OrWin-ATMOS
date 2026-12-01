@@ -1,761 +1,1439 @@
-= src e434bc3761b8
+= src f212d27bc440
 === ./ptest 42
-=             4 ops    (   35 B,     4 BC) - ivm   - test-42
-=         norun        (   68 B)           - zpjit - test-42  1.94 B/BC
-=         norun        (   69 B)           - ztap  - test-42  1.97 B/BC
-=            35 cycles (   19 B)           - hjit  - test-42  0.54 B/BC
-=             - native (  280 B)           - arm   - test-42  8.00 B/BC
+=           4 ops (   38 B) - pc-O0   - test-42  7 BC
+=           4 ops (   35 B) - ivm     - test-42  4 BC
+=       norun     (   68 B) - zpjit   - test-42   1.94 B/ivm
+=       norun     (   69 B) - ztap    - test-42   1.97 B/ivm
+=          35 cyc (   19 B) - hjit    - test-42   4.75 B/BC 
+=         559 us  (  273 B) - arm     - test-42   7.80 B/ivm
+=         536 us  (  273 B) - arm-Or  - test-42   7.80 B/ivm
+=       7,629 us  ( 4144 B) - clang   - test-42  118.40 B/ivm
+=         531 us  (  600 B) - clang.s - test-42  17.14 B/ivm
 === ./ptest addr
-=           162 ops    (  343 B,   267 BC) - ivm   - test-addr
-=         norun        ( 1003 B)           - zpjit - test-addr  2.92 B/BC
-=         norun        (  990 B)           - ztap  - test-addr  2.89 B/BC
-=         1,746 cycles (  995 B)           - hjit  - test-addr  2.90 B/BC
-=             - native ( 1896 B)           - arm   - test-addr  DIFFERS 1/6  5.53 B/BC
-=               ./jit-arm.x -tarm -oTMP/test-addr.arm.x TMP/test-addr.ivm && TMP/test-addr.arm.x
+=         163 ops (  355 B) - pc-O0   - test-addr  279 BC
+=         162 ops (  343 B) - ivm     - test-addr  267 BC
+=       norun     ( 1003 B) - zpjit   - test-addr   2.92 B/ivm
+=       norun     (  990 B) - ztap    - test-addr   2.89 B/ivm
+=       1,746 cyc (  995 B) - hjit    - test-addr   3.73 B/BC 
+=         535 us  ( 1857 B) - arm     - test-addr   5.41 B/ivm  DIFFERS 1/6
+=             ./jit-arm.x -tarm -oTMP/test-addr.arm.x TMP/test-addr.ivm && TMP/test-addr.arm.x
+=         529 us  ( 1705 B) - arm-Or  - test-addr   4.97 B/ivm  DIFFERS 1/6
+=             ./jit-arm.x -tarm -Or -oTMP/test-addr.arm-Or.x TMP/test-addr.ivm && TMP/test-addr.arm-Or.x
+=       7,553 us  ( 5304 B) - clang   - test-addr  15.46 B/ivm
+=         530 us  ( 1336 B) - clang.s - test-addr   3.90 B/ivm
 === ./ptest array
-=           229 ops    (  571 B,   490 BC) - ivm   - test-array
-=         norun        ( 1415 B)           - zpjit - test-array  2.48 B/BC
-=         norun        ( 1402 B)           - ztap  - test-array  2.46 B/BC
-=         3,268 cycles ( 1237 B)           - hjit  - test-array  2.17 B/BC
-=             - native ( 2168 B)           - arm   - test-array  3.80 B/BC
+=         250 ops (  601 B) - pc-O0   - test-array  520 BC
+=         229 ops (  571 B) - ivm     - test-array  490 BC
+=       norun     ( 1415 B) - zpjit   - test-array   2.48 B/ivm
+=       norun     ( 1402 B) - ztap    - test-array   2.46 B/ivm
+=       3,268 cyc ( 1237 B) - hjit    - test-array   2.52 B/BC 
+=         540 us  ( 2113 B) - arm     - test-array   3.70 B/ivm
+=         559 us  ( 1937 B) - arm-Or  - test-array   3.39 B/ivm
+=       8,102 us  ( 6024 B) - clang   - test-array  10.55 B/ivm  DIFFERS 1/20
+=             clang -O2 -s -w -o TMP/test-array.clang.x TMP/test-array.c putn.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-array.clang.x
+=         569 us  ( 2016 B) - clang.s - test-array   3.53 B/ivm  DIFFERS 1/20
+=             clang -O2 -s -w -static -nostdlib -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro -o TMP/test-array.clang.s.x TMP/test-array.c putn.c clang-mini.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-array.clang.s.x
 === ./ptest arrayinit
-=           133 ops    (  473 B,   371 BC) - ivm   - test-arrayinit
-=         norun        (  934 B)           - zpjit - test-arrayinit  1.97 B/BC
-=         norun        (  923 B)           - ztap  - test-arrayinit  1.95 B/BC
-=           972 cycles (  732 B)           - hjit  - test-arrayinit  1.55 B/BC
-=             - native ( 1808 B)           - arm   - test-arrayinit  3.82 B/BC
+=         152 ops (  498 B) - pc-O0   - test-arrayinit  396 BC
+=         133 ops (  473 B) - ivm     - test-arrayinit  371 BC
+=       norun     (  934 B) - zpjit   - test-arrayinit   1.97 B/ivm
+=       norun     (  923 B) - ztap    - test-arrayinit   1.95 B/ivm
+=         972 cyc (  732 B) - hjit    - test-arrayinit   1.97 B/BC 
+=         546 us  ( 1761 B) - arm     - test-arrayinit   3.72 B/ivm
+=         507 us  ( 1681 B) - arm-Or  - test-arrayinit   3.55 B/ivm
+=       7,513 us  ( 5840 B) - clang   - test-arrayinit  12.35 B/ivm  DIFFERS 2/18
+=             clang -O2 -s -w -o TMP/test-arrayinit.clang.x TMP/test-arrayinit.c putn.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-arrayinit.clang.x
+=         499 us  ( 1928 B) - clang.s - test-arrayinit   4.08 B/ivm  DIFFERS 2/18
+=             clang -O2 -s -w -static -nostdlib -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro -o TMP/test-arrayinit.clang.s.x TMP/test-arrayinit.c putn.c clang-mini.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-arrayinit.clang.s.x
 === ./ptest bench-striped-struct
-=       110,155 ops    (  199 B,   145 BC) - ivm   - test-bench-striped-struct
-=         norun        ( 1107 B)           - zpjit - test-bench-striped-struct  5.56 B/BC
-=         norun        ( 1094 B)           - ztap  - test-bench-striped-struct  5.50 B/BC
-=     2,979,815 cycles (  855 B)           - hjit  - test-bench-striped-struct  4.30 B/BC
-=             - FAILED                     - arm   - test-bench-striped-struct
-=               ./jit-arm.x -tarm -oTMP/test-bench-striped-struct.arm.x TMP/test-bench-striped-struct.ivm && TMP/test-bench-striped-struct.arm.x
+=     122,924 ops (  208 B) - pc-O0   - test-bench-striped-struct  154 BC
+=     110,155 ops (  199 B) - ivm     - test-bench-striped-struct  145 BC
+=       norun     ( 1107 B) - zpjit   - test-bench-striped-struct   5.56 B/ivm
+=       norun     ( 1094 B) - ztap    - test-bench-striped-struct   5.50 B/ivm
+=   2,979,815 cyc (  855 B) - hjit    - test-bench-striped-struct   5.90 B/BC 
+=         606 us  ( 1274 B) - arm     - test-bench-striped-struct   6.40 B/ivm
+=         526 us  ( 1066 B) - arm-Or  - test-bench-striped-struct   5.36 B/ivm
+=       7,477 us  ( 6160 B) - clang   - test-bench-striped-struct  30.95 B/ivm
+=         525 us  ( 2264 B) - clang.s - test-bench-striped-struct  11.38 B/ivm
+=== ./ptest big-ack
+=      78,378 us  ( 1001 B) - arm     - test-big-ack   8.94 B/ivm
+=      43,513 us  (  929 B) - arm-Or  - test-big-ack   8.29 B/ivm
+=      31,981 us  ( 5256 B) - clang   - test-big-ack  46.93 B/ivm
+=      25,457 us  ( 1240 B) - clang.s - test-big-ack  11.07 B/ivm
+=== ./ptest big-calls
+=     258,688 us  ( 1434 B) - arm     - test-big-calls   8.15 B/ivm
+=     132,063 us  ( 1386 B) - arm-Or  - test-big-calls   7.88 B/ivm
+=      44,522 us  ( 5576 B) - clang   - test-big-calls  31.68 B/ivm
+=      39,447 us  ( 1288 B) - clang.s - test-big-calls   7.32 B/ivm
+=== ./ptest big-collatz
+=     365,342 us  (  937 B) - arm     - test-big-collatz   6.99 B/ivm
+=     225,011 us  (  905 B) - arm-Or  - test-big-collatz   6.75 B/ivm
+=     139,699 us  ( 5288 B) - clang   - test-big-collatz  39.46 B/ivm
+=     138,410 us  ( 1400 B) - clang.s - test-big-collatz  10.45 B/ivm
+=== ./ptest big-fib
+=     153,481 us  (  841 B) - arm     - test-big-fib   9.34 B/ivm
+=     110,095 us  (  809 B) - arm-Or  - test-big-fib   8.99 B/ivm
+=      81,877 us  ( 5256 B) - clang   - test-big-fib  58.40 B/ivm
+=      75,077 us  ( 1240 B) - clang.s - test-big-fib  13.78 B/ivm
+=== ./ptest big-matmul
+=     239,331 us  ( 1449 B) - arm     - test-big-matmul   7.28 B/ivm
+=      67,582 us  ( 1241 B) - arm-Or  - test-big-matmul   6.24 B/ivm
+=      27,704 us  ( 5600 B) - clang   - test-big-matmul  28.14 B/ivm
+=      20,845 us  ( 1720 B) - clang.s - test-big-matmul   8.64 B/ivm
+=== ./ptest big-qsort
+=     509,905 us  ( 2081 B) - arm     - test-big-qsort   7.25 B/ivm
+=     259,534 us  ( 1753 B) - arm-Or  - test-big-qsort   6.11 B/ivm
+=     263,568 us  ( 5936 B) - clang   - test-big-qsort  20.68 B/ivm
+=     234,565 us  ( 1928 B) - clang.s - test-big-qsort   6.72 B/ivm
+=== ./ptest big-sieve
+=     707,687 us  ( 1081 B) - arm     - test-big-sieve   8.86 B/ivm
+=     219,963 us  ( 1001 B) - arm-Or  - test-big-sieve   8.20 B/ivm
+=     253,262 us  ( 5376 B) - clang   - test-big-sieve  44.07 B/ivm
+=     247,187 us  ( 1400 B) - clang.s - test-big-sieve  11.48 B/ivm
+=== ./ptest big-tail
+=     115,849 us  (  962 B) - arm     - test-big-tail   8.91 B/ivm
+=      55,647 us  (  946 B) - arm-Or  - test-big-tail   8.76 B/ivm
+=      54,986 us  ( 5240 B) - clang   - test-big-tail  48.52 B/ivm
+=      47,845 us  ( 1192 B) - clang.s - test-big-tail  11.04 B/ivm
 === ./ptest break
-=         1,092 ops    (  585 B,   530 BC) - ivm   - test-break
-=         norun        ( 2124 B)           - zpjit - test-break  3.63 B/BC
-=         norun        ( 2111 B)           - ztap  - test-break  3.61 B/BC
-=        10,594 cycles ( 2073 B)           - hjit  - test-break  3.54 B/BC
-=             - native ( 2944 B)           - arm   - test-break  5.03 B/BC
+=       1,237 ops (  671 B) - pc-O0   - test-break  616 BC
+=       1,092 ops (  585 B) - ivm     - test-break  530 BC
+=       norun     ( 2124 B) - zpjit   - test-break   3.63 B/ivm
+=       norun     ( 2111 B) - ztap    - test-break   3.61 B/ivm
+=      10,594 cyc ( 2073 B) - hjit    - test-break   3.91 B/BC 
+=         634 us  ( 2737 B) - arm     - test-break   4.68 B/ivm
+=         632 us  ( 2481 B) - arm-Or  - test-break   4.24 B/ivm
+=       7,826 us  ( 6472 B) - clang   - test-break  11.06 B/ivm
+=         681 us  ( 2472 B) - clang.s - test-break   4.23 B/ivm
 === ./ptest bubble
-=     8,046,305 ops    (  248 B,   201 BC) - ivm   - test-bubble
-=         norun        ( 1123 B)           - zpjit - test-bubble  4.53 B/BC
-=         norun        ( 1112 B)           - ztap  - test-bubble  4.48 B/BC
-=   115,711,169 cycles (  794 B)           - hjit  - test-bubble  3.20 B/BC
-=             - native ( 1488 B)           - arm   - test-bubble  TODO  6.00 B/BC
+=   8,549,805 ops (  262 B) - pc-O0   - test-bubble  215 BC
+=   8,046,305 ops (  248 B) - ivm     - test-bubble  201 BC
+=       norun     ( 1123 B) - zpjit   - test-bubble   4.53 B/ivm
+=       norun     ( 1112 B) - ztap    - test-bubble   4.48 B/ivm
+= 115,711,169 cyc (  794 B) - hjit    - test-bubble   3.95 B/BC 
+=       7,277 us  ( 1562 B) - arm     - test-bubble   6.30 B/ivm  DIFFERS 1/1
+=             ./jit-arm.x -tarm -oTMP/test-bubble.arm.x TMP/test-bubble.ivm && TMP/test-bubble.arm.x
+=       3,689 us  ( 1394 B) - arm-Or  - test-bubble   5.62 B/ivm  DIFFERS 1/1
+=             ./jit-arm.x -tarm -Or -oTMP/test-bubble.arm-Or.x TMP/test-bubble.ivm && TMP/test-bubble.arm-Or.x
+=      10,802 us  ( 5800 B) - clang   - test-bubble  23.39 B/ivm  DIFFERS 1/1
+=             clang -O2 -s -w -o TMP/test-bubble.clang.x TMP/test-bubble.c putn.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-bubble.clang.x
+=       2,774 us  ( 1792 B) - clang.s - test-bubble   7.23 B/ivm  DIFFERS 1/1
+=             clang -O2 -s -w -static -nostdlib -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro -o TMP/test-bubble.clang.s.x TMP/test-bubble.c putn.c clang-mini.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-bubble.clang.s.x
 === ./ptest byte-sieve-array
-=     1,166,671 ops    (  133 B,    89 BC) - ivm   - test-byte-sieve-array
-=         norun        (  462 B)           - zpjit - test-byte-sieve-array  3.47 B/BC
-=         norun        (  449 B)           - ztap  - test-byte-sieve-array  3.38 B/BC
-=    12,814,781 cycles (  274 B)           - hjit  - test-byte-sieve-array  2.06 B/BC
-=             - native (  976 B)           - arm   - test-byte-sieve-array  TODO  7.34 B/BC
+=   1,248,581 ops (  141 B) - pc-O0   - test-byte-sieve-array  97 BC
+=   1,166,671 ops (  133 B) - ivm     - test-byte-sieve-array  89 BC
+=       norun     (  462 B) - zpjit   - test-byte-sieve-array   3.47 B/ivm
+=       norun     (  449 B) - ztap    - test-byte-sieve-array   3.38 B/ivm
+=  12,814,781 cyc (  274 B) - hjit    - test-byte-sieve-array   3.08 B/BC 
+=       2,112 us  ( 1057 B) - arm     - test-byte-sieve-array   7.95 B/ivm
+=       1,207 us  ( 1017 B) - arm-Or  - test-byte-sieve-array   7.65 B/ivm
+=       9,047 us  ( 5600 B) - clang   - test-byte-sieve-array  42.11 B/ivm
+=       1,352 us  ( 1544 B) - clang.s - test-byte-sieve-array  11.61 B/ivm
+=== ./ptest byte-sieve-large
+=           - FAILED        - pc-O0   - test-byte-sieve-large
+=             ./pc TMP/test-byte-sieve-large -O0
+=           - FAILED        - ivm     - test-byte-sieve-large
+=             ./ivm TMP/test-byte-sieve-large
+=       norun     (  691 B) - zpjit   - test-byte-sieve-large   5.23 B/ivm
+=       norun     (  680 B) - ztap    - test-byte-sieve-large   5.15 B/ivm
+=           - FAILED        - hjit    - test-byte-sieve-large
+=             ./ivm-jit.x TMP/test-byte-sieve-large.ivm
+=      13,164 us  ( 1065 B) - arm     - test-byte-sieve-large   8.07 B/ivm
+=       5,016 us  ( 1009 B) - arm-Or  - test-byte-sieve-large   7.64 B/ivm
+=      13,391 us  ( 5528 B) - clang   - test-byte-sieve-large  41.88 B/ivm
+=       5,741 us  ( 1448 B) - clang.s - test-byte-sieve-large  10.97 B/ivm
 === ./ptest byte-sieve-prime
-=     1,166,673 ops    (  132 B,    92 BC) - ivm   - test-byte-sieve-prime
-=         norun        (  691 B)           - zpjit - test-byte-sieve-prime  5.23 B/BC
-=         norun        (  680 B)           - ztap  - test-byte-sieve-prime  5.15 B/BC
-=    14,981,309 cycles (  299 B)           - hjit  - test-byte-sieve-prime  2.27 B/BC
-=             - native (  968 B)           - arm   - test-byte-sieve-prime  TODO  7.33 B/BC
+=   1,248,583 ops (  141 B) - pc-O0   - test-byte-sieve-prime  101 BC
+=   1,166,673 ops (  132 B) - ivm     - test-byte-sieve-prime  92 BC
+=       norun     (  691 B) - zpjit   - test-byte-sieve-prime   5.23 B/ivm
+=       norun     (  680 B) - ztap    - test-byte-sieve-prime   5.15 B/ivm
+=  14,981,309 cyc (  299 B) - hjit    - test-byte-sieve-prime   3.25 B/BC 
+=       2,192 us  ( 1065 B) - arm     - test-byte-sieve-prime   8.07 B/ivm
+=       1,272 us  ( 1009 B) - arm-Or  - test-byte-sieve-prime   7.64 B/ivm
+=       9,507 us  ( 5528 B) - clang   - test-byte-sieve-prime  41.88 B/ivm
+=       1,289 us  ( 1448 B) - clang.s - test-byte-sieve-prime  10.97 B/ivm
+=== ./ptest call-nested
+=         450 ops (  209 B) - pc-O0   - test-call-nested  161 BC
+=          91 ops (  141 B) - ivm     - test-call-nested  91 BC
+=       norun     (  622 B) - zpjit   - test-call-nested   4.41 B/ivm
+=       norun     (  609 B) - ztap    - test-call-nested   4.32 B/ivm
+=         700 cyc (  320 B) - hjit    - test-call-nested   3.52 B/BC   DIFFERS 1/7
+=             ./ivm-jit.x TMP/test-call-nested.ivm
+=         626 us  ( 1217 B) - arm     - test-call-nested   8.63 B/ivm
+=         628 us  ( 1145 B) - arm-Or  - test-call-nested   8.12 B/ivm
+=       8,583 us  ( 5288 B) - clang   - test-call-nested  37.50 B/ivm
+=         569 us  ( 1272 B) - clang.s - test-call-nested   9.02 B/ivm
 === ./ptest char
-=           106 ops    (  161 B,    85 BC) - ivm   - test-char
-=         norun        (  434 B)           - zpjit - test-char  2.70 B/BC
-=         norun        (  423 B)           - ztap  - test-char  2.63 B/BC
-=         1,056 cycles (  213 B)           - hjit  - test-char  1.32 B/BC
-=             - native ( 1032 B)           - arm   - test-char  6.41 B/BC
+=         123 ops (  171 B) - pc-O0   - test-char  95 BC
+=         106 ops (  161 B) - ivm     - test-char  85 BC
+=       norun     (  434 B) - zpjit   - test-char   2.70 B/ivm
+=       norun     (  423 B) - ztap    - test-char   2.63 B/ivm
+=       1,056 cyc (  213 B) - hjit    - test-char   2.51 B/BC 
+=         635 us  ( 1013 B) - arm     - test-char   6.29 B/ivm
+=         630 us  (  997 B) - arm-Or  - test-char   6.19 B/ivm
+=       8,442 us  ( 5624 B) - clang   - test-char  34.93 B/ivm
+=         563 us  ( 1464 B) - clang.s - test-char   9.09 B/ivm
 === ./ptest compare-signed
-=           513 ops    (  881 B,   803 BC) - ivm   - test-compare-signed
-=         norun        ( 2205 B)           - zpjit - test-compare-signed  2.50 B/BC
-=         norun        ( 2192 B)           - ztap  - test-compare-signed  2.49 B/BC
-=         7,152 cycles ( 2188 B)           - hjit  - test-compare-signed  2.48 B/BC
-=             - native ( 2992 B)           - arm   - test-compare-signed  DIFFERS 2/34  3.40 B/BC
-=               ./jit-arm.x -tarm -oTMP/test-compare-signed.arm.x TMP/test-compare-signed.ivm && TMP/test-compare-signed.arm.x
+=         568 ops (  914 B) - pc-O0   - test-compare-signed  836 BC
+=         513 ops (  881 B) - ivm     - test-compare-signed  803 BC
+=       norun     ( 2205 B) - zpjit   - test-compare-signed   2.50 B/ivm
+=       norun     ( 2192 B) - ztap    - test-compare-signed   2.49 B/ivm
+=       7,152 cyc ( 2188 B) - hjit    - test-compare-signed   2.72 B/BC 
+=         613 us  ( 2945 B) - arm     - test-compare-signed   3.34 B/ivm  DIFFERS 2/34
+=             ./jit-arm.x -tarm -oTMP/test-compare-signed.arm.x TMP/test-compare-signed.ivm && TMP/test-compare-signed.arm.x
+=         588 us  ( 2665 B) - arm-Or  - test-compare-signed   3.02 B/ivm  DIFFERS 2/34
+=             ./jit-arm.x -tarm -Or -oTMP/test-compare-signed.arm-Or.x TMP/test-compare-signed.ivm && TMP/test-compare-signed.arm-Or.x
+=       7,960 us  ( 7288 B) - clang   - test-compare-signed   8.27 B/ivm
+=         717 us  ( 2992 B) - clang.s - test-compare-signed   3.40 B/ivm
 === ./ptest const
-=             8 ops    (   59 B,    16 BC) - ivm   - test-const
-=         norun        (   82 B)           - zpjit - test-const  1.39 B/BC
-=         norun        (   83 B)           - ztap  - test-const  1.41 B/BC
-=            35 cycles (   19 B)           - hjit  - test-const  0.32 B/BC
-=             - native (  376 B)           - arm   - test-const  6.37 B/BC
+=           8 ops (   62 B) - pc-O0   - test-const  19 BC
+=           8 ops (   59 B) - ivm     - test-const  16 BC
+=       norun     (   82 B) - zpjit   - test-const   1.39 B/ivm
+=       norun     (   83 B) - ztap    - test-const   1.41 B/ivm
+=          35 cyc (   19 B) - hjit    - test-const   1.19 B/BC 
+=         657 us  (  373 B) - arm     - test-const   6.32 B/ivm
+=         619 us  (  373 B) - arm-Or  - test-const   6.32 B/ivm
+=       8,560 us  ( 4272 B) - clang   - test-const  72.41 B/ivm
+=         611 us  (  600 B) - clang.s - test-const  10.17 B/ivm
 === ./ptest constexpr
-=           126 ops    (  495 B,   402 BC) - ivm   - test-constexpr
-=         norun        (  960 B)           - zpjit - test-constexpr  1.94 B/BC
-=         norun        (  949 B)           - ztap  - test-constexpr  1.92 B/BC
-=           882 cycles (  777 B)           - hjit  - test-constexpr  1.57 B/BC
-=             - native ( 1896 B)           - arm   - test-constexpr  3.83 B/BC
+=         136 ops (  509 B) - pc-O0   - test-constexpr  416 BC
+=         126 ops (  495 B) - ivm     - test-constexpr  402 BC
+=       norun     (  960 B) - zpjit   - test-constexpr   1.94 B/ivm
+=       norun     (  949 B) - ztap    - test-constexpr   1.92 B/ivm
+=         882 cyc (  777 B) - hjit    - test-constexpr   1.93 B/BC 
+=         639 us  ( 1833 B) - arm     - test-constexpr   3.70 B/ivm
+=         592 us  ( 1801 B) - arm-Or  - test-constexpr   3.64 B/ivm
+=       8,206 us  ( 5776 B) - clang   - test-constexpr  11.67 B/ivm  DIFFERS 3/20
+=             clang -O2 -s -w -o TMP/test-constexpr.clang.x TMP/test-constexpr.c putn.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-constexpr.clang.x
+=         574 us  ( 1888 B) - clang.s - test-constexpr   3.81 B/ivm  DIFFERS 3/20
+=             clang -O2 -s -w -static -nostdlib -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro -o TMP/test-constexpr.clang.s.x TMP/test-constexpr.c putn.c clang-mini.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-constexpr.clang.s.x
 === ./ptest cse
-=           161 ops    (  385 B,   333 BC) - ivm   - test-cse
-=         norun        ( 1383 B)           - zpjit - test-cse  3.59 B/BC
-=         norun        ( 1372 B)           - ztap  - test-cse  3.56 B/BC
-=         2,840 cycles ( 1104 B)           - hjit  - test-cse  2.87 B/BC
-=             - native ( 1696 B)           - arm   - test-cse  TODO  4.41 B/BC
+=         162 ops (  391 B) - pc-O0   - test-cse  339 BC
+=         161 ops (  385 B) - ivm     - test-cse  333 BC
+=       norun     ( 1383 B) - zpjit   - test-cse   3.59 B/ivm
+=       norun     ( 1372 B) - ztap    - test-cse   3.56 B/ivm
+=       2,840 cyc ( 1104 B) - hjit    - test-cse   3.32 B/BC 
+=         623 us  ( 1769 B) - arm     - test-cse   4.59 B/ivm
+=         587 us  ( 1593 B) - arm-Or  - test-cse   4.14 B/ivm
+=       8,299 us  ( 5600 B) - clang   - test-cse  14.55 B/ivm
+=         623 us  ( 1600 B) - clang.s - test-cse   4.16 B/ivm
 === ./ptest dispatch-fun
-=        20,006 ops    (   54 B,    15 BC) - ivm   - test-dispatch-fun
-=         norun        (  115 B)           - zpjit - test-dispatch-fun  2.13 B/BC
-=         norun        (  116 B)           - ztap  - test-dispatch-fun  2.15 B/BC
-=       220,353 cycles (   55 B)           - hjit  - test-dispatch-fun  1.02 B/BC
-=             - native (  400 B)           - arm   - test-dispatch-fun  7.41 B/BC
+=   2,010,006 ops (  156 B) - pc-O0   - test-dispatch-fun  117 BC
+=      20,006 ops (   54 B) - ivm     - test-dispatch-fun  15 BC
+=       norun     (  115 B) - zpjit   - test-dispatch-fun   2.13 B/ivm
+=       norun     (  116 B) - ztap    - test-dispatch-fun   2.15 B/ivm
+=     220,353 cyc (   55 B) - hjit    - test-dispatch-fun   3.67 B/BC 
+=         592 us  (  377 B) - arm     - test-dispatch-fun   6.98 B/ivm
+=         558 us  (  369 B) - arm-Or  - test-dispatch-fun   6.83 B/ivm
+=       8,321 us  ( 4192 B) - clang   - test-dispatch-fun  77.63 B/ivm
+=         472 us  (  600 B) - clang.s - test-dispatch-fun  11.11 B/ivm
 === ./ptest dispatch-inc
-=     1,020,006 ops    (  249 B,   214 BC) - ivm   - test-dispatch-inc
-=         norun        (  703 B)           - zpjit - test-dispatch-inc  2.82 B/BC
-=         norun        (  704 B)           - ztap  - test-dispatch-inc  2.83 B/BC
-=     9,269,867 cycles (  849 B)           - hjit  - test-dispatch-inc  3.41 B/BC
-=             - native ( 1560 B)           - arm   - test-dispatch-inc  6.27 B/BC
+=   1,020,006 ops (  252 B) - pc-O0   - test-dispatch-inc  217 BC
+=   1,020,006 ops (  249 B) - ivm     - test-dispatch-inc  214 BC
+=       norun     (  703 B) - zpjit   - test-dispatch-inc   2.82 B/ivm
+=       norun     (  704 B) - ztap    - test-dispatch-inc   2.83 B/ivm
+=   9,269,867 cyc (  849 B) - hjit    - test-dispatch-inc   3.97 B/BC 
+=       3,348 us  ( 1545 B) - arm     - test-dispatch-inc   6.20 B/ivm
+=       1,292 us  ( 1145 B) - arm-Or  - test-dispatch-inc   4.60 B/ivm
+=       8,367 us  ( 4144 B) - clang   - test-dispatch-inc  16.64 B/ivm
+=         585 us  (  600 B) - clang.s - test-dispatch-inc   2.41 B/ivm
 === ./ptest dispatch-loop
-=    10,021,006 ops    (  138 B,   103 BC) - ivm   - test-dispatch-loop
-=         norun        (  415 B)           - zpjit - test-dispatch-loop  3.01 B/BC
-=         norun        (  416 B)           - ztap  - test-dispatch-loop  3.01 B/BC
-=   236,483,237 cycles (  419 B)           - hjit  - test-dispatch-loop  3.04 B/BC
-=             - native (  752 B)           - arm   - test-dispatch-loop  5.45 B/BC
+=  10,021,006 ops (  141 B) - pc-O0   - test-dispatch-loop  106 BC
+=  10,021,006 ops (  138 B) - ivm     - test-dispatch-loop  103 BC
+=       norun     (  415 B) - zpjit   - test-dispatch-loop   3.01 B/ivm
+=       norun     (  416 B) - ztap    - test-dispatch-loop   3.01 B/ivm
+= 236,483,237 cyc (  419 B) - hjit    - test-dispatch-loop   4.07 B/BC 
+=      26,556 us  (  697 B) - arm     - test-dispatch-loop   5.05 B/ivm
+=       5,958 us  (  649 B) - arm-Or  - test-dispatch-loop   4.70 B/ivm
+=       8,917 us  ( 4160 B) - clang   - test-dispatch-loop  30.14 B/ivm
+=         650 us  (  736 B) - clang.s - test-dispatch-loop   5.33 B/ivm
 === ./ptest dispatch-pon
-=     1,010,006 ops    (  148 B,   113 BC) - ivm   - test-dispatch-pon
-=         norun        (  100 B)           - zpjit - test-dispatch-pon  0.68 B/BC
-=         norun        (  101 B)           - ztap  - test-dispatch-pon  0.68 B/BC
-=       220,353 cycles (   46 B)           - hjit  - test-dispatch-pon  0.31 B/BC
-=             - native (  352 B)           - arm   - test-dispatch-pon  2.38 B/BC
+=   1,010,006 ops (  151 B) - pc-O0   - test-dispatch-pon  116 BC
+=   1,010,006 ops (  148 B) - ivm     - test-dispatch-pon  113 BC
+=       norun     (  100 B) - zpjit   - test-dispatch-pon   0.68 B/ivm
+=       norun     (  101 B) - ztap    - test-dispatch-pon   0.68 B/ivm
+=     220,353 cyc (   46 B) - hjit    - test-dispatch-pon   0.41 B/BC 
+=         685 us  (  337 B) - arm     - test-dispatch-pon   2.28 B/ivm
+=         649 us  (  345 B) - arm-Or  - test-dispatch-pon   2.33 B/ivm
+=       8,689 us  ( 4144 B) - clang   - test-dispatch-pon  28.00 B/ivm
+=         633 us  (  600 B) - clang.s - test-dispatch-pon   4.05 B/ivm
 === ./ptest dispatch-switch-ifif
-=             - FAILED                     - ivm   - test-dispatch-switch-ifif
-=               ./ivm TMP/test-dispatch-switch-ifif
-=         norun        ( 1262 B)           - zpjit - test-dispatch-switch-ifif  3.16 B/BC
-=         norun        ( 1249 B)           - ztap  - test-dispatch-switch-ifif  3.13 B/BC
-=       145,724 cycles ( 1294 B)           - hjit  - test-dispatch-switch-ifif  DIFFERS 256/256  3.24 B/BC
-=               ./ivm-jit.x TMP/test-dispatch-switch-ifif.ivm
-=             - FAILED                     - arm   - test-dispatch-switch-ifif
-=               ./jit-arm.x -tarm -oTMP/test-dispatch-switch-ifif.arm.x TMP/test-dispatch-switch-ifif.ivm && TMP/test-dispatch-switch-ifif.arm.x
+=           - FAILED        - pc-O0   - test-dispatch-switch-ifif
+=             ./pc TMP/test-dispatch-switch-ifif -O0
+=           - FAILED        - ivm     - test-dispatch-switch-ifif
+=             ./ivm TMP/test-dispatch-switch-ifif
+=       norun     ( 1262 B) - zpjit   - test-dispatch-switch-ifif   3.16 B/ivm
+=       norun     ( 1249 B) - ztap    - test-dispatch-switch-ifif   3.13 B/ivm
+=     145,724 cyc ( 1294 B) - hjit    - test-dispatch-switch-ifif   3.71 B/BC   DIFFERS 256/256
+=             ./ivm-jit.x TMP/test-dispatch-switch-ifif.ivm
+=           - FAILED        - arm     - test-dispatch-switch-ifif
+=             ./jit-arm.x -tarm -oTMP/test-dispatch-switch-ifif.arm.x TMP/test-dispatch-switch-ifif.ivm && TMP/test-dispatch-switch-ifif.arm.x
+=           - FAILED        - arm-Or  - test-dispatch-switch-ifif
+=             ./jit-arm.x -tarm -Or -oTMP/test-dispatch-switch-ifif.arm-Or.x TMP/test-dispatch-switch-ifif.ivm && TMP/test-dispatch-switch-ifif.arm-Or.x
+=           - FAILED        - clang   - test-dispatch-switch-ifif
+=             clang -O2 -s -w -o TMP/test-dispatch-switch-ifif.clang.x TMP/test-dispatch-switch-ifif.c putn.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-dispatch-switch-ifif.clang.x
+=           - FAILED        - clang.s - test-dispatch-switch-ifif
+=             clang -O2 -s -w -static -nostdlib -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro -o TMP/test-dispatch-switch-ifif.clang.s.x TMP/test-dispatch-switch-ifif.c putn.c clang-mini.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-dispatch-switch-ifif.clang.s.x
 === ./ptest dispatch-switch
-=             - FAILED                     - pc    - test-dispatch-switch
-=               ./pc TMP/test-dispatch-switch
+=           - FAILED        - pc      - test-dispatch-switch
+=             ./pc TMP/test-dispatch-switch
+=           - FAILED        - pc-O0   - test-dispatch-switch
+=             ./pc TMP/test-dispatch-switch -O0
+=           - FAILED        - clang   - test-dispatch-switch
+=             clang -O2 -s -w -o TMP/test-dispatch-switch.clang.x TMP/test-dispatch-switch.c putn.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-dispatch-switch.clang.x
+=           - FAILED        - clang.s - test-dispatch-switch
+=             clang -O2 -s -w -static -nostdlib -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro -o TMP/test-dispatch-switch.clang.s.x TMP/test-dispatch-switch.c putn.c clang-mini.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-dispatch-switch.clang.s.x
 === ./ptest dispatch
-=     1,050,008 ops    (  149 B,   115 BC) - ivm   - test-dispatch
-=         norun        (   85 B)           - zpjit - test-dispatch  0.57 B/BC
-=         norun        (   86 B)           - ztap  - test-dispatch  0.58 B/BC
-=       270,243 cycles (   44 B)           - hjit  - test-dispatch  0.30 B/BC
-=             - native (  344 B)           - arm   - test-dispatch  2.31 B/BC
+=   1,050,008 ops (  152 B) - pc-O0   - test-dispatch  118 BC
+=   1,050,008 ops (  149 B) - ivm     - test-dispatch  115 BC
+=       norun     (   85 B) - zpjit   - test-dispatch   0.57 B/ivm
+=       norun     (   86 B) - ztap    - test-dispatch   0.58 B/ivm
+=     270,243 cyc (   44 B) - hjit    - test-dispatch   0.38 B/BC 
+=         694 us  (  329 B) - arm     - test-dispatch   2.21 B/ivm
+=         646 us  (  329 B) - arm-Or  - test-dispatch   2.21 B/ivm
+=       8,860 us  ( 4144 B) - clang   - test-dispatch  27.81 B/ivm
+=         631 us  (  600 B) - clang.s - test-dispatch   4.03 B/ivm
 === ./ptest empty
-=             3 ops    (   32 B,     3 BC) - ivm   - test-empty
-=         norun        (   64 B)           - zpjit - test-empty  2.00 B/BC
-=         norun        (   65 B)           - ztap  - test-empty  2.03 B/BC
-=            31 cycles (   15 B)           - hjit  - test-empty  0.47 B/BC
-=             - native (  264 B)           - arm   - test-empty  8.25 B/BC
+=           3 ops (   33 B) - pc-O0   - test-empty  4 BC
+=           3 ops (   32 B) - ivm     - test-empty  3 BC
+=       norun     (   64 B) - zpjit   - test-empty   2.00 B/ivm
+=       norun     (   65 B) - ztap    - test-empty   2.03 B/ivm
+=          31 cyc (   15 B) - hjit    - test-empty   5.00 B/BC 
+=         656 us  (  224 B) - arm     - test-empty   7.00 B/ivm
+=         647 us  (  224 B) - arm-Or  - test-empty   7.00 B/ivm
+=       8,544 us  ( 4144 B) - clang   - test-empty  129.50 B/ivm
+=         581 us  (  600 B) - clang.s - test-empty  18.75 B/ivm
 === ./ptest entry
-=            60 ops    (  193 B,   149 BC) - ivm   - test-entry  DIFFERS 2/4
-=               ./ivm TMP/test-entry
-=         norun        (  593 B)           - zpjit - test-entry  3.07 B/BC
-=         norun        (  580 B)           - ztap  - test-entry  3.01 B/BC
-=           345 cycles (  286 B)           - hjit  - test-entry  DIFFERS 2/4  1.48 B/BC
-=               ./ivm-jit.x TMP/test-entry.ivm
-=             - FAILED                     - arm   - test-entry
-=               ./jit-arm.x -tarm -oTMP/test-entry.arm.x TMP/test-entry.ivm && TMP/test-entry.arm.x
+=          69 ops (  215 B) - pc-O0   - test-entry  171 BC  DIFFERS 2/4
+=             ./pc TMP/test-entry -O0
+=          60 ops (  193 B) - ivm     - test-entry  149 BC  DIFFERS 2/4
+=             ./ivm TMP/test-entry
+=       norun     (  593 B) - zpjit   - test-entry   3.07 B/ivm
+=       norun     (  580 B) - ztap    - test-entry   3.01 B/ivm
+=         345 cyc (  286 B) - hjit    - test-entry   1.92 B/BC   DIFFERS 2/4
+=             ./ivm-jit.x TMP/test-entry.ivm
+=         630 us  (  994 B) - arm     - test-entry   5.15 B/ivm  DIFFERS 2/4
+=             ./jit-arm.x -tarm -oTMP/test-entry.arm.x TMP/test-entry.ivm && TMP/test-entry.arm.x
+=         593 us  (  994 B) - arm-Or  - test-entry   5.15 B/ivm  DIFFERS 2/4
+=             ./jit-arm.x -tarm -Or -oTMP/test-entry.arm-Or.x TMP/test-entry.ivm && TMP/test-entry.arm-Or.x
+=       8,207 us  ( 5256 B) - clang   - test-entry  27.23 B/ivm  DIFFERS 2/4
+=             clang -O2 -s -w -o TMP/test-entry.clang.x TMP/test-entry.c putn.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-entry.clang.x
+=         570 us  ( 1272 B) - clang.s - test-entry   6.59 B/ivm  DIFFERS 2/4
+=             clang -O2 -s -w -static -nostdlib -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro -o TMP/test-entry.clang.s.x TMP/test-entry.c putn.c clang-mini.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-entry.clang.s.x
 === ./ptest expr
-=           925 ops    (  134 B,    98 BC) - ivm   - test-expr
-=         norun        (  397 B)           - zpjit - test-expr  2.96 B/BC
-=         norun        (  384 B)           - ztap  - test-expr  2.87 B/BC
-=        10,454 cycles (  202 B)           - hjit  - test-expr  1.51 B/BC
-=             - native (  864 B)           - arm   - test-expr  6.45 B/BC
+=         925 ops (  135 B) - pc-O0   - test-expr  99 BC
+=         925 ops (  134 B) - ivm     - test-expr  98 BC
+=       norun     (  397 B) - zpjit   - test-expr   2.96 B/ivm
+=       norun     (  384 B) - ztap    - test-expr   2.87 B/ivm
+=      10,454 cyc (  202 B) - hjit    - test-expr   2.06 B/BC 
+=         645 us  (  841 B) - arm     - test-expr   6.28 B/ivm
+=         652 us  (  809 B) - arm-Or  - test-expr   6.04 B/ivm
+=       8,068 us  ( 5432 B) - clang   - test-expr  40.54 B/ivm
+=         668 us  ( 1376 B) - clang.s - test-expr  10.27 B/ivm
 === ./ptest exprinc
-=           184 ops    (  268 B,   218 BC) - ivm   - test-exprinc
-=         norun        (  869 B)           - zpjit - test-exprinc  3.24 B/BC
-=         norun        (  856 B)           - ztap  - test-exprinc  3.19 B/BC
-=         1,401 cycles (  772 B)           - hjit  - test-exprinc  2.88 B/BC
-=             - FAILED                     - arm   - test-exprinc
-=               ./jit-arm.x -tarm -oTMP/test-exprinc.arm.x TMP/test-exprinc.ivm && TMP/test-exprinc.arm.x
+=         200 ops (  292 B) - pc-O0   - test-exprinc  242 BC
+=         184 ops (  268 B) - ivm     - test-exprinc  218 BC
+=       norun     (  869 B) - zpjit   - test-exprinc   3.24 B/ivm
+=       norun     (  856 B) - ztap    - test-exprinc   3.19 B/ivm
+=       1,401 cyc (  772 B) - hjit    - test-exprinc   3.54 B/BC 
+=         575 us  ( 1521 B) - arm     - test-exprinc   5.68 B/ivm
+=         576 us  ( 1433 B) - arm-Or  - test-exprinc   5.35 B/ivm
+=       8,124 us  ( 5176 B) - clang   - test-exprinc  19.31 B/ivm
+=         584 us  ( 1288 B) - clang.s - test-exprinc   4.81 B/ivm
 === ./ptest fixipc-op
-=         1,584 ops    (  978 B,   942 BC) - ivm   - test-fixipc-op
-=         norun        ( 2965 B)           - zpjit - test-fixipc-op  3.03 B/BC
-=         norun        ( 2952 B)           - ztap  - test-fixipc-op  3.02 B/BC
-=        18,438 cycles ( 3795 B)           - hjit  - test-fixipc-op  3.88 B/BC
-=             - FAILED                     - arm   - test-fixipc-op
-=               ./jit-arm.x -tarm -oTMP/test-fixipc-op.arm.x TMP/test-fixipc-op.ivm && TMP/test-fixipc-op.arm.x
+=       1,582 ops ( 1028 B) - pc-O0   - test-fixipc-op  992 BC
+=       1,584 ops (  978 B) - ivm     - test-fixipc-op  942 BC
+=       norun     ( 2965 B) - zpjit   - test-fixipc-op   3.03 B/ivm
+=       norun     ( 2952 B) - ztap    - test-fixipc-op   3.02 B/ivm
+=      18,438 cyc ( 3795 B) - hjit    - test-fixipc-op   4.03 B/BC 
+=         557 us  ( 3993 B) - arm     - test-fixipc-op   4.08 B/ivm
+=         538 us  ( 1921 B) - arm-Or  - test-fixipc-op   1.96 B/ivm
+=       8,006 us  ( 4936 B) - clang   - test-fixipc-op   5.05 B/ivm
+=         525 us  ( 1048 B) - clang.s - test-fixipc-op   1.07 B/ivm
 === ./ptest fun-nested-call-bug
-=             8 ops    (   59 B,    24 BC) - ivm   - test-fun-nested-call-bug
-=         norun        (  268 B)           - zpjit - test-fun-nested-call-bug  4.54 B/BC
-=         norun        (  255 B)           - ztap  - test-fun-nested-call-bug  4.32 B/BC
-=            59 cycles (   57 B)           - hjit  - test-fun-nested-call-bug  0.97 B/BC
-=             - native (  704 B)           - arm   - test-fun-nested-call-bug  11.93 B/BC
+=          28 ops (  101 B) - pc-O0   - test-fun-nested-call-bug  57 BC
+=           8 ops (   62 B) - ivm     - test-fun-nested-call-bug  24 BC
+=       norun     (  270 B) - zpjit   - test-fun-nested-call-bug   4.35 B/ivm
+=       norun     (  257 B) - ztap    - test-fun-nested-call-bug   4.15 B/ivm
+=          59 cyc (   59 B) - hjit    - test-fun-nested-call-bug   2.46 B/BC 
+=         518 us  (  761 B) - arm     - test-fun-nested-call-bug  12.27 B/ivm
+=         512 us  (  761 B) - arm-Or  - test-fun-nested-call-bug  12.27 B/ivm
+=       8,102 us  ( 5144 B) - clang   - test-fun-nested-call-bug  82.97 B/ivm
+=         441 us  ( 1136 B) - clang.s - test-fun-nested-call-bug  18.32 B/ivm
+=== ./ptest fun-nested-recurse
+=         517 ops (  347 B) - pc-O0   - test-fun-nested-recurse  290 BC
+=         517 ops (  332 B) - ivm     - test-fun-nested-recurse  275 BC
+=       norun     (  977 B) - zpjit   - test-fun-nested-recurse   2.94 B/ivm
+=       norun     (  964 B) - ztap    - test-fun-nested-recurse   2.90 B/ivm
+=       1,318 cyc (  785 B) - hjit    - test-fun-nested-recurse   2.85 B/BC   DIFFERS 1/2
+=             ./ivm-jit.x TMP/test-fun-nested-recurse.ivm
+=         480 us  ( 2289 B) - arm     - test-fun-nested-recurse   6.89 B/ivm
+=         481 us  ( 1825 B) - arm-Or  - test-fun-nested-recurse   5.50 B/ivm
+=       7,427 us  ( 5688 B) - clang   - test-fun-nested-recurse  17.13 B/ivm
+=         466 us  ( 1520 B) - clang.s - test-fun-nested-recurse   4.58 B/ivm
+=== ./ptest fun-proxy-frame
+=         418 ops (  133 B) - pc-O0   - test-fun-proxy-frame  87 BC
+=         418 ops (  127 B) - ivm     - test-fun-proxy-frame  81 BC
+=       norun     (  659 B) - zpjit   - test-fun-proxy-frame   5.19 B/ivm
+=       norun     (  648 B) - ztap    - test-fun-proxy-frame   5.10 B/ivm
+=         885 cyc (  260 B) - hjit    - test-fun-proxy-frame   3.21 B/BC 
+=         492 us  ( 1265 B) - arm     - test-fun-proxy-frame   9.96 B/ivm
+=         492 us  ( 1153 B) - arm-Or  - test-fun-proxy-frame   9.08 B/ivm
+=       7,818 us  ( 5424 B) - clang   - test-fun-proxy-frame  42.71 B/ivm
+=         491 us  ( 1384 B) - clang.s - test-fun-proxy-frame  10.90 B/ivm
+=== ./ptest fun-recurse-array
+=         395 ops (  241 B) - pc-O0   - test-fun-recurse-array  189 BC
+=         386 ops (  232 B) - ivm     - test-fun-recurse-array  180 BC
+=       norun     (  799 B) - zpjit   - test-fun-recurse-array   3.44 B/ivm
+=       norun     (  786 B) - ztap    - test-fun-recurse-array   3.39 B/ivm
+=       2,700 cyc (  711 B) - hjit    - test-fun-recurse-array   3.95 B/BC   DIFFERS 1/2
+=             ./ivm-jit.x TMP/test-fun-recurse-array.ivm
+=         492 us  ( 1609 B) - arm     - test-fun-recurse-array   6.94 B/ivm  DIFFERS 1/2
+=             ./jit-arm.x -tarm -oTMP/test-fun-recurse-array.arm.x TMP/test-fun-recurse-array.ivm && TMP/test-fun-recurse-array.arm.x
+=         476 us  ( 1369 B) - arm-Or  - test-fun-recurse-array   5.90 B/ivm  DIFFERS 1/2
+=             ./jit-arm.x -tarm -Or -oTMP/test-fun-recurse-array.arm-Or.x TMP/test-fun-recurse-array.ivm && TMP/test-fun-recurse-array.arm-Or.x
+=       7,416 us  ( 5656 B) - clang   - test-fun-recurse-array  24.38 B/ivm
+=         479 us  ( 1480 B) - clang.s - test-fun-recurse-array   6.38 B/ivm
+=== ./ptest fun-recurse-const
+=      16,730 ops (  271 B) - pc-O0   - test-fun-recurse-const  217 BC
+=          54 ops (  192 B) - ivm     - test-fun-recurse-const  134 BC
+=       norun     (  508 B) - zpjit   - test-fun-recurse-const   2.65 B/ivm
+=       norun     (  495 B) - ztap    - test-fun-recurse-const   2.58 B/ivm
+=         339 cyc (  299 B) - hjit    - test-fun-recurse-const   2.23 B/BC 
+=         485 us  ( 1050 B) - arm     - test-fun-recurse-const   5.47 B/ivm
+=         503 us  ( 1050 B) - arm-Or  - test-fun-recurse-const   5.47 B/ivm
+=       7,753 us  ( 5688 B) - clang   - test-fun-recurse-const  29.62 B/ivm
+=         507 us  ( 1544 B) - clang.s - test-fun-recurse-const   8.04 B/ivm
 === ./ptest fun-recurse
-=            54 ops    (  192 B,   134 BC) - ivm   - test-fun-recurse
-=         norun        (  508 B)           - zpjit - test-fun-recurse  2.65 B/BC
-=         norun        (  495 B)           - ztap  - test-fun-recurse  2.58 B/BC
-=           339 cycles (  299 B)           - hjit  - test-fun-recurse  1.56 B/BC
-=             - native ( 1080 B)           - arm   - test-fun-recurse  5.62 B/BC
+=      16,759 ops (  232 B) - pc-O0   - test-fun-recurse  184 BC
+=      16,757 ops (  223 B) - ivm     - test-fun-recurse  175 BC
+=       norun     (  712 B) - zpjit   - test-fun-recurse   3.19 B/ivm
+=       norun     (  699 B) - ztap    - test-fun-recurse   3.13 B/ivm
+=       1,966 cyc (  433 B) - hjit    - test-fun-recurse   2.47 B/BC   DIFFERS 2/4
+=             ./ivm-jit.x TMP/test-fun-recurse.ivm
+=         519 us  ( 1233 B) - arm     - test-fun-recurse   5.53 B/ivm
+=         505 us  ( 1161 B) - arm-Or  - test-fun-recurse   5.21 B/ivm
+=       7,485 us  ( 5704 B) - clang   - test-fun-recurse  25.58 B/ivm
+=         485 us  ( 1552 B) - clang.s - test-fun-recurse   6.96 B/ivm
+=== ./ptest fun-straddle-indirect
+=          88 ops (  145 B) - pc-O0   - test-fun-straddle-indirect  102 BC
+=          88 ops (  139 B) - ivm     - test-fun-straddle-indirect  96 BC
+=       norun     (  419 B) - zpjit   - test-fun-straddle-indirect   3.01 B/ivm
+=       norun     (  406 B) - ztap    - test-fun-straddle-indirect   2.92 B/ivm
+=         680 cyc (  239 B) - hjit    - test-fun-straddle-indirect   2.49 B/BC   DIFFERS 1/2
+=             ./ivm-jit.x TMP/test-fun-straddle-indirect.ivm
+=         468 us  ( 1177 B) - arm     - test-fun-straddle-indirect   8.47 B/ivm
+=         474 us  ( 1105 B) - arm-Or  - test-fun-straddle-indirect   7.95 B/ivm
+=       7,637 us  ( 5352 B) - clang   - test-fun-straddle-indirect  38.50 B/ivm
+=         469 us  ( 1256 B) - clang.s - test-fun-straddle-indirect   9.04 B/ivm
+=== ./ptest fun-straddle-two-err
+=           - FAILED        - pc      - test-fun-straddle-two-err
+=             ./pc TMP/test-fun-straddle-two-err
+=           - FAILED        - pc-O0   - test-fun-straddle-two-err
+=             ./pc TMP/test-fun-straddle-two-err -O0
+=       7,524 us  ( 5096 B) - clang   - test-fun-straddle-two-err
+=         469 us  ( 1088 B) - clang.s - test-fun-straddle-two-err
+=== ./ptest fun-straddle
+=          88 ops (  170 B) - pc-O0   - test-fun-straddle  125 BC
+=          82 ops (  159 B) - ivm     - test-fun-straddle  112 BC
+=       norun     (  622 B) - zpjit   - test-fun-straddle   3.91 B/ivm
+=       norun     (  609 B) - ztap    - test-fun-straddle   3.83 B/ivm
+=         767 cyc (  358 B) - hjit    - test-fun-straddle   3.20 B/BC 
+=         478 us  ( 1129 B) - arm     - test-fun-straddle   7.10 B/ivm
+=         459 us  ( 1065 B) - arm-Or  - test-fun-straddle   6.70 B/ivm
+=       7,663 us  ( 5384 B) - clang   - test-fun-straddle  33.86 B/ivm
+=         464 us  ( 1288 B) - clang.s - test-fun-straddle   8.10 B/ivm
 === ./ptest fun-tail-loop-norec
-=       327,689 ops    (   71 B,    36 BC) - ivm   - test-fun-tail-loop-norec
-=         norun        (  310 B)           - zpjit - test-fun-tail-loop-norec  4.37 B/BC
-=         norun        (  297 B)           - ztap  - test-fun-tail-loop-norec  4.18 B/BC
-=     2,951,477 cycles (  106 B)           - hjit  - test-fun-tail-loop-norec  1.49 B/BC
-=             - native (  744 B)           - arm   - test-fun-tail-loop-norec  10.48 B/BC
+=     458,761 ops (   78 B) - pc-O0   - test-fun-tail-loop-norec  43 BC
+=     327,689 ops (   71 B) - ivm     - test-fun-tail-loop-norec  36 BC
+=       norun     (  310 B) - zpjit   - test-fun-tail-loop-norec   4.37 B/ivm
+=       norun     (  297 B) - ztap    - test-fun-tail-loop-norec   4.18 B/ivm
+=   2,951,477 cyc (  106 B) - hjit    - test-fun-tail-loop-norec   2.94 B/BC 
+=         739 us  (  706 B) - arm     - test-fun-tail-loop-norec   9.94 B/ivm
+=         604 us  (  706 B) - arm-Or  - test-fun-tail-loop-norec   9.94 B/ivm
+=       7,530 us  ( 5144 B) - clang   - test-fun-tail-loop-norec  72.45 B/ivm
+=         451 us  ( 1136 B) - clang.s - test-fun-tail-loop-norec  16.00 B/ivm
 === ./ptest fun-tail-loop
-=       262,152 ops    (   75 B,    38 BC) - ivm   - test-fun-tail-loop
-=         norun        (  301 B)           - zpjit - test-fun-tail-loop  4.01 B/BC
-=         norun        (  288 B)           - ztap  - test-fun-tail-loop  3.84 B/BC
-=     2,688,819 cycles (   98 B)           - hjit  - test-fun-tail-loop  1.31 B/BC
-=             - native (  736 B)           - arm   - test-fun-tail-loop  TODO  9.81 B/BC
+=     262,152 ops (   80 B) - pc-O0   - test-fun-tail-loop  43 BC
+=     262,152 ops (   75 B) - ivm     - test-fun-tail-loop  38 BC
+=       norun     (  301 B) - zpjit   - test-fun-tail-loop   4.01 B/ivm
+=       norun     (  288 B) - ztap    - test-fun-tail-loop   3.84 B/ivm
+=   2,688,819 cyc (   98 B) - hjit    - test-fun-tail-loop   2.58 B/BC 
+=         733 us  (  722 B) - arm     - test-fun-tail-loop   9.63 B/ivm
+=         592 us  (  714 B) - arm-Or  - test-fun-tail-loop   9.52 B/ivm
+=       7,654 us  ( 5144 B) - clang   - test-fun-tail-loop  68.59 B/ivm
+=         450 us  ( 1136 B) - clang.s - test-fun-tail-loop  15.15 B/ivm
 === ./ptest fun-tail
-=            49 ops    (  212 B,   143 BC) - ivm   - test-fun-tail
-=         norun        (  514 B)           - zpjit - test-fun-tail  2.42 B/BC
-=         norun        (  501 B)           - ztap  - test-fun-tail  2.36 B/BC
-=           313 cycles (  309 B)           - hjit  - test-fun-tail  1.46 B/BC
-=             - native ( 1208 B)           - arm   - test-fun-tail  5.70 B/BC
+=       1,030 ops (  332 B) - pc-O0   - test-fun-tail  257 BC
+=          49 ops (  212 B) - ivm     - test-fun-tail  143 BC
+=       norun     (  514 B) - zpjit   - test-fun-tail   2.42 B/ivm
+=       norun     (  501 B) - ztap    - test-fun-tail   2.36 B/ivm
+=         313 cyc (  309 B) - hjit    - test-fun-tail   2.16 B/BC 
+=         476 us  ( 1186 B) - arm     - test-fun-tail   5.59 B/ivm
+=         476 us  ( 1186 B) - arm-Or  - test-fun-tail   5.59 B/ivm
+=       7,451 us  ( 5656 B) - clang   - test-fun-tail  26.68 B/ivm
+=         508 us  ( 1520 B) - clang.s - test-fun-tail   7.17 B/ivm
 === ./ptest fun-unused
-=            22 ops    (  131 B,    76 BC) - ivm   - test-fun-unused
-=         norun        (  383 B)           - zpjit - test-fun-unused  2.92 B/BC
-=         norun        (  370 B)           - ztap  - test-fun-unused  2.82 B/BC
-=           151 cycles (  182 B)           - hjit  - test-fun-unused  1.39 B/BC
-=             - native (  920 B)           - arm   - test-fun-unused  7.02 B/BC
+=          75 ops (  327 B) - pc-O0   - test-fun-unused  266 BC
+=          22 ops (  131 B) - ivm     - test-fun-unused  76 BC
+=       norun     (  383 B) - zpjit   - test-fun-unused   2.92 B/ivm
+=       norun     (  370 B) - ztap    - test-fun-unused   2.82 B/ivm
+=         151 cyc (  182 B) - hjit    - test-fun-unused   2.39 B/BC 
+=         473 us  (  897 B) - arm     - test-fun-unused   6.85 B/ivm
+=         497 us  (  897 B) - arm-Or  - test-fun-unused   6.85 B/ivm
+=       7,667 us  ( 5448 B) - clang   - test-fun-unused  41.59 B/ivm
+=         481 us  ( 1248 B) - clang.s - test-fun-unused   9.53 B/ivm
 === ./ptest getchar
-=            16 ops    (  541 B,   475 BC) - ivm   - test-getchar
-=         norun        ( 1602 B)           - zpjit - test-getchar  2.96 B/BC
-=         norun        ( 1587 B)           - ztap  - test-getchar  2.93 B/BC
-=           123 cycles ( 1256 B)           - hjit  - test-getchar  2.32 B/BC
-=             - native ( 2104 B)           - arm   - test-getchar  TODO  3.89 B/BC
+=          16 ops (  574 B) - pc-O0   - test-getchar  508 BC
+=          16 ops (  541 B) - ivm     - test-getchar  475 BC
+=       norun     ( 1602 B) - zpjit   - test-getchar   2.96 B/ivm
+=       norun     ( 1587 B) - ztap    - test-getchar   2.93 B/ivm
+=         123 cyc ( 1256 B) - hjit    - test-getchar   2.64 B/BC 
+=         478 us  ( 2225 B) - arm     - test-getchar   4.11 B/ivm
+=         483 us  ( 2065 B) - arm-Or  - test-getchar   3.82 B/ivm
+=       8,066 us  ( 6352 B) - clang   - test-getchar  11.74 B/ivm
+=         472 us  ( 1936 B) - clang.s - test-getchar   3.58 B/ivm
 === ./ptest hello
-=             6 ops    (   51 B,    20 BC) - ivm   - test-hello
-=         norun        (  204 B)           - zpjit - test-hello  4.00 B/BC
-=         norun        (  193 B)           - ztap  - test-hello  3.78 B/BC
-=            49 cycles (   41 B)           - hjit  - test-hello  0.80 B/BC
-=             - native (  488 B)           - arm   - test-hello  9.57 B/BC
+=           6 ops (   54 B) - pc-O0   - test-hello  23 BC
+=           6 ops (   51 B) - ivm     - test-hello  20 BC
+=       norun     (  204 B) - zpjit   - test-hello   4.00 B/ivm
+=       norun     (  193 B) - ztap    - test-hello   3.78 B/ivm
+=          49 cyc (   41 B) - hjit    - test-hello   2.05 B/BC 
+=         473 us  (  473 B) - arm     - test-hello   9.27 B/ivm
+=         478 us  (  473 B) - arm-Or  - test-hello   9.27 B/ivm
+=       7,454 us  ( 4368 B) - clang   - test-hello  85.65 B/ivm
+=         450 us  (  792 B) - clang.s - test-hello  15.53 B/ivm
 === ./ptest ifdef
-=            55 ops    (  233 B,   182 BC) - ivm   - test-ifdef
-=         norun        (  545 B)           - zpjit - test-ifdef  2.34 B/BC
-=         norun        (  532 B)           - ztap  - test-ifdef  2.28 B/BC
-=           385 cycles (  352 B)           - hjit  - test-ifdef  1.51 B/BC
-=             - native ( 1120 B)           - arm   - test-ifdef  4.81 B/BC
+=          57 ops (  241 B) - pc-O0   - test-ifdef  190 BC
+=          55 ops (  233 B) - ivm     - test-ifdef  182 BC
+=       norun     (  545 B) - zpjit   - test-ifdef   2.34 B/ivm
+=       norun     (  532 B) - ztap    - test-ifdef   2.28 B/ivm
+=         385 cyc (  352 B) - hjit    - test-ifdef   1.93 B/BC 
+=         491 us  ( 1066 B) - arm     - test-ifdef   4.58 B/ivm
+=         483 us  ( 1066 B) - arm-Or  - test-ifdef   4.58 B/ivm
+=       7,398 us  ( 5600 B) - clang   - test-ifdef  24.03 B/ivm  DIFFERS 1/10
+=             clang -O2 -s -w -o TMP/test-ifdef.clang.x TMP/test-ifdef.c putn.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-ifdef.clang.x
+=         493 us  ( 1456 B) - clang.s - test-ifdef   6.25 B/ivm  DIFFERS 1/10
+=             clang -O2 -s -w -static -nostdlib -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro -o TMP/test-ifdef.clang.s.x TMP/test-ifdef.c putn.c clang-mini.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-ifdef.clang.s.x
 === ./ptest ifeq
-=         3,291 ops    (  583 B,   505 BC) - ivm   - test-ifeq  DIFFERS 2/7
-=               ./ivm TMP/test-ifeq
-=         norun        ( 2087 B)           - zpjit - test-ifeq  3.58 B/BC
-=         norun        ( 2074 B)           - ztap  - test-ifeq  3.56 B/BC
-=        33,455 cycles ( 1965 B)           - hjit  - test-ifeq  DIFFERS 2/7  3.37 B/BC
-=               ./ivm-jit.x TMP/test-ifeq.ivm
-=             - native ( 2800 B)           - arm   - test-ifeq  DIFFERS 2/7  4.80 B/BC
-=               ./jit-arm.x -tarm -oTMP/test-ifeq.arm.x TMP/test-ifeq.ivm && TMP/test-ifeq.arm.x
+=       3,430 ops (  679 B) - pc-O0   - test-ifeq  601 BC  DIFFERS 2/7
+=             ./pc TMP/test-ifeq -O0
+=       3,291 ops (  583 B) - ivm     - test-ifeq  505 BC  DIFFERS 2/7
+=             ./ivm TMP/test-ifeq
+=       norun     ( 2087 B) - zpjit   - test-ifeq   3.58 B/ivm
+=       norun     ( 2074 B) - ztap    - test-ifeq   3.56 B/ivm
+=      33,455 cyc ( 1965 B) - hjit    - test-ifeq   3.89 B/BC   DIFFERS 2/7
+=             ./ivm-jit.x TMP/test-ifeq.ivm
+=         548 us  ( 2665 B) - arm     - test-ifeq   4.57 B/ivm  DIFFERS 2/7
+=             ./jit-arm.x -tarm -oTMP/test-ifeq.arm.x TMP/test-ifeq.ivm && TMP/test-ifeq.arm.x
+=         571 us  ( 2457 B) - arm-Or  - test-ifeq   4.21 B/ivm  DIFFERS 2/7
+=             ./jit-arm.x -tarm -Or -oTMP/test-ifeq.arm-Or.x TMP/test-ifeq.ivm && TMP/test-ifeq.arm-Or.x
+=       7,656 us  ( 5744 B) - clang   - test-ifeq   9.85 B/ivm  DIFFERS 2/7
+=             clang -O2 -s -w -o TMP/test-ifeq.clang.x TMP/test-ifeq.c putn.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-ifeq.clang.x
+=         570 us  ( 1696 B) - clang.s - test-ifeq   2.91 B/ivm  DIFFERS 2/7
+=             clang -O2 -s -w -static -nostdlib -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro -o TMP/test-ifeq.clang.s.x TMP/test-ifeq.c putn.c clang-mini.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-ifeq.clang.s.x
 === ./ptest incdec
-=           414 ops    (  875 B,   807 BC) - ivm   - test-incdec
-=         norun        ( 2215 B)           - zpjit - test-incdec  2.53 B/BC
-=         norun        ( 2204 B)           - ztap  - test-incdec  2.52 B/BC
-=         5,139 cycles ( 2250 B)           - hjit  - test-incdec  2.57 B/BC
-=             - native ( 3104 B)           - arm   - test-incdec  TODO  3.55 B/BC
+=         458 ops (  915 B) - pc-O0   - test-incdec  847 BC
+=         414 ops (  875 B) - ivm     - test-incdec  807 BC
+=       norun     ( 2215 B) - zpjit   - test-incdec   2.53 B/ivm
+=       norun     ( 2204 B) - ztap    - test-incdec   2.52 B/ivm
+=       5,139 cyc ( 2250 B) - hjit    - test-incdec   2.79 B/BC 
+=         565 us  ( 3113 B) - arm     - test-incdec   3.56 B/ivm  DIFFERS 2/24
+=             ./jit-arm.x -tarm -oTMP/test-incdec.arm.x TMP/test-incdec.ivm && TMP/test-incdec.arm.x
+=         574 us  ( 2753 B) - arm-Or  - test-incdec   3.15 B/ivm  DIFFERS 2/24
+=             ./jit-arm.x -tarm -Or -oTMP/test-incdec.arm-Or.x TMP/test-incdec.ivm && TMP/test-incdec.arm-Or.x
+=       7,799 us  ( 6272 B) - clang   - test-incdec   7.17 B/ivm
+=         532 us  ( 2224 B) - clang.s - test-incdec   2.54 B/ivm
 === ./ptest logic
-=           305 ops    (  425 B,   376 BC) - ivm   - test-logic
-=         norun        ( 1849 B)           - zpjit - test-logic  4.35 B/BC
-=         norun        ( 1836 B)           - ztap  - test-logic  4.32 B/BC
-=         2,618 cycles ( 1755 B)           - hjit  - test-logic  4.13 B/BC
-=             - native ( 2592 B)           - arm   - test-logic  6.10 B/BC
+=         325 ops (  461 B) - pc-O0   - test-logic  412 BC
+=         305 ops (  425 B) - ivm     - test-logic  376 BC
+=       norun     ( 1849 B) - zpjit   - test-logic   4.35 B/ivm
+=       norun     ( 1836 B) - ztap    - test-logic   4.32 B/ivm
+=       2,618 cyc ( 1755 B) - hjit    - test-logic   4.67 B/BC 
+=         524 us  ( 2569 B) - arm     - test-logic   6.04 B/ivm
+=         516 us  ( 2353 B) - arm-Or  - test-logic   5.54 B/ivm
+=       7,664 us  ( 5320 B) - clang   - test-logic  12.52 B/ivm
+=         526 us  ( 1376 B) - clang.s - test-logic   3.24 B/ivm
 === ./ptest loop-count
-=        20,012 ops    (   71 B,    39 BC) - ivm   - test-loop-count
-=         norun        (  297 B)           - zpjit - test-loop-count  4.18 B/BC
-=         norun        (  284 B)           - ztap  - test-loop-count  4.00 B/BC
-=       310,580 cycles (   94 B)           - hjit  - test-loop-count  1.32 B/BC
-=             - FAILED                     - arm   - test-loop-count
-=               ./jit-arm.x -tarm -oTMP/test-loop-count.arm.x TMP/test-loop-count.ivm && TMP/test-loop-count.arm.x
+=      20,012 ops (   74 B) - pc-O0   - test-loop-count  42 BC
+=      20,012 ops (   71 B) - ivm     - test-loop-count  39 BC
+=       norun     (  297 B) - zpjit   - test-loop-count   4.18 B/ivm
+=       norun     (  284 B) - ztap    - test-loop-count   4.00 B/ivm
+=     310,580 cyc (   94 B) - hjit    - test-loop-count   2.41 B/BC 
+=         537 us  (  722 B) - arm     - test-loop-count  10.17 B/ivm
+=         497 us  (  698 B) - arm-Or  - test-loop-count   9.83 B/ivm
+=       7,694 us  ( 5112 B) - clang   - test-loop-count  72.00 B/ivm
+=         487 us  ( 1136 B) - clang.s - test-loop-count  16.00 B/ivm
 === ./ptest loop-down
-=        50,015 ops    (   75 B,    41 BC) - ivm   - test-loop-down
-=         norun        (  308 B)           - zpjit - test-loop-down  4.11 B/BC
-=         norun        (  295 B)           - ztap  - test-loop-down  3.93 B/BC
-=       560,289 cycles (  111 B)           - hjit  - test-loop-down  1.48 B/BC
-=             - FAILED                     - arm   - test-loop-down
-=               ./jit-arm.x -tarm -oTMP/test-loop-down.arm.x TMP/test-loop-down.ivm && TMP/test-loop-down.arm.x
+=      60,016 ops (   82 B) - pc-O0   - test-loop-down  48 BC
+=      50,015 ops (   75 B) - ivm     - test-loop-down  41 BC
+=       norun     (  308 B) - zpjit   - test-loop-down   4.11 B/ivm
+=       norun     (  295 B) - ztap    - test-loop-down   3.93 B/ivm
+=     560,289 cyc (  111 B) - hjit    - test-loop-down   2.71 B/BC 
+=         559 us  (  730 B) - arm     - test-loop-down   9.73 B/ivm
+=         520 us  (  706 B) - arm-Or  - test-loop-down   9.41 B/ivm
+=       7,463 us  ( 5112 B) - clang   - test-loop-down  68.16 B/ivm
+=         469 us  ( 1136 B) - clang.s - test-loop-down  15.15 B/ivm
 === ./ptest loop-for-acc
-=        20,013 ops    (   78 B,    44 BC) - ivm   - test-loop-for-acc
-=         norun        (  314 B)           - zpjit - test-loop-for-acc  4.03 B/BC
-=         norun        (  301 B)           - ztap  - test-loop-for-acc  3.86 B/BC
-=       480,397 cycles (  115 B)           - hjit  - test-loop-for-acc  1.47 B/BC
-=             - FAILED                     - arm   - test-loop-for-acc
-=               ./jit-arm.x -tarm -oTMP/test-loop-for-acc.arm.x TMP/test-loop-for-acc.ivm && TMP/test-loop-for-acc.arm.x
+=      20,013 ops (   81 B) - pc-O0   - test-loop-for-acc  47 BC
+=      20,013 ops (   78 B) - ivm     - test-loop-for-acc  44 BC
+=       norun     (  314 B) - zpjit   - test-loop-for-acc   4.03 B/ivm
+=       norun     (  301 B) - ztap    - test-loop-for-acc   3.86 B/ivm
+=     480,397 cyc (  115 B) - hjit    - test-loop-for-acc   2.61 B/BC 
+=         541 us  (  746 B) - arm     - test-loop-for-acc   9.56 B/ivm
+=         501 us  (  722 B) - arm-Or  - test-loop-for-acc   9.26 B/ivm
+=       7,848 us  ( 5112 B) - clang   - test-loop-for-acc  65.54 B/ivm
+=         463 us  ( 1136 B) - clang.s - test-loop-for-acc  14.56 B/ivm
 === ./ptest loop-for-le-expr
-=        20,017 ops    (   90 B,    54 BC) - ivm   - test-loop-for-le-expr
-=         norun        (  327 B)           - zpjit - test-loop-for-le-expr  3.63 B/BC
-=         norun        (  314 B)           - ztap  - test-loop-for-le-expr  3.49 B/BC
-=       550,365 cycles (  132 B)           - hjit  - test-loop-for-le-expr  1.47 B/BC
-=             - FAILED                     - arm   - test-loop-for-le-expr
-=               ./jit-arm.x -tarm -oTMP/test-loop-for-le-expr.arm.x TMP/test-loop-for-le-expr.ivm && TMP/test-loop-for-le-expr.arm.x
+=      20,017 ops (   95 B) - pc-O0   - test-loop-for-le-expr  59 BC
+=      20,017 ops (   90 B) - ivm     - test-loop-for-le-expr  54 BC
+=       norun     (  327 B) - zpjit   - test-loop-for-le-expr   3.63 B/ivm
+=       norun     (  314 B) - ztap    - test-loop-for-le-expr   3.49 B/ivm
+=     550,365 cyc (  132 B) - hjit    - test-loop-for-le-expr   2.44 B/BC 
+=         545 us  (  778 B) - arm     - test-loop-for-le-expr   8.64 B/ivm
+=         492 us  (  738 B) - arm-Or  - test-loop-for-le-expr   8.20 B/ivm
+=       7,545 us  ( 5128 B) - clang   - test-loop-for-le-expr  56.98 B/ivm
+=         471 us  ( 1144 B) - clang.s - test-loop-for-le-expr  12.71 B/ivm
 === ./ptest loop-for-le
-=        20,013 ops    (   77 B,    43 BC) - ivm   - test-loop-for-le
-=         norun        (  313 B)           - zpjit - test-loop-for-le  4.06 B/BC
-=         norun        (  300 B)           - ztap  - test-loop-for-le  3.90 B/BC
-=       480,397 cycles (  114 B)           - hjit  - test-loop-for-le  1.48 B/BC
-=             - FAILED                     - arm   - test-loop-for-le
-=               ./jit-arm.x -tarm -oTMP/test-loop-for-le.arm.x TMP/test-loop-for-le.ivm && TMP/test-loop-for-le.arm.x
+=      20,013 ops (   80 B) - pc-O0   - test-loop-for-le  46 BC
+=      20,013 ops (   77 B) - ivm     - test-loop-for-le  43 BC
+=       norun     (  313 B) - zpjit   - test-loop-for-le   4.06 B/ivm
+=       norun     (  300 B) - ztap    - test-loop-for-le   3.90 B/ivm
+=     480,397 cyc (  114 B) - hjit    - test-loop-for-le   2.65 B/BC 
+=         556 us  (  746 B) - arm     - test-loop-for-le   9.69 B/ivm
+=         518 us  (  722 B) - arm-Or  - test-loop-for-le   9.38 B/ivm
+=       7,851 us  ( 5112 B) - clang   - test-loop-for-le  66.39 B/ivm
+=         478 us  ( 1136 B) - clang.s - test-loop-for-le  14.75 B/ivm
 === ./ptest loop-for-lt
-=        20,013 ops    (   77 B,    43 BC) - ivm   - test-loop-for-lt
-=         norun        (  313 B)           - zpjit - test-loop-for-lt  4.06 B/BC
-=         norun        (  300 B)           - ztap  - test-loop-for-lt  3.90 B/BC
-=       480,397 cycles (  114 B)           - hjit  - test-loop-for-lt  1.48 B/BC
-=             - FAILED                     - arm   - test-loop-for-lt
-=               ./jit-arm.x -tarm -oTMP/test-loop-for-lt.arm.x TMP/test-loop-for-lt.ivm && TMP/test-loop-for-lt.arm.x
+=      20,013 ops (   80 B) - pc-O0   - test-loop-for-lt  46 BC
+=      20,013 ops (   77 B) - ivm     - test-loop-for-lt  43 BC
+=       norun     (  313 B) - zpjit   - test-loop-for-lt   4.06 B/ivm
+=       norun     (  300 B) - ztap    - test-loop-for-lt   3.90 B/ivm
+=     480,397 cyc (  114 B) - hjit    - test-loop-for-lt   2.65 B/BC 
+=         556 us  (  746 B) - arm     - test-loop-for-lt   9.69 B/ivm
+=         504 us  (  722 B) - arm-Or  - test-loop-for-lt   9.38 B/ivm
+=       7,549 us  ( 5112 B) - clang   - test-loop-for-lt  66.39 B/ivm
+=         455 us  ( 1136 B) - clang.s - test-loop-for-lt  14.75 B/ivm
 === ./ptest loop-for-pluseq
-=        20,013 ops    (   81 B,    47 BC) - ivm   - test-loop-for-pluseq
-=         norun        (  317 B)           - zpjit - test-loop-for-pluseq  3.91 B/BC
-=         norun        (  304 B)           - ztap  - test-loop-for-pluseq  3.75 B/BC
-=       480,397 cycles (  118 B)           - hjit  - test-loop-for-pluseq  1.46 B/BC
-=             - FAILED                     - arm   - test-loop-for-pluseq
-=               ./jit-arm.x -tarm -oTMP/test-loop-for-pluseq.arm.x TMP/test-loop-for-pluseq.ivm && TMP/test-loop-for-pluseq.arm.x
+=      20,013 ops (   84 B) - pc-O0   - test-loop-for-pluseq  50 BC
+=      20,013 ops (   81 B) - ivm     - test-loop-for-pluseq  47 BC
+=       norun     (  317 B) - zpjit   - test-loop-for-pluseq   3.91 B/ivm
+=       norun     (  304 B) - ztap    - test-loop-for-pluseq   3.75 B/ivm
+=     480,397 cyc (  118 B) - hjit    - test-loop-for-pluseq   2.51 B/BC 
+=         546 us  (  746 B) - arm     - test-loop-for-pluseq   9.21 B/ivm
+=         500 us  (  722 B) - arm-Or  - test-loop-for-pluseq   8.91 B/ivm
+=       7,730 us  ( 5128 B) - clang   - test-loop-for-pluseq  63.31 B/ivm
+=         459 us  ( 1144 B) - clang.s - test-loop-for-pluseq  14.12 B/ivm
 === ./ptest loop-for-var
-=        20,014 ops    (   81 B,    47 BC) - ivm   - test-loop-for-var
-=         norun        (  320 B)           - zpjit - test-loop-for-var  3.95 B/BC
-=         norun        (  307 B)           - ztap  - test-loop-for-var  3.79 B/BC
-=       530,363 cycles (  125 B)           - hjit  - test-loop-for-var  1.54 B/BC
-=             - FAILED                     - arm   - test-loop-for-var
-=               ./jit-arm.x -tarm -oTMP/test-loop-for-var.arm.x TMP/test-loop-for-var.ivm && TMP/test-loop-for-var.arm.x
+=      20,014 ops (   84 B) - pc-O0   - test-loop-for-var  50 BC
+=      20,014 ops (   81 B) - ivm     - test-loop-for-var  47 BC
+=       norun     (  320 B) - zpjit   - test-loop-for-var   3.95 B/ivm
+=       norun     (  307 B) - ztap    - test-loop-for-var   3.79 B/ivm
+=     530,363 cyc (  125 B) - hjit    - test-loop-for-var   2.66 B/BC 
+=         553 us  (  754 B) - arm     - test-loop-for-var   9.31 B/ivm
+=         518 us  (  722 B) - arm-Or  - test-loop-for-var   8.91 B/ivm
+=       7,327 us  ( 5112 B) - clang   - test-loop-for-var  63.11 B/ivm
+=         461 us  ( 1136 B) - clang.s - test-loop-for-var  14.02 B/ivm
 === ./ptest loop-postdec
-=        50,018 ops    (   84 B,    50 BC) - ivm   - test-loop-postdec
-=         norun        (  324 B)           - zpjit - test-loop-postdec  3.86 B/BC
-=         norun        (  311 B)           - ztap  - test-loop-postdec  3.70 B/BC
-=       620,313 cycles (  131 B)           - hjit  - test-loop-postdec  1.56 B/BC
-=             - FAILED                     - arm   - test-loop-postdec
-=               ./jit-arm.x -tarm -oTMP/test-loop-postdec.arm.x TMP/test-loop-postdec.ivm && TMP/test-loop-postdec.arm.x
+=      50,019 ops (   91 B) - pc-O0   - test-loop-postdec  57 BC
+=      50,018 ops (   84 B) - ivm     - test-loop-postdec  50 BC
+=       norun     (  324 B) - zpjit   - test-loop-postdec   3.86 B/ivm
+=       norun     (  311 B) - ztap    - test-loop-postdec   3.70 B/ivm
+=     620,313 cyc (  131 B) - hjit    - test-loop-postdec   2.62 B/BC 
+=         545 us  (  754 B) - arm     - test-loop-postdec   8.98 B/ivm
+=         561 us  (  722 B) - arm-Or  - test-loop-postdec   8.60 B/ivm
+=       9,618 us  ( 5112 B) - clang   - test-loop-postdec  60.86 B/ivm
+=         654 us  ( 1136 B) - clang.s - test-loop-postdec  13.52 B/ivm
 === ./ptest loop-while-count
-=        40,012 ops    (   79 B,    47 BC) - ivm   - test-loop-while-count
-=         norun        (  303 B)           - zpjit - test-loop-while-count  3.84 B/BC
-=         norun        (  290 B)           - ztap  - test-loop-while-count  3.67 B/BC
-=       310,580 cycles (  100 B)           - hjit  - test-loop-while-count  1.27 B/BC
-=             - FAILED                     - arm   - test-loop-while-count
-=               ./jit-arm.x -tarm -oTMP/test-loop-while-count.arm.x TMP/test-loop-while-count.ivm && TMP/test-loop-while-count.arm.x
+=      40,012 ops (   82 B) - pc-O0   - test-loop-while-count  50 BC
+=      40,012 ops (   79 B) - ivm     - test-loop-while-count  47 BC
+=       norun     (  303 B) - zpjit   - test-loop-while-count   3.84 B/ivm
+=       norun     (  290 B) - ztap    - test-loop-while-count   3.67 B/ivm
+=     310,580 cyc (  100 B) - hjit    - test-loop-while-count   2.13 B/BC 
+=         662 us  (  722 B) - arm     - test-loop-while-count   9.14 B/ivm
+=         706 us  (  706 B) - arm-Or  - test-loop-while-count   8.94 B/ivm
+=       9,825 us  ( 5128 B) - clang   - test-loop-while-count  64.91 B/ivm
+=         631 us  ( 1144 B) - clang.s - test-loop-while-count  14.48 B/ivm
 === ./ptest loop-while-expr
-=        70,016 ops    (   88 B,    52 BC) - ivm   - test-loop-while-expr
-=         norun        (  325 B)           - zpjit - test-loop-while-expr  3.69 B/BC
-=         norun        (  312 B)           - ztap  - test-loop-while-expr  3.55 B/BC
-=       670,349 cycles (  126 B)           - hjit  - test-loop-while-expr  1.43 B/BC
-=             - FAILED                     - arm   - test-loop-while-expr
-=               ./jit-arm.x -tarm -oTMP/test-loop-while-expr.arm.x TMP/test-loop-while-expr.ivm && TMP/test-loop-while-expr.arm.x
+=      90,018 ops (   93 B) - pc-O0   - test-loop-while-expr  57 BC
+=      70,016 ops (   88 B) - ivm     - test-loop-while-expr  52 BC
+=       norun     (  325 B) - zpjit   - test-loop-while-expr   3.69 B/ivm
+=       norun     (  312 B) - ztap    - test-loop-while-expr   3.55 B/ivm
+=     670,349 cyc (  126 B) - hjit    - test-loop-while-expr   2.42 B/BC 
+=         773 us  (  754 B) - arm     - test-loop-while-expr   8.57 B/ivm
+=         712 us  (  722 B) - arm-Or  - test-loop-while-expr   8.20 B/ivm
+=       9,972 us  ( 5128 B) - clang   - test-loop-while-expr  58.27 B/ivm
+=         632 us  ( 1144 B) - clang.s - test-loop-while-expr  13.00 B/ivm
 === ./ptest loop-while
-=        40,013 ops    (   78 B,    44 BC) - ivm   - test-loop-while
-=         norun        (  312 B)           - zpjit - test-loop-while  4.00 B/BC
-=         norun        (  299 B)           - ztap  - test-loop-while  3.83 B/BC
-=       480,397 cycles (  113 B)           - hjit  - test-loop-while  1.45 B/BC
-=             - FAILED                     - arm   - test-loop-while
-=               ./jit-arm.x -tarm -oTMP/test-loop-while.arm.x TMP/test-loop-while.ivm && TMP/test-loop-while.arm.x
+=      40,013 ops (   81 B) - pc-O0   - test-loop-while  47 BC
+=      40,013 ops (   78 B) - ivm     - test-loop-while  44 BC
+=       norun     (  312 B) - zpjit   - test-loop-while   4.00 B/ivm
+=       norun     (  299 B) - ztap    - test-loop-while   3.83 B/ivm
+=     480,397 cyc (  113 B) - hjit    - test-loop-while   2.57 B/BC 
+=         773 us  (  730 B) - arm     - test-loop-while   9.36 B/ivm
+=         681 us  (  714 B) - arm-Or  - test-loop-while   9.15 B/ivm
+=       9,586 us  ( 5112 B) - clang   - test-loop-while  65.54 B/ivm
+=         629 us  ( 1136 B) - clang.s - test-loop-while  14.56 B/ivm
 === ./ptest loops
-=        10,401 ops    ( 1073 B,   992 BC) - ivm   - test-loops  DIFFERS 4/19
-=               ./ivm TMP/test-loops
-=         norun        ( 3541 B)           - zpjit - test-loops  3.30 B/BC
-=         norun        ( 3530 B)           - ztap  - test-loops  3.29 B/BC
-=       179,410 cycles ( 3725 B)           - hjit  - test-loops  DIFFERS 4/19  3.47 B/BC
-=               ./ivm-jit.x TMP/test-loops.ivm
-=             - native ( 4944 B)           - arm   - test-loops  TODO  4.61 B/BC
+=      10,455 ops ( 1126 B) - pc-O0   - test-loops  1045 BC  DIFFERS 4/19
+=             ./pc TMP/test-loops -O0
+=      10,401 ops ( 1073 B) - ivm     - test-loops  992 BC  DIFFERS 4/19
+=             ./ivm TMP/test-loops
+=       norun     ( 3541 B) - zpjit   - test-loops   3.30 B/ivm
+=       norun     ( 3530 B) - ztap    - test-loops   3.29 B/ivm
+=     179,410 cyc ( 3725 B) - hjit    - test-loops   3.76 B/BC   DIFFERS 4/19
+=             ./ivm-jit.x TMP/test-loops.ivm
+=         910 us  ( 4865 B) - arm     - test-loops   4.53 B/ivm  DIFFERS 4/19
+=             ./jit-arm.x -tarm -oTMP/test-loops.arm.x TMP/test-loops.ivm && TMP/test-loops.arm.x
+=         923 us  ( 4305 B) - arm-Or  - test-loops   4.01 B/ivm  DIFFERS 4/19
+=             ./jit-arm.x -tarm -Or -oTMP/test-loops.arm-Or.x TMP/test-loops.ivm && TMP/test-loops.arm-Or.x
+=      10,181 us  ( 9112 B) - clang   - test-loops   8.49 B/ivm  DIFFERS 4/19
+=             clang -O2 -s -w -o TMP/test-loops.clang.x TMP/test-loops.c putn.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-loops.clang.x
+=         915 us  ( 5168 B) - clang.s - test-loops   4.82 B/ivm  DIFFERS 4/19
+=             clang -O2 -s -w -static -nostdlib -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro -o TMP/test-loops.clang.s.x TMP/test-loops.c putn.c clang-mini.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-loops.clang.s.x
 === ./ptest memset
-=        52,788 ops    (  416 B,   324 BC) - ivm   - test-memset
-=         norun        ( 1410 B)           - zpjit - test-memset  3.39 B/BC
-=         norun        ( 1399 B)           - ztap  - test-memset  3.36 B/BC
-=       683,539 cycles ( 1162 B)           - hjit  - test-memset  2.79 B/BC
-=             - native ( 1928 B)           - arm   - test-memset  TODO  4.63 B/BC
+=      52,922 ops (  467 B) - pc-O0   - test-memset  375 BC
+=      52,788 ops (  416 B) - ivm     - test-memset  324 BC
+=       norun     ( 1410 B) - zpjit   - test-memset   3.39 B/ivm
+=       norun     ( 1399 B) - ztap    - test-memset   3.36 B/ivm
+=     683,539 cyc ( 1162 B) - hjit    - test-memset   3.59 B/BC 
+=         865 us  ( 2114 B) - arm     - test-memset   5.08 B/ivm  DIFFERS 2/15
+=             ./jit-arm.x -tarm -oTMP/test-memset.arm.x TMP/test-memset.ivm && TMP/test-memset.arm.x
+=         803 us  ( 1946 B) - arm-Or  - test-memset   4.68 B/ivm  DIFFERS 2/15
+=             ./jit-arm.x -tarm -Or -oTMP/test-memset.arm-Or.x TMP/test-memset.ivm && TMP/test-memset.arm-Or.x
+=       8,370 us  ( 7208 B) - clang   - test-memset  17.33 B/ivm  DIFFERS 2/15
+=             clang -O2 -s -w -o TMP/test-memset.clang.x TMP/test-memset.c putn.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-memset.clang.x
+=         819 us  ( 2912 B) - clang.s - test-memset   7.00 B/ivm  DIFFERS 2/15
+=             clang -O2 -s -w -static -nostdlib -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro -o TMP/test-memset.clang.s.x TMP/test-memset.c putn.c clang-mini.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-memset.clang.s.x
 === ./ptest nullread
-=             - FAILED                     - ivm   - test-nullread
-=               ./ivm TMP/test-nullread
-=         norun        (  265 B)           - zpjit - test-nullread  5.10 B/BC
-=         norun        (  254 B)           - ztap  - test-nullread  4.88 B/BC
-=            95 cycles (   66 B)           - hjit  - test-nullread  1.27 B/BC
-=             - FAILED                     - arm   - test-nullread
-=               ./jit-arm.x -tarm -oTMP/test-nullread.arm.x TMP/test-nullread.ivm && TMP/test-nullread.arm.x
+=           - FAILED        - pc-O0   - test-nullread
+=             ./pc TMP/test-nullread -O0
+=           - FAILED        - ivm     - test-nullread
+=             ./ivm TMP/test-nullread
+=       norun     (  265 B) - zpjit   - test-nullread   5.10 B/ivm
+=       norun     (  254 B) - ztap    - test-nullread   4.88 B/ivm
+=          95 cyc (   66 B) - hjit    - test-nullread   2.87 B/BC 
+=           - FAILED        - arm     - test-nullread
+=             ./jit-arm.x -tarm -oTMP/test-nullread.arm.x TMP/test-nullread.ivm && TMP/test-nullread.arm.x
+=           - FAILED        - arm-Or  - test-nullread
+=             ./jit-arm.x -tarm -Or -oTMP/test-nullread.arm-Or.x TMP/test-nullread.ivm && TMP/test-nullread.arm-Or.x
+=      10,656 us  ( 5096 B) - clang   - test-nullread  98.00 B/ivm  DIFFERS 1/2
+=             clang -O2 -s -w -o TMP/test-nullread.clang.x TMP/test-nullread.c putn.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-nullread.clang.x
+=         669 us  ( 1128 B) - clang.s - test-nullread  21.69 B/ivm
+=== ./ptest number-err
+=           - FAILED        - pc      - test-number-err
+=             ./pc TMP/test-number-err
+=           - FAILED        - pc-O0   - test-number-err
+=             ./pc TMP/test-number-err -O0
+=       8,696 us  ( 4920 B) - clang   - test-number-err
+=         618 us  ( 1024 B) - clang.s - test-number-err
 === ./ptest nums
-=            45 ops    (  145 B,   108 BC) - ivm   - test-nums
-=         norun        (  465 B)           - zpjit - test-nums  3.21 B/BC
-=         norun        (  454 B)           - ztap  - test-nums  3.13 B/BC
-=           323 cycles (  254 B)           - hjit  - test-nums  1.75 B/BC
-=             - native (  928 B)           - arm   - test-nums  6.40 B/BC
+=          45 ops (  158 B) - pc-O0   - test-nums  121 BC
+=          45 ops (  145 B) - ivm     - test-nums  108 BC
+=       norun     (  465 B) - zpjit   - test-nums   3.21 B/ivm
+=       norun     (  454 B) - ztap    - test-nums   3.13 B/ivm
+=         323 cyc (  254 B) - hjit    - test-nums   2.35 B/BC 
+=         675 us  (  898 B) - arm     - test-nums   6.19 B/ivm
+=         680 us  (  898 B) - arm-Or  - test-nums   6.19 B/ivm
+=       9,743 us  ( 5432 B) - clang   - test-nums  37.46 B/ivm
+=         667 us  ( 1488 B) - clang.s - test-nums  10.26 B/ivm
 === ./ptest opts
-=        87,301 ops    (  366 B,   312 BC) - ivm   - test-opts  DIFFERS 12/14
-=               ./ivm TMP/test-opts
-=         norun        ( 1274 B)           - zpjit - test-opts  3.48 B/BC
-=         norun        ( 1263 B)           - ztap  - test-opts  3.45 B/BC
-=     1,523,148 cycles (  998 B)           - hjit  - test-opts  DIFFERS 12/14  2.73 B/BC
-=               ./ivm-jit.x TMP/test-opts.ivm
-=             - native ( 1744 B)           - arm   - test-opts  TODO  4.77 B/BC
+=      90,104 ops (  400 B) - pc-O0   - test-opts  344 BC  DIFFERS 12/14
+=             ./pc TMP/test-opts -O0
+=      87,301 ops (  366 B) - ivm     - test-opts  312 BC  DIFFERS 12/14
+=             ./ivm TMP/test-opts
+=       norun     ( 1274 B) - zpjit   - test-opts   3.48 B/ivm
+=       norun     ( 1263 B) - ztap    - test-opts   3.45 B/ivm
+=   1,523,148 cyc (  998 B) - hjit    - test-opts   3.20 B/BC   DIFFERS 12/14
+=             ./ivm-jit.x TMP/test-opts.ivm
+=         932 us  ( 1825 B) - arm     - test-opts   4.99 B/ivm  DIFFERS 12/14
+=             ./jit-arm.x -tarm -oTMP/test-opts.arm.x TMP/test-opts.ivm && TMP/test-opts.arm.x
+=         771 us  ( 1673 B) - arm-Or  - test-opts   4.57 B/ivm  DIFFERS 12/14
+=             ./jit-arm.x -tarm -Or -oTMP/test-opts.arm-Or.x TMP/test-opts.ivm && TMP/test-opts.arm-Or.x
+=      10,125 us  ( 5656 B) - clang   - test-opts  15.45 B/ivm  DIFFERS 12/14
+=             clang -O2 -s -w -o TMP/test-opts.clang.x TMP/test-opts.c putn.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-opts.clang.x
+=         712 us  ( 1720 B) - clang.s - test-opts   4.70 B/ivm  DIFFERS 12/14
+=             clang -O2 -s -w -static -nostdlib -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro -o TMP/test-opts.clang.s.x TMP/test-opts.c putn.c clang-mini.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-opts.clang.s.x
 === ./ptest peekpoke
-=            58 ops    (  206 B,   156 BC) - ivm   - test-peekpoke
-=         norun        (  748 B)           - zpjit - test-peekpoke  3.63 B/BC
-=         norun        (  737 B)           - ztap  - test-peekpoke  3.58 B/BC
-=           573 cycles (  451 B)           - hjit  - test-peekpoke  2.19 B/BC
-=             - native ( 1120 B)           - arm   - test-peekpoke  TODO  5.44 B/BC
+=          59 ops (  217 B) - pc-O0   - test-peekpoke  167 BC
+=          58 ops (  206 B) - ivm     - test-peekpoke  156 BC
+=       norun     (  748 B) - zpjit   - test-peekpoke   3.63 B/ivm
+=       norun     (  737 B) - ztap    - test-peekpoke   3.58 B/ivm
+=         573 cyc (  451 B) - hjit    - test-peekpoke   2.89 B/BC 
+=         747 us  ( 1193 B) - arm     - test-peekpoke   5.79 B/ivm
+=         735 us  ( 1113 B) - arm-Or  - test-peekpoke   5.40 B/ivm
+=           - FAILED        - clang   - test-peekpoke
+=             clang -O2 -s -w -o TMP/test-peekpoke.clang.x TMP/test-peekpoke.c putn.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-peekpoke.clang.x
+=           - FAILED        - clang.s - test-peekpoke
+=             clang -O2 -s -w -static -nostdlib -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro -o TMP/test-peekpoke.clang.s.x TMP/test-peekpoke.c putn.c clang-mini.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-peekpoke.clang.s.x
 === ./ptest peval
-=           179 ops    (  591 B,   469 BC) - ivm   - test-peval
-=         norun        ( 1346 B)           - zpjit - test-peval  2.28 B/BC
-=         norun        ( 1333 B)           - ztap  - test-peval  2.26 B/BC
-=         1,233 cycles ( 1125 B)           - hjit  - test-peval  DIFFERS 1/30  1.90 B/BC
-=               ./ivm-jit.x TMP/test-peval.ivm
-=             - native ( 2096 B)           - arm   - test-peval  TODO  3.55 B/BC
+=      15,128 ops (  739 B) - pc-O0   - test-peval  625 BC
+=         184 ops (  595 B) - ivm     - test-peval  473 BC
+=       norun     ( 1358 B) - zpjit   - test-peval   2.28 B/ivm
+=       norun     ( 1345 B) - ztap    - test-peval   2.26 B/ivm
+=       1,230 cyc ( 1135 B) - hjit    - test-peval   2.40 B/BC   DIFFERS 1/30
+=             ./ivm-jit.x TMP/test-peval.ivm
+=         698 us  ( 2121 B) - arm     - test-peval   3.56 B/ivm
+=         752 us  ( 2081 B) - arm-Or  - test-peval   3.50 B/ivm
+=      10,515 us  ( 6328 B) - clang   - test-peval  10.64 B/ivm
+=         759 us  ( 2272 B) - clang.s - test-peval   3.82 B/ivm
 === ./ptest pluseq
-=           145 ops    (  429 B,   367 BC) - ivm   - test-pluseq
-=         norun        ( 1323 B)           - zpjit - test-pluseq  3.08 B/BC
-=         norun        ( 1312 B)           - ztap  - test-pluseq  3.06 B/BC
-=         1,544 cycles ( 1162 B)           - hjit  - test-pluseq  2.71 B/BC
-=             - native ( 1832 B)           - arm   - test-pluseq  TODO  4.27 B/BC
+=         148 ops (  454 B) - pc-O0   - test-pluseq  392 BC
+=         145 ops (  429 B) - ivm     - test-pluseq  367 BC
+=       norun     ( 1323 B) - zpjit   - test-pluseq   3.08 B/ivm
+=       norun     ( 1312 B) - ztap    - test-pluseq   3.06 B/ivm
+=       1,544 cyc ( 1162 B) - hjit    - test-pluseq   3.17 B/BC 
+=         747 us  ( 1897 B) - arm     - test-pluseq   4.42 B/ivm  DIFFERS 4/8
+=             ./jit-arm.x -tarm -oTMP/test-pluseq.arm.x TMP/test-pluseq.ivm && TMP/test-pluseq.arm.x
+=         757 us  ( 1649 B) - arm-Or  - test-pluseq   3.84 B/ivm  DIFFERS 4/8
+=             ./jit-arm.x -tarm -Or -oTMP/test-pluseq.arm-Or.x TMP/test-pluseq.ivm && TMP/test-pluseq.arm-Or.x
+=      10,267 us  ( 5536 B) - clang   - test-pluseq  12.90 B/ivm  DIFFERS 2/8
+=             clang -O2 -s -w -o TMP/test-pluseq.clang.x TMP/test-pluseq.c putn.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-pluseq.clang.x
+=         736 us  ( 1544 B) - clang.s - test-pluseq   3.60 B/ivm  DIFFERS 2/8
+=             clang -O2 -s -w -static -nostdlib -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro -o TMP/test-pluseq.clang.s.x TMP/test-pluseq.c putn.c clang-mini.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-pluseq.clang.s.x
 === ./ptest precedence-err
-=             - FAILED                     - pc    - test-precedence-err
-=               ./pc TMP/test-precedence-err
+=           - FAILED        - pc      - test-precedence-err
+=             ./pc TMP/test-precedence-err
+=           - FAILED        - pc-O0   - test-precedence-err
+=             ./pc TMP/test-precedence-err -O0
+=           - FAILED        - clang   - test-precedence-err
+=             clang -O2 -s -w -o TMP/test-precedence-err.clang.x TMP/test-precedence-err.c putn.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-precedence-err.clang.x
+=           - FAILED        - clang.s - test-precedence-err
+=             clang -O2 -s -w -static -nostdlib -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro -o TMP/test-precedence-err.clang.s.x TMP/test-precedence-err.c putn.c clang-mini.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-precedence-err.clang.s.x
 === ./ptest precedence
-=           327 ops    (  774 B,   725 BC) - ivm   - test-precedence
-=         norun        ( 2284 B)           - zpjit - test-precedence  2.95 B/BC
-=         norun        ( 2271 B)           - ztap  - test-precedence  2.93 B/BC
-=         3,266 cycles ( 2261 B)           - hjit  - test-precedence  2.92 B/BC
-=             - native ( 2912 B)           - arm   - test-precedence  3.76 B/BC
+=         375 ops (  829 B) - pc-O0   - test-precedence  780 BC
+=         327 ops (  774 B) - ivm     - test-precedence  725 BC
+=       norun     ( 2284 B) - zpjit   - test-precedence   2.95 B/ivm
+=       norun     ( 2271 B) - ztap    - test-precedence   2.93 B/ivm
+=       3,266 cyc ( 2261 B) - hjit    - test-precedence   3.12 B/BC 
+=         714 us  ( 2889 B) - arm     - test-precedence   3.73 B/ivm
+=         771 us  ( 2489 B) - arm-Or  - test-precedence   3.22 B/ivm
+=       9,848 us  ( 6112 B) - clang   - test-precedence   7.90 B/ivm
+=         751 us  ( 1952 B) - clang.s - test-precedence   2.52 B/ivm
 === ./ptest printf-asm
-=        45,245 cycles ( 2163 B)           - lib   - test-printf-asm
+=      45,245 cyc ( 2163 B) - lib     - test-printf-asm
 === ./ptest printf
-=             - FAILED                     - pc    - test-printf
-=               ./pc TMP/test-printf
+=           - FAILED        - pc      - test-printf
+=             ./pc TMP/test-printf
+=           - FAILED        - pc-O0   - test-printf
+=             ./pc TMP/test-printf -O0
+=       9,520 us  ( 5120 B) - clang   - test-printf
+=           - FAILED        - clang.s - test-printf
+=             clang -O2 -s -w -static -nostdlib -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro -o TMP/test-printf.clang.s.x TMP/test-printf.c putn.c clang-mini.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-printf.clang.s.x
 === ./ptest qsort
-=     1,767,665 ops    (  404 B,   357 BC) - ivm   - test-qsort
-=         norun        ( 1941 B)           - zpjit - test-qsort  4.80 B/BC
-=         norun        ( 1930 B)           - ztap  - test-qsort  4.78 B/BC
-=    38,674,042 cycles ( 1781 B)           - hjit  - test-qsort  4.41 B/BC
-=             - native ( 2080 B)           - arm   - test-qsort  TODO  5.15 B/BC
+=   2,001,724 ops (  430 B) - pc-O0   - test-qsort  383 BC
+=   1,767,665 ops (  404 B) - ivm     - test-qsort  357 BC
+=       norun     ( 1941 B) - zpjit   - test-qsort   4.80 B/ivm
+=       norun     ( 1930 B) - ztap    - test-qsort   4.78 B/ivm
+=  38,674,042 cyc ( 1781 B) - hjit    - test-qsort   4.99 B/BC 
+=       3,950 us  ( 2137 B) - arm     - test-qsort   5.29 B/ivm  DIFFERS 1/1
+=             ./jit-arm.x -tarm -oTMP/test-qsort.arm.x TMP/test-qsort.ivm && TMP/test-qsort.arm.x
+=       2,737 us  ( 1745 B) - arm-Or  - test-qsort   4.32 B/ivm  DIFFERS 1/1
+=             ./jit-arm.x -tarm -Or -oTMP/test-qsort.arm-Or.x TMP/test-qsort.ivm && TMP/test-qsort.arm-Or.x
+=      10,788 us  ( 6040 B) - clang   - test-qsort  14.95 B/ivm  DIFFERS 1/1
+=             clang -O2 -s -w -o TMP/test-qsort.clang.x TMP/test-qsort.c putn.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-qsort.clang.x
+=       2,178 us  ( 2032 B) - clang.s - test-qsort   5.03 B/ivm  DIFFERS 1/1
+=             clang -O2 -s -w -static -nostdlib -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro -o TMP/test-qsort.clang.s.x TMP/test-qsort.c putn.c clang-mini.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-qsort.clang.s.x
 === ./ptest recover-err
-=             - FAILED                     - pc    - test-recover-err
-=               ./pc TMP/test-recover-err
+=           - FAILED        - pc      - test-recover-err
+=             ./pc TMP/test-recover-err
+=           - FAILED        - pc-O0   - test-recover-err
+=             ./pc TMP/test-recover-err -O0
+=           - FAILED        - clang   - test-recover-err
+=             clang -O2 -s -w -o TMP/test-recover-err.clang.x TMP/test-recover-err.c putn.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-recover-err.clang.x
+=           - FAILED        - clang.s - test-recover-err
+=             clang -O2 -s -w -static -nostdlib -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro -o TMP/test-recover-err.clang.s.x TMP/test-recover-err.c putn.c clang-mini.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-recover-err.clang.s.x
 === ./ptest shiftrules
-=            73 ops    (  282 B,   232 BC) - ivm   - test-shiftrules  DIFFERS 8/10
-=               ./ivm TMP/test-shiftrules
-=         norun        (  656 B)           - zpjit - test-shiftrules  2.33 B/BC
-=         norun        (  643 B)           - ztap  - test-shiftrules  2.28 B/BC
-=           817 cycles (  471 B)           - hjit  - test-shiftrules  DIFFERS 8/10  1.67 B/BC
-=               ./ivm-jit.x TMP/test-shiftrules.ivm
-=             - FAILED                     - arm   - test-shiftrules
-=               ./jit-arm.x -tarm -oTMP/test-shiftrules.arm.x TMP/test-shiftrules.ivm && TMP/test-shiftrules.arm.x
+=          85 ops (  298 B) - pc-O0   - test-shiftrules  248 BC  DIFFERS 8/10
+=             ./pc TMP/test-shiftrules -O0
+=          73 ops (  282 B) - ivm     - test-shiftrules  232 BC  DIFFERS 8/10
+=             ./ivm TMP/test-shiftrules
+=       norun     (  656 B) - zpjit   - test-shiftrules   2.33 B/ivm
+=       norun     (  643 B) - ztap    - test-shiftrules   2.28 B/ivm
+=         817 cyc (  471 B) - hjit    - test-shiftrules   2.03 B/BC   DIFFERS 8/10
+=             ./ivm-jit.x TMP/test-shiftrules.ivm
+=         634 us  ( 1201 B) - arm     - test-shiftrules   4.26 B/ivm  DIFFERS 8/10
+=             ./jit-arm.x -tarm -oTMP/test-shiftrules.arm.x TMP/test-shiftrules.ivm && TMP/test-shiftrules.arm.x
+=         664 us  ( 1153 B) - arm-Or  - test-shiftrules   4.09 B/ivm  DIFFERS 8/10
+=             ./jit-arm.x -tarm -Or -oTMP/test-shiftrules.arm-Or.x TMP/test-shiftrules.ivm && TMP/test-shiftrules.arm-Or.x
+=       7,975 us  ( 5416 B) - clang   - test-shiftrules  19.21 B/ivm  DIFFERS 8/10
+=             clang -O2 -s -w -o TMP/test-shiftrules.clang.x TMP/test-shiftrules.c putn.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-shiftrules.clang.x
+=         673 us  ( 1408 B) - clang.s - test-shiftrules   4.99 B/ivm  DIFFERS 8/10
+=             clang -O2 -s -w -static -nostdlib -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro -o TMP/test-shiftrules.clang.s.x TMP/test-shiftrules.c putn.c clang-mini.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-shiftrules.clang.s.x
 === ./ptest shifts
-=           434 ops    ( 1221 B,  1153 BC) - ivm   - test-shifts
-=         norun        ( 2785 B)           - zpjit - test-shifts  2.28 B/BC
-=         norun        ( 2772 B)           - ztap  - test-shifts  2.27 B/BC
-=         5,378 cycles ( 2902 B)           - hjit  - test-shifts  2.38 B/BC
-=             - native ( 3728 B)           - arm   - test-shifts  DIFFERS 4/18  3.05 B/BC
-=               ./jit-arm.x -tarm -oTMP/test-shifts.arm.x TMP/test-shifts.ivm && TMP/test-shifts.arm.x
+=         513 ops ( 1307 B) - pc-O0   - test-shifts  1239 BC
+=         434 ops ( 1221 B) - ivm     - test-shifts  1153 BC
+=       norun     ( 2785 B) - zpjit   - test-shifts   2.28 B/ivm
+=       norun     ( 2772 B) - ztap    - test-shifts   2.27 B/ivm
+=       5,378 cyc ( 2902 B) - hjit    - test-shifts   2.52 B/BC 
+=         786 us  ( 3553 B) - arm     - test-shifts   2.91 B/ivm  DIFFERS 4/18
+=             ./jit-arm.x -tarm -oTMP/test-shifts.arm.x TMP/test-shifts.ivm && TMP/test-shifts.arm.x
+=         807 us  ( 3209 B) - arm-Or  - test-shifts   2.63 B/ivm  DIFFERS 4/18
+=             ./jit-arm.x -tarm -Or -oTMP/test-shifts.arm-Or.x TMP/test-shifts.ivm && TMP/test-shifts.arm-Or.x
+=       9,762 us  ( 6640 B) - clang   - test-shifts   5.44 B/ivm  DIFFERS 4/18
+=             clang -O2 -s -w -o TMP/test-shifts.clang.x TMP/test-shifts.c putn.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-shifts.clang.x
+=         793 us  ( 2528 B) - clang.s - test-shifts   2.07 B/ivm  DIFFERS 4/18
+=             clang -O2 -s -w -static -nostdlib -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro -o TMP/test-shifts.clang.s.x TMP/test-shifts.c putn.c clang-mini.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-shifts.clang.s.x
 === ./ptest static
-=           111 ops    (  167 B,   109 BC) - ivm   - test-static
-=         norun        (  546 B)           - zpjit - test-static  3.27 B/BC
-=         norun        (  533 B)           - ztap  - test-static  3.19 B/BC
-=           927 cycles (  351 B)           - hjit  - test-static  2.10 B/BC
-=             - FAILED                     - arm   - test-static
-=               ./jit-arm.x -tarm -oTMP/test-static.arm.x TMP/test-static.ivm && TMP/test-static.arm.x
+=         124 ops (  200 B) - pc-O0   - test-static  138 BC
+=         111 ops (  167 B) - ivm     - test-static  109 BC
+=       norun     (  546 B) - zpjit   - test-static   3.27 B/ivm
+=       norun     (  533 B) - ztap    - test-static   3.19 B/ivm
+=         927 cyc (  351 B) - hjit    - test-static   3.22 B/BC 
+=         657 us  ( 1197 B) - arm     - test-static   7.17 B/ivm
+=         677 us  ( 1133 B) - arm-Or  - test-static   6.78 B/ivm
+=      10,537 us  ( 5736 B) - clang   - test-static  34.35 B/ivm
+=         713 us  ( 1584 B) - clang.s - test-static   9.49 B/ivm
 === ./ptest string
-=           188 ops    (  436 B,   267 BC) - ivm   - test-string  DIFFERS 2/5
-=               ./ivm TMP/test-string
-=         norun        ( 2062 B)           - zpjit - test-string  4.73 B/BC
-=         norun        ( 2047 B)           - ztap  - test-string  4.69 B/BC
-=         2,077 cycles ( 1156 B)           - hjit  - test-string  DIFFERS 2/5  2.65 B/BC
-=               ./ivm-jit.x TMP/test-string.ivm
-=             - native ( 1720 B)           - arm   - test-string  TODO  3.94 B/BC
+=         195 ops (  461 B) - pc-O0   - test-string  292 BC  DIFFERS 2/5
+=             ./pc TMP/test-string -O0
+=         188 ops (  436 B) - ivm     - test-string  267 BC  DIFFERS 2/5
+=             ./ivm TMP/test-string
+=       norun     ( 2062 B) - zpjit   - test-string   4.73 B/ivm
+=       norun     ( 2047 B) - ztap    - test-string   4.69 B/ivm
+=       2,077 cyc ( 1156 B) - hjit    - test-string   4.33 B/BC   DIFFERS 2/5
+=             ./ivm-jit.x TMP/test-string.ivm
+=         710 us  ( 2438 B) - arm     - test-string   5.59 B/ivm  DIFFERS 2/5
+=             ./jit-arm.x -tarm -oTMP/test-string.arm.x TMP/test-string.ivm && TMP/test-string.arm.x
+=         730 us  ( 2438 B) - arm-Or  - test-string   5.59 B/ivm  DIFFERS 2/5
+=             ./jit-arm.x -tarm -Or -oTMP/test-string.arm-Or.x TMP/test-string.ivm && TMP/test-string.arm-Or.x
+=       9,351 us  ( 6344 B) - clang   - test-string  14.55 B/ivm  DIFFERS 2/5
+=             clang -O2 -s -w -o TMP/test-string.clang.x TMP/test-string.c putn.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-string.clang.x
+=         721 us  ( 3096 B) - clang.s - test-string   7.10 B/ivm  DIFFERS 2/5
+=             clang -O2 -s -w -static -nostdlib -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro -o TMP/test-string.clang.s.x TMP/test-string.c putn.c clang-mini.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-string.clang.s.x
 === ./ptest struct-err
-=             - FAILED                     - pc    - test-struct-err
-=               ./pc TMP/test-struct-err
+=           - FAILED        - pc      - test-struct-err
+=             ./pc TMP/test-struct-err
+=           - FAILED        - pc-O0   - test-struct-err
+=             ./pc TMP/test-struct-err -O0
+=           - FAILED        - clang   - test-struct-err
+=             clang -O2 -s -w -o TMP/test-struct-err.clang.x TMP/test-struct-err.c putn.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-struct-err.clang.x
+=           - FAILED        - clang.s - test-struct-err
+=             clang -O2 -s -w -static -nostdlib -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro -o TMP/test-struct-err.clang.s.x TMP/test-struct-err.c putn.c clang-mini.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-struct-err.clang.s.x
 === ./ptest struct
-=             - FAILED                     - pc    - test-struct
-=               ./pc TMP/test-struct
+=           - FAILED        - pc      - test-struct
+=             ./pc TMP/test-struct
+=           - FAILED        - pc-O0   - test-struct
+=             ./pc TMP/test-struct -O0
+=       7,721 us  ( 7320 B) - clang   - test-struct
+=         626 us  ( 3080 B) - clang.s - test-struct
 === ./ptest swap
-=           184 ops    (  404 B,   352 BC) - ivm   - test-swap
-=         norun        ( 1592 B)           - zpjit - test-swap  3.94 B/BC
-=         norun        ( 1581 B)           - ztap  - test-swap  3.91 B/BC
-=         3,761 cycles ( 1382 B)           - hjit  - test-swap  3.42 B/BC
-=             - native ( 1776 B)           - arm   - test-swap  TODO  4.40 B/BC
+=         184 ops (  409 B) - pc-O0   - test-swap  357 BC
+=         184 ops (  404 B) - ivm     - test-swap  352 BC
+=       norun     ( 1592 B) - zpjit   - test-swap   3.94 B/ivm
+=       norun     ( 1581 B) - ztap    - test-swap   3.91 B/ivm
+=       3,761 cyc ( 1382 B) - hjit    - test-swap   3.93 B/BC 
+=         561 us  ( 1873 B) - arm     - test-swap   4.64 B/ivm
+=         551 us  ( 1761 B) - arm-Or  - test-swap   4.36 B/ivm
+=       7,059 us  ( 5632 B) - clang   - test-swap  13.94 B/ivm
+=         576 us  ( 1632 B) - clang.s - test-swap   4.04 B/ivm
 === ./ptest ternary
-=           164 ops    (  384 B,   316 BC) - ivm   - test-ternary
-=         norun        ( 1185 B)           - zpjit - test-ternary  3.09 B/BC
-=         norun        ( 1172 B)           - ztap  - test-ternary  3.05 B/BC
-=         1,196 cycles ( 1107 B)           - hjit  - test-ternary  2.88 B/BC
-=             - native ( 1976 B)           - arm   - test-ternary  5.15 B/BC
+=         212 ops (  493 B) - pc-O0   - test-ternary  425 BC
+=         164 ops (  384 B) - ivm     - test-ternary  316 BC
+=       norun     ( 1185 B) - zpjit   - test-ternary   3.09 B/ivm
+=       norun     ( 1172 B) - ztap    - test-ternary   3.05 B/ivm
+=       1,196 cyc ( 1107 B) - hjit    - test-ternary   3.50 B/BC 
+=         521 us  ( 1817 B) - arm     - test-ternary   4.73 B/ivm
+=         526 us  ( 1721 B) - arm-Or  - test-ternary   4.48 B/ivm
+=       6,983 us  ( 5256 B) - clang   - test-ternary  13.69 B/ivm
+=         528 us  ( 1280 B) - clang.s - test-ternary   3.33 B/ivm
 === ./ptest vnalias
-=            93 ops    (  140 B,   100 BC) - ivm   - test-vnalias  DIFFERS 2/2
-=               ./ivm TMP/test-vnalias
-=         norun        (  837 B)           - zpjit - test-vnalias  5.98 B/BC
-=         norun        (  826 B)           - ztap  - test-vnalias  5.90 B/BC
-=         1,782 cycles (  486 B)           - hjit  - test-vnalias  DIFFERS 2/2  3.47 B/BC
-=               ./ivm-jit.x TMP/test-vnalias.ivm
-=             - native ( 1040 B)           - arm   - test-vnalias  TODO  7.43 B/BC
+=          93 ops (  147 B) - pc-O0   - test-vnalias  107 BC  DIFFERS 2/2
+=             ./pc TMP/test-vnalias -O0
+=          93 ops (  140 B) - ivm     - test-vnalias  100 BC  DIFFERS 2/2
+=             ./ivm TMP/test-vnalias
+=       norun     (  837 B) - zpjit   - test-vnalias   5.98 B/ivm
+=       norun     (  826 B) - ztap    - test-vnalias   5.90 B/ivm
+=       1,782 cyc (  486 B) - hjit    - test-vnalias   4.86 B/BC   DIFFERS 2/2
+=             ./ivm-jit.x TMP/test-vnalias.ivm
+=         540 us  ( 1129 B) - arm     - test-vnalias   8.06 B/ivm  DIFFERS 2/2
+=             ./jit-arm.x -tarm -oTMP/test-vnalias.arm.x TMP/test-vnalias.ivm && TMP/test-vnalias.arm.x
+=         527 us  ( 1033 B) - arm-Or  - test-vnalias   7.38 B/ivm  DIFFERS 2/2
+=             ./jit-arm.x -tarm -Or -oTMP/test-vnalias.arm-Or.x TMP/test-vnalias.ivm && TMP/test-vnalias.arm-Or.x
+=       7,271 us  ( 4952 B) - clang   - test-vnalias  35.37 B/ivm  DIFFERS 2/2
+=             clang -O2 -s -w -o TMP/test-vnalias.clang.x TMP/test-vnalias.c putn.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-vnalias.clang.x
+=         480 us  ( 1160 B) - clang.s - test-vnalias   8.29 B/ivm  DIFFERS 2/2
+=             clang -O2 -s -w -static -nostdlib -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro -o TMP/test-vnalias.clang.s.x TMP/test-vnalias.c putn.c clang-mini.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-vnalias.clang.s.x
 === ./ptest rax-00-type-sizes
-=             - FAILED                     - pc    - test-rax-00-type-sizes
-=               ./pc TMP/test-rax-00-type-sizes
+=           - FAILED        - pc      - test-rax-00-type-sizes
+=             ./pc TMP/test-rax-00-type-sizes
+=           - FAILED        - pc-O0   - test-rax-00-type-sizes
+=             ./pc TMP/test-rax-00-type-sizes -O0
+=           - FAILED        - clang   - test-rax-00-type-sizes
+=             clang -O2 -s -w -o TMP/test-rax-00-type-sizes.clang.x TMP/test-rax-00-type-sizes.c putn.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-rax-00-type-sizes.clang.x
+=           - FAILED        - clang.s - test-rax-00-type-sizes
+=             clang -O2 -s -w -static -nostdlib -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro -o TMP/test-rax-00-type-sizes.clang.s.x TMP/test-rax-00-type-sizes.c putn.c clang-mini.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-rax-00-type-sizes.clang.s.x
 === ./ptest rax-01-dummy
-=             4 ops    (   33 B,     4 BC) - ivm   - test-rax-01-dummy
-=         norun        (   67 B)           - zpjit - test-rax-01-dummy  2.03 B/BC
-=         norun        (   68 B)           - ztap  - test-rax-01-dummy  2.06 B/BC
-=            35 cycles (   18 B)           - hjit  - test-rax-01-dummy  0.55 B/BC
-=             - native (  272 B)           - arm   - test-rax-01-dummy  8.24 B/BC
+=           4 ops (   36 B) - pc-O0   - test-rax-01-dummy  7 BC
+=           4 ops (   33 B) - ivm     - test-rax-01-dummy  4 BC
+=       norun     (   67 B) - zpjit   - test-rax-01-dummy   2.03 B/ivm
+=       norun     (   68 B) - ztap    - test-rax-01-dummy   2.06 B/ivm
+=          35 cyc (   18 B) - hjit    - test-rax-01-dummy   4.50 B/BC 
+=         449 us  (  228 B) - arm     - test-rax-01-dummy   6.91 B/ivm
+=         436 us  (  228 B) - arm-Or  - test-rax-01-dummy   6.91 B/ivm
+=           - FAILED        - clang   - test-rax-01-dummy
+=             clang -O2 -s -w -o TMP/test-rax-01-dummy.clang.x TMP/test-rax-01-dummy.c putn.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-rax-01-dummy.clang.x
+=           - FAILED        - clang.s - test-rax-01-dummy
+=             clang -O2 -s -w -static -nostdlib -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro -o TMP/test-rax-01-dummy.clang.s.x TMP/test-rax-01-dummy.c putn.c clang-mini.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-rax-01-dummy.clang.s.x
 === ./ptest rax-02-hello-world
-=             5 ops    (   53 B,    24 BC) - ivm   - test-rax-02-hello-world
-=         norun        (  203 B)           - zpjit - test-rax-02-hello-world  3.83 B/BC
-=         norun        (  192 B)           - ztap  - test-rax-02-hello-world  3.62 B/BC
-=            41 cycles (   40 B)           - hjit  - test-rax-02-hello-world  0.75 B/BC
-=             - native (  480 B)           - arm   - test-rax-02-hello-world  9.06 B/BC
+=           5 ops (   56 B) - pc-O0   - test-rax-02-hello-world  27 BC
+=           5 ops (   53 B) - ivm     - test-rax-02-hello-world  24 BC
+=       norun     (  203 B) - zpjit   - test-rax-02-hello-world   3.83 B/ivm
+=       norun     (  192 B) - ztap    - test-rax-02-hello-world   3.62 B/ivm
+=          41 cyc (   40 B) - hjit    - test-rax-02-hello-world   1.67 B/BC 
+=         485 us  (  428 B) - arm     - test-rax-02-hello-world   8.08 B/ivm
+=         503 us  (  428 B) - arm-Or  - test-rax-02-hello-world   8.08 B/ivm
+=           - FAILED        - clang   - test-rax-02-hello-world
+=             clang -O2 -s -w -o TMP/test-rax-02-hello-world.clang.x TMP/test-rax-02-hello-world.c putn.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-rax-02-hello-world.clang.x
+=           - FAILED        - clang.s - test-rax-02-hello-world
+=             clang -O2 -s -w -static -nostdlib -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro -o TMP/test-rax-02-hello-world.clang.s.x TMP/test-rax-02-hello-world.c putn.c clang-mini.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-rax-02-hello-world.clang.s.x
 === ./ptest rax-03-bytecpy
-=             - FAILED                     - pc    - test-rax-03-bytecpy
-=               ./pc TMP/test-rax-03-bytecpy
+=           - FAILED        - pc      - test-rax-03-bytecpy
+=             ./pc TMP/test-rax-03-bytecpy
+=           - FAILED        - pc-O0   - test-rax-03-bytecpy
+=             ./pc TMP/test-rax-03-bytecpy -O0
+=           - FAILED        - clang   - test-rax-03-bytecpy
+=             clang -O2 -s -w -o TMP/test-rax-03-bytecpy.clang.x TMP/test-rax-03-bytecpy.c putn.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-rax-03-bytecpy.clang.x
+=           - FAILED        - clang.s - test-rax-03-bytecpy
+=             clang -O2 -s -w -static -nostdlib -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro -o TMP/test-rax-03-bytecpy.clang.s.x TMP/test-rax-03-bytecpy.c putn.c clang-mini.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-rax-03-bytecpy.clang.s.x
 === ./ptest rax-04-memcopy
-=             - FAILED                     - ivm   - test-rax-04-memcopy
-=               ./ivm TMP/test-rax-04-memcopy
-=         norun        (  119 B)           - zpjit - test-rax-04-memcopy  2.05 B/BC
-=         norun        (  120 B)           - ztap  - test-rax-04-memcopy  2.07 B/BC
-=       688,338 cycles (   76 B)           - hjit  - test-rax-04-memcopy  1.31 B/BC
-=             - FAILED                     - arm   - test-rax-04-memcopy
-=               ./jit-arm.x -tarm -oTMP/test-rax-04-memcopy.arm.x TMP/test-rax-04-memcopy.ivm && TMP/test-rax-04-memcopy.arm.x
+=           - FAILED        - pc-O0   - test-rax-04-memcopy
+=             ./pc TMP/test-rax-04-memcopy -O0
+=           - FAILED        - ivm     - test-rax-04-memcopy
+=             ./ivm TMP/test-rax-04-memcopy
+=       norun     (  119 B) - zpjit   - test-rax-04-memcopy   2.05 B/ivm
+=       norun     (  120 B) - ztap    - test-rax-04-memcopy   2.07 B/ivm
+=     688,338 cyc (   76 B) - hjit    - test-rax-04-memcopy   3.17 B/BC 
+=           - FAILED        - arm     - test-rax-04-memcopy
+=             ./jit-arm.x -tarm -oTMP/test-rax-04-memcopy.arm.x TMP/test-rax-04-memcopy.ivm && TMP/test-rax-04-memcopy.arm.x
+=           - FAILED        - arm-Or  - test-rax-04-memcopy
+=             ./jit-arm.x -tarm -Or -oTMP/test-rax-04-memcopy.arm-Or.x TMP/test-rax-04-memcopy.ivm && TMP/test-rax-04-memcopy.arm-Or.x
+=           - FAILED        - clang   - test-rax-04-memcopy
+=             clang -O2 -s -w -o TMP/test-rax-04-memcopy.clang.x TMP/test-rax-04-memcopy.c putn.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-rax-04-memcopy.clang.x
+=           - FAILED        - clang.s - test-rax-04-memcopy
+=             clang -O2 -s -w -static -nostdlib -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro -o TMP/test-rax-04-memcopy.clang.s.x TMP/test-rax-04-memcopy.c putn.c clang-mini.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-rax-04-memcopy.clang.s.x
 === ./ptest rax-05-0xcafe
-=            43 ops    (  158 B,    84 BC) - ivm   - test-rax-05-0xcafe
-=         norun        (  417 B)           - zpjit - test-rax-05-0xcafe  2.64 B/BC
-=         norun        (  406 B)           - ztap  - test-rax-05-0xcafe  2.57 B/BC
-=           331 cycles (  255 B)           - hjit  - test-rax-05-0xcafe  1.61 B/BC
-=             - native (  896 B)           - arm   - test-rax-05-0xcafe  5.67 B/BC
+=          45 ops (  168 B) - pc-O0   - test-rax-05-0xcafe  94 BC
+=          43 ops (  158 B) - ivm     - test-rax-05-0xcafe  84 BC
+=       norun     (  417 B) - zpjit   - test-rax-05-0xcafe   2.64 B/ivm
+=       norun     (  406 B) - ztap    - test-rax-05-0xcafe   2.57 B/ivm
+=         331 cyc (  255 B) - hjit    - test-rax-05-0xcafe   3.04 B/BC 
+=         459 us  (  849 B) - arm     - test-rax-05-0xcafe   5.37 B/ivm
+=         475 us  (  801 B) - arm-Or  - test-rax-05-0xcafe   5.07 B/ivm
+=           - FAILED        - clang   - test-rax-05-0xcafe
+=             clang -O2 -s -w -o TMP/test-rax-05-0xcafe.clang.x TMP/test-rax-05-0xcafe.c putn.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-rax-05-0xcafe.clang.x
+=           - FAILED        - clang.s - test-rax-05-0xcafe
+=             clang -O2 -s -w -static -nostdlib -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro -o TMP/test-rax-05-0xcafe.clang.s.x TMP/test-rax-05-0xcafe.c putn.c clang-mini.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-rax-05-0xcafe.clang.s.x
 === ./ptest rax-06-sieve
-=             - FAILED                     - pc    - test-rax-06-sieve
-=               ./pc TMP/test-rax-06-sieve
+=           - FAILED        - pc      - test-rax-06-sieve
+=             ./pc TMP/test-rax-06-sieve
+=           - FAILED        - pc-O0   - test-rax-06-sieve
+=             ./pc TMP/test-rax-06-sieve -O0
+=           - FAILED        - clang   - test-rax-06-sieve
+=             clang -O2 -s -w -o TMP/test-rax-06-sieve.clang.x TMP/test-rax-06-sieve.c putn.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-rax-06-sieve.clang.x
+=           - FAILED        - clang.s - test-rax-06-sieve
+=             clang -O2 -s -w -static -nostdlib -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro -o TMP/test-rax-06-sieve.clang.s.x TMP/test-rax-06-sieve.c putn.c clang-mini.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-rax-06-sieve.clang.s.x
 === ./ptest rax-07-aes256
-=             - FAILED                     - pc    - test-rax-07-aes256
-=               ./pc TMP/test-rax-07-aes256
+=           - FAILED        - pc      - test-rax-07-aes256
+=             ./pc TMP/test-rax-07-aes256
+=           - FAILED        - pc-O0   - test-rax-07-aes256
+=             ./pc TMP/test-rax-07-aes256 -O0
+=           - FAILED        - clang   - test-rax-07-aes256
+=             clang -O2 -s -w -o TMP/test-rax-07-aes256.clang.x TMP/test-rax-07-aes256.c putn.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-rax-07-aes256.clang.x
+=           - FAILED        - clang.s - test-rax-07-aes256
+=             clang -O2 -s -w -static -nostdlib -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro -o TMP/test-rax-07-aes256.clang.s.x TMP/test-rax-07-aes256.c putn.c clang-mini.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-rax-07-aes256.clang.s.x
 === ./ptest rax-08-mandelbrot
-=             - FAILED                     - pc    - test-rax-08-mandelbrot
-=               ./pc TMP/test-rax-08-mandelbrot
+=           - FAILED        - pc      - test-rax-08-mandelbrot
+=             ./pc TMP/test-rax-08-mandelbrot
+=           - FAILED        - pc-O0   - test-rax-08-mandelbrot
+=             ./pc TMP/test-rax-08-mandelbrot -O0
+=           - FAILED        - clang   - test-rax-08-mandelbrot
+=             clang -O2 -s -w -o TMP/test-rax-08-mandelbrot.clang.x TMP/test-rax-08-mandelbrot.c putn.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-rax-08-mandelbrot.clang.x
+=           - FAILED        - clang.s - test-rax-08-mandelbrot
+=             clang -O2 -s -w -static -nostdlib -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro -o TMP/test-rax-08-mandelbrot.clang.s.x TMP/test-rax-08-mandelbrot.c putn.c clang-mini.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-rax-08-mandelbrot.clang.s.x
 === ./ptest rax-09-frogmove
-=             - FAILED                     - pc    - test-rax-09-frogmove
-=               ./pc TMP/test-rax-09-frogmove
+=           - FAILED        - pc      - test-rax-09-frogmove
+=             ./pc TMP/test-rax-09-frogmove
+=           - FAILED        - pc-O0   - test-rax-09-frogmove
+=             ./pc TMP/test-rax-09-frogmove -O0
+=           - FAILED        - clang   - test-rax-09-frogmove
+=             clang -O2 -s -w -o TMP/test-rax-09-frogmove.clang.x TMP/test-rax-09-frogmove.c putn.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-rax-09-frogmove.clang.x
+=           - FAILED        - clang.s - test-rax-09-frogmove
+=             clang -O2 -s -w -static -nostdlib -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro -o TMP/test-rax-09-frogmove.clang.s.x TMP/test-rax-09-frogmove.c putn.c clang-mini.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-rax-09-frogmove.clang.s.x
 === ./ptest rax-10-pi
-=             - FAILED                     - pc    - test-rax-10-pi
-=               ./pc TMP/test-rax-10-pi
+=           - FAILED        - pc      - test-rax-10-pi
+=             ./pc TMP/test-rax-10-pi
+=           - FAILED        - pc-O0   - test-rax-10-pi
+=             ./pc TMP/test-rax-10-pi -O0
+=           - FAILED        - clang   - test-rax-10-pi
+=             clang -O2 -s -w -o TMP/test-rax-10-pi.clang.x TMP/test-rax-10-pi.c putn.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-rax-10-pi.clang.x
+=           - FAILED        - clang.s - test-rax-10-pi
+=             clang -O2 -s -w -static -nostdlib -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro -o TMP/test-rax-10-pi.clang.s.x TMP/test-rax-10-pi.c putn.c clang-mini.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-rax-10-pi.clang.s.x
 === ./ptest rax-11-shuffle
-=             - FAILED                     - pc    - test-rax-11-shuffle
-=               ./pc TMP/test-rax-11-shuffle
+=           - FAILED        - pc      - test-rax-11-shuffle
+=             ./pc TMP/test-rax-11-shuffle
+=           - FAILED        - pc-O0   - test-rax-11-shuffle
+=             ./pc TMP/test-rax-11-shuffle -O0
+=           - FAILED        - clang   - test-rax-11-shuffle
+=             clang -O2 -s -w -o TMP/test-rax-11-shuffle.clang.x TMP/test-rax-11-shuffle.c putn.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-rax-11-shuffle.clang.x
+=           - FAILED        - clang.s - test-rax-11-shuffle
+=             clang -O2 -s -w -static -nostdlib -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro -o TMP/test-rax-11-shuffle.clang.s.x TMP/test-rax-11-shuffle.c putn.c clang-mini.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-rax-11-shuffle.clang.s.x
 === ./ptest rax-12-bubble-sort
-=       345,745 ops    (  712 B,   143 BC) - ivm   - test-rax-12-bubble-sort
-=         norun        ( 1426 B)           - zpjit - test-rax-12-bubble-sort  2.00 B/BC
-=         norun        ( 1413 B)           - ztap  - test-rax-12-bubble-sort  1.98 B/BC
-=     6,429,067 cycles (  656 B)           - hjit  - test-rax-12-bubble-sort  0.92 B/BC
-=             - native ( 3696 B)           - arm   - test-rax-12-bubble-sort  5.19 B/BC
+=     380,465 ops (  734 B) - pc-O0   - test-rax-12-bubble-sort  165 BC
+=     345,745 ops (  712 B) - ivm     - test-rax-12-bubble-sort  143 BC
+=       norun     ( 1426 B) - zpjit   - test-rax-12-bubble-sort   2.00 B/ivm
+=       norun     ( 1413 B) - ztap    - test-rax-12-bubble-sort   1.98 B/ivm
+=   6,429,067 cyc (  656 B) - hjit    - test-rax-12-bubble-sort   4.59 B/BC 
+=         894 us  ( 3665 B) - arm     - test-rax-12-bubble-sort   5.15 B/ivm
+=         950 us  ( 3513 B) - arm-Or  - test-rax-12-bubble-sort   4.93 B/ivm
+=           - FAILED        - clang   - test-rax-12-bubble-sort
+=             clang -O2 -s -w -o TMP/test-rax-12-bubble-sort.clang.x TMP/test-rax-12-bubble-sort.c putn.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-rax-12-bubble-sort.clang.x
+=           - FAILED        - clang.s - test-rax-12-bubble-sort
+=             clang -O2 -s -w -static -nostdlib -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro -o TMP/test-rax-12-bubble-sort.clang.s.x TMP/test-rax-12-bubble-sort.c putn.c clang-mini.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-rax-12-bubble-sort.clang.s.x
 === ./ptest rax-13-selection-sort
-=       223,255 ops    (  734 B,   162 BC) - ivm   - test-rax-13-selection-sort
-=         norun        ( 1502 B)           - zpjit - test-rax-13-selection-sort  2.05 B/BC
-=         norun        ( 1489 B)           - ztap  - test-rax-13-selection-sort  2.03 B/BC
-=     5,610,586 cycles (  779 B)           - hjit  - test-rax-13-selection-sort  1.06 B/BC
-=             - native ( 3800 B)           - arm   - test-rax-13-selection-sort  DIFFERS 1/1  5.18 B/BC
-=               ./jit-arm.x -tarm -oTMP/test-rax-13-selection-sort.arm.x TMP/test-rax-13-selection-sort.ivm && TMP/test-rax-13-selection-sort.arm.x
+=     257,975 ops (  754 B) - pc-O0   - test-rax-13-selection-sort  182 BC
+=     223,255 ops (  745 B) - ivm     - test-rax-13-selection-sort  173 BC
+=       norun     ( 1532 B) - zpjit   - test-rax-13-selection-sort   2.06 B/ivm
+=       norun     ( 1519 B) - ztap    - test-rax-13-selection-sort   2.04 B/ivm
+=   5,610,531 cyc (  779 B) - hjit    - test-rax-13-selection-sort   4.50 B/BC 
+=       1,020 us  ( 3857 B) - arm     - test-rax-13-selection-sort   5.18 B/ivm  DIFFERS 1/1
+=             ./jit-arm.x -tarm -oTMP/test-rax-13-selection-sort.arm.x TMP/test-rax-13-selection-sort.ivm && TMP/test-rax-13-selection-sort.arm.x
+=         980 us  ( 3705 B) - arm-Or  - test-rax-13-selection-sort   4.97 B/ivm  DIFFERS 1/1
+=             ./jit-arm.x -tarm -Or -oTMP/test-rax-13-selection-sort.arm-Or.x TMP/test-rax-13-selection-sort.ivm && TMP/test-rax-13-selection-sort.arm-Or.x
+=           - FAILED        - clang   - test-rax-13-selection-sort
+=             clang -O2 -s -w -o TMP/test-rax-13-selection-sort.clang.x TMP/test-rax-13-selection-sort.c putn.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-rax-13-selection-sort.clang.x
+=           - FAILED        - clang.s - test-rax-13-selection-sort
+=             clang -O2 -s -w -static -nostdlib -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro -o TMP/test-rax-13-selection-sort.clang.s.x TMP/test-rax-13-selection-sort.c putn.c clang-mini.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-rax-13-selection-sort.clang.s.x
 === ./ptest rax-14-insertion-sort
-=             - FAILED                     - ivm   - test-rax-14-insertion-sort
-=               ./ivm TMP/test-rax-14-insertion-sort
-=         norun        ( 1506 B)           - zpjit - test-rax-14-insertion-sort  2.09 B/BC
-=         norun        ( 1493 B)           - ztap  - test-rax-14-insertion-sort  2.08 B/BC
-=     4,127,595 cycles (  743 B)           - hjit  - test-rax-14-insertion-sort  1.03 B/BC
-=             - native ( 3712 B)           - arm   - test-rax-14-insertion-sort  5.16 B/BC
+=           - FAILED        - pc-O0   - test-rax-14-insertion-sort
+=             ./pc TMP/test-rax-14-insertion-sort -O0
+=           - FAILED        - ivm     - test-rax-14-insertion-sort
+=             ./ivm TMP/test-rax-14-insertion-sort
+=       norun     ( 1506 B) - zpjit   - test-rax-14-insertion-sort   2.09 B/ivm
+=       norun     ( 1493 B) - ztap    - test-rax-14-insertion-sort   2.08 B/ivm
+=   4,127,595 cyc (  743 B) - hjit    - test-rax-14-insertion-sort   5.02 B/BC 
+=         903 us  ( 3681 B) - arm     - test-rax-14-insertion-sort   5.12 B/ivm
+=       1,046 us  ( 3521 B) - arm-Or  - test-rax-14-insertion-sort   4.90 B/ivm
+=           - FAILED        - clang   - test-rax-14-insertion-sort
+=             clang -O2 -s -w -o TMP/test-rax-14-insertion-sort.clang.x TMP/test-rax-14-insertion-sort.c putn.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-rax-14-insertion-sort.clang.x
+=           - FAILED        - clang.s - test-rax-14-insertion-sort
+=             clang -O2 -s -w -static -nostdlib -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro -o TMP/test-rax-14-insertion-sort.clang.s.x TMP/test-rax-14-insertion-sort.c putn.c clang-mini.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-rax-14-insertion-sort.clang.s.x
 === ./ptest rax-15-merge-sort
-=             - FAILED                     - pc    - test-rax-15-merge-sort
-=               ./pc TMP/test-rax-15-merge-sort
+=           - FAILED        - pc      - test-rax-15-merge-sort
+=             ./pc TMP/test-rax-15-merge-sort
+=           - FAILED        - pc-O0   - test-rax-15-merge-sort
+=             ./pc TMP/test-rax-15-merge-sort -O0
+=           - FAILED        - clang   - test-rax-15-merge-sort
+=             clang -O2 -s -w -o TMP/test-rax-15-merge-sort.clang.x TMP/test-rax-15-merge-sort.c putn.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-rax-15-merge-sort.clang.x
+=           - FAILED        - clang.s - test-rax-15-merge-sort
+=             clang -O2 -s -w -static -nostdlib -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro -o TMP/test-rax-15-merge-sort.clang.s.x TMP/test-rax-15-merge-sort.c putn.c clang-mini.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-rax-15-merge-sort.clang.s.x
 === ./ptest rax-16-quick-sort
-=        25,142 ops    (  792 B,   214 BC) - ivm   - test-rax-16-quick-sort  DIFFERS 1/1
-=               ./ivm TMP/test-rax-16-quick-sort
-=         norun        ( 1667 B)           - zpjit - test-rax-16-quick-sort  2.10 B/BC
-=         norun        ( 1654 B)           - ztap  - test-rax-16-quick-sort  2.09 B/BC
-=             - FAILED                     - hjit  - test-rax-16-quick-sort
-=               ./ivm-jit.x TMP/test-rax-16-quick-sort.ivm
-=             - native ( 3968 B)           - arm   - test-rax-16-quick-sort  TODO  5.01 B/BC
+=      62,829 ops (  819 B) - pc-O0   - test-rax-16-quick-sort  241 BC
+=      56,467 ops (  807 B) - ivm     - test-rax-16-quick-sort  229 BC
+=       norun     ( 1640 B) - zpjit   - test-rax-16-quick-sort   2.03 B/ivm
+=       norun     ( 1627 B) - ztap    - test-rax-16-quick-sort   2.02 B/ivm
+=     304,749 cyc (  934 B) - hjit    - test-rax-16-quick-sort   4.08 B/BC   DIFFERS 1/1
+=             ./ivm-jit.x TMP/test-rax-16-quick-sort.ivm
+=         898 us  ( 4329 B) - arm     - test-rax-16-quick-sort   5.36 B/ivm  DIFFERS 1/1
+=             ./jit-arm.x -tarm -oTMP/test-rax-16-quick-sort.arm.x TMP/test-rax-16-quick-sort.ivm && TMP/test-rax-16-quick-sort.arm.x
+=       1,018 us  ( 4041 B) - arm-Or  - test-rax-16-quick-sort   5.01 B/ivm  DIFFERS 1/1
+=             ./jit-arm.x -tarm -Or -oTMP/test-rax-16-quick-sort.arm-Or.x TMP/test-rax-16-quick-sort.ivm && TMP/test-rax-16-quick-sort.arm-Or.x
+=           - FAILED        - clang   - test-rax-16-quick-sort
+=             clang -O2 -s -w -o TMP/test-rax-16-quick-sort.clang.x TMP/test-rax-16-quick-sort.c putn.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-rax-16-quick-sort.clang.x
+=           - FAILED        - clang.s - test-rax-16-quick-sort
+=             clang -O2 -s -w -static -nostdlib -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro -o TMP/test-rax-16-quick-sort.clang.s.x TMP/test-rax-16-quick-sort.c putn.c clang-mini.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-rax-16-quick-sort.clang.s.x
 === ./ptest rax-17-counting-sort
-=             - FAILED                     - pc    - test-rax-17-counting-sort
-=               ./pc TMP/test-rax-17-counting-sort
+=           - FAILED        - pc      - test-rax-17-counting-sort
+=             ./pc TMP/test-rax-17-counting-sort
+=           - FAILED        - pc-O0   - test-rax-17-counting-sort
+=             ./pc TMP/test-rax-17-counting-sort -O0
+=           - FAILED        - clang   - test-rax-17-counting-sort
+=             clang -O2 -s -w -o TMP/test-rax-17-counting-sort.clang.x TMP/test-rax-17-counting-sort.c putn.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-rax-17-counting-sort.clang.x
+=           - FAILED        - clang.s - test-rax-17-counting-sort
+=             clang -O2 -s -w -static -nostdlib -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro -o TMP/test-rax-17-counting-sort.clang.s.x TMP/test-rax-17-counting-sort.c putn.c clang-mini.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-rax-17-counting-sort.clang.s.x
 === ./ptest rax-18-radix-sort
-=             - FAILED                     - pc    - test-rax-18-radix-sort
-=               ./pc TMP/test-rax-18-radix-sort
+=           - FAILED        - pc      - test-rax-18-radix-sort
+=             ./pc TMP/test-rax-18-radix-sort
+=           - FAILED        - pc-O0   - test-rax-18-radix-sort
+=             ./pc TMP/test-rax-18-radix-sort -O0
+=           - FAILED        - clang   - test-rax-18-radix-sort
+=             clang -O2 -s -w -o TMP/test-rax-18-radix-sort.clang.x TMP/test-rax-18-radix-sort.c putn.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-rax-18-radix-sort.clang.x
+=           - FAILED        - clang.s - test-rax-18-radix-sort
+=             clang -O2 -s -w -static -nostdlib -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro -o TMP/test-rax-18-radix-sort.clang.s.x TMP/test-rax-18-radix-sort.c putn.c clang-mini.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-rax-18-radix-sort.clang.s.x
 === ./ptest rax-19-shell-sort
-=             - FAILED                     - pc    - test-rax-19-shell-sort
-=               ./pc TMP/test-rax-19-shell-sort
+=           - FAILED        - pc      - test-rax-19-shell-sort
+=             ./pc TMP/test-rax-19-shell-sort
+=           - FAILED        - pc-O0   - test-rax-19-shell-sort
+=             ./pc TMP/test-rax-19-shell-sort -O0
+=           - FAILED        - clang   - test-rax-19-shell-sort
+=             clang -O2 -s -w -o TMP/test-rax-19-shell-sort.clang.x TMP/test-rax-19-shell-sort.c putn.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-rax-19-shell-sort.clang.x
+=           - FAILED        - clang.s - test-rax-19-shell-sort
+=             clang -O2 -s -w -static -nostdlib -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro -o TMP/test-rax-19-shell-sort.clang.s.x TMP/test-rax-19-shell-sort.c putn.c clang-mini.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-rax-19-shell-sort.clang.s.x
 === ./ptest rax-20-heap-sort
-=     1,026,660 ops    (  848 B,   266 BC) - ivm   - test-rax-20-heap-sort  DIFFERS 3173/3174
-=               ./ivm TMP/test-rax-20-heap-sort
-=         norun        ( 1870 B)           - zpjit - test-rax-20-heap-sort  2.21 B/BC
-=         norun        ( 1857 B)           - ztap  - test-rax-20-heap-sort  2.19 B/BC
-=    17,169,514 cycles ( 1189 B)           - hjit  - test-rax-20-heap-sort  DIFFERS 1/1  1.40 B/BC
-=               ./ivm-jit.x TMP/test-rax-20-heap-sort.ivm
-=             - native ( 4216 B)           - arm   - test-rax-20-heap-sort  TODO  4.97 B/BC
+=     143,748 ops (  877 B) - pc-O0   - test-rax-20-heap-sort  295 BC
+=     133,655 ops (  871 B) - ivm     - test-rax-20-heap-sort  289 BC
+=       norun     ( 1942 B) - zpjit   - test-rax-20-heap-sort   2.23 B/ivm
+=       norun     ( 1929 B) - ztap    - test-rax-20-heap-sort   2.21 B/ivm
+=     546,191 cyc ( 1197 B) - hjit    - test-rax-20-heap-sort   4.14 B/BC   DIFFERS 1/1
+=             ./ivm-jit.x TMP/test-rax-20-heap-sort.ivm
+=         951 us  ( 4593 B) - arm     - test-rax-20-heap-sort   5.27 B/ivm  DIFFERS 1/1
+=             ./jit-arm.x -tarm -oTMP/test-rax-20-heap-sort.arm.x TMP/test-rax-20-heap-sort.ivm && TMP/test-rax-20-heap-sort.arm.x
+=         989 us  ( 4321 B) - arm-Or  - test-rax-20-heap-sort   4.96 B/ivm  DIFFERS 1/1
+=             ./jit-arm.x -tarm -Or -oTMP/test-rax-20-heap-sort.arm-Or.x TMP/test-rax-20-heap-sort.ivm && TMP/test-rax-20-heap-sort.arm-Or.x
+=           - FAILED        - clang   - test-rax-20-heap-sort
+=             clang -O2 -s -w -o TMP/test-rax-20-heap-sort.clang.x TMP/test-rax-20-heap-sort.c putn.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-rax-20-heap-sort.clang.x
+=           - FAILED        - clang.s - test-rax-20-heap-sort
+=             clang -O2 -s -w -static -nostdlib -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro -o TMP/test-rax-20-heap-sort.clang.s.x TMP/test-rax-20-heap-sort.c putn.c clang-mini.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-rax-20-heap-sort.clang.s.x
 === ./ptest rax-21-eight-queens
-=             - FAILED                     - pc    - test-rax-21-eight-queens
-=               ./pc TMP/test-rax-21-eight-queens
+=           - FAILED        - pc      - test-rax-21-eight-queens
+=             ./pc TMP/test-rax-21-eight-queens
+=           - FAILED        - pc-O0   - test-rax-21-eight-queens
+=             ./pc TMP/test-rax-21-eight-queens -O0
+=           - FAILED        - clang   - test-rax-21-eight-queens
+=             clang -O2 -s -w -o TMP/test-rax-21-eight-queens.clang.x TMP/test-rax-21-eight-queens.c putn.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-rax-21-eight-queens.clang.x
+=           - FAILED        - clang.s - test-rax-21-eight-queens
+=             clang -O2 -s -w -static -nostdlib -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro -o TMP/test-rax-21-eight-queens.clang.s.x TMP/test-rax-21-eight-queens.c putn.c clang-mini.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-rax-21-eight-queens.clang.s.x
 === ./ptest rax-22-qrcode
-=             - FAILED                     - pc    - test-rax-22-qrcode
-=               ./pc TMP/test-rax-22-qrcode
-=== ./ptest    (96 tests)
-= test                                    ivm          zpjit           ztap           hjit            arm
-= test-42                                  4          norun          norun             35             ok 
-= test-addr                              162          norun          norun          1,746             ok*
-= test-array                             229          norun          norun          3,268             ok 
-= test-arrayinit                         133          norun          norun            972             ok 
-= test-bench-striped-struct          110,155          norun          norun      2,979,815           FAIL 
-= test-break                           1,092          norun          norun         10,594             ok 
-= test-bubble                      8,046,305          norun          norun    115,711,169           TODO 
-= test-byte-sieve-array            1,166,671          norun          norun     12,814,781           TODO 
-= test-byte-sieve-prime            1,166,673          norun          norun     14,981,309           TODO 
-= test-char                              106          norun          norun          1,056             ok 
-= test-compare-signed                    513          norun          norun          7,152             ok*
-= test-const                               8          norun          norun             35             ok 
-= test-constexpr                         126          norun          norun            882             ok 
-= test-cse                               161          norun          norun          2,840           TODO 
-= test-dispatch-fun                   20,006          norun          norun        220,353             ok 
-= test-dispatch-inc                1,020,006          norun          norun      9,269,867             ok 
-= test-dispatch-loop              10,021,006          norun          norun    236,483,237             ok 
-= test-dispatch-pon                1,010,006          norun          norun        220,353             ok 
-= test-dispatch-switch-ifif             FAIL          norun          norun        145,724*          FAIL 
-= test-dispatch-switch                     -              -              -              -              - 
-= test-dispatch                    1,050,008          norun          norun        270,243             ok 
-= test-empty                               3          norun          norun             31             ok 
-= test-entry                              60*         norun          norun            345*          FAIL 
-= test-expr                              925          norun          norun         10,454             ok 
-= test-exprinc                           184          norun          norun          1,401           FAIL 
-= test-fixipc-op                       1,584          norun          norun         18,438           FAIL 
-= test-fun-nested-call-bug                 8          norun          norun             59             ok 
-= test-fun-recurse                        54          norun          norun            339             ok 
-= test-fun-tail-loop-norec           327,689          norun          norun      2,951,477             ok 
-= test-fun-tail-loop                 262,152          norun          norun      2,688,819           TODO 
-= test-fun-tail                           49          norun          norun            313             ok 
-= test-fun-unused                         22          norun          norun            151             ok 
-= test-getchar                            16          norun          norun            123           TODO 
-= test-hello                               6          norun          norun             49             ok 
-= test-ifdef                              55          norun          norun            385             ok 
-= test-ifeq                            3,291*         norun          norun         33,455*            ok*
-= test-incdec                            414          norun          norun          5,139           TODO 
-= test-logic                             305          norun          norun          2,618             ok 
-= test-loop-count                     20,012          norun          norun        310,580           FAIL 
-= test-loop-down                      50,015          norun          norun        560,289           FAIL 
-= test-loop-for-acc                   20,013          norun          norun        480,397           FAIL 
-= test-loop-for-le-expr               20,017          norun          norun        550,365           FAIL 
-= test-loop-for-le                    20,013          norun          norun        480,397           FAIL 
-= test-loop-for-lt                    20,013          norun          norun        480,397           FAIL 
-= test-loop-for-pluseq                20,013          norun          norun        480,397           FAIL 
-= test-loop-for-var                   20,014          norun          norun        530,363           FAIL 
-= test-loop-postdec                   50,018          norun          norun        620,313           FAIL 
-= test-loop-while-count               40,012          norun          norun        310,580           FAIL 
-= test-loop-while-expr                70,016          norun          norun        670,349           FAIL 
-= test-loop-while                     40,013          norun          norun        480,397           FAIL 
-= test-loops                          10,401*         norun          norun        179,410*          TODO 
-= test-memset                         52,788          norun          norun        683,539           TODO 
-= test-nullread                         FAIL          norun          norun             95           FAIL 
-= test-nums                               45          norun          norun            323             ok 
-= test-opts                           87,301*         norun          norun      1,523,148*          TODO 
-= test-peekpoke                           58          norun          norun            573           TODO 
-= test-peval                             179          norun          norun          1,233*          TODO 
-= test-pluseq                            145          norun          norun          1,544           TODO 
-= test-precedence-err                      -              -              -              -              - 
-= test-precedence                        327          norun          norun          3,266             ok 
-= test-printf-asm                          -              -              -              -              - 
-= test-printf                              -              -              -              -              - 
-= test-qsort                       1,767,665          norun          norun     38,674,042           TODO 
-= test-recover-err                         -              -              -              -              - 
-= test-shiftrules                         73*         norun          norun            817*          FAIL 
-= test-shifts                            434          norun          norun          5,378             ok*
-= test-static                            111          norun          norun            927           FAIL 
-= test-string                            188*         norun          norun          2,077*          TODO 
-= test-struct-err                          -              -              -              -              - 
-= test-struct                              -              -              -              -              - 
-= test-swap                              184          norun          norun          3,761           TODO 
-= test-ternary                           164          norun          norun          1,196             ok 
-= test-vnalias                            93*         norun          norun          1,782*          TODO 
-= test-rax-00-type-sizes                   -              -              -              -              - 
-= test-rax-01-dummy                        4          norun          norun             35             ok 
-= test-rax-02-hello-world                  5          norun          norun             41             ok 
-= test-rax-03-bytecpy                      -              -              -              -              - 
-= test-rax-04-memcopy                   FAIL          norun          norun        688,338           FAIL 
-= test-rax-05-0xcafe                      43          norun          norun            331             ok 
-= test-rax-06-sieve                        -              -              -              -              - 
-= test-rax-07-aes256                       -              -              -              -              - 
-= test-rax-08-mandelbrot                   -              -              -              -              - 
-= test-rax-09-frogmove                     -              -              -              -              - 
-= test-rax-10-pi                           -              -              -              -              - 
-= test-rax-11-shuffle                      -              -              -              -              - 
-= test-rax-12-bubble-sort            345,745          norun          norun      6,429,067             ok 
-= test-rax-13-selection-sort         223,255          norun          norun      5,610,586             ok*
-= test-rax-14-insertion-sort            FAIL          norun          norun      4,127,595             ok 
-= test-rax-15-merge-sort                   -              -              -              -              - 
-= test-rax-16-quick-sort              25,142*         norun          norun           FAIL           TODO 
-= test-rax-17-counting-sort                -              -              -              -              - 
-= test-rax-18-radix-sort                   -              -              -              -              - 
-= test-rax-19-shell-sort                   -              -              -              -              - 
-= test-rax-20-heap-sort            1,026,660*         norun          norun     17,169,514*          TODO 
-= test-rax-21-eight-queens                 -              -              -              -              - 
-= test-rax-22-qrcode                       -              -              -              -              - 
+=           - FAILED        - pc      - test-rax-22-qrcode
+=             ./pc TMP/test-rax-22-qrcode
+=           - FAILED        - pc-O0   - test-rax-22-qrcode
+=             ./pc TMP/test-rax-22-qrcode -O0
+=           - FAILED        - clang   - test-rax-22-qrcode
+=             clang -O2 -s -w -o TMP/test-rax-22-qrcode.clang.x TMP/test-rax-22-qrcode.c putn.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-rax-22-qrcode.clang.x
+=           - FAILED        - clang.s - test-rax-22-qrcode
+=             clang -O2 -s -w -static -nostdlib -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro -o TMP/test-rax-22-qrcode.clang.s.x TMP/test-rax-22-qrcode.c putn.c clang-mini.c '-Dputz(s)=fputs(s,stdout)' && TMP/test-rax-22-qrcode.clang.s.x
+=== ./ptest    (114 tests)
+= test                                  pc-O0            ivm          zpjit           ztap           hjit            arm         arm-Or          clang        clang.s
+= test-42                                  4              4          norun          norun             35            559            536          7,629            531 
+= test-addr                              163            162          norun          norun          1,746            535*           529*         7,553            530 
+= test-array                             250            229          norun          norun          3,268            540            559          8,102*           569*
+= test-arrayinit                         152            133          norun          norun            972            546            507          7,513*           499*
+= test-bench-striped-struct          122,924        110,155          norun          norun      2,979,815            606            526          7,477            525 
+= test-big-ack                             -              -              -              -              -         78,378         43,513         31,981         25,457 
+= test-big-calls                           -              -              -              -              -        258,688        132,063         44,522         39,447 
+= test-big-collatz                         -              -              -              -              -        365,342        225,011        139,699        138,410 
+= test-big-fib                             -              -              -              -              -        153,481        110,095         81,877         75,077 
+= test-big-matmul                          -              -              -              -              -        239,331         67,582         27,704         20,845 
+= test-big-qsort                           -              -              -              -              -        509,905        259,534        263,568        234,565 
+= test-big-sieve                           -              -              -              -              -        707,687        219,963        253,262        247,187 
+= test-big-tail                            -              -              -              -              -        115,849         55,647         54,986         47,845 
+= test-break                           1,237          1,092          norun          norun         10,594            634            632          7,826            681 
+= test-bubble                      8,549,805      8,046,305          norun          norun    115,711,169          7,277*         3,689*        10,802*         2,774*
+= test-byte-sieve-array            1,248,581      1,166,671          norun          norun     12,814,781          2,112          1,207          9,047          1,352 
+= test-byte-sieve-large                 FAIL           FAIL          norun          norun           FAIL         13,164          5,016         13,391          5,741 
+= test-byte-sieve-prime            1,248,583      1,166,673          norun          norun     14,981,309          2,192          1,272          9,507          1,289 
+= test-call-nested                       450             91          norun          norun            700*           626            628          8,583            569 
+= test-char                              123            106          norun          norun          1,056            635            630          8,442            563 
+= test-compare-signed                    568            513          norun          norun          7,152            613*           588*         7,960            717 
+= test-const                               8              8          norun          norun             35            657            619          8,560            611 
+= test-constexpr                         136            126          norun          norun            882            639            592          8,206*           574*
+= test-cse                               162            161          norun          norun          2,840            623            587          8,299            623 
+= test-dispatch-fun                2,010,006         20,006          norun          norun        220,353            592            558          8,321            472 
+= test-dispatch-inc                1,020,006      1,020,006          norun          norun      9,269,867          3,348          1,292          8,367            585 
+= test-dispatch-loop              10,021,006     10,021,006          norun          norun    236,483,237         26,556          5,958          8,917            650 
+= test-dispatch-pon                1,010,006      1,010,006          norun          norun        220,353            685            649          8,689            633 
+= test-dispatch-switch-ifif             FAIL           FAIL          norun          norun        145,724*          FAIL           FAIL           FAIL           FAIL 
+= test-dispatch-switch                  FAIL              -              -              -              -              -              -           FAIL           FAIL 
+= test-dispatch                    1,050,008      1,050,008          norun          norun        270,243            694            646          8,860            631 
+= test-empty                               3              3          norun          norun             31            656            647          8,544            581 
+= test-entry                              69*            60*         norun          norun            345*           630*           593*         8,207*           570*
+= test-expr                              925            925          norun          norun         10,454            645            652          8,068            668 
+= test-exprinc                           200            184          norun          norun          1,401            575            576          8,124            584 
+= test-fixipc-op                       1,582          1,584          norun          norun         18,438            557            538          8,006            525 
+= test-fun-nested-call-bug                28              8          norun          norun             59            518            512          8,102            441 
+= test-fun-nested-recurse                517            517          norun          norun          1,318*           480            481          7,427            466 
+= test-fun-proxy-frame                   418            418          norun          norun            885            492            492          7,818            491 
+= test-fun-recurse-array                 395            386          norun          norun          2,700*           492*           476*         7,416            479 
+= test-fun-recurse-const              16,730             54          norun          norun            339            485            503          7,753            507 
+= test-fun-recurse                    16,759         16,757          norun          norun          1,966*           519            505          7,485            485 
+= test-fun-straddle-indirect              88             88          norun          norun            680*           468            474          7,637            469 
+= test-fun-straddle-two-err             FAIL              -              -              -              -              -              -          7,524            469 
+= test-fun-straddle                       88             82          norun          norun            767            478            459          7,663            464 
+= test-fun-tail-loop-norec           458,761        327,689          norun          norun      2,951,477            739            604          7,530            451 
+= test-fun-tail-loop                 262,152        262,152          norun          norun      2,688,819            733            592          7,654            450 
+= test-fun-tail                        1,030             49          norun          norun            313            476            476          7,451            508 
+= test-fun-unused                         75             22          norun          norun            151            473            497          7,667            481 
+= test-getchar                            16             16          norun          norun            123            478            483          8,066            472 
+= test-hello                               6              6          norun          norun             49            473            478          7,454            450 
+= test-ifdef                              57             55          norun          norun            385            491            483          7,398*           493*
+= test-ifeq                            3,430*         3,291*         norun          norun         33,455*           548*           571*         7,656*           570*
+= test-incdec                            458            414          norun          norun          5,139            565*           574*         7,799            532 
+= test-logic                             325            305          norun          norun          2,618            524            516          7,664            526 
+= test-loop-count                     20,012         20,012          norun          norun        310,580            537            497          7,694            487 
+= test-loop-down                      60,016         50,015          norun          norun        560,289            559            520          7,463            469 
+= test-loop-for-acc                   20,013         20,013          norun          norun        480,397            541            501          7,848            463 
+= test-loop-for-le-expr               20,017         20,017          norun          norun        550,365            545            492          7,545            471 
+= test-loop-for-le                    20,013         20,013          norun          norun        480,397            556            518          7,851            478 
+= test-loop-for-lt                    20,013         20,013          norun          norun        480,397            556            504          7,549            455 
+= test-loop-for-pluseq                20,013         20,013          norun          norun        480,397            546            500          7,730            459 
+= test-loop-for-var                   20,014         20,014          norun          norun        530,363            553            518          7,327            461 
+= test-loop-postdec                   50,019         50,018          norun          norun        620,313            545            561          9,618            654 
+= test-loop-while-count               40,012         40,012          norun          norun        310,580            662            706          9,825            631 
+= test-loop-while-expr                90,018         70,016          norun          norun        670,349            773            712          9,972            632 
+= test-loop-while                     40,013         40,013          norun          norun        480,397            773            681          9,586            629 
+= test-loops                          10,455*        10,401*         norun          norun        179,410*           910*           923*        10,181*           915*
+= test-memset                         52,922         52,788          norun          norun        683,539            865*           803*         8,370*           819*
+= test-nullread                         FAIL           FAIL          norun          norun             95           FAIL           FAIL         10,656*           669 
+= test-number-err                       FAIL              -              -              -              -              -              -          8,696            618 
+= test-nums                               45             45          norun          norun            323            675            680          9,743            667 
+= test-opts                           90,104*        87,301*         norun          norun      1,523,148*           932*           771*        10,125*           712*
+= test-peekpoke                           59             58          norun          norun            573            747            735           FAIL           FAIL 
+= test-peval                          15,128            184          norun          norun          1,230*           698            752         10,515            759 
+= test-pluseq                            148            145          norun          norun          1,544            747*           757*        10,267*           736*
+= test-precedence-err                   FAIL              -              -              -              -              -              -           FAIL           FAIL 
+= test-precedence                        375            327          norun          norun          3,266            714            771          9,848            751 
+= test-printf-asm                          -              -              -              -              -              -              -              -              - 
+= test-printf                           FAIL              -              -              -              -              -              -          9,520           FAIL 
+= test-qsort                       2,001,724      1,767,665          norun          norun     38,674,042          3,950*         2,737*        10,788*         2,178*
+= test-recover-err                      FAIL              -              -              -              -              -              -           FAIL           FAIL 
+= test-shiftrules                         85*            73*         norun          norun            817*           634*           664*         7,975*           673*
+= test-shifts                            513            434          norun          norun          5,378            786*           807*         9,762*           793*
+= test-static                            124            111          norun          norun            927            657            677         10,537            713 
+= test-string                            195*           188*         norun          norun          2,077*           710*           730*         9,351*           721*
+= test-struct-err                       FAIL              -              -              -              -              -              -           FAIL           FAIL 
+= test-struct                           FAIL              -              -              -              -              -              -          7,721            626 
+= test-swap                              184            184          norun          norun          3,761            561            551          7,059            576 
+= test-ternary                           212            164          norun          norun          1,196            521            526          6,983            528 
+= test-vnalias                            93*            93*         norun          norun          1,782*           540*           527*         7,271*           480*
+= test-rax-00-type-sizes                FAIL              -              -              -              -              -              -           FAIL           FAIL 
+= test-rax-01-dummy                        4              4          norun          norun             35            449            436           FAIL           FAIL 
+= test-rax-02-hello-world                  5              5          norun          norun             41            485            503           FAIL           FAIL 
+= test-rax-03-bytecpy                   FAIL              -              -              -              -              -              -           FAIL           FAIL 
+= test-rax-04-memcopy                   FAIL           FAIL          norun          norun        688,338           FAIL           FAIL           FAIL           FAIL 
+= test-rax-05-0xcafe                      45             43          norun          norun            331            459            475           FAIL           FAIL 
+= test-rax-06-sieve                     FAIL              -              -              -              -              -              -           FAIL           FAIL 
+= test-rax-07-aes256                    FAIL              -              -              -              -              -              -           FAIL           FAIL 
+= test-rax-08-mandelbrot                FAIL              -              -              -              -              -              -           FAIL           FAIL 
+= test-rax-09-frogmove                  FAIL              -              -              -              -              -              -           FAIL           FAIL 
+= test-rax-10-pi                        FAIL              -              -              -              -              -              -           FAIL           FAIL 
+= test-rax-11-shuffle                   FAIL              -              -              -              -              -              -           FAIL           FAIL 
+= test-rax-12-bubble-sort            380,465        345,745          norun          norun      6,429,067            894            950           FAIL           FAIL 
+= test-rax-13-selection-sort         257,975        223,255          norun          norun      5,610,531          1,020*           980*          FAIL           FAIL 
+= test-rax-14-insertion-sort            FAIL           FAIL          norun          norun      4,127,595            903          1,046           FAIL           FAIL 
+= test-rax-15-merge-sort                FAIL              -              -              -              -              -              -           FAIL           FAIL 
+= test-rax-16-quick-sort              62,829         56,467          norun          norun        304,749*           898*         1,018*          FAIL           FAIL 
+= test-rax-17-counting-sort             FAIL              -              -              -              -              -              -           FAIL           FAIL 
+= test-rax-18-radix-sort                FAIL              -              -              -              -              -              -           FAIL           FAIL 
+= test-rax-19-shell-sort                FAIL              -              -              -              -              -              -           FAIL           FAIL 
+= test-rax-20-heap-sort              143,748        133,655          norun          norun        546,191*           951*           989*          FAIL           FAIL 
+= test-rax-21-eight-queens              FAIL              -              -              -              -              -              -           FAIL           FAIL 
+= test-rax-22-qrcode                    FAIL              -              -              -              -              -              -           FAIL           FAIL 
 = (* output differs, FAIL: failed, -: not run, TODO: arm codegen lacks an op; see each test's results above)
+= (arm arm-Or clang clang.s: us per run, user + sys, of runs back to back for 1 s; arm-Or: arm -Or, slots in registers; clang.s: static, clang-mini.c)
 =
 === BYTES
-= test                          ivm  zpjit   ztap   hjit    arm
-= test-42                        35     68     69     19    280
-= test-addr                     343  1,003    990    995  1,896
-= test-array                    571  1,415  1,402  1,237  2,168
-= test-arrayinit                473    934    923    732  1,808
-= test-bench-striped-struct     199  1,107  1,094    855   FAIL
-= test-break                    585  2,124  2,111  2,073  2,944
-= test-bubble                   248  1,123  1,112    794  1,488
-= test-byte-sieve-array         133    462    449    274    976
-= test-byte-sieve-prime         132    691    680    299    968
-= test-char                     161    434    423    213  1,032
-= test-compare-signed           881  2,205  2,192  2,188  2,992
-= test-const                     59     82     83     19    376
-= test-constexpr                495    960    949    777  1,896
-= test-cse                      385  1,383  1,372  1,104  1,696
-= test-dispatch-fun              54    115    116     55    400
-= test-dispatch-inc             249    703    704    849  1,560
-= test-dispatch-loop            138    415    416    419    752
-= test-dispatch-pon             148    100    101     46    352
-= test-dispatch-switch-ifif    FAIL  1,262  1,249  1,294   FAIL
-= test-dispatch-switch            -      -      -      -      -
-= test-dispatch                 149     85     86     44    344
-= test-empty                     32     64     65     15    264
-= test-entry                    193    593    580    286   FAIL
-= test-expr                     134    397    384    202    864
-= test-exprinc                  268    869    856    772   FAIL
-= test-fixipc-op                978  2,965  2,952  3,795   FAIL
-= test-fun-nested-call-bug       59    268    255     57    704
-= test-fun-recurse              192    508    495    299  1,080
-= test-fun-tail-loop-norec       71    310    297    106    744
-= test-fun-tail-loop             75    301    288     98    736
-= test-fun-tail                 212    514    501    309  1,208
-= test-fun-unused               131    383    370    182    920
-= test-getchar                  541  1,602  1,587  1,256  2,104
-= test-hello                     51    204    193     41    488
-= test-ifdef                    233    545    532    352  1,120
-= test-ifeq                     583  2,087  2,074  1,965  2,800
-= test-incdec                   875  2,215  2,204  2,250  3,104
-= test-logic                    425  1,849  1,836  1,755  2,592
-= test-loop-count                71    297    284     94   FAIL
-= test-loop-down                 75    308    295    111   FAIL
-= test-loop-for-acc              78    314    301    115   FAIL
-= test-loop-for-le-expr          90    327    314    132   FAIL
-= test-loop-for-le               77    313    300    114   FAIL
-= test-loop-for-lt               77    313    300    114   FAIL
-= test-loop-for-pluseq           81    317    304    118   FAIL
-= test-loop-for-var              81    320    307    125   FAIL
-= test-loop-postdec              84    324    311    131   FAIL
-= test-loop-while-count          79    303    290    100   FAIL
-= test-loop-while-expr           88    325    312    126   FAIL
-= test-loop-while                78    312    299    113   FAIL
-= test-loops                  1,073  3,541  3,530  3,725  4,944
-= test-memset                   416  1,410  1,399  1,162  1,928
-= test-nullread                FAIL    265    254     66   FAIL
-= test-nums                     145    465    454    254    928
-= test-opts                     366  1,274  1,263    998  1,744
-= test-peekpoke                 206    748    737    451  1,120
-= test-peval                    591  1,346  1,333  1,125  2,096
-= test-pluseq                   429  1,323  1,312  1,162  1,832
-= test-precedence-err             -      -      -      -      -
-= test-precedence               774  2,284  2,271  2,261  2,912
-= test-printf-asm                 -      -      -      -      -
-= test-printf                     -      -      -      -      -
-= test-qsort                    404  1,941  1,930  1,781  2,080
-= test-recover-err                -      -      -      -      -
-= test-shiftrules               282    656    643    471   FAIL
-= test-shifts                 1,221  2,785  2,772  2,902  3,728
-= test-static                   167    546    533    351   FAIL
-= test-string                   436  2,062  2,047  1,156  1,720
-= test-struct-err                 -      -      -      -      -
-= test-struct                     -      -      -      -      -
-= test-swap                     404  1,592  1,581  1,382  1,776
-= test-ternary                  384  1,185  1,172  1,107  1,976
-= test-vnalias                  140    837    826    486  1,040
-= test-rax-00-type-sizes          -      -      -      -      -
-= test-rax-01-dummy              33     67     68     18    272
-= test-rax-02-hello-world        53    203    192     40    480
-= test-rax-03-bytecpy             -      -      -      -      -
-= test-rax-04-memcopy          FAIL    119    120     76   FAIL
-= test-rax-05-0xcafe            158    417    406    255    896
-= test-rax-06-sieve               -      -      -      -      -
-= test-rax-07-aes256              -      -      -      -      -
-= test-rax-08-mandelbrot          -      -      -      -      -
-= test-rax-09-frogmove            -      -      -      -      -
-= test-rax-10-pi                  -      -      -      -      -
-= test-rax-11-shuffle             -      -      -      -      -
-= test-rax-12-bubble-sort       712  1,426  1,413    656  3,696
-= test-rax-13-selection-sort    734  1,502  1,489    779  3,800
-= test-rax-14-insertion-sort   FAIL  1,506  1,493    743  3,712
-= test-rax-15-merge-sort          -      -      -      -      -
-= test-rax-16-quick-sort        792  1,667  1,654   FAIL  3,968
-= test-rax-17-counting-sort       -      -      -      -      -
-= test-rax-18-radix-sort          -      -      -      -      -
-= test-rax-19-shell-sort          -      -      -      -      -
-= test-rax-20-heap-sort         848  1,870  1,857  1,189  4,216
-= test-rax-21-eight-queens        -      -      -      -      -
-= test-rax-22-qrcode              -      -      -      -      -
+= test                        pc-O0    ivm  zpjit   ztap   hjit    arm arm-Or  clang clang.s
+= test-42                        38     35     68     69     19    273    273  4,144     600
+= test-addr                     355    343  1,003    990    995  1,857  1,705  5,304   1,336
+= test-array                    601    571  1,415  1,402  1,237  2,113  1,937  6,024   2,016
+= test-arrayinit                498    473    934    923    732  1,761  1,681  5,840   1,928
+= test-bench-striped-struct     208    199  1,107  1,094    855  1,274  1,066  6,160   2,264
+= test-big-ack                    -      -      -      -      -  1,001    929  5,256   1,240
+= test-big-calls                  -      -      -      -      -  1,434  1,386  5,576   1,288
+= test-big-collatz                -      -      -      -      -    937    905  5,288   1,400
+= test-big-fib                    -      -      -      -      -    841    809  5,256   1,240
+= test-big-matmul                 -      -      -      -      -  1,449  1,241  5,600   1,720
+= test-big-qsort                  -      -      -      -      -  2,081  1,753  5,936   1,928
+= test-big-sieve                  -      -      -      -      -  1,081  1,001  5,376   1,400
+= test-big-tail                   -      -      -      -      -    962    946  5,240   1,192
+= test-break                    671    585  2,124  2,111  2,073  2,737  2,481  6,472   2,472
+= test-bubble                   262    248  1,123  1,112    794  1,562  1,394  5,800   1,792
+= test-byte-sieve-array         141    133    462    449    274  1,057  1,017  5,600   1,544
+= test-byte-sieve-large        FAIL   FAIL    691    680   FAIL  1,065  1,009  5,528   1,448
+= test-byte-sieve-prime         141    132    691    680    299  1,065  1,009  5,528   1,448
+= test-call-nested              209    141    622    609    320  1,217  1,145  5,288   1,272
+= test-char                     171    161    434    423    213  1,013    997  5,624   1,464
+= test-compare-signed           914    881  2,205  2,192  2,188  2,945  2,665  7,288   2,992
+= test-const                     62     59     82     83     19    373    373  4,272     600
+= test-constexpr                509    495    960    949    777  1,833  1,801  5,776   1,888
+= test-cse                      391    385  1,383  1,372  1,104  1,769  1,593  5,600   1,600
+= test-dispatch-fun             156     54    115    116     55    377    369  4,192     600
+= test-dispatch-inc             252    249    703    704    849  1,545  1,145  4,144     600
+= test-dispatch-loop            141    138    415    416    419    697    649  4,160     736
+= test-dispatch-pon             151    148    100    101     46    337    345  4,144     600
+= test-dispatch-switch-ifif    FAIL   FAIL  1,262  1,249  1,294   FAIL   FAIL   FAIL    FAIL
+= test-dispatch-switch         FAIL      -      -      -      -      -      -   FAIL    FAIL
+= test-dispatch                 152    149     85     86     44    329    329  4,144     600
+= test-empty                     33     32     64     65     15    224    224  4,144     600
+= test-entry                    215    193    593    580    286    994    994  5,256   1,272
+= test-expr                     135    134    397    384    202    841    809  5,432   1,376
+= test-exprinc                  292    268    869    856    772  1,521  1,433  5,176   1,288
+= test-fixipc-op              1,028    978  2,965  2,952  3,795  3,993  1,921  4,936   1,048
+= test-fun-nested-call-bug      101     62    270    257     59    761    761  5,144   1,136
+= test-fun-nested-recurse       347    332    977    964    785  2,289  1,825  5,688   1,520
+= test-fun-proxy-frame          133    127    659    648    260  1,265  1,153  5,424   1,384
+= test-fun-recurse-array        241    232    799    786    711  1,609  1,369  5,656   1,480
+= test-fun-recurse-const        271    192    508    495    299  1,050  1,050  5,688   1,544
+= test-fun-recurse              232    223    712    699    433  1,233  1,161  5,704   1,552
+= test-fun-straddle-indirect    145    139    419    406    239  1,177  1,105  5,352   1,256
+= test-fun-straddle-two-err    FAIL      -      -      -      -      -      -  5,096   1,088
+= test-fun-straddle             170    159    622    609    358  1,129  1,065  5,384   1,288
+= test-fun-tail-loop-norec       78     71    310    297    106    706    706  5,144   1,136
+= test-fun-tail-loop             80     75    301    288     98    722    714  5,144   1,136
+= test-fun-tail                 332    212    514    501    309  1,186  1,186  5,656   1,520
+= test-fun-unused               327    131    383    370    182    897    897  5,448   1,248
+= test-getchar                  574    541  1,602  1,587  1,256  2,225  2,065  6,352   1,936
+= test-hello                     54     51    204    193     41    473    473  4,368     792
+= test-ifdef                    241    233    545    532    352  1,066  1,066  5,600   1,456
+= test-ifeq                     679    583  2,087  2,074  1,965  2,665  2,457  5,744   1,696
+= test-incdec                   915    875  2,215  2,204  2,250  3,113  2,753  6,272   2,224
+= test-logic                    461    425  1,849  1,836  1,755  2,569  2,353  5,320   1,376
+= test-loop-count                74     71    297    284     94    722    698  5,112   1,136
+= test-loop-down                 82     75    308    295    111    730    706  5,112   1,136
+= test-loop-for-acc              81     78    314    301    115    746    722  5,112   1,136
+= test-loop-for-le-expr          95     90    327    314    132    778    738  5,128   1,144
+= test-loop-for-le               80     77    313    300    114    746    722  5,112   1,136
+= test-loop-for-lt               80     77    313    300    114    746    722  5,112   1,136
+= test-loop-for-pluseq           84     81    317    304    118    746    722  5,128   1,144
+= test-loop-for-var              84     81    320    307    125    754    722  5,112   1,136
+= test-loop-postdec              91     84    324    311    131    754    722  5,112   1,136
+= test-loop-while-count          82     79    303    290    100    722    706  5,128   1,144
+= test-loop-while-expr           93     88    325    312    126    754    722  5,128   1,144
+= test-loop-while                81     78    312    299    113    730    714  5,112   1,136
+= test-loops                  1,126  1,073  3,541  3,530  3,725  4,865  4,305  9,112   5,168
+= test-memset                   467    416  1,410  1,399  1,162  2,114  1,946  7,208   2,912
+= test-nullread                FAIL   FAIL    265    254     66   FAIL   FAIL  5,096   1,128
+= test-number-err              FAIL      -      -      -      -      -      -  4,920   1,024
+= test-nums                     158    145    465    454    254    898    898  5,432   1,488
+= test-opts                     400    366  1,274  1,263    998  1,825  1,673  5,656   1,720
+= test-peekpoke                 217    206    748    737    451  1,193  1,113   FAIL    FAIL
+= test-peval                    739    595  1,358  1,345  1,135  2,121  2,081  6,328   2,272
+= test-pluseq                   454    429  1,323  1,312  1,162  1,897  1,649  5,536   1,544
+= test-precedence-err          FAIL      -      -      -      -      -      -   FAIL    FAIL
+= test-precedence               829    774  2,284  2,271  2,261  2,889  2,489  6,112   1,952
+= test-printf-asm                 -      -      -      -      -      -      -      -       -
+= test-printf                  FAIL      -      -      -      -      -      -  5,120    FAIL
+= test-qsort                    430    404  1,941  1,930  1,781  2,137  1,745  6,040   2,032
+= test-recover-err             FAIL      -      -      -      -      -      -   FAIL    FAIL
+= test-shiftrules               298    282    656    643    471  1,201  1,153  5,416   1,408
+= test-shifts                 1,307  1,221  2,785  2,772  2,902  3,553  3,209  6,640   2,528
+= test-static                   200    167    546    533    351  1,197  1,133  5,736   1,584
+= test-string                   461    436  2,062  2,047  1,156  2,438  2,438  6,344   3,096
+= test-struct-err              FAIL      -      -      -      -      -      -   FAIL    FAIL
+= test-struct                  FAIL      -      -      -      -      -      -  7,320   3,080
+= test-swap                     409    404  1,592  1,581  1,382  1,873  1,761  5,632   1,632
+= test-ternary                  493    384  1,185  1,172  1,107  1,817  1,721  5,256   1,280
+= test-vnalias                  147    140    837    826    486  1,129  1,033  4,952   1,160
+= test-rax-00-type-sizes       FAIL      -      -      -      -      -      -   FAIL    FAIL
+= test-rax-01-dummy              36     33     67     68     18    228    228   FAIL    FAIL
+= test-rax-02-hello-world        56     53    203    192     40    428    428   FAIL    FAIL
+= test-rax-03-bytecpy          FAIL      -      -      -      -      -      -   FAIL    FAIL
+= test-rax-04-memcopy          FAIL   FAIL    119    120     76   FAIL   FAIL   FAIL    FAIL
+= test-rax-05-0xcafe            168    158    417    406    255    849    801   FAIL    FAIL
+= test-rax-06-sieve            FAIL      -      -      -      -      -      -   FAIL    FAIL
+= test-rax-07-aes256           FAIL      -      -      -      -      -      -   FAIL    FAIL
+= test-rax-08-mandelbrot       FAIL      -      -      -      -      -      -   FAIL    FAIL
+= test-rax-09-frogmove         FAIL      -      -      -      -      -      -   FAIL    FAIL
+= test-rax-10-pi               FAIL      -      -      -      -      -      -   FAIL    FAIL
+= test-rax-11-shuffle          FAIL      -      -      -      -      -      -   FAIL    FAIL
+= test-rax-12-bubble-sort       734    712  1,426  1,413    656  3,665  3,513   FAIL    FAIL
+= test-rax-13-selection-sort    754    745  1,532  1,519    779  3,857  3,705   FAIL    FAIL
+= test-rax-14-insertion-sort   FAIL   FAIL  1,506  1,493    743  3,681  3,521   FAIL    FAIL
+= test-rax-15-merge-sort       FAIL      -      -      -      -      -      -   FAIL    FAIL
+= test-rax-16-quick-sort        819    807  1,640  1,627    934  4,329  4,041   FAIL    FAIL
+= test-rax-17-counting-sort    FAIL      -      -      -      -      -      -   FAIL    FAIL
+= test-rax-18-radix-sort       FAIL      -      -      -      -      -      -   FAIL    FAIL
+= test-rax-19-shell-sort       FAIL      -      -      -      -      -      -   FAIL    FAIL
+= test-rax-20-heap-sort         877    871  1,942  1,929  1,197  4,593  4,321   FAIL    FAIL
+= test-rax-21-eight-queens     FAIL      -      -      -      -      -      -   FAIL    FAIL
+= test-rax-22-qrcode           FAIL      -      -      -      -      -      -   FAIL    FAIL

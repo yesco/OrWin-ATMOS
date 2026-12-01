@@ -24,26 +24,21 @@ int fib(int n) {
   return fib(n - 1) + fib(n - 2);
 }
 
+// Loop variables as args: -O can't run these at compile time, so
+// every backend really runs R. test-fun-recurse-const.c: the same with
+// const args, meant to be optimized away.
 int main(void) {
+  int i;
+
   putz("factorial:\t1 1 2 6 24 120 5040\n\t\t");
-  putn(factorial(0));
-  putn(factorial(1));
-  putn(factorial(2));
-  putn(factorial(3));
-  putn(factorial(4));
-  putn(factorial(5));
-  putnl(factorial(7));
+  for (i = 0; i < 5; i++) putn(factorial(i));
+  putn(factorial(i));
+  putnl(factorial(i + 2));
 
   putz("fib:\t\t0 1 1 2 3 5 8 55 610\n\t\t");
-  putn(fib(0));
-  putn(fib(1));
-  putn(fib(2));
-  putn(fib(3));
-  putn(fib(4));
-  putn(fib(5));
-  putn(fib(6));
-  putn(fib(10));
-  putnl(fib(15));
+  for (i = 0; i <= 6; i++) putn(fib(i));
+  for (i = 10; i < 15; i += 5) putn(fib(i));
+  putnl(fib(i));
 
   return 0;
 }

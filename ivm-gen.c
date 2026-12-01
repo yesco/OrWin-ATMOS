@@ -97,15 +97,18 @@ uchar nvector;
 // TODO: rewrite as less dense. sequence of ops? Pseudocode?
 
 // vectors[recurse_vec] is 0xFFFF so it gets no code entry and
-// build_blob/gen_* skip it. A self-tail or self-recurse call (\v, see
-// emit_self_tail/emit_self_recurse) stages its args here (\k, same
+// build_blob/gen_* skip it. A self-tail call (T) or an R call (\v, see
+// emit_self_tail/emit_recurse_call) stages its args here (\k, same
 // arg_slot() as a normal call) instead of the live callee frame,
-// since that frame is the caller's own and a later arg may still
+// since that frame may be the caller's own and a later arg may still
 // need an earlier param's old value. op_T/op_R in ivm.c copy
 // proxy -> real params (call_stage), then jump/call. One proxy,
-// shared by every such call site in the program (sequential
-// bytecode: never more than one in flight), sized for the worst case
-// (MAX_PARAMS).
+// shared by every such call site in the program, sized for the worst
+// case (MAX_PARAMS).
+//
+// Nested calls each stage on it: foo(a, foo(b, c)). R's save
+// (emit_recurse_save) keeps the outer one's staged args, its return
+// puts them back.
 //
 // Not an operand anywhere: it's one constant for the whole program,
 // so it rides in the blob header (h.pvec) instead — see build_blob.
@@ -218,17 +221,19 @@ void emit(uchar c) {
   bin[bin_ptr++] = c;
 }
 
+// -O: a call to c, its frame goes below ours (see fneed)
+static void fneed_call(uchar c) {
+  uchar n;
+
+  if (cur_func < nvector && c < cur_func) {
+    n = fneed[c] + frame_base[c + 1] - frame_base[c];
+    if (n > fneed[cur_func]) fneed[cur_func] = n;
+  }
+}
+
 void emitop(uchar op) {
   emit(op);
-
-  // -O: the callee's frame goes below ours (see fneed)
-  if (op >= 0xC0 && cur_func < nvector) {
-    uchar c = op & 0x3f, n;
-    if (c < cur_func) {
-      n = fneed[c] + frame_base[c + 1] - frame_base[c];
-      if (n > fneed[cur_func]) fneed[cur_func] = n;
-    }
-  }
+  if (op >= 0xC0) fneed_call(op & 0x3f);
 
   if (op == '0' || op == '9' || op == '~' || op == '?' || op == 'G' || op == 'B')
     acc_invalidate();
@@ -761,32 +766,39 @@ void emit_self_tail(uchar vec) {
   emit(vec);
 }
 
-// emit_self_recurse — emit R for a genuine (non-tail) self-recursive
-// call: the call's result gets used for something, so it can't just
-// jump like T does.
+// emit_recurse_save — R's first form, at "f(": save f's frame.
 //
-//   vec  the function being called (today: always the one being
-//        compiled, like emit_self_tail — TODO: future, recurse into
-//        other functions too; see op_R in ivm.c for what that still
-//        needs)
+//   vec  the function about to be called
+//   fsz  how many of its frame's slots to save
 //
-// Args (\k) are staged on the proxy frame (recurse_vec) exactly like
-// a self-tail call; see emit_self_tail. R additionally saves/restores
-// the live frame itself (malloc'd — see ivm.c's op_R; "assembly
-// later" per Jonas): its 3rd byte is that frame's real extent —
-// header + params + any locals/temps allocated so far, right up to
-// this call site — for op_R to know how much to save/restore.
+// For a call that must give the frame back when it returns:
+// - a self-call, not a tail one (recursion)
+// - a call nested in the args of another call to vec: foo(a, foo(b, c))
 //
-// TODO: locals/temps allocated *after* this call site, in code not
-// parsed yet (e.g. in a later sibling block), aren't counted — they
-// get whatever this call leaves them as, which is fine only because
-// nothing has read or written them yet at this point in the body.
-void emit_self_recurse(uchar vec) {
-  uchar nn = (vec < nvector) ? frame_nparams[vec] : 0;
+// R vec nn fsz pushes vec's frame and the proxy's nn-1 staged args
+// (an outer call's) on recurse_stack. The args are staged on the
+// proxy, as for T; emit_recurse_call makes the call. Its return puts
+// both back. See op_R in ivm.c.
+void emit_recurse_save(uchar vec, uchar fsz) {
   emit('R');
-  emit(nn);
   emit(vec);
-  emit((uchar)(next_slot - frame_base[vec]));
+  emit(frame_nparams[vec]);
+  emit(fsz);
+}
+
+// emit_recurse_call — R's second form, at \v: the call.
+//
+//   vec     the function called
+//   staged  1: its args are on the proxy (vec's frame was saved),
+//           0: in vec's frame, a plain call's (another one was)
+//
+// R vec|0x80: like T (proxy -> params, ACC last), but comes back.
+// nn comes from the save above, its record on recurse_stack.
+// R vec|0xC0: the args are in vec's frame, only ACC goes in.
+void emit_recurse_call(uchar vec, uchar staged) {
+  emit('R');
+  emit((uchar)(vec | (staged ? 0x80 : 0xC0)));
+  fneed_call(vec);
 }
 
 
@@ -1142,15 +1154,15 @@ static void gen_drop_unused(void) {
   }
 
 
-  // DFS over the call DAG (0xC0|vec sites only; no indirect calls)
+  // DFS over the call DAG (0xC0|vec sites, R's calls; no indirect calls)
   while (sp) {
     v = stack[--sp];
     for (pc = starts[v]; pc < ends[v]; ) {
       a = bin + pc;
       n = ivm_oplen(a);
       if (!n) n = 1;
-      if (*a >= 0xC0) {
-        c = (uchar)(*a & 0x3f);
+      if (*a >= 0xC0 || (*a == 'R' && (a[1] & 0x80))) {
+        c = (uchar)((*a == 'R' ? a[1] : *a) & 0x3f);
         if (c < nvector && !func_live[c]) {
           func_live[c] = 1;
           stack[sp++] = c;
@@ -1383,7 +1395,7 @@ uchar vn_temp(word from, uchar t) {
   for (pc = e + len + 2; ok && pc < st; pc += n) {
     uchar op = bin[pc];
     n = ivm_oplen(bin + pc);
-    if (!n || op >= 0xC0 || strchr("tuvnBkxyzXQ;q", op)) { ok = 0; break; }
+    if (!n || op >= 0xC0 || strchr("tuvnBkxyzXQ;qRT", op)) { ok = 0; break; }
     if (op < 32 || op >= 0x80) continue;
     w = WRITES_VAR(op) ? bin[pc + 1] : 0xffff;
     if (w == vn_t[k].t || (w != 0xffff && vn_reads(e, len, (uchar)w, 0)))
@@ -1781,6 +1793,12 @@ uchar *build_blob(int *out_len) {
     nn++; // zero
     for (i = 0; i < (int)n0; i++)
       if (!const_is_reloc[i] && const_pool[i] != 0 && CONST_USED(i)) nn++;
+
+    // the tail proxy's cells: a failed alt may have rolled next_slot
+    // back below its end (see slot_past_proxy)
+    if (recurse_vec != 0xff &&
+        next_slot < (uchar)(frame_base[recurse_vec] + 4 + MAX_PARAMS))
+      next_slot = (uchar)(frame_base[recurse_vec] + 4 + MAX_PARAMS);
 
     // vars: -O closes the gaps (gen_pack), consts right after (no gap)
 #ifdef IVM_OPT

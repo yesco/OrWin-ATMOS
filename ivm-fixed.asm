@@ -24,8 +24,7 @@ TRACE=0
 .import         pushax, _memmove, _strlen
 .import         _strcmp, _strncmp, _memcmp, _strchr, _memchr, _strcpy, _strncpy
 .importzp       _ivm_fptab, _ivm_callv, _ivm_pvec
-.importzp       _ivm_rnn, _ivm_rfi, _ivm_rfsz, _ivm_rresume
-.import         _recurse_push, _recurse_pop
+.import         _recurse_op, _recurse_pop
 
 .import         _opmul, _opdiv, _opmod, _opputnum
 .import         _putchar, _getchar
@@ -1554,41 +1553,22 @@ t_sameframe:
         ldy     #0
         NEXT
 
-;;; R nn fidx fsz — real recursion (see op_R in ivm.c for the full
-;;; semantics: save the live frame, stage args like T, mark FR_RET,
-;;; enter fidx; the matching pop happens at op_X).
+;;; R vec nn fsz — the save; R vec|0x80 — the call (see op_R in
+;;; ivm.c for the full semantics: the save pushes vec's frame and the
+;;; proxy's staged args, the call stages args like T, marks FR_RET and
+;;; enters vec; the matching pop happens at op_X).
 ;;;
-;;; All of that runs in C (recurse_push, JSR'd below) over the same
-;;; slice_lo/slice_hi this file reads through MEM_LO_BASE/
-;;; MEM_HI_BASE — recursion is already far slower than a straight
-;;; call, so there's nothing to gain hand-rolling it here the way
-;;; T's copy loop is.
+;;; All of that runs in C (recurse_op, JSR'd below) over the same
+;;; slice_lo/slice_hi this file reads — recursion is already far
+;;; slower than a straight call, so there's nothing to gain
+;;; hand-rolling it here the way T's copy loop is.
 ;;;
-;;; This stub just stages the operand bytes and the resume address
-;;; (ipc past all three) into the ivm_r* globals recurse_push reads.
+;;; This stub just folds Y into ipc: recurse_op reads the operands
+;;; there and leaves ipc at what runs next.
 op_R:
-        ;; ipc -> nn fidx fsz, Y = 0
+        ;; ipc -> vec ..., Y = 0
         FIXIPC
-
-        lda     (_ivm_ipc),y
-        sta     _ivm_rnn
-        iny
-        lda     (_ivm_ipc),y
-        sta     _ivm_rfi
-        iny
-        lda     (_ivm_ipc),y
-        sta     _ivm_rfsz
-
-        ;; resume = ipc + 3 (past nn, fidx, fsz)
-        lda     _ivm_ipc
-        clc
-        adc     #3
-        sta     _ivm_rresume
-        lda     _ivm_ipc+1
-        adc     #0
-        sta     _ivm_rresume+1
-
-        jsr     _recurse_push
+        jsr     _recurse_op
 
         ldy     #0
         NEXT

@@ -18,7 +18,7 @@
 //   bit 3..4  number of operand bytes 0..3
 //   bit 5     REL:  the LAST operand byte is a relative jump
 //   bit 6     BACK: ... jumping backward (else forward)
-//   bit 7     SPEC: special length (inline string "...\0") / unknown op
+//   bit 7     SPEC: special length (inline string "...\0", R) / unknown op
 //
 // Every relative jump: target = (offset of the rel byte) + 1 +- rel
 //   G  rel           if ACC > 0 forward
@@ -43,11 +43,13 @@
 //
 //   in  out    ops
 //   -   KEEP   ' ' DEL B O N W Y Z # (#TIMED: JIT on the host sim only)
+//   -   KEEP   R vec nn fsz (the save)
 //   in  KEEP   S(+SLOT) ! , w s ) ] b m . P E zjp X(returns it)
 //   -   SLOT   L <32 C(dst) U(1st) I J i j H
 //   in  SLOT   M(acc = mem[s] = alloc(acc))
 //   -   NEW    0 9 Q 1..8 @ r ' l ( [ a K A (old a[i]) ` (&mem[s])
 //   in  NEW    + - * / % & | ^ { } < = > ? ~ x y z call(arg -> result)
+//   in  NEW    R vec|0x80 (a call)
 //   -   NEW    V $ (memmove: dd, strlen)
 //   -   UNDEF  t u v n (VM: loop var / mem[a]; JIT: clobbered) F
 //   ;   NEW    ACC = return value cell, then return
@@ -91,7 +93,7 @@ static const uchar ivm_optab[96] = {
   //  H    I    J    K    L    M    N    O
   _S1, _S1, _S1, _A0, _S1, _S1, _A0, _D1,
   //  P    Q    R    S    T    U    V    W
-  _A0, _A0, _D3, _S1, _D2, _S2, _S3, _S1,  // R nn fidx fsz; T nn vec
+  _A0, _A0, _SP, _S1, _D2, _S2, _S3, _S1,  // R: see ivm_oplen; T nn vec
   //  X    Y    Z    [   bsl   ]    ^    _
   _A0, _S1, _S1, _S2, _SP, _S2, _S1, _SP,
   //  `    a    b    c    d    e    f    g
@@ -115,6 +117,9 @@ static word ivm_oplen(const uchar *p) {
   word n;
 
   if (!(i & OPI_SPEC)) return 1 + OPI_NARGS(i);
+
+  // R vec nn fsz: save vec's frame;  R vec|0x80 (|0xC0): the call
+  if (*p == 'R') return p[1] & 0x80 ? 2 : 4;
   if (*p != '"' && *p != '#') return 0;
 
   // inline string: " bytes... 0   (# name... 0: #TIMED)

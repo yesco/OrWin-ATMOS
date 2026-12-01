@@ -3947,6 +3947,7 @@ static uchar *aj_fn, *aj_tgt, *aj_dep, *aj_lbl, aj_bad;
 static double *aj_fw, *aj_nfw, aj_pw[8];
 static uchar aj_fp;                    // the frame base of the function
 static uchar aj_semi;                  // a ; in the code: FR_VAL is read
+static uchar aj_rs[16][3], aj_nrs;     // R's saves waiting for their call: fsz nn frame
 static word  aj_ent;                   // the function's entry (its weight)
 
 static void arm_free(void) {
@@ -3966,7 +3967,7 @@ static word arm_scan(void) {
   memset(arm_reg, 0, sizeof arm_reg);
   memset(arm_noreg, 0, sizeof arm_noreg);
   memset(arm_score, 0, sizeof arm_score);
-  aj_bad = 0; aj_fp = 0; aj_ent = 0; aj_semi = 0;
+  aj_bad = 0; aj_fp = 0; aj_ent = 0; aj_semi = 0; aj_nrs = 0;
 
   // functions: fn[entry] = 1, | 2 when it calls (then it saves x30)
   aj_lab = calloc((size_t)aj_len + 1, sizeof *aj_lab);
@@ -4033,7 +4034,9 @@ static word arm_scan(void) {
       if (!n) n = 1;
       if (aj_fn[i]) w = i;
       if (op >= 0xC0 && op - 0xC0 < aj_ncall) c = aj_vec[op - 0xC0];
-      if ((op == 'T' || op == 'R') && aj_code[i + 2] < aj_ncall) c = aj_vec[aj_code[i + 2]];
+      if (op == 'T' && aj_code[i + 2] < aj_ncall) c = aj_vec[aj_code[i + 2]];
+      if (op == 'R' && (aj_code[i + 1] & 0x80) && (aj_code[i + 1] & 0x3f) < aj_ncall)
+        c = aj_vec[aj_code[i + 1] & 0x3f];
       if (c < aj_len && (aj_nfw[c] += aj_fw[w] * aj_pw[aj_dep[i]]) > 1e15) aj_nfw[c] = 1e15;
     }
     memcpy(aj_fw, aj_nfw, (size_t)aj_len * sizeof *aj_fw);
@@ -4589,7 +4592,7 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
     // function entry: a leaf saves nothing. fp: its frame base. ACC:
     // the arg in x0 (the caller stored it to FR_ACC too; not main's)
     if (aj_fn[i]) {
-      aj_ent = i;
+      aj_ent = i; aj_nrs = 0;
       saves = (uchar)(aj_fn[i] & 2); dead = 0;
       if (saves) arm_em(AR_PUSH);
       for (v = 0; v < aj_ncall; v++)
@@ -4770,35 +4773,57 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
       break;
     }
 
-    // T nn f: tail call, a jump. R nn f fsz: real recursion
+    // T nn f: tail call, a jump. R f nn fsz: R's save, R f|0x80: its
+    // call (real recursion, a nested call), R f|0xC0: the same, f's
+    // args in its frame already (the save was another function's)
     //
     // The args: the earlier ones from the proxy frame, ACC last,
     // into f's frame (as a call's own entry). Return addresses are
     // on sp, not in frames: T pops ours and jumps, f returns for us.
     //
-    // R saves f's frame (fsz slots, sp 16 aligned) around a bl, so
-    // the caller's params and temps are back after (ACC: the result).
+    // R's save puts f's frame (fsz slots) and the proxy's staged args
+    // (nn-1) on sp (16 aligned); its call takes them back after the
+    // bl, so the caller's params and temps are back (ACC: the
+    // result). Saves nest: aj_rs, the call takes the last one.
     case 'T': case 'R': {
-      uchar nn = (uchar)w, f = aj_code[i + 2], nfp = aj_blob[aj_bh->fp + f];
-      uchar pfp = aj_blob[aj_bh->fp + aj_bh->pvec], fsz = op == 'R' ? aj_code[i + 3] : 0;
-      unsigned sz = ((unsigned)fsz * 8 + 15) & ~15u;
+      uchar f = op == 'R' ? aj_code[i + 1] & 0x3f : aj_code[i + 2];
+      uchar nn = (uchar)w, fsz = 0, nfp, pfp, sfp;
+      unsigned sz;
       if (f >= aj_ncall) { aj_bad = 1; break; }
-      acc_need();
+      nfp = aj_blob[aj_bh->fp + f];
+      pfp = aj_blob[aj_bh->fp + aj_bh->pvec];
       // R's save: the frame's slots arm reads (not FR_RET FR_PREV: return
       // addresses are on sp; FR_VAL only if a ; reads it), a register
       // stored as itself
       #define RKEEP(v) ((v) != FR_RET && (v) != FR_PREV && ((v) != FR_VAL || aj_semi))
-      if (sz) {
+      #define RSLOT(v) ((v) < fsz ? (uchar)(sfp + (v)) : (uchar)(pfp + FR_ACC + 1 + (v) - fsz))
+      sfp = nfp;
+      if (op == 'R') {
+        if (!(aj_code[i + 1] & 0x80)) {
+          if (aj_nrs >= 16) { aj_bad = 1; break; }
+          nn = aj_code[i + 2]; fsz = aj_code[i + 3];
+          aj_rs[aj_nrs][0] = fsz; aj_rs[aj_nrs][1] = nn; aj_rs[aj_nrs++][2] = nfp;
+        } else {
+          if (!aj_nrs) { aj_bad = 1; break; }
+          fsz = aj_rs[--aj_nrs][0]; nn = aj_rs[aj_nrs][1]; sfp = aj_rs[aj_nrs][2];
+        }
+      }
+      sz = ((unsigned)(fsz + (nn > 1 ? nn - 1 : 0)) * 8 + 15) & ~15u;
+      if (op == 'R' && !(aj_code[i + 1] & 0x80)) {
         arm_em(AR_SUBSP | sz << 10);
-        for (v = 0; v < fsz; v++) {
-          if (!RKEEP(v)) continue;
-          r = (uchar)(nfp + v);
+        for (v = 0; v < fsz + (nn > 1 ? nn - 1 : 0); v++) {
+          if (v < fsz && !RKEEP(v)) continue;
+          r = RSLOT(v);
           if (REG(r)) { arm_score[r] += arm_curw; arm_em((AR_STRSP & ~31u) | (unsigned)v << 10 | arm_reg[r]); }
           else { arm_ld(9, r); arm_em(AR_STRSP | (unsigned)v << 10); }
         }
+        acc_keep();
+        break;
       }
+      acc_need();
       // the earlier args: from the proxy frame, a register straight
-      for (v = 0; v + 1 < nn; v++) {
+      // (R f|0xC0: in f's frame already)
+      for (v = 0; !(op == 'R' && (aj_code[i + 1] & 0x40)) && v + 1 < nn; v++) {
         r = (uchar)(pfp + FR_ACC + 1 + v);
         arm_st(REG(r) ? (arm_score[r] += arm_curw, arm_reg[r]) : (arm_ld(9, r), 9),
                (uchar)(nfp + FR_ACC + 1 + v));
@@ -4830,15 +4855,16 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
       }
       arm_br(AR_BL, aj_lab[aj_vec[f]]);
       if (sz) {
-        for (v = 0; v < fsz; v++) {
-          if (!RKEEP(v)) continue;
-          r = (uchar)(nfp + v);
+        for (v = 0; v < fsz + (nn > 1 ? nn - 1 : 0); v++) {
+          if (v < fsz && !RKEEP(v)) continue;
+          r = RSLOT(v);
           if (REG(r)) { arm_score[r] += arm_curw; arm_em((AR_LDRSP & ~31u) | (unsigned)v << 10 | arm_reg[r]); }
           else { arm_em(AR_LDRSP | (unsigned)v << 10); arm_st(9, r); }
         }
         arm_em(AR_ADDSP | sz << 10);
       }
       #undef RKEEP
+      #undef RSLOT
       acc_ax();
       break;
     }

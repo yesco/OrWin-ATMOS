@@ -37,17 +37,24 @@ THE FEATURE
 
 BYTECODE
   T nn vec        tailcall. nn = vec's param count. Never returns here.
-  R nn fidx fsz   real recursion. nn = fidx's param count. fidx = the
-                  function being called (today always self - see
-                  "FUTURE" below). fsz = this frame's real extent to
-                  save/restore (header + params + locals/temps live
-                  across the call - see emit_self_recurse in
-                  ivm-gen.c). Never returns here directly, but THE
-                  FUNCTION later does return here, via the sentinel
-                  below, once its own body reaches the end of this
-                  call's frame of reference.
-  Both operands are bytecode-literal bytes (ivm-walk.c: T is _D2, R is
-  _D3 - "R nn fidx fsz; T nn vec").
+  R vec nn fsz    the save, at "f(" (parse.c call_save): pushes vec's
+                  frame (fsz words: header + params + locals/temps so
+                  far) and the proxy's nn-1 staged args. nn = vec's
+                  param count. Emitted for a self-call that isn't a
+                  tail call, and for a call nested in the args of
+                  another call to vec: foo(a, foo(b, c)).
+  R vec|0x80      the call, at \v: stages like T (proxy -> params, ACC
+                  last; nn from the save's record), marks FR_RET,
+                  enters vec. Never returns here directly: vec's
+                  return comes back via the sentinel below and puts
+                  the frame and the proxy's args back.
+  R vec|0xC0      the same call, vec's args in its frame already (a
+                  plain call's, no proxy): the save was another
+                  function f's frame, one vec reaches (foo(x, g(y)), g
+                  calls foo: parse.c reaches()). A warning: it's slow.
+  The parser stack pairs them (State.rsave): saves nest, each call
+  takes the latest. ivm-walk.c: R is _SP, ivm_oplen gives 4 or 2.
+  T is _D2 - "T nn vec".
 
   pvec (the proxy vector staging earlier args, see recurse_vec in
   ivm-gen.c) is NOT an operand of either op. It's one constant for the
@@ -56,9 +63,10 @@ BYTECODE
 
 THE DESIGN (ivm.c - read this first, it's the spec)
   ivm_rframe          malloc'd node: prev, resume (uchar*: NOT FR_RET -
-                      see below), dest (uchar: mem[] address to
-                      restore into), size (uchar), data[FR_ACC +
-                      RFRAME_MAX_PARAMS] (word[]).
+                      see below), fp (the caller's), dest (uchar:
+                      mem[] address to restore into), size (uchar),
+                      nn, data[] (word[]: size frame words, then the
+                      proxy's nn-1 staged args).
   recurse_stack       linked list of ivm_rframe, one per live
                       recursion level. Linked list (not a growing-down
                       arena) on purpose - leaves room for real
@@ -79,24 +87,22 @@ THE DESIGN (ivm.c - read this first, it's the spec)
                       callv[fi].
   op_T                call_stage, propagate FR_RET/FR_PREV if vec !=
                       the live frame, call_enter.
-  op_R                malloc an ivm_rframe, resume = ipc + 3 (past its
-                      own 3 operand bytes - NOT the frame's FR_RET:
-                      FR_RET means "where the whole function
-                      eventually returns", resume means "where THIS
-                      call's own body resumes to use the result", a
-                      different address since R reuses the live frame
-                      instead of getting a fresh one), save fsz words
-                      of the live frame into it, push onto
-                      recurse_stack, call_stage, mem[nfp+FR_RET] =
-                      RECURSE_RET, call_enter.
+  op_R                the save: malloc an ivm_rframe (recurse_new),
+                      copy fsz words of vec's frame and the proxy's
+                      nn-1 staged args into it, push. The call: the
+                      top record's resume = ipc + 1, fp = the caller's;
+                      call_stage, mem[nfp+FR_RET] = RECURSE_RET,
+                      call_enter.
   op_X (the shared ';'/'X'/'Q' return path)
                       if mem[fp+FR_RET] == RECURSE_RET: recurse_return
                       (pop recurse_stack, restore its data[] into
-                      mem[], ipc = its resume, fp = its dest, free it)
+                      mem[] and the proxy, ipc = its resume, fp = its
+                      fp, free it)
                       instead of the normal FR_RET/FR_PREV-based pop.
 
-  Scope today: self-recursion only (fidx is always the function being
-  compiled, same restriction T already had). See "FUTURE" below for
+  Scope today: self-recursion, and a call nested in the args of
+  another call to the same function. Not: recursion through another
+  function (f calls g calls f), not seen when compiling. See "FUTURE" below for
   what's deliberately deferred, with TODOs already in the code at the
   relevant spots (ivm.c op_R's comment, grep "TODO: future" and "TODO:
   fidx").
@@ -110,27 +116,21 @@ PORTING TO ivm-vm.asm / ivm-fixed.asm
   (ivm-vm.asm) or MEM_LO_BASE,x / MEM_HI_BASE,x absolute (ivm-fixed.asm,
   where MEM_LO_BASE/MEM_HI_BASE are just aliases for the same C-side
   slice_lo/slice_hi - `MEM_LO_BASE = _slice_lo`). ivm.c's
-  ivm_rframe/recurse_stack/RECURSE_RET/RFRAME_MAX_PARAMS are reused
+  ivm_rframe/recurse_stack/recurse_new/RECURSE_RET are reused
   as-is (never both built into the same binary, so there's one real
   owner either way); two NEW C functions mirror call_stage/call_enter/
   recurse_return over slice_lo/slice_hi and the ivm_fp/ivm_ipc/ivm_acc/
   ivm_fptab/ivm_callv/ivm_pvec globals instead of zp.*:
 
-    recurse_push()   JSR'd from op_R's asm stub, with the 3 operand
-                      bytes and the resume address already staged by
-                      that stub into new C-exposed zp globals
-                      ivm_rnn/ivm_rfi/ivm_rfsz/ivm_rresume (same
-                      pattern as ivm_pvec: a C global, plain, in
-                      ivm.c's "Single ZP block for importzp", read by
-                      C, written by asm). Does the whole job of op_R:
-                      malloc an ivm_rframe, save the frame, call_stage,
-                      mark FR_RET, set ivm_fp/ivm_ipc.
+    recurse_op()     JSR'd from op_R's asm stub with ivm_ipc at its
+                      operands (FIXIPC). Does the whole job of op_R,
+                      both forms, and leaves ivm_ipc at what runs
+                      next.
     recurse_pop()     JSR'd from op_X's asm, once it sees FR_RET ==
                       RECURSE_RET. Mirrors recurse_return().
 
-  Both .asm files' op_R stub: FIXIPC, read nn/fidx/fsz into
-  ivm_rnn/ivm_rfi/ivm_rfsz, resume = ipc+3 into ivm_rresume, JSR
-  _recurse_push, ldy #0, jmp xnext / NEXT. (op_R used to be grouped as
+  Both .asm files' op_R stub: FIXIPC, JSR _recurse_op, ldy #0,
+  jmp xnext / NEXT. (op_R used to be grouped as
   an alias of the undefined-opcode handler in both files - pulled out,
   real impl placed right after op_T, same spot the removed alias used
   to point at.)
