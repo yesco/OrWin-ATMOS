@@ -169,6 +169,8 @@ tail (-Or 59 ms, clang.s 41 ms): the loop is already tight; the gap is the
   and it helps tail and matmul. Option 1 for fib is your compiler's side, and
   arguably the bigger win overall, since all the backends would benefit.
 
+=======
+
 --- 
   1a, nested calls, not included: checking while the arguments are
   staged also rejected foo(1, foo(2, foo(3, 4))), which compiles
