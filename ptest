@@ -279,10 +279,12 @@ def sim_out(text):
 
 
 def needs_putn(t):
-    """True if the test's .c contains the string 'putn'."""
+    """True if the test's .c contains 'putn' or 'putz': putn.c has both
+    (cc65 oscar64 have no putz; -Dputz=puts would add a newline)"""
     try:
         with open(t + ".c", encoding="latin-1") as f:
-            return "putn" in f.read()
+            s = f.read()
+            return "putn" in s or "putz" in s
     except OSError:
         return False
 
