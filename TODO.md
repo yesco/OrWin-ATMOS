@@ -1,6 +1,20 @@
 # OrWIN-ATMOS
 
 
+--- TODO: 
+The -C (Check) Flag Cluster
+
+    • -Cb: Bounds checking (array indexing)
+    • -Cs: Stack overflow checking (crucial when the 6502 hardware stack is 256 bytes or cc65's software stack is tight)
+    • -Co: Overflow checking (integer wrap-around)
+    • -Cn: Null pointer dereference checking
+    • -Cp: Pointer alignment / valid RAM range checking (e.g., catching accidental writes to ROM or zero-page)
+    • -Ci: Initialized variable checking (compile-time warning/error)
+    • -Ca: All checks enabled (equivalent to -Cbsonpi, --pascal alias!)
+
+    can be combined -Cbsonpi
+
+
 # MeteoriC-65 (parse.c c.bnf): next, after the manual (MeteoriC-man.md)
 
 Your swap method, in the JIT
@@ -1634,3 +1648,43 @@ To see which fits best, tell me:
 
 • Whether your bytecode lives in writable RAM (allowing quickening) or
   ROM/read-only memory
+
+--- TODO: (2026-12-02, Claude; data and analysis: RECURSE.md "vs oscar64:
+    where the gaps are")
+
+1) test-fun-nested-recurse is bloated, the sorts are slower than oscar64
+   - nested-recurse: zsim 18,477 cyc 1,495 B, oscar64 18,557 cyc 798 B
+     (cc65 61,350 / 1,611). Ours: main 765 B (of 1,159 B code), ack 158,
+     k 147, h 57. oscar64: main 112 B, ack 222: main sets the globals,
+     it inlines and folds foo h k (putn(6) ...), only ack(2, 3) runs.
+     Ours: every nested call from main is an R saving foo's whole frame
+     (RECURSE.md R item 3: outside f, save only the staged args or
+     reorder)
+   - the sorts: the sort itself is FASTER than oscar64's (quick-sort:
+     ours 529,412 cyc, oscar64 592,333; heap-sort 1,319,390 vs
+     1,566,960). The 2x is printing: 256 numbers cost us 1,441,907
+     cycles, oscar64 385,657 (cc65 1,644,061). Sizes about even (quick
+     1,734 vs 1,707 B, heap 1,959 vs 1,839 B)
+
+2) IO is slow: it's the division, not the output
+   - raxiss's _putint: val % 10 and val / 10 per digit: 2 lib calls.
+     Printing 0..255: 2,228 lib calls = 1,314 div/mod + 914 _putc
+   - zit (lib calls cost 0): 197,146 cyc (our code alone); zsim
+     1,441,907: ~1,244,761 in the lib calls. _putc ~100 each (~90K),
+     div/mod ~880 each (~1,150K)
+   - our _opdiv / _opmod: always 16 rounds (up to 1,045 c). oscar64's
+     __divmod: an 8-bit fast path (dividend < 256: 4 loops of 2 bits),
+     the values here are all < 256. Fix ideas, by payoff:
+     - an 8-bit fast path in _opdiv / _opmod
+     - % k then / k of the same value (a peephole in the JIT or -O):
+       one call, the lib already computes both (quotient in JT,
+       remainder in ptr1)
+     - / 10, % 10 by a constant: a div10 routine (or * reciprocal)
+   - output: _opputchar per char (sim65: pvio + _write each), strings
+     too (_opputs_loop calls _opputchar per char). Buffering (as arm)
+     would save at most the ~90K of _putc here: worth it, but second
+
+3) ivm-slot.c: a calling variant for the asm VM: R as APPLY with the
+   args as slot numbers (R f a b c: the caller's slots, the callee
+   lists its params). Expected faster to interpret for pass-through
+   args (f(x, y)); others need a temp slot made for the call first

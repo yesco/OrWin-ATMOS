@@ -1471,21 +1471,92 @@ static void emit_rpop(uchar s) {
   em(PLA); emop2(STA, slotlo(s));
 }
 
+// R's save, self: is slot s read after its call (bytecode from: just
+// past the call)? Then it's saved, else it needn't be.
+//
+// Conservative: the code from the call to the function's end, from a
+// loop's start if a jump back crosses the call. A read: a short load
+// of it, 8 1..7 ;, a slot operand naming it (IVM_EACH_SLOT; not the
+// slot S Z Y s write, not C's target), a T or an R call for the
+// proxy's slots (they read it). & of a variable anywhere: every slot
+// (a pointer may read it).
+static int r_live(word from, uchar s, uchar pfp) {
+  word pc, n, e, st = from, t;
+  const uchar *q;
+  uchar op, w;
+  if (lc_alias) return 1;
+  for (e = from; e < lc_len && !is_fn_entry(e); e++) ;
+
+  // in a loop: from its start
+  for (pc = from; pc < e; pc += n) {
+    if (!(n = ivm_oplen(lc_code + pc))) n = 1;
+    t = ivm_jump(lc_code + pc, pc);
+    if (t < st) st = t;
+  }
+
+  // the reads
+  for (pc = st; pc < e; pc += n) {
+    op = lc_code[pc];
+    if (!(n = ivm_oplen(lc_code + pc))) n = 1;
+    if (op < 32) { if (op == s) return 1; continue; }
+    if (op >= 0x80 || op == '"') continue;
+    if (op == '8' || (op >= '1' && op <= '7'))
+      { if (s == (uchar)(lc_cur_frame + FR_ACC + (op == '8' ? 0 : op - '0'))) return 1; continue; }
+    if (op == ';') { if (s == (uchar)(lc_cur_frame + FR_VAL)) return 1; continue; }
+    if ((op == 'T' || (op == 'R' && (lc_code[pc + 1] & 0x80))) &&
+        s > pfp + FR_ACC && s <= pfp + FR_ACC + 8) return 1;
+    w = (uchar)(strchr("SZYsC", op) != 0);          // its first: written
+    IVM_EACH_SLOT(lc_code + pc, q,
+      if (w) w = 0; else if (*q == s) return 1);
+  }
+  return 0;
+}
+
+// R's save at bc (its operands at p): just past its call (saves and
+// calls nest)
+static word r_call_end(const uchar *p) {
+  word bc = (word)(p - lc_code - 1), n;
+  uchar d = 0;
+  for (; bc < lc_len; bc += n) {
+    if (!(n = ivm_oplen(lc_code + bc))) n = 1;
+    if (lc_code[bc] != 'R') continue;
+    if (!(lc_code[bc + 1] & 0x80)) d++;
+    else if (!--d) return (word)(bc + n);
+  }
+  return lc_len;
+}
+
 // R's save: frame sfp's kept slots (fsz), then the proxy's nn - 1
-// staged args (an outer call's, nested). A only: AX kept (Y holds A)
-static void emit_rsave(uchar sfp, uchar fsz, uchar pfp, uchar nn) {
-  uchar k, y = acc_at == ACC_AX;
+// staged args (an outer call's, nested); self (sfp the current
+// frame): only the ones read after the call (r_live, from). A only:
+// AX kept (Y holds A)
+static void emit_rsave(uchar sfp, uchar fsz, uchar pfp, uchar nn, word from) {
+  uchar k, y = acc_at == ACC_AX, self = sfp == lc_cur_frame, any = 0;
+  for (k = 0; k < fsz; k++)
+    if (r_keep(k) && (!self || r_live(from, (uchar)(sfp + k), pfp))) any = 1;
+  for (k = 0; (uchar)(k + 1) < nn; k++)
+    if (!self || r_live(from, (uchar)(pfp + FR_ACC + 1 + k), pfp)) any = 1;
+  if (!any) return;
   if (y) em(TAY);
-  for (k = 0; k < fsz; k++) if (r_keep(k)) emit_rpush((uchar)(sfp + k));
-  for (k = 0; (uchar)(k + 1) < nn; k++) emit_rpush((uchar)(pfp + FR_ACC + 1 + k));
+  for (k = 0; k < fsz; k++)
+    if (r_keep(k) && (!self || r_live(from, (uchar)(sfp + k), pfp))) emit_rpush((uchar)(sfp + k));
+  for (k = 0; (uchar)(k + 1) < nn; k++)
+    if (!self || r_live(from, (uchar)(pfp + FR_ACC + 1 + k), pfp)) emit_rpush((uchar)(pfp + FR_ACC + 1 + k));
   if (y) em(TYA);
 }
 // ... its restore after the call, the reverse. AX the result (Y holds A)
-static void emit_rrest(uchar sfp, uchar fsz, uchar pfp, uchar nn) {
-  uchar k;
+static void emit_rrest(uchar sfp, uchar fsz, uchar pfp, uchar nn, word from) {
+  uchar k, self = sfp == lc_cur_frame, any = 0;
+  for (k = 0; k < fsz; k++)
+    if (r_keep(k) && (!self || r_live(from, (uchar)(sfp + k), pfp))) any = 1;
+  for (k = 0; (uchar)(k + 1) < nn; k++)
+    if (!self || r_live(from, (uchar)(pfp + FR_ACC + 1 + k), pfp)) any = 1;
+  if (!any) return;
   em(TAY);
-  for (k = (uchar)(nn ? nn - 1 : 0); k--; ) emit_rpop((uchar)(pfp + FR_ACC + 1 + k));
-  for (k = fsz; k--; ) if (r_keep(k)) emit_rpop((uchar)(sfp + k));
+  for (k = (uchar)(nn ? nn - 1 : 0); k--; )
+    if (!self || r_live(from, (uchar)(pfp + FR_ACC + 1 + k), pfp)) emit_rpop((uchar)(pfp + FR_ACC + 1 + k));
+  for (k = fsz; k--; )
+    if (r_keep(k) && (!self || r_live(from, (uchar)(sfp + k), pfp))) emit_rpop((uchar)(sfp + k));
   em(TYA);
 }
 
@@ -3293,7 +3364,7 @@ static word ivm_jit1(const uchar *code, word code_len,
         }
         #endif
         lc_nrs++;
-        emit_rsave(sfp, fsz, pfp, nn);
+        emit_rsave(sfp, fsz, pfp, nn, r_call_end(p - 3));
         acc_keep();
         break;
       }
@@ -3353,7 +3424,7 @@ static word ivm_jit1(const uchar *code, word code_len,
         em(TYA);
       }
       emit_jsr_vec(v);
-      emit_rrest(sfp, fsz, pfp, nn);
+      emit_rrest(sfp, fsz, pfp, nn, (word)(p - lc_code));
       acc_ax();
       break;
     }
