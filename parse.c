@@ -1195,9 +1195,6 @@ static void fold_return(word from, uchar tmp) {
 // reaches - does v's code call f, itself or deeper (h -> g -> f)?
 // Callees are compiled first: their code is there to look at.
 //
-// A T counts as a call to the proxy (@TAIL, recurse_vec): T and R
-// stage their args there, a function that does a T overwrites them.
-//
 //   v  the function about to be called
 //   f  the one whose frame has staged args
 static uchar reaches(uchar v, uchar f) {
@@ -1223,7 +1220,6 @@ static uchar reaches(uchar v, uchar f) {
       if (!(k = ivm_oplen(bin + pc))) k = 1;
       if (op >= 0xC0) c = op & 0x3f;
       else if (op == 'R' && (bin[pc + 1] & 0x80)) c = bin[pc + 1] & 0x3f;
-      else if (op == 'T') c = recurse_vec;          // @TAIL
       else continue;
       if (c == f) return 1;
       if (c < nvector && !(seen[c >> 3] & (1 << (c & 7)))) {
@@ -1244,9 +1240,6 @@ static word err_call;           // ... or reported (+1)
 //   foo(a, foo(b, c)), ack(m - 1, ack(m, n - 1))
 // - nested in the args of a call to another function it reaches:
 //   foo(x, g(y)), g calls foo (h -> g -> foo too)
-// - nested in the args of a self call (T or R: staged on the proxy),
-//   reaching @TAIL (a T anywhere): return f(x, g(y)), g does a T. The
-//   proxy is saved (test-fun-proxy-clobber)
 //
 // Then R's save goes here, before the args, and \v emits the call
 // (cur.rsave pairs them: 1 the args on the proxy, 2 a plain call's).
@@ -1280,14 +1273,7 @@ static void call_save(const uchar *a) {
   for (j = 1; j < sp; j++) {
     f = stack[j - 1].func_vec;
     if (!stack[j].arg_i || f == 0xff || f == sf) continue;
-    if (f != v && !reaches(v, f)) {
-
-      // a self call's args (T, R) are staged on the proxy: kept if v
-      // reaches @TAIL (does a T, itself or deeper)
-      if ((f != last_func_vec && stack[j - 1].rsave != 1) ||
-          recurse_vec == 0xff || !reaches(v, recurse_vec)) continue;
-      f = recurse_vec;
-    }
+    if (f != v && !reaches(v, f)) continue;
     if (sf != 0xff) {
       if (abs_pos() >= err_call) {                  // backtracking: again
         err_call = (word)(abs_pos() + 1);
@@ -1983,6 +1969,10 @@ static uchar predef(void) {
 // \^: the next \i may be an array of structs alone (sizeof(a))
 static uchar any_name;
 
+// \h \a (l.bnf): the next \i is a function / a variable, whatever follows
+// it ('(' or not). 0: the C way, by the next char
+static uchar ident_as;
+
 static uchar match_ident(void) {
   uchar c, slot, any;
   word start_abs, i;
@@ -1996,6 +1986,7 @@ static uchar match_ident(void) {
   // next char after the name, no newline crossed: '(' means a call
   skip_hspace();
   c = nextc;
+  if (ident_as) { c = ident_as; ident_as = 0; }
 
   // TODO: rewrite sym_find to take c, if it's '(' it's function
   //   otherwise look for var...SYM_FUNC = '(' BTW will make things work!
@@ -2912,6 +2903,26 @@ int run() {
   else if (c == HIDIR('m')) ok = match_member(0);
   else if (c == HIBIT('&')) ok = match_member(1);
   else if (c == HIBIT('^')) any_name = 1;
+  else if (c == HIDIR('h')) ident_as = '(';
+  else if (c == HIDIR('a')) ident_as = ' ';
+
+  // \l (l.bnf): after a call argument: not the last one (no ) next): store
+  //   it in its param slot (C does this with [S\k], it has the , to see)
+  else if (c == HIDIR('l')) {
+    skip_ws();
+    if (nextc != ')') {
+      uchar cv = (sp >= 1) ? stack[sp - 1].func_vec : 0xff;
+      if (cv == 0xff) FAIL("call of unknown function");
+      if (cv == last_func_vec || stack[sp - 1].rsave == 1) {
+        extern void recurse_ensure(void);
+        extern uchar recurse_vec;
+        recurse_ensure();
+        cv = recurse_vec;
+      }
+      emit('S');
+      emit(arg_slot(cv, cur.arg_i++));
+    }
+  }
   else if (c == HIDIR('r')) {
     // end of params: params_end() (ivm-gen.c) moves the last to fp+3
     if (last_func_vec != 0xff) {
@@ -3371,7 +3382,7 @@ static void init(char *src_path) {
   nloop = nbrk = 0;
   nerr = err_at = err_code = err_num = err_call = 0;
   cur_type = TY_WORD;
-  pending_const = static_decl = any_name = 0;
+  pending_const = static_decl = any_name = ident_as = 0;
   last_sym = pl_end = 0xffff;
   ws_at = ws_end = 0;
   said_at = 0;

@@ -1,54 +1,210 @@
-# l.bnf — minimal Lisp → IVM
-# Goal: get defun + main + simple expressions to emit real bytecode
+# -- BNF for Lisp -> IVM engine (the same one as c.bnf)
+#
+#   ./parse.x l.bnf test.l
+#
+# Needs parse.c's \h \a (the next \i: a function / a variable) and \l
+# (store a call argument unless it is the last).
+#
+# Values are 16 bit words, unsigned. nil = 0, t = 1, anything != 0 is true.
+# A cons cell is 2 words: car, cdr. No tags: no atom / consp / numberp,
+# no GC. Names: letters, digits, _ (no - or ?). Define before use,
+# (defun main () ...) is the program.
+#
+# Top:    (defun f (a :char c :char* s :word* v) body...)
+#         (defvar x 5) (defvar s "str") (defconstant N 10)
+#         (defarray a N) (defarray :char buf N) (defarray v '(1 2 3))
+# Forms:  if when unless cond progn let let* while dotimes dolist and or
+#         setq setf incf decf push pop
+# Ops:    + - * / mod = /= eq < > <= >= 1+ 1- zerop not null
+#         logand logior logxor << >>
+# Lists:  cons car cdr caar cadr cddr list rplaca rplacd
+# Memory: aref (setf (aref ..)) peek poke deek doke strlen
+# I/O:    print prin1 princ terpri putchar getchar
+#
+# Tail position (the last form of a defun, and through if cond when unless
+# progn let): rule R, it always returns; a self call there is T (a loop).
+#
+# Rules:
+#   P program  A params  T type  G global  N initializers  y constant
+#   B body (tail)  R tail expr  U tail forms  r tail else  C tail cond
+#   E expr (ACC)  S simple (slot, no code)  b body  e else  c cond
+#   L M O Q: list forms   Z call args   v let bindings   l list
+#   a + , m u -, x *, d /, p mod, k logand, o logior, w logxor,
+#   h <<, j >>, f <, g >, i <=, s >=, z =, n and, q or
 
 #= ;
-#= #| |#
 
-# Program
-P=$D
+# - Top level
+P=(defun \o\f\{($A)\r$B\}[X]\o\<
+|(defvar $G)\o\<
+|(defparameter $G)\o\<
+|(defconstant \'w\+$y)\c[\g]\o\<
+|(defarray:char\'c\+'(\:$N)\.\o\<
+|(defarray:char\'c\+$y)\@\o\<
+|(defarray\'w\+'(\:$N)\.\o\<
+|(defarray\'w\+$y)\@\o\<
+|
 
-# Top level: only functions for now
-D=$F\o\<|\!\o\<|
+A=$T\p$A|
 
-# (defun name (args…) body…)
-# \f creates the vector + frame, \r ends the parameter list,
-# body is compiled, then X (return) is emitted
-F=(defun \f ($A) $B)[\rX]
-A=\p $A|\p|
-B=$E $B|$E|
+# - Types (the default is a word)
+T=:char*\'C|:word*\'W|:char\'c|:word\'w|\'w
 
-# Expressions
-E=$S                          # atom
- |($C)                        # special form
- |(\i $Z)[\v]                 # function call (vectorised)
- |$O                          # arithmetic etc.
+# captures for \g: 1=name 2=value (so no $T here)
+G=:char*\'C\+\s[\g]
+|:char\'c\+$y[\g]
+|\'w\+\s[\g]
+|\'w\+$y[\g]
 
-# Atoms
-S=\d                          # number
- |\i                          # variable / parameter
- |nil[0]
- |t[9]
+N=)|$y\,\<
+y=[\m]$E\=!
 
-# Special forms (very small set for now)
-C=if $E $E $E[?G\x $E 0?G\x\w\y $E[\y]]
- |if $E $E[?G\x $E[\y]]
- |setq \i $E[S\1]
- |quote $E
- |'$E
- |progn $B
- |car $E[a]                   # or expand: L\1 @
- |cdr $E[d]                   # or expand: L\1 H @
- |cons $E $E[c]
- |null $E[u]
- |not $E[?]
- |eq $E $E[=]
- |print $E[p]
- |terpri[t]
- |list $R
- |list[0]
+# - Bodies. B: in tail position, eats the ")". b: for the value
+B=)[Q]|$R)|$E\<
+b=)[]|$E\<
 
-R=$E $R|$E|
+# - Tail position: the value is returned from here
+R=($U|$E[X]
+U=\h\i$Z[\vX]
+|if $E[?G\x]$R[\y]$r
+|cond $C
+|when $E[?G\x]$B[\y0X]
+|unless $E[??G\x]$B[\y0X]
+|progn $B
+|let*\{($v)$B\}
+|let\{($v)$B\}
+r=)[0X]|$R)
+C=)[0X]|($E[?G\x]$B[\y]\<
 
-# Simple left-to-right operators (same as C side)
-O=$E + $E[+]| $E - $E[-]| $E * $E[*]| $E / $E[/]
- |$E < $E[<]| $E > $E[>]| $E = $E[=]
+# - Expressions: the value is in ACC
+E=($L[]|$S[\l1]
+
+S='()\#0000|\d|\s|\a\i|nil\#0000|t\#0001
+
+# call arguments
+Z=)|$E\l\<
+
+# - Control (a user function first: its name is never taken for a form)
+L=\h\i$Z[\v]
+|if $E[?G\x]$E[S\t0?G\x\w\y]$e[S\3\yL\3]
+|cond $c
+|when $E[?G\x]$b[S\t0?G\x\w\y0S\3\yL\3]
+|unless $E[??G\x]$b[S\t0?G\x\w\y0S\3\yL\3]
+|progn $b
+|let*\{($v)$b\}[]
+|let\{($v)$b\}[]
+|while [\(\m]$E[?G\x]$b[\-B\z\y\)0]
+|dotimes (\{\'w\+$E[S\t])[\(Z\1\mu\1\3\x]$b[\-n\z\y\)0]\}
+|dolist (\{\'w\+$E[S\t])\#0000\#0001[\(\mL\3?G\x(\3\4S\1]$b[\-(\3\5S\3B\z\y\)0]\}
+|and $E$n[]
+|or $E$q[]
+|$M[]
+
+e=)[0]|$E)[]
+c=)[0]|($E[?G\x]$b[S\t0?G\x\w\y]$c[S\3\yL\3]
+n=)[]|[?G\x]$E$n[S\t0?G\x\w\y0S\3\yL\3]
+q=)[]|[S\t??G\x]$E$q[S\1\yL\1]
+
+# let is let*: one binding at a time.  captures: 1=type 2=name 3=value
+v=($T\+$E)[S\2]\<|
+
+# - Assignment
+M=setq \a\i\?c$E)[s\1l\1]
+|setq \a\i$E)[S\1]
+|setf $Q
+|incf \a\i\?c)[i\1]
+|decf \a\i\?c)[j\1]
+|incf \a\i)[I\1]
+|decf \a\i)[J\1]
+|incf \a\i$E)[+\1S\1]
+|decf \a\i$E[S\t])[L\1-\3S\1]
+|push $E[S\t]\a\i)\#0004\#0000\#0001[L\4M\tL\2)\7\5L\3)\7\6L\7S\3]
+|pop \a\i)\#0000\#0001[(\1\2S\t(\1\3S\1L\4]
+|$O[]
+
+# setf places
+Q=(aref \a\i\?\C$E[S\j])$E)[\]\1\3]
+|(aref \a\i$E[S\j])$E)[)\1\3]
+|(car $E[S\t])$E)\#0000[)\2\4]
+|(cdr $E[S\t])$E)\#0001[)\2\4]
+|\a\i\?c$E)[s\1l\1]
+|\a\i$E)[S\1]
+
+# - Operators, lists
+O=+$E$a
+|1+$E)\#0001[+\2]
+|1-$E)\#0001[-\2]
+|-$E$u
+|*$E$x
+|/=$E$z[?]
+|/$E$d
+|mod $E$p
+|logand $E$k
+|logior $E$o
+|logxor $E$w
+|<<$E$h
+|>>$E$j
+|<=$E$i
+|>=$E$s
+|<$E$f
+|>$E$g
+|=$E$z
+|eq $E$z
+|zerop $E)[?]
+|not $E)[?]
+|null $E)[?]
+|cons $E[S\t]$E[S\t])\#0004\#0000\#0001[L\5M\tL\2)\8\6L\4)\8\7L\8]
+|caar $E[S\j])[@\2S\t@\3]
+|cadr $E)\#0002[+\2S\t@\3S\t@\4]
+|cddr $E)\#0002[+\2S\t@\3+\2S\t@\4]
+|car $E[S\j])[@\2]
+|cdr $E)\#0002[+\2S\t@\3]
+|list $l
+|rplaca $E[S\t]$E)\#0000[)\2\4L\2]
+|rplacd $E[S\t]$E)\#0001[)\2\4L\2]
+|$Y[]
+
+# - Memory, I/O
+Y=aref \a\i\?\C$E[S\j])[\[\1\3]
+|aref \a\i$E[S\j])[(\1\3]
+|peek $E[S\j])[r\2]
+|deek $E[S\j])[@\2]
+|poke $E[S\j]$E)[w\2]
+|doke $E[S\j]$E)[!\2]
+|strlen $E[S\j])[$\2]
+|getchar )[K]
+|putchar $E)[E]
+|terpri )[N0]
+|princ "["]\u)
+|princ \a\i\?\C)[L\1P]
+|princ $E)[.]
+|prin1 $E)[.]
+|print "["]\u)[N]
+|print $E)[.N]
+
+# (list 1 2 3): the rest first, then cons.  as cons above
+l=)[0]|$E[S\t]$l[S\t]\#0004\#0000\#0001[L\5M\tL\2)\8\6L\4)\8\7L\8]
+
+# - Binary operators. The first operand is in ACC. A simple second one (S)
+# is used where it is, else the first goes to a temp
+# + * & | ^: any number of operands
+a=)[]|$S[+\1]\<|[S\j]$E[+\1]\<
+x=)[]|$S[*\1]\<|[S\j]$E[*\1]\<
+k=)[]|$S[&\1]\<|[S\j]$E[&\1]\<
+o=)[]|$S[|\1]\<|[S\j]$E[|\1]\<
+w=)[]|$S[^\1]\<|[S\j]$E[^\1]\<
+# (- x): 0 - x
+u=)\#0000[S\tL\1-\2]|$m[]
+m=)[]|$S[-\1]\<|[S\t]$E[S\tL\1-\3]\<
+# two operands
+d=$S)[/\1]|[S\t]$E)[S\tL\1/\3]
+p=$S)[%\1]|[S\t]$E)[S\tL\1%\3]
+h=$S)[\{\1]|[S\t]$E)[S\tL\1\{\3]
+j=$S)[\}\1]|[S\t]$E)[S\tL\1\}\3]
+# compares (unsigned). An expression on the right: compared swapped
+f=$S)[<\1]|[S\j]$E)[>\1]
+g=$S)[>\1]|[S\j]$E)[<\1]
+i=$S)[>\1?]|[S\j]$E)[<\1?]
+s=$S)[<\1?]|[S\j]$E)[>\1?]
+z=$S)[=\1]|[S\j]$E)[=\1]
+.
