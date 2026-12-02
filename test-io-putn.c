@@ -3,7 +3,7 @@
 // 600 numbers, 30000..30599 (5 digits), 10 a line: putn (ours: the
 // lib's _opputnum: one loop a digit gives the quotient and the
 // remainder of / 10; cc65 oscar64 clang: putn.c, % 10 and / 10). The
-// same numbers as test-io-putint.c, through the C division there.
+// same numbers as test-io-printnum-in-c.c, through the C division there.
 //
 // Variables, not consts: -O would run it at compile time otherwise.
 //

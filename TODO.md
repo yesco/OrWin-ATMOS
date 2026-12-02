@@ -1680,9 +1680,19 @@ To see which fits best, tell me:
        one call, the lib already computes both (quotient in JT,
        remainder in ptr1)
      - / 10, % 10 by a constant: a div10 routine (or * reciprocal)
-   - output: _opputchar per char (sim65: pvio + _write each), strings
-     too (_opputs_loop calls _opputchar per char). Buffering (as arm)
-     would save at most the ~90K of _putc here: worth it, but second
+   - output (done for sim65, 2026-12-03): strings (" P) and putn are
+     one write each (writeXY: write(1, ptr1, X:Y)); putn's digits
+     backward into $0100.., Y the index. test-io-putz 383,818 ->
+     76,518 cyc (oscar64 210,432), test-io-putn 1,511,852 -> 1,337,252
+     (oscar64 1,351,778), test-hello 1,378 -> 536 (oscar64 562). The
+     Atmos: the putchar ones still (generic)
+   - IO is bloated in size (zsim image bytes vs oscar64): test-hello
+     272 vs 216, test-io-putz 322 vs 281, test-io-puts 326 vs 284
+     (test-io-putn: ours 394 vs 472, smaller). The sim65 lib's cut 1
+     (putchar + pvio + strwrite + writeXY + " + P) is ~150 B; putn +11
+     B padding (its digit loop off $0300: mklib's page check). To look
+     at: what an image takes that it doesn't need, the padding (cut 1
+     3 B smaller would remove it), pvio / writeXY's frame setup twice
 
 3) ivm-slot.c: a calling variant for the asm VM: R as APPLY with the
    args as slot numbers (R f a b c: the caller's slots, the callee

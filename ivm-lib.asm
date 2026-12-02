@@ -509,72 +509,85 @@ pvfd:    .word  0                       ; fd
 .ifdef PV_WRITE
 
 ;;; ---------------------------------------------------------------------------
-;;; strwrite: write(1, string, its length): the string at zp01+1:Y
-;;; (zp01's low byte: 0), up to its 0. Leaves zp01+1:Y at the 0.
+;;; strwrite: write(1, ptr1, its length): the string at ptr1, up to its
+;;; 0. Leaves ptr2 = the 0's address (" resumes right after it).
 ;;;
-;;; The frame: pvframe's buf the string for the call, then pcbuf again
-;;; (putchar, getchar). AX = the count, CSP = pvframe, as pvio.
+;;; The scan (on ptr2: ptr1 stays the start) counts the length: Y the
+;;; low byte, X the pages (inx when Y wraps, ptr2+1 with it).
 ;;;
-;;; 57 B; ~12 c a char (the scan) + ~70 c + the write
+;;; 33 B; ~12 c a char (the scan) + ~25 c + writeXY
 
 strwrite:
-        ;; the start
-        sty     ptr1
-        lda     zp01+1
-        sta     ptr1+1
+        lda     ptr1
+        sta     ptr2
+        lda     ptr1+1
+        sta     ptr2+1
 
-        ;; to the 0
-@scan:  lda     (zp01),y
+        ;; to the 0: X:Y = the length
+        ldy     #0
+        ldx     #0
+@scan:  lda     (ptr2),y
         beq     @end
         iny
         bne     @scan
-        inc     zp01+1
+        inc     ptr2+1
+        inx
         bne     @scan
         .assert >* = >@scan, warning, "strwrite: its loop crosses a page (+1 c a turn)"
-@end:   sty     ptr2
-        lda     zp01+1
-        sta     ptr2+1
 
-        ;; the frame: buf, fd 1
+        ;; the 0: ptr2 + Y (ptr2+1 moved with X)
+@end:   tya
+        clc
+        adc     ptr2
+        sta     ptr2
+        bcc     :+
+        inc     ptr2+1
+:	
+        ;; falls into writeXY
+
+;;; ---------------------------------------------------------------------------
+;;; writeXY: write(1, ptr1, X:Y): Y the length's low byte, X its high
+;;; byte (strings, numbers; a C write() could use it too). fd 1,
+;;; CSP = pvframe (as pvio); then buf = pcbuf again (putchar, getchar).
+;;;
+;;; 28 B; ~45 c + the write
+
+writeXY:
+	;; TODO: why are we not writing direcctly to pvframe?
         lda     ptr1
         sta     pvframe
         lda     ptr1+1
         sta     pvframe+1
-        lda     #1
+
+	;; set up frame for system write
+        lda     #1 		; stdio
         sta     pvfd
+
+	;; TODO:: isn't this constant? Do once?
         lda     #<pvframe
         sta     CSP
         lda     #>pvframe
         sta     CSP+1
 
-        ;; AX = the length: the 0's address - the start
-        lda     ptr2
-        sec
-        sbc     ptr1
-        pha
-        lda     ptr2+1
-        sbc     ptr1+1
-        tax
-        pla
+        tya			; AX = X:Y
         jsr     _write
 
-        ;; buf: pcbuf again; zp01+1:Y at the 0
+        ;; buf: pcbuf again ??? what is it returning?
+	;; TODO: why isn't length in AX? LOL
         lda     #<pcbuf
         sta     pvframe
         lda     #>pcbuf
         sta     pvframe+1
-        ldy     ptr2
-        lda     ptr2+1
-        sta     zp01+1
+
         rts
 
 ;;; ---------------------------------------------------------------------------
 ;;; ": print a string literal compiled inline, right after the JSR.
 ;;;
 ;;; The JSR's return address is the string - 1: + 1, write it, push
-;;; its 0's address: RTS resumes right after it (its own + 1).
+;;; its 0's address (ptr2): RTS resumes right after it (its own + 1).
 ;;;
-;;; 25 B. Preserves AX.
+;;; 28 B. Preserves AX.
 
 _opprintstr:
         ;; save AX
@@ -583,23 +596,24 @@ _opprintstr:
 
         ;; pull the string's address (one byte early), + 1
         pla
-        tay
+        sta     ptr1
         pla
-        sta     zp01+1
-        iny
+        sta     ptr1+1
+        inc     ptr1
         bne     @w
-        inc     zp01+1
+        inc     ptr1+1
 @w:     jsr     strwrite
 
         ;; push the 0's address; RTS below resumes right after it
-        lda     zp01+1
+        lda     ptr2+1
         pha
-        tya
+        lda     ptr2
         pha
 
         ;; restore AX, return
         lda     tmp3
         ldx     tmp4
+
         rts
 
 ;;; ---------------------------------------------------------------------------
@@ -610,16 +624,20 @@ _opprintstr:
 _opputs:
         sta     tmp3
         stx     tmp4
-        tay
-        stx     zp01+1
-        ora     zp01+1
+
+        sta     ptr1
+        stx     ptr1+1
+
+        ora     ptr1+1
         beq     retax
+
         jsr     strwrite
 
 retax:
         ;; restore AX, return
         lda     tmp3
         ldx     tmp4
+
         rts
 
 .else
@@ -724,11 +742,65 @@ retax:
 _ivmlib_cut2:
 
 .ifdef PV_WRITE
-        ;; sim65's strings (strwrite) moved _opputnum: without this its
-        ;; digit loop crossed $0300 (+1 c a turn, 16 a digit: +5.6% on
-        ;; test-io-putn). Its .assert below says if it crosses again
-        .res    8, $EA
-.endif
+
+;;; ---------------------------------------------------------------------------
+;;; .: print AX unsigned decimal, AX kept (sim65: one write)
+;;;
+;;; The digits come lowest first: written backward into NUMBUF (the
+;;; bottom of the stack page, its free end), Y the index; then one
+;;; writeXY of NUMBUF + Y, NUMBUFN - Y chars. No reversing on the
+;;; stack, no putchar a digit.
+;;;
+;;; ~38 B; the division as the generic one + ~60 c + the write
+
+NUMBUF  = $0100                         ;; 5 digits (65535), the low end
+NUMBUFN = 6                             ;; of the stack page
+
+        ;; its digit loop (@bit) off the $0300 page boundary (+1 c a
+        ;; turn, 16 a digit); the .assert below says if it crosses again
+        .res    11, $EA
+
+_opputnum:
+        sta     tmp3                   ; AX kept for the return
+        stx     tmp4
+
+        sta     ptr1
+        stx     ptr1+1
+        ldy     #NUMBUFN
+
+@div:   lda     #0                     ; ptr1 /= 10, A = remainder
+        ldx     #16
+@bit:   asl     ptr1
+        rol     ptr1+1
+        rol     a
+        cmp     #10
+        bcc     @nb
+        sbc     #10                    ; C=1
+        inc     ptr1
+@nb:    dex
+        bne     @bit
+        .assert >* = >@bit, warning, "_opputnum: its loop crosses a page (+1 c a turn)"
+        ora     #'0'
+        dey
+        sta     NUMBUF,y               ; backward
+        lda     ptr1
+        ora     ptr1+1
+        bne     @div
+
+        ;; writeXY: NUMBUF + Y (its low byte: Y), NUMBUFN - Y chars
+        sty     ptr1
+        lda     #>NUMBUF
+        sta     ptr1+1
+        tya
+        eor     #$FF                   ; NUMBUFN - Y: -Y - 1 + 7
+        clc
+        adc     #NUMBUFN + 1
+        tay
+        ldx     #0
+        jsr     writeXY
+        jmp     retax
+
+.else
 
 ;;; ---------------------------------------------------------------------------
 ;;; .: print AX unsigned decimal, AX kept
@@ -768,6 +840,9 @@ _opputnum:
         jsr     _opputchar
         bne     @out                   ; A kept: a digit, never 0
 
+
+
+.endif
 
 ;;; ---- cut 3: ... no mul/div/mod ----
 _ivmlib_cut3:
