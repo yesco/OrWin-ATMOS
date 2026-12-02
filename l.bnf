@@ -1,0 +1,54 @@
+# l.bnf — minimal Lisp → IVM
+# Goal: get defun + main + simple expressions to emit real bytecode
+
+#= ;
+#= #| |#
+
+# Program
+P=$D
+
+# Top level: only functions for now
+D=$F\o\<|\!\o\<|
+
+# (defun name (args…) body…)
+# \f creates the vector + frame, \r ends the parameter list,
+# body is compiled, then X (return) is emitted
+F=(defun \f ($A) $B)[\rX]
+A=\p $A|\p|
+B=$E $B|$E|
+
+# Expressions
+E=$S                          # atom
+ |($C)                        # special form
+ |(\i $Z)[\v]                 # function call (vectorised)
+ |$O                          # arithmetic etc.
+
+# Atoms
+S=\d                          # number
+ |\i                          # variable / parameter
+ |nil[0]
+ |t[9]
+
+# Special forms (very small set for now)
+C=if $E $E $E[?G\x $E 0?G\x\w\y $E[\y]]
+ |if $E $E[?G\x $E[\y]]
+ |setq \i $E[S\1]
+ |quote $E
+ |'$E
+ |progn $B
+ |car $E[a]                   # or expand: L\1 @
+ |cdr $E[d]                   # or expand: L\1 H @
+ |cons $E $E[c]
+ |null $E[u]
+ |not $E[?]
+ |eq $E $E[=]
+ |print $E[p]
+ |terpri[t]
+ |list $R
+ |list[0]
+
+R=$E $R|$E|
+
+# Simple left-to-right operators (same as C side)
+O=$E + $E[+]| $E - $E[-]| $E * $E[*]| $E / $E[/]
+ |$E < $E[<]| $E > $E[>]| $E = $E[=]
