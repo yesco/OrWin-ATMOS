@@ -109,6 +109,12 @@ zp01 = $01
         SIM = 1
         .import _write, _read, exit     ;; sim65 paravirt hooks
 
+        ;; strings: one write(1, buf, len) each, not a putchar a char
+        ;; (-DPUTS_PUTCHAR: the generic ones, as on the Atmos)
+.ifndef PUTS_PUTCHAR
+        PV_WRITE = 1
+.endif
+
         ;; sim65's arg pointer: the running program's header names it, so
         ;; in place it is the compiler's c_sp (the -o header copies it)
 .ifdef USE_C_SP
@@ -492,6 +498,132 @@ pvfd:    .word  0                       ; fd
 .endif
 
 
+;;; ===========================================================================
+;;; Strings: " (inline, after the JSR) and P (AX: an address)
+;;;
+;;; The platform's: sim65 (PV_WRITE): one write(1, buf, len) a string,
+;;; the length found by its 0 (which " needs anyway, to return past
+;;; it). Else (the Atmos, -DPUTS_PUTCHAR): a putchar a char.
+;;; ===========================================================================
+
+.ifdef PV_WRITE
+
+;;; ---------------------------------------------------------------------------
+;;; strwrite: write(1, string, its length): the string at zp01+1:Y
+;;; (zp01's low byte: 0), up to its 0. Leaves zp01+1:Y at the 0.
+;;;
+;;; The frame: pvframe's buf the string for the call, then pcbuf again
+;;; (putchar, getchar). AX = the count, CSP = pvframe, as pvio.
+;;;
+;;; 57 B; ~12 c a char (the scan) + ~70 c + the write
+
+strwrite:
+        ;; the start
+        sty     ptr1
+        lda     zp01+1
+        sta     ptr1+1
+
+        ;; to the 0
+@scan:  lda     (zp01),y
+        beq     @end
+        iny
+        bne     @scan
+        inc     zp01+1
+        bne     @scan
+        .assert >* = >@scan, warning, "strwrite: its loop crosses a page (+1 c a turn)"
+@end:   sty     ptr2
+        lda     zp01+1
+        sta     ptr2+1
+
+        ;; the frame: buf, fd 1
+        lda     ptr1
+        sta     pvframe
+        lda     ptr1+1
+        sta     pvframe+1
+        lda     #1
+        sta     pvfd
+        lda     #<pvframe
+        sta     CSP
+        lda     #>pvframe
+        sta     CSP+1
+
+        ;; AX = the length: the 0's address - the start
+        lda     ptr2
+        sec
+        sbc     ptr1
+        pha
+        lda     ptr2+1
+        sbc     ptr1+1
+        tax
+        pla
+        jsr     _write
+
+        ;; buf: pcbuf again; zp01+1:Y at the 0
+        lda     #<pcbuf
+        sta     pvframe
+        lda     #>pcbuf
+        sta     pvframe+1
+        ldy     ptr2
+        lda     ptr2+1
+        sta     zp01+1
+        rts
+
+;;; ---------------------------------------------------------------------------
+;;; ": print a string literal compiled inline, right after the JSR.
+;;;
+;;; The JSR's return address is the string - 1: + 1, write it, push
+;;; its 0's address: RTS resumes right after it (its own + 1).
+;;;
+;;; 25 B. Preserves AX.
+
+_opprintstr:
+        ;; save AX
+        sta     tmp3
+        stx     tmp4
+
+        ;; pull the string's address (one byte early), + 1
+        pla
+        tay
+        pla
+        sta     zp01+1
+        iny
+        bne     @w
+        inc     zp01+1
+@w:     jsr     strwrite
+
+        ;; push the 0's address; RTS below resumes right after it
+        lda     zp01+1
+        pha
+        tya
+        pha
+
+        ;; restore AX, return
+        lda     tmp3
+        ldx     tmp4
+        rts
+
+;;; ---------------------------------------------------------------------------
+;;; P: print a string living in memory, pointed to by AX. NULL: nothing.
+;;;
+;;; 13 B, retax 5 B (_opputnum shares it). Preserves AX.
+
+_opputs:
+        sta     tmp3
+        stx     tmp4
+        tay
+        stx     zp01+1
+        ora     zp01+1
+        beq     retax
+        jsr     strwrite
+
+retax:
+        ;; restore AX, return
+        lda     tmp3
+        ldx     tmp4
+        rts
+
+.else
+
 ;;; ---------------------------------------------------------------------------
 ;;; ": print a string literal compiled inline, right after the JSR.
 ;;;
@@ -584,14 +716,19 @@ retax:
         ldx     tmp4
         rts
 
+.endif
+
 
 
 ;;; ---- cut 2: ... no number printing ----
 _ivmlib_cut2:
 
-
-
-
+.ifdef PV_WRITE
+        ;; sim65's strings (strwrite) moved _opputnum: without this its
+        ;; digit loop crossed $0300 (+1 c a turn, 16 a digit: +5.6% on
+        ;; test-io-putn). Its .assert below says if it crosses again
+        .res    8, $EA
+.endif
 
 ;;; ---------------------------------------------------------------------------
 ;;; .: print AX unsigned decimal, AX kept
@@ -619,6 +756,7 @@ _opputnum:
         inc     ptr1
 @nb:    dex
         bne     @bit
+        .assert >* = >@bit, warning, "_opputnum: its loop crosses a page (+1 c a turn)"
         ora     #'0'
         pha
         lda     ptr1
@@ -663,6 +801,7 @@ _opmul:
         lda     ptr2
         ora     ptr2+1
         bne     @l
+        .assert >* = >@l, warning, "_opmul: its loop crosses a page (+1 c a turn)"
         lda     tmp3
         ldx     tmp4
         rts
@@ -708,6 +847,7 @@ _opdiv:
         inc     JT                     ; quotient bit
 @next:  dex
         bne     @l
+        .assert >* = >@l, warning, "_opdiv: its loop crosses a page (+1 c a turn)"
         bit     tmp3
         bpl     @ja                    ; opdiv: quotient
         lda     ptr1                   ; opmod: remainder

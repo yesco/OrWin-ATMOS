@@ -41,7 +41,12 @@ def run(cmd):
     p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if p.returncode:
         sys.exit("%%Error: mklib: %s\n%s" % (" ".join(cmd), p.stdout.decode()))
-    return p.stdout.decode() if p.stdout else ""
+    out = p.stdout.decode() if p.stdout else ""
+    # warnings: shown (ivm-lib.asm's .assert: a hot loop across a page)
+    for l in out.splitlines():
+        if "arning" in l:
+            print("%mklib: " + l)
+    return out
 
 
 def link6502(d, t, lib, org, zp, zpn):
