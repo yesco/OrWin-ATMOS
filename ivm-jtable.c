@@ -24,7 +24,7 @@
       t['{'] = &&op_shl;  t['}'] = &&op_shr;
 //      t['{'] = &&op_shlm; t['}'] = &&op_shrm;
 
-      t['T'] = &&op_T;    t['R'] = &&op_R;
+      t['T'] = &&op_T;    t['R'] = &&op_R;  t['e'] = &&op_e;  t['f'] = &&op_f;
       t['L'] = &&op_L;    t['S'] = &&op_S;   t['Z'] = &&op_Z;
       t['`'] = &&op_addr;    t['V'] = &&op_V;   t['$'] = &&op_dollar;
       t['C'] = &&op_C;

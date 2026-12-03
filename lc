@@ -19,7 +19,7 @@ shift 2>/dev/null   # the rest: parse.x options, e.g. -c: don't run it
 
 # -O0: no optimizations (the baseline: no -O, so no partial evaluation,
 # no frame packing ...); else -O
-opt=-O
+#opt=-O
 for a in "$@"; do
   shift
   if [ "$a" = -O0 ]; then opt=; else set -- "$@" "$a"; fi

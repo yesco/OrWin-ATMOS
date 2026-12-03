@@ -1368,6 +1368,8 @@ static uchar fold_expr(uchar must) {
 
 // run production at p (first char after '['); returns after ']'
 // quiet: GEN is printed only when the owning alt accepts (pop)
+static uchar apply_n, apply_pfp;   // \e \n (l.bnf)
+static uchar hi_slot;              // \w \z (l.bnf): the most slots used
 static uchar *run_production(uchar *p) {
   uchar n, b, e, adv, cv, dest, src, *q, is_char = 0;
   word w;
@@ -1628,6 +1630,12 @@ static uchar *run_production(uchar *p) {
 
         // (the "S" opcode is not missing: the BNF has [S\k], \k is only the slot)
         emit(arg_slot(cv, cur.arg_i++));
+        break;
+
+      // \n: the argument count of the call (apply, see \e)
+      case HIDIR('n'):
+        emit(apply_n);
+        emit(apply_pfp);
         break;
 
       // \#xx: emit raw hex byte (e.g. \#00 for NUL, \#20 for space)
@@ -1972,6 +1980,10 @@ static uchar any_name;
 // \h \a (l.bnf): the next \i is a function / a variable, whatever follows
 // it ('(' or not). 0: the C way, by the next char
 static uchar ident_as;
+
+// \e (l.bnf): the argument count of the call just parsed, for \n in a
+// production (apply: e nn vv)
+static uchar apply_n;
 
 static uchar match_ident(void) {
   uchar c, slot, any;
@@ -2912,15 +2924,46 @@ int run() {
     skip_ws();
     if (nextc != ')') {
       uchar cv = (sp >= 1) ? stack[sp - 1].func_vec : 0xff;
-      if (cv == 0xff) FAIL("call of unknown function");
-      if (cv == last_func_vec || stack[sp - 1].rsave == 1) {
-        extern void recurse_ensure(void);
-        extern uchar recurse_vec;
+      extern void recurse_ensure(void);
+      extern uchar recurse_vec;
+
+      extern void apply_ensure(void);
+      extern uchar apply_vec;
+
+      // cv 0xff: the callee is a variable (apply): apply's own proxy
+      if (cv == 0xff) {
+        apply_ensure();
+        cv = apply_vec;
+      } else if (cv == last_func_vec || stack[sp - 1].rsave == 1) {
         recurse_ensure();
         cv = recurse_vec;
       }
       emit('S');
-      emit(arg_slot(cv, cur.arg_i++));
+      emit(arg_slot(cv, cur.arg_i));
+    }
+    cur.arg_i++;
+  }
+  // \w (l.bnf): a form is done, its temps are free: the next one reuses
+  //   them (cur: the rule's iteration, from where it began). hi_slot keeps
+  //   the most used, for \z. \z: the function is done: its frame is the most
+  //   it used (the next function / global starts after it)
+  else if (c == HIDIR('w') || c == HIDIR('z')) {
+    if (next_slot > hi_slot) hi_slot = next_slot;
+    if (c == HIDIR('w')) next_slot = cur.slot_save;
+    else { next_slot = hi_slot; hi_slot = 0; }
+  }
+
+  // \e: the count of the arguments just parsed (Z's end)
+  else if (c == HIDIR('e')) {
+    apply_n = cur.arg_i;
+    apply_pfp = apply_vec != 0xff ? apply_vec : 0;   // the proxy's vector (fptab)
+  }
+
+  // \v (pattern): the function matched by \h\i as a value: its vector, a const
+  else if (c == HIDIR('v')) {
+    if ((ok = cur.func_vec != 0xff)) {
+      gen_fn_taken(cur.func_vec);
+      record_capture(MAKE_CAP(const_slot(cur.func_vec), TY_WORD));
     }
   }
   else if (c == HIDIR('r')) {
@@ -3382,7 +3425,7 @@ static void init(char *src_path) {
   nloop = nbrk = 0;
   nerr = err_at = err_code = err_num = err_call = 0;
   cur_type = TY_WORD;
-  pending_const = static_decl = any_name = ident_as = 0;
+  pending_const = static_decl = any_name = ident_as = hi_slot = 0;
   last_sym = pl_end = 0xffff;
   ws_at = ws_end = 0;
   said_at = 0;

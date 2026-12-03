@@ -75,7 +75,8 @@
 #define _I3  0x3b   // slot slot rel-forward
 #define _IB  0x39   // slot byte rel-forward
 #define _X1  0x12   // id byte, slot         (x: a library call)
-#define _X2  0x1e   // id byte, slot slot    (y)
+#define _A3  0x1c   // nn, proxy vector, slot  (e f: apply)
+#define _X2  0x1e   // id byte, slot slot    (y; e f: nn, proxy frame, callee vector)
 #define _J2  0x31   // slot rel-forward
 #define _SP  0x80   // special / unknown
 
@@ -97,7 +98,7 @@ static const uchar ivm_optab[96] = {
   //  X    Y    Z    [   bsl   ]    ^    _
   _A0, _S1, _S1, _S2, _SP, _S2, _S1, _SP,
   //  `    a    b    c    d    e    f    g
-  _S1, _S2, _S2, _SP, _SP, _SP, _SP, _SP,
+  _S1, _S2, _S2, _SP, _SP, _A3, _A3, _SP,
   //  h    i    j    k    l    m    n    o
   _SP, _S1, _S1, _SP, _S1, _S2, _BK, _SP,
   //  p    q    r    s    t    u    v    w

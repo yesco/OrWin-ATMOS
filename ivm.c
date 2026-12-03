@@ -218,6 +218,9 @@
 //  i   - inc byte var, leave val in ACC "ivv" (char ++)
 //  j   - dec byte var, leave val in ACC "jvv" (char --)
 //
+//  e   - APPLY "e nn pv vv": call function vector mem[vv], nn args (lisp funcall)
+//  f   - tail APPLY "f nn pv vv": as e, like T (the callee returns to our caller)
+//
 //  k   - TODO: switch-case ('k'ase low count (const back)...)
 //
 //  l   - load byte from slot
@@ -1052,6 +1055,16 @@ static void call_stage(uchar nfp, uchar nn) {
     for (i = 0; (uchar)(i + 1) < nn; i++)
       zp.mem[nfp + FR_ACC + 1 + i] = zp.mem[pfp + FR_ACC + 1 + i];
   }
+  zp.mem[nfp + FR_ACC] = zp.acc;
+}
+
+// apply_stage — like call_stage, from apply's own proxy frame (pfp: a
+// nested apply, or a tail call's staged args, must not share it)
+static void apply_stage(uchar nfp, uchar nn, uchar pfp) {
+  uchar i;
+
+  for (i = 0; (uchar)(i + 1) < nn; i++)
+    zp.mem[nfp + FR_ACC + 1 + i] = zp.mem[pfp + FR_ACC + 1 + i];
   zp.mem[nfp + FR_ACC] = zp.acc;
 }
 
@@ -2074,6 +2087,43 @@ ZL(op_R,   'R')  {
         // bytecode address — see recurse_return()
         zp.mem[nfp + FR_RET] = RECURSE_RET;
 
+        call_enter(fi, nfp);
+        goto xnext;
+      }
+
+// e nn pv vslot — APPLY: call the function whose vector is in mem[vslot],
+// as T / R call a literal one. The earlier nn-1 args are staged on the
+// apply's own proxy frame (vector pv: its frame from fp[], like T's pvec) (the grammar's \l), ACC is the last. Comes back like a
+// plain call (JSR): the callee's frame is static, so (as for any plain
+// call) not re-entrant: a recursive callee needs the R way.
+ZL(op_e,   'e')  {
+
+        uchar nn = zp.ipc[0];
+        uchar fi = (uchar)(zp.mem[zp.ipc[2]] & 0x3f);
+        uchar nfp = VADDR(zp.hdr.fp)[fi];
+        word *callv = (word *)VADDR(zp.hdr.call);
+
+        apply_stage(nfp, nn, VADDR(zp.hdr.fp)[zp.ipc[1]]);
+        zp.mem[nfp + FR_PREV] = zp.fp;
+        zp.mem[nfp + FR_RET] = VWORD(zp.ipc + 3);
+        zp.fp = nfp;
+        zp.ipc = VADDR(callv[fi]);
+        goto xnext;
+      }
+
+// f nn pv vslot — tail APPLY: as e, but like T: no new link, the callee
+// returns to our caller.
+ZL(op_f,   'f')  {
+
+        uchar nn = zp.ipc[0];
+        uchar fi = (uchar)(zp.mem[zp.ipc[2]] & 0x3f);
+        uchar nfp = VADDR(zp.hdr.fp)[fi];
+
+        apply_stage(nfp, nn, VADDR(zp.hdr.fp)[zp.ipc[1]]);
+        if (zp.fp != nfp) {
+          zp.mem[nfp + FR_RET]  = zp.mem[zp.fp + FR_RET];
+          zp.mem[nfp + FR_PREV] = zp.mem[zp.fp + FR_PREV];
+        }
         call_enter(fi, nfp);
         goto xnext;
       }

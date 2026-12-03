@@ -129,6 +129,9 @@ uchar fneed[MAX_VECTORS];
 // don't call each other, so packing would share their cells): its own
 // cells, as the tail proxy's (parse.c call_check sets it)
 uchar fexcl[MAX_VECTORS];
+uchar fn_taken[MAX_VECTORS];  // 1 = its vector is used as a value (#'f): called by e / f
+uchar apply_vec = 0xff;   // apply's own proxy frame (\l in l.bnf), 0xff: none yet
+void gen_fn_taken(uchar v) { if (v < MAX_VECTORS) fn_taken[v] = 1; }
 uchar func_live[MAX_VECTORS]; // 1 = reachable from main (set by gen_drop_unused)
 uchar cur_func;           // function being emitted (gen_func_entry), 0xff none
 uchar next_slot; // frames/locals bump (and all slots when !optimize)
@@ -710,11 +713,33 @@ void params_end(uchar v) {
 //
 //   n  how many slots in a row (a frame: its header and params)
 void slot_past_proxy(uchar n) {
-  uchar b, e;
-  if (recurse_vec == 0xff) return;
-  b = frame_base[recurse_vec];
-  e = (uchar)(b + 4 + MAX_PARAMS);
-  if (next_slot < e && (word)next_slot + n > b) next_slot = e;
+  uchar b, e, k, v;
+  for (k = 0; k < 2; k++) {
+    v = k ? apply_vec : recurse_vec;
+    if (v == 0xff) continue;
+    b = frame_base[v];
+    e = (uchar)(b + 4 + MAX_PARAMS);
+    if (next_slot < e && (word)next_slot + n > b) next_slot = e;
+  }
+}
+
+// apply_ensure — apply's proxy frame (like recurse_ensure's, its own)
+void apply_ensure(void) {
+  if (apply_vec != 0xff) return;
+  if (nvector >= MAX_VECTORS) IVM_GEN_FAIL("out of vectors (apply proxy)");
+  if (optimize && next_slot < FRAME_BASE)
+    next_slot = FRAME_BASE;
+  if ((word)next_slot + 4 + MAX_PARAMS >= CONST_TOP)
+    IVM_GEN_FAIL("out of slots (apply proxy)");
+  apply_vec = nvector;
+  frame_base[apply_vec] = next_slot;
+  frame_nparams[apply_vec] = MAX_PARAMS;
+  fneed[apply_vec] = 0;
+  fexcl[apply_vec] = 1;     // never shared (gen_pack)
+  func_live[apply_vec] = 1;
+  vectors[apply_vec] = 0xFFFF;
+  next_slot = (uchar)(next_slot + 4 + MAX_PARAMS);
+  nvector++;
 }
 
 // recurse_ensure — lazily carve out the tail-call proxy frame.
@@ -850,6 +875,8 @@ void gen_reset(void) {
   cur_func = 0xff;
   recurse_vec = 0xff;
   memset(fexcl, 0, sizeof(fexcl));
+  memset(fn_taken, 0, sizeof(fn_taken));
+  apply_vec = 0xff;
   memset(fneed, 0, sizeof(fneed));
   memset(func_live, 1, sizeof(func_live)); // optimistic until drop_unused
   memset(static_slot, 0, sizeof(static_slot));
@@ -1128,6 +1155,7 @@ static void gen_drop_unused(void) {
   if (!nvector) return;
 
   memset(func_live, 0, nvector);
+  if (apply_vec != 0xff) func_live[apply_vec] = 1;   // its frame: never dead
 
   // body [starts[v], ends[v]): next higher function entry, or bin_ptr
   // 0xFFFF: the tail proxy (recurse_vec) has no code body at all
@@ -1153,6 +1181,12 @@ static void gen_drop_unused(void) {
       }
   }
 
+  // address taken (#'f): called from anywhere
+  for (v = 0; v < nvector; v++)
+    if (fn_taken[v] && !func_live[v]) {
+      func_live[v] = 1;
+      stack[sp++] = v;
+    }
 
   // DFS over the call DAG (0xC0|vec sites, R's calls; no indirect calls)
   while (sp) {
@@ -1619,6 +1653,14 @@ static uchar gen_pack(uchar *map) {
   word i;
   Symbol *y;
 
+  // a function's address is taken (#'f): an apply calls any of them, the
+  // call graph is not known: no frame shares cells with another
+  for (v = 0; v < nvector; v++)
+    if (fn_taken[v]) {
+      for (v = 0; v < nvector; v++) fexcl[v] = 1;
+      break;
+    }
+
   // registers + globals: only slots a symbol still names, in slot order
   // (failed alts don't give back next_reg / next_glob: those are holes)
   f0 = 0;
@@ -1799,6 +1841,9 @@ uchar *build_blob(int *out_len) {
     if (recurse_vec != 0xff &&
         next_slot < (uchar)(frame_base[recurse_vec] + 4 + MAX_PARAMS))
       next_slot = (uchar)(frame_base[recurse_vec] + 4 + MAX_PARAMS);
+    if (apply_vec != 0xff &&
+        next_slot < (uchar)(frame_base[apply_vec] + 4 + MAX_PARAMS))
+      next_slot = (uchar)(frame_base[apply_vec] + 4 + MAX_PARAMS);
 
     // vars: -O closes the gaps (gen_pack), consts right after (no gap)
 #ifdef IVM_OPT
