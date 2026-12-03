@@ -546,6 +546,10 @@ typedef struct {
   uchar arg_i;        // call args stored so far (rule Z, for \k)
   uchar rsave;        // \i emitted R's save for this call, \v the call:
                       // 1 its args on the proxy, 2 in its frame
+  uchar rdirect;      // a self call (T, R): its args straight into the
+                      // params (\k), not the proxy: call_save, rdir_safe
+  word rstart;        // bin_ptr at \i (rdirect: \v checks from there)
+  word rkey;          // abs_pos at \i (rdirect: its place, if unsafe)
   uchar rec;          // the symbol \i / \m matched here (0xff none): its
                       // struct (ret_slot) is \m's start (here or parent)
   uchar rec_save;     // rec at alt entry (a failed "\m\?c" alt: undone)
@@ -1195,6 +1199,9 @@ static void fold_return(word from, uchar tmp) {
 // reaches - does v's code call f, itself or deeper (h -> g -> f)?
 // Callees are compiled first: their code is there to look at.
 //
+// A T counts as a call to the proxy (@TAIL, recurse_vec): T and R
+// stage their args there, a function that does a T overwrites them.
+//
 //   v  the function about to be called
 //   f  the one whose frame has staged args
 static uchar reaches(uchar v, uchar f) {
@@ -1220,6 +1227,7 @@ static uchar reaches(uchar v, uchar f) {
       if (!(k = ivm_oplen(bin + pc))) k = 1;
       if (op >= 0xC0) c = op & 0x3f;
       else if (op == 'R' && (bin[pc + 1] & 0x80)) c = bin[pc + 1] & 0x3f;
+      else if (op == 'T') c = recurse_vec;          // @TAIL
       else continue;
       if (c == f) return 1;
       if (c < nvector && !(seen[c >> 3] & (1 << (c & 7)))) {
@@ -1231,6 +1239,50 @@ static uchar reaches(uchar v, uchar f) {
   return 0;
 }
 
+// Direct self calls (RECURSE.md 5, 6): a self call's args (T, R)
+// stored straight into its params, not staged on the proxy and copied
+// (T / R with nn 1). Unsafe if a later arg reads a param already
+// stored, or the args call something: then its place goes on
+// rdir_bad, the compile runs again (main), it's staged as before.
+static word rdir_bad[32];       // abs_pos of the unsafe ones
+static uchar rdir_nbad, rdir_new;
+
+static uchar rdir_isbad(word at) {
+  uchar i;
+  for (i = 0; i < rdir_nbad; i++) if (rdir_bad[i] == at) return 1;
+  return 0;
+}
+
+// rdir_safe - the code from pc (\i) to now (\v), f's args stored
+// straight into its params: no call, no read of a param once stored
+static uchar rdir_safe(word pc, uchar f) {
+  uchar b = (uchar)(frame_base[f] + 4), e = (uchar)(b + frame_nparams[f] - 1);
+  uchar m = 0, op, w, sl;
+  const uchar *q;
+  word k;
+  for (; pc < (word)bin_ptr; pc += k) {
+    op = bin[pc];
+    if (!(k = ivm_oplen(bin + pc))) k = 1;
+    if (op >= 0xC0 || op == 'R' || op == 'T') return 0;    // a call in the args
+    if (op < 32) sl = op;                                  // a short load
+    else if (op == '8' || (op >= '1' && op <= '7'))
+      sl = (uchar)(frame_base[f] + 3 + (op == '8' ? 0 : op - '0'));
+    else {
+      if (op >= 0x80 || op == '"') continue;
+      w = (uchar)(strchr("SZYsC", op) != 0);           // its first: written
+      IVM_EACH_SLOT(bin + pc, q, {
+        if (w) {
+          w = 0;
+          if (op == 'S' && *q >= b && *q < e) m |= (uchar)(1 << (*q - b));
+        } else if (*q >= b && *q < e && (m & (1 << (*q - b)))) return 0;
+      });
+      continue;
+    }
+    if (sl >= b && sl < e && (m & (1 << (sl - b)))) return 0;
+  }
+  return 1;
+}
+
 static word warn_call;          // a nested call warned (+1): once per place
 static word err_call;           // ... or reported (+1)
 
@@ -1240,6 +1292,9 @@ static word err_call;           // ... or reported (+1)
 //   foo(a, foo(b, c)), ack(m - 1, ack(m, n - 1))
 // - nested in the args of a call to another function it reaches:
 //   foo(x, g(y)), g calls foo (h -> g -> foo too)
+// - nested in the args of a self call (T or R: staged on the proxy),
+//   reaching @TAIL (a T anywhere): return f(x, g(y)), g does a T. The
+//   proxy is saved (test-fun-proxy-clobber)
 //
 // Then R's save goes here, before the args, and \v emits the call
 // (cur.rsave pairs them: 1 the args on the proxy, 2 a plain call's).
@@ -1258,12 +1313,23 @@ static void call_save(const uchar *a) {
 
   // not a call, or outside a function
   cur.rsave = 0;
+  cur.rdirect = 0;
   if (v == 0xff || last_func_vec == 0xff) return;
 
-  // self: R, unless a tail call (T)
+  // self: R, unless a tail call (T). Direct (rdir_safe): not nested in
+  // another call's args, 2+ params, not found unsafe before
   if (v == last_func_vec) {
+    uchar nest = 0, tail;
+    for (j = 1; j < sp; j++)
+      if (stack[j].arg_i && stack[j - 1].func_vec != 0xff) nest = 1;
     while (*a && *a != HIDIR('v')) a++;
-    if (*a && a[1] == 'X') return;
+    tail = (uchar)(*a && a[1] == 'X');
+    cur.rkey = abs_pos();
+    if (!nest && frame_nparams[v] > 1 && !rdir_isbad(cur.rkey)) {
+      cur.rdirect = 1;
+      cur.rstart = (word)bin_ptr;
+    }
+    if (tail) return;
     cur.rsave = 1;
     sf = v;
   }
@@ -1273,7 +1339,14 @@ static void call_save(const uchar *a) {
   for (j = 1; j < sp; j++) {
     f = stack[j - 1].func_vec;
     if (!stack[j].arg_i || f == 0xff || f == sf) continue;
-    if (f != v && !reaches(v, f)) continue;
+    if (f != v && !reaches(v, f)) {
+
+      // a self call's args (T, R) are staged on the proxy: kept if v
+      // reaches @TAIL (does a T, itself or deeper)
+      if ((f != last_func_vec && stack[j - 1].rsave != 1) ||
+          recurse_vec == 0xff || !reaches(v, recurse_vec)) continue;
+      f = recurse_vec;
+    }
     if (sf != 0xff) {
       if (abs_pos() >= err_call) {                  // backtracking: again
         err_call = (word)(abs_pos() + 1);
@@ -1292,8 +1365,22 @@ static void call_save(const uchar *a) {
   if (!cur.rsave) return;
 
   n = (uchar)(3 + frame_nparams[sf]);           // the last param: FR_ACC (3)
-  if (sf == last_func_vec) n = (uchar)(next_slot - frame_base[sf]);
+  if (sf == last_func_vec) {
+    n = (uchar)(next_slot - frame_base[sf]);
+
+    // -O: the proxy (made inside this frame's slots so far) is packed
+    // out of it, its own band: the frame stops there (else the save
+    // takes the proxy's count of other slots, fun-nested-recurse)
+    if (optimize && recurse_vec != 0xff &&
+        frame_base[recurse_vec] > frame_base[sf] &&
+        frame_base[recurse_vec] < next_slot)
+      n = (uchar)(frame_base[recurse_vec] - frame_base[sf]);
+  }
   emit_recurse_save(sf, n);
+  if (cur.rdirect) {
+    bin[bin_ptr - 2] = 1;                       // nn 1: nothing staged
+    cur.rstart = (word)bin_ptr;
+  }
 }
 
 // call_check - the frames whose staged args stay live across this
@@ -1467,12 +1554,21 @@ static uchar *run_production(uchar *p) {
       // - else a normal call
       case HIDIR('v'):
         call_check(cur.func_vec);
+
+        // direct self call: unsafe after all? Its place: the compile
+        // again (main), staged then
+        if (cur.rdirect && !rdir_safe(cur.rstart, cur.func_vec) &&
+            !rdir_isbad(cur.rkey) && rdir_nbad < 32) {
+          rdir_bad[rdir_nbad++] = cur.rkey;
+          rdir_new = 1;
+        }
         if (cur.rsave) {
           extern void emit_recurse_call(uchar vec, uchar staged);
           emit_recurse_call(cur.func_vec, cur.rsave == 1);
         } else if (cur.func_vec != 0xff && cur.func_vec == last_func_vec) {
           extern void emit_self_tail(uchar vec);
           emit_self_tail(cur.func_vec);
+          if (cur.rdirect) bin[bin_ptr - 2] = 1;   // T 1 f: nothing staged
         } else {
           emitop(0xC0 | (cur.func_vec & 0x3f));
 #ifdef IVM_PEVAL
@@ -1624,6 +1720,12 @@ static uchar *run_production(uchar *p) {
           // emit_self_tail, call_save.
           extern void recurse_ensure(void);
           extern uchar recurse_vec;
+
+          // direct (rdir_safe): straight into cv's own param
+          if (stack[sp - 1].rdirect) {
+            emit(arg_slot(cv, cur.arg_i++));
+            break;
+          }
           recurse_ensure();
           cv = recurse_vec;
         }
@@ -3640,6 +3742,15 @@ again:
   //
   // That slot may have been changed by the store. The second time
   // value numbering knows it (vn_alias) from the start.
+  // a direct self call found unsafe: again, it staged this time
+  if (rdir_new) {
+    rdir_new = 0;
+    #ifdef VERBOSE
+      if (verbose) eprintf("--- a direct self call unsafe: again ---\n");
+    #endif
+    goto again;
+  }
+
 #ifndef IVM_NO_VN
   if (vn_risk && !vn_again && gen_has_op('`')) {
     vn_again = 1;

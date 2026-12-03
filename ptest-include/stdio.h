@@ -8,7 +8,8 @@
 #endif
 
 #ifdef __CC65__
-  int putchar(int c);
+  #define __TARGET6502__
+  int putchar(int);
 //extern void putz(const char* s);
 //  int puts(const char*);
   void puts(const char*);
@@ -23,12 +24,20 @@
 #endif
 
 #ifdef __OSCAR64__
-  int putchar(char c);
+  #define __TARGET6502__
+  int putchar(char);
   int puts(const char*);
 
   #include "~/GIT/oscar64/include/stdio.h"
 #endif
-#endif 
+
+#endif // 1
+
+#ifndef  __TARGET6502__
+  int putchar(int);
+  int puts(const char*);
+
+#endif
 
 
 extern void putn(unsigned int n);

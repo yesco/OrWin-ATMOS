@@ -749,7 +749,8 @@ R=getchar()[K]
 # - Library calls: V memmove (memcpy too), $ strlen, x / y id: by the
 #   vector (ivm.c ivm_libv, ivm-lib.asm _ivmlib_libv), the last argument in
 #   ACC (as cc65's AX). ids (hex): 10 strcmp 11 strncmp 12 memcmp 13
-#   strchr 14 memchr 15 strcpy 16 strncpy. An argument E[S\j]: a variable
+#   strchr 14 memchr 15 strcpy 16 strncpy 17 write (stdout only: the
+#   fd is faked, write(stdout, buf, n)). An argument E[S\j]: a variable
 #   / const: its slot, no code (\j drops the load); else a temp.
 #   captures: E \j: 1 2, 3 4, 5 6
 |memmove($E[S\j],$E[S\j],$E[S\j])[V\2\4\6]
@@ -764,6 +765,7 @@ R=getchar()[K]
 |memchr($E[S\j],$E[S\j],$E)[y\#14\2\4]
 |strcpy($E[S\j],$E)[x\#15\2]
 |strncpy($E[S\j],$E[S\j],$E)[y\#16\2\4]
+|write(stdout,$E[S\j],$E)[x\#17\2]
 # a call: \== runs it in the compiler if it can (pure, constant arguments),
 #   then \l2 loads the value, the call is gone
 |\i($Z)[\v]\==[\l2]$x

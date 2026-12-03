@@ -29,7 +29,7 @@ sim65 -c ivm-jit-map.sim -j -z -tsim6502 $* $name.ivm -o$name.ivm.sim
 echo
 echo
 
-sim65 -c $name.ivm.sim | tee $name.sim.log
+sim65 -c $name.sim | tee $name.sim.log
 simrun=$(grep cycles "$name.sim.log" | sed 's/ cycles//')
 
 echo

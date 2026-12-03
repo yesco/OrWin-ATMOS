@@ -37,24 +37,25 @@ SEGMENTS {
 """
 
 
-def run(cmd):
+def run(cmd, quiet=False):
     p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if p.returncode:
         sys.exit("%%Error: mklib: %s\n%s" % (" ".join(cmd), p.stdout.decode()))
     out = p.stdout.decode() if p.stdout else ""
-    # warnings: shown (ivm-lib.asm's .assert: a hot loop across a page)
+    # warnings: shown (ivm-lib.asm's .assert: a hot loop across a page).
+    # quiet: the $1000 probe link (other pages: its warnings are wrong)
     for l in out.splitlines():
-        if "arning" in l:
+        if "arning" in l and not quiet:
             print("%mklib: " + l)
     return out
 
 
-def link6502(d, t, lib, org, zp, zpn):
+def link6502(d, t, lib, org, zp, zpn, quiet=False):
     cfg = os.path.join(d, "lib.cfg")
     open(cfg, "w").write(CFG % (zp, zpn, org, 0x10000 - org))
     out, lbl = os.path.join(d, "lib.bin"), os.path.join(d, "lib.lbl")
     run(["ld65", "-C", cfg, "-o", out, "-Ln", lbl,
-         os.path.join(d, "ivm-lib.o"), lib])
+         os.path.join(d, "ivm-lib.o"), lib], quiet)
     syms = {}
     for l in open(lbl):
         m = re.match(r"al ([0-9A-F]+) \.(\S+)", l)
@@ -82,7 +83,7 @@ def mklib_6502(name):
     t, lib, base, zp, zpn = TARGETS_6502[name]
     d = tempfile.mkdtemp(prefix="mklib-")
     run(["ca65", "-t", t, "-o", os.path.join(d, "ivm-lib.o"), "ivm-lib.asm"])
-    _, syms = link6502(d, t, lib, 0x1000, zp, zpn)
+    _, syms = link6502(d, t, lib, 0x1000, zp, zpn, True)
     org = base - (syms["_ivmlib_init"] - 0x1000)
     data, syms = link6502(d, t, lib, org, zp, zpn)
     write_ivml(name, org, data, syms)

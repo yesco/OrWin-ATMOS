@@ -298,6 +298,14 @@ static word runs = 1;   // -rN
 // the first) and the result (bit 7) are pointers: m + them (the host's
 // soft heap offsets, the simulator's cpu_mem; m 0: real addresses)
 typedef struct { void *f; uchar n, ptr; } LibFn;
+
+// write(stdout, buf, n): the fd is faked (always stdout), so it's
+// (buf, n). fwrite: in order with putchar (stdio's buffer). Not
+// static: ivm-vm.asm's lib_v calls it too (_ivm_write)
+uintptr_t ivm_write(uintptr_t b, uintptr_t n) {
+  return fwrite((void *)b, 1, (size_t)n, stdout);
+}
+
 static const LibFn ivm_libv[] = {
   { (void *)strcmp,  2, 0x03 },     // 16 strcmp(a, b)
   { (void *)strncmp, 3, 0x03 },     // 17 strncmp(a, b, n)
@@ -306,6 +314,7 @@ static const LibFn ivm_libv[] = {
   { (void *)memchr,  3, 0x81 },     // 20 memchr(s, c, n)
   { (void *)strcpy,  2, 0x83 },     // 21 strcpy(d, s)
   { (void *)strncpy, 3, 0x83 },     // 22 strncpy(d, s, n)
+  { (void *)ivm_write, 2, 0x01 },   // 23 write(stdout, b, n): (b, n)
 };
 #define IVM_NLIB (sizeof(ivm_libv) / sizeof(ivm_libv[0]))
 

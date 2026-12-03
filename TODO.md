@@ -1680,9 +1680,47 @@ To see which fits best, tell me:
        one call, the lib already computes both (quotient in JT,
        remainder in ptr1)
      - / 10, % 10 by a constant: a div10 routine (or * reciprocal)
-   - output: _opputchar per char (sim65: pvio + _write each), strings
-     too (_opputs_loop calls _opputchar per char). Buffering (as arm)
-     would save at most the ~90K of _putc here: worth it, but second
+   - output (done for sim65, 2026-12-03): strings (" P) and putn are
+     one write each (writeXY: write(1, ptr1, X:Y)); putn's digits
+     backward into $0100.., Y the index. test-io-putz 383,818 ->
+     76,518 cyc (oscar64 210,432), test-io-putn 1,511,852 -> 1,337,252
+     (oscar64 1,351,778), test-hello 1,378 -> 536 (oscar64 562). The
+     Atmos: the putchar ones still (generic)
+   - IO is bloated in size (zsim image bytes vs oscar64): test-hello
+     272 vs 216, test-io-putz 322 vs 281, test-io-puts 326 vs 284
+     (test-io-putn: ours 394 vs 472, smaller). The sim65 lib's cut 1
+     (putchar + pvio + strwrite + writeXY + " + P) is ~150 B; putn +11
+     B padding (its digit loop off $0300: mklib's page check). To look
+     at: what an image takes that it doesn't need, the padding (cut 1
+     3 B smaller would remove it), pvio / writeXY's frame setup twice
+
+   - TODO (Jonas): revisit _opmove (memmove, V): a massive ~90 B, and
+     slow (a byte a turn, both directions, 16-bit counter via ndec)
+   - TODO (Jonas): x / y / V / $ arguments (2026-12-03): the JIT stores
+     them into _ivmlib_args (6 B, absolute, cut 6), then every routine
+     copies them (sargs) into ptr1 ptr2 tmp3/tmp4. Instead: the JIT
+     stores straight into zero page (sta zp: 2 B 3 c, not 3 B 4 c), no
+     sargs. Catches:
+     - routines that return a0 (memmove, strcpy: their d) walk ptr1:
+       the JIT sets ACC from the slot it passed instead (it knows it)
+     - the Atmos: ptr1 + 4 is ptr3 (cc65's zeropage.inc), not tmp3:
+       a2 as _ivmlib_args + 4, its own name, on both targets
+     - the host sim's traps read SIM_ivmlib_args: the same address
+   - write's image: test-io-write's zsim image is 1,076 B (putz's:
+     322 B): _opwrite needs _ivmlib_args (cut 6), so it pulls in
+     putnum mul div mod malloc getchar memmove strlen strcmp.. (~750 B
+     it never calls). Claude's next (option 1): the 6502 JIT special
+     cases write (id 23): buf from its slot into ptr1, the length (ACC)
+     into Y / X, jsr writeXY: no args buffer, cut 1 only
+
+   - later (Jonas, 2026-12-03): the 13 B padding before _opputnum is
+     free space in every putn image: _opwrite could live there; or the
+     cut 1..4 variables (now inline by their routine: pcbuf pcx pcy in
+     putchar's code, pvframe pvfd after it, _ivmlib_heap heapend in
+     cut 4) moved there: for free
+   - test-string fails on oscar64: the test assigns string literals to
+     int variables (lines 34 67 70 73: 'u16' != 'u8[]'); oscar64 is
+     strict. Fix the test (char *), not ptest
 
 3) ivm-slot.c: a calling variant for the asm VM: R as APPLY with the
    args as slot numbers (R f a b c: the caller's slots, the callee

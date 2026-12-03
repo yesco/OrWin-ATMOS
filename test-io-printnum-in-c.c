@@ -1,4 +1,5 @@
-// test-io-putint.c - IO cost: numbers out through C's % and /
+// test-io-printnum-in-c.c - IO cost: a print-number written in C
+// (the user's own, as raxiss's samples do), through C's % and /
 //
 // The same 600 numbers as test-io-putn.c (30000..30599, 10 a line),
 // printed by a C putint as raxiss's samples do (sort-helper.h

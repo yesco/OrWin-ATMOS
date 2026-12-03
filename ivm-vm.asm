@@ -31,6 +31,7 @@ ALTCODE=1
 .importzp       _ivm_memlo, _ivm_memhi, _ivm_par
 .import         pushax, _memmove, _strlen
 .import         _strcmp, _strncmp, _memcmp, _strchr, _memchr, _strcpy, _strncpy
+.import         _ivm_write
 .importzp       _ivm_fptab, _ivm_callv, _ivm_pvec
 .import         _recurse_op, _recurse_pop
 
@@ -1868,7 +1869,7 @@ xycall: sta     tmp_hi                  ; (operand bytes)
 libjmp: jmp     $FFFF                   ; patched: the routine
 
 lib_v:  .word   _strcmp, _strncmp, _memcmp, _strchr, _memchr
-        .word   _strcpy, _strncpy
+        .word   _strcpy, _strncpy, _ivm_write
 
 .endif ; ALTCODE
 
