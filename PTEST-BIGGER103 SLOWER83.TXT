@@ -1,0 +1,2674 @@
+~/GIT/OrwinClaude_1 $ ./ptest-analyze
+ptest-analyze: ptest.out vs ptest.result
+== test-42
+  asm   cycles -0.01%
+    - =     185,418 cyc (   35 B) - asm     - test-42
+    + =     185,404 cyc (   35 B) - asm     - test-42
+  zit   NEW
+    + =          33 cyc (   17 B) - zit     - test-42   4.25 B/BC 
+  arm-Or FASTER -9.6%
+    - =         489 us  (  273 B) - arm-Or  - test-42   7.80 B/ivm
+    + =         442 us  (  273 B) - arm-Or  - test-42   7.80 B/ivm
+  clang.s FASTER -6.8%
+    - =         469 us  (  600 B) - clang.s - test-42  17.14 B/ivm
+    + =         437 us  (  600 B) - clang.s - test-42  17.14 B/ivm
+  clang cycles -0.61%
+    - =       7,690 us  ( 4144 B) - clang   - test-42  118.40 B/ivm
+    + =       7,643 us  ( 4144 B) - clang   - test-42  118.40 B/ivm
+  arm   FASTER -7.1%
+    - =         481 us  (  273 B) - arm     - test-42   7.80 B/ivm
+    + =         447 us  (  273 B) - arm     - test-42   7.80 B/ivm
+  ivm   cycles +0.03%
+    - =     109,227 cyc (   35 B) - ivm     - test-42  4 BC
+    + =     109,263 cyc (   35 B) - ivm     - test-42  4 BC
+  fix   cycles +0.04%
+    - =     185,253 cyc (   35 B) - fix     - test-42
+    + =     185,331 cyc (   35 B) - fix     - test-42
+== test-addr
+  asm   cycles -0.04%
+    - =     267,717 cyc (  343 B) - asm     - test-addr  DIFFERS 6/6
+    + =     267,598 cyc (  343 B) - asm     - test-addr  DIFFERS 6/6
+  zit   NEW
+    + =       1,402 cyc (  779 B) - zit     - test-addr   2.92 B/BC 
+  zsim  BIGGER +94 B, FASTER -5.0%
+    - =      17,959 cyc ( 1003 B) - zpjit   - test-addr   2.92 B/ivm
+    + =      17,055 cyc ( 1097 B) - zsim    - test-addr   3.20 B/ivm
+  arm-Or FASTER -35.8%
+    - =         595 us  ( 1705 B) - arm-Or  - test-addr   4.97 B/ivm  DIFFERS 1/6
+    + =         382 us  ( 1705 B) - arm-Or  - test-addr   4.97 B/ivm  DIFFERS 1/6
+  clang.s FASTER -30.8%
+    - =         604 us  ( 1336 B) - clang.s - test-addr   3.90 B/ivm
+    + =         418 us  ( 1336 B) - clang.s - test-addr   3.90 B/ivm
+  clang SLOWER +6.1%
+    - =       7,093 us  ( 5304 B) - clang   - test-addr  15.46 B/ivm
+    + =       7,529 us  ( 5304 B) - clang   - test-addr  15.46 B/ivm
+  arm   FASTER -32.0%
+    - =         590 us  ( 1857 B) - arm     - test-addr   5.41 B/ivm  DIFFERS 1/6
+    + =         401 us  ( 1857 B) - arm     - test-addr   5.41 B/ivm  DIFFERS 1/6
+  ivm   cycles -0.05%
+    - =     257,694 cyc (  343 B) - ivm     - test-addr  267 BC
+    + =     257,576 cyc (  343 B) - ivm     - test-addr  267 BC
+  fix   cycles +0.04%
+    - =     239,178 cyc (  343 B) - fix     - test-addr  DIFFERS 6/6
+    + =     239,264 cyc (  343 B) - fix     - test-addr  DIFFERS 6/6
+== test-array
+  asm   cycles +0.00%
+    - =     487,884 cyc (  571 B) - asm     - test-array
+    + =     487,897 cyc (  571 B) - asm     - test-array
+  zit   NEW
+    + =       2,970 cyc ( 1077 B) - zit     - test-array   2.20 B/BC 
+  zsim  BIGGER +94 B, FASTER -18.2%
+    - =      69,470 cyc ( 1415 B) - zpjit   - test-array   2.48 B/ivm
+    + =      56,824 cyc ( 1509 B) - zsim    - test-array   2.64 B/ivm
+  arm-Or FASTER -22.1%
+    - =         588 us  ( 1937 B) - arm-Or  - test-array   3.39 B/ivm
+    + =         458 us  ( 1937 B) - arm-Or  - test-array   3.39 B/ivm
+  clang.s FASTER -3.6%
+    - =         523 us  ( 2016 B) - clang.s - test-array   3.53 B/ivm  DIFFERS 1/20
+    + =         504 us  ( 2016 B) - clang.s - test-array   3.53 B/ivm  DIFFERS 1/20
+  clang SLOWER +4.6%
+    - =       7,225 us  ( 6024 B) - clang   - test-array  10.55 B/ivm  DIFFERS 1/20
+    + =       7,558 us  ( 6024 B) - clang   - test-array  10.55 B/ivm  DIFFERS 1/20
+  arm   FASTER -17.3%
+    - =         594 us  ( 2113 B) - arm     - test-array   3.70 B/ivm
+    + =         491 us  ( 2113 B) - arm     - test-array   3.70 B/ivm
+  ivm   cycles -0.03%
+    - =     426,847 cyc (  571 B) - ivm     - test-array  490 BC
+    + =     426,707 cyc (  571 B) - ivm     - test-array  490 BC
+  fix   cycles +0.07%
+    - =     485,660 cyc (  571 B) - fix     - test-array
+    + =     485,986 cyc (  571 B) - fix     - test-array
+== test-arrayinit
+  asm   cycles +0.01%
+    - =     437,896 cyc (  473 B) - asm     - test-arrayinit
+    + =     437,946 cyc (  473 B) - asm     - test-arrayinit
+  zit   NEW
+    + =         904 cyc (  676 B) - zit     - test-arrayinit   1.82 B/BC 
+  zsim  BIGGER +94 B, FASTER -34.0%
+    - =      33,081 cyc (  934 B) - zpjit   - test-arrayinit   1.97 B/ivm
+    + =      21,848 cyc ( 1028 B) - zsim    - test-arrayinit   2.17 B/ivm
+  clang.s FASTER -19.9%
+    - =         579 us  ( 1928 B) - clang.s - test-arrayinit   4.08 B/ivm  DIFFERS 2/18
+    + =         464 us  ( 1928 B) - clang.s - test-arrayinit   4.08 B/ivm  DIFFERS 2/18
+  clang SLOWER +6.3%
+    - =       6,978 us  ( 5840 B) - clang   - test-arrayinit  12.35 B/ivm  DIFFERS 2/18
+    + =       7,419 us  ( 5840 B) - clang   - test-arrayinit  12.35 B/ivm  DIFFERS 2/18
+  arm   FASTER -3.6%
+    - =         497 us  ( 1761 B) - arm     - test-arrayinit   3.72 B/ivm
+    + =         479 us  ( 1761 B) - arm     - test-arrayinit   3.72 B/ivm
+  ivm   cycles -0.01%
+    - =     364,646 cyc (  473 B) - ivm     - test-arrayinit  371 BC
+    + =     364,613 cyc (  473 B) - ivm     - test-arrayinit  371 BC
+  fix   cycles +0.07%
+    - =     436,794 cyc (  473 B) - fix     - test-arrayinit
+    + =     437,110 cyc (  473 B) - fix     - test-arrayinit
+== test-bench-striped-struct
+  asm   cycles -0.00%
+    - =  10,615,780 cyc (  199 B) - asm     - test-bench-striped-struct
+    + =  10,615,722 cyc (  199 B) - asm     - test-bench-striped-struct
+  zit   NEW
+    + =   2,823,738 cyc (  769 B) - zit     - test-bench-striped-struct   5.30 B/BC 
+  zsim  BIGGER +94 B
+    - =   2,845,253 cyc ( 1107 B) - zpjit   - test-bench-striped-struct   5.56 B/ivm
+    + =   2,838,536 cyc ( 1201 B) - zsim    - test-bench-striped-struct   6.04 B/ivm
+  arm-Or FASTER -6.1%
+    - =         524 us  ( 1066 B) - arm-Or  - test-bench-striped-struct   5.36 B/ivm
+    + =         492 us  ( 1066 B) - arm-Or  - test-bench-striped-struct   5.36 B/ivm
+  clang.s SLOWER +2.0%
+    - =         507 us  ( 2264 B) - clang.s - test-bench-striped-struct  11.38 B/ivm
+    + =         517 us  ( 2264 B) - clang.s - test-bench-striped-struct  11.38 B/ivm
+  clang FASTER -7.0%
+    - =       8,000 us  ( 6160 B) - clang   - test-bench-striped-struct  30.95 B/ivm
+    + =       7,442 us  ( 6160 B) - clang   - test-bench-striped-struct  30.95 B/ivm
+  arm   FASTER -12.1%
+    - =         651 us  ( 1274 B) - arm     - test-bench-striped-struct   6.40 B/ivm
+    + =         572 us  ( 1274 B) - arm     - test-bench-striped-struct   6.40 B/ivm
+  ivm   cycles -0.30%
+    - =  29,809,349 cyc (  199 B) - ivm     - test-bench-striped-struct  145 BC
+    + =  29,718,529 cyc (  199 B) - ivm     - test-bench-striped-struct  145 BC
+  fix   cycles +0.00%
+    - =   9,619,278 cyc (  199 B) - fix     - test-bench-striped-struct
+    + =   9,619,360 cyc (  199 B) - fix     - test-bench-striped-struct
+== test-big-ack
+  arm-Or SMALLER -16 B, FASTER -6.5%
+    - =      43,091 us  (  929 B) - arm-Or  - test-big-ack   8.29 B/ivm
+    + =      40,280 us  (  913 B) - arm-Or  - test-big-ack   8.15 B/ivm
+  clang.s SLOWER +7.8%
+    - =      25,192 us  ( 1240 B) - clang.s - test-big-ack  11.07 B/ivm
+    + =      27,161 us  ( 1240 B) - clang.s - test-big-ack  11.07 B/ivm
+  clang SLOWER +2.1%
+    - =      31,965 us  ( 5256 B) - clang   - test-big-ack  46.93 B/ivm
+    + =      32,628 us  ( 5256 B) - clang   - test-big-ack  46.93 B/ivm
+  arm   SMALLER -24 B, SLOWER +7.1%
+    - =      78,801 us  ( 1001 B) - arm     - test-big-ack   8.94 B/ivm
+    + =      84,432 us  (  977 B) - arm     - test-big-ack   8.72 B/ivm
+== test-big-calls
+  arm-Or SLOWER +10.2%
+    - =     135,665 us  ( 1386 B) - arm-Or  - test-big-calls   7.88 B/ivm
+    + =     149,477 us  ( 1386 B) - arm-Or  - test-big-calls   7.88 B/ivm
+  clang.s SLOWER +12.5%
+    - =      37,166 us  ( 1288 B) - clang.s - test-big-calls   7.32 B/ivm
+    + =      41,821 us  ( 1288 B) - clang.s - test-big-calls   7.32 B/ivm
+  clang SLOWER +11.4%
+    - =      43,780 us  ( 5576 B) - clang   - test-big-calls  31.68 B/ivm
+    + =      48,754 us  ( 5576 B) - clang   - test-big-calls  31.68 B/ivm
+  arm   SLOWER +11.7%
+    - =     261,163 us  ( 1434 B) - arm     - test-big-calls   8.15 B/ivm
+    + =     291,625 us  ( 1434 B) - arm     - test-big-calls   8.15 B/ivm
+== test-big-collatz
+  arm-Or cycles -0.10%
+    - =     221,213 us  (  905 B) - arm-Or  - test-big-collatz   6.75 B/ivm
+    + =     220,992 us  (  905 B) - arm-Or  - test-big-collatz   6.75 B/ivm
+  clang.s cycles -0.44%
+    - =     138,034 us  ( 1400 B) - clang.s - test-big-collatz  10.45 B/ivm
+    + =     137,427 us  ( 1400 B) - clang.s - test-big-collatz  10.45 B/ivm
+  clang cycles +0.80%
+    - =     137,590 us  ( 5288 B) - clang   - test-big-collatz  39.46 B/ivm
+    + =     138,688 us  ( 5288 B) - clang   - test-big-collatz  39.46 B/ivm
+  arm   cycles +0.01%
+    - =     354,380 us  (  937 B) - arm     - test-big-collatz   6.99 B/ivm
+    + =     354,430 us  (  937 B) - arm     - test-big-collatz   6.99 B/ivm
+== test-big-fib
+  arm-Or SMALLER -24 B, FASTER -14.1%
+    - =      97,809 us  (  809 B) - arm-Or  - test-big-fib   8.99 B/ivm
+    + =      84,004 us  (  785 B) - arm-Or  - test-big-fib   8.72 B/ivm
+  clang.s cycles -0.68%
+    - =      65,066 us  ( 1240 B) - clang.s - test-big-fib  13.78 B/ivm
+    + =      64,625 us  ( 1240 B) - clang.s - test-big-fib  13.78 B/ivm
+  clang cycles +0.40%
+    - =      71,601 us  ( 5256 B) - clang   - test-big-fib  58.40 B/ivm
+    + =      71,888 us  ( 5256 B) - clang   - test-big-fib  58.40 B/ivm
+  arm   SMALLER -24 B, FASTER -2.7%
+    - =     151,273 us  (  841 B) - arm     - test-big-fib   9.34 B/ivm
+    + =     147,191 us  (  817 B) - arm     - test-big-fib   9.08 B/ivm
+== test-big-matmul
+  arm-Or cycles -0.35%
+    - =      67,040 us  ( 1241 B) - arm-Or  - test-big-matmul   6.24 B/ivm
+    + =      66,807 us  ( 1241 B) - arm-Or  - test-big-matmul   6.24 B/ivm
+  clang.s cycles -0.79%
+    - =      19,908 us  ( 1720 B) - clang.s - test-big-matmul   8.64 B/ivm
+    + =      19,750 us  ( 1720 B) - clang.s - test-big-matmul   8.64 B/ivm
+  clang cycles +0.40%
+    - =      26,345 us  ( 5600 B) - clang   - test-big-matmul  28.14 B/ivm
+    + =      26,450 us  ( 5600 B) - clang   - test-big-matmul  28.14 B/ivm
+  arm   cycles -0.20%
+    - =     228,719 us  ( 1449 B) - arm     - test-big-matmul   7.28 B/ivm
+    + =     228,272 us  ( 1449 B) - arm     - test-big-matmul   7.28 B/ivm
+== test-big-qsort
+  arm-Or SMALLER -192 B, FASTER -2.5%
+    - =     227,761 us  ( 1753 B) - arm-Or  - test-big-qsort   6.11 B/ivm
+    + =     221,980 us  ( 1561 B) - arm-Or  - test-big-qsort   5.59 B/ivm
+  clang.s cycles +0.82%
+    - =     220,689 us  ( 1928 B) - clang.s - test-big-qsort   6.72 B/ivm
+    + =     222,506 us  ( 1928 B) - clang.s - test-big-qsort   6.91 B/ivm
+  clang cycles -0.24%
+    - =     227,472 us  ( 5936 B) - clang   - test-big-qsort  20.68 B/ivm
+    + =     226,924 us  ( 5936 B) - clang   - test-big-qsort  21.28 B/ivm
+  arm   SMALLER -208 B, FASTER -2.1%
+    - =     447,425 us  ( 2081 B) - arm     - test-big-qsort   7.25 B/ivm
+    + =     438,009 us  ( 1873 B) - arm     - test-big-qsort   6.71 B/ivm
+== test-big-sieve
+  arm-Or cycles -0.03%
+    - =     190,682 us  ( 1001 B) - arm-Or  - test-big-sieve   8.20 B/ivm
+    + =     190,621 us  ( 1001 B) - arm-Or  - test-big-sieve   8.20 B/ivm
+  clang.s SLOWER +11.1%
+    - =     223,270 us  ( 1400 B) - clang.s - test-big-sieve  11.48 B/ivm
+    + =     247,981 us  ( 1400 B) - clang.s - test-big-sieve  11.48 B/ivm
+  clang cycles +0.25%
+    - =     220,916 us  ( 5376 B) - clang   - test-big-sieve  44.07 B/ivm
+    + =     221,470 us  ( 5376 B) - clang   - test-big-sieve  44.07 B/ivm
+  arm   cycles -0.33%
+    - =     622,843 us  ( 1081 B) - arm     - test-big-sieve   8.86 B/ivm
+    + =     620,775 us  ( 1081 B) - arm     - test-big-sieve   8.86 B/ivm
+== test-big-tail
+  arm-Or SMALLER -96 B, SLOWER +24.0%
+    - =      47,337 us  (  946 B) - arm-Or  - test-big-tail   8.76 B/ivm
+    + =      58,714 us  (  850 B) - arm-Or  - test-big-tail   8.10 B/ivm
+  clang.s cycles -0.44%
+    - =      41,244 us  ( 1192 B) - clang.s - test-big-tail  11.04 B/ivm
+    + =      41,064 us  ( 1192 B) - clang.s - test-big-tail  11.35 B/ivm
+  clang SLOWER +3.6%
+    - =      49,043 us  ( 5240 B) - clang   - test-big-tail  48.52 B/ivm
+    + =      50,804 us  ( 5240 B) - clang   - test-big-tail  49.90 B/ivm
+  arm   SMALLER -88 B, FASTER -8.1%
+    - =     104,918 us  (  962 B) - arm     - test-big-tail   8.91 B/ivm
+    + =      96,450 us  (  874 B) - arm     - test-big-tail   8.32 B/ivm
+== test-break
+  asm   cycles +0.05%
+    - =     744,283 cyc (  585 B) - asm     - test-break
+    + =     744,634 cyc (  585 B) - asm     - test-break
+  zit   NEW
+    + =       9,521 cyc ( 1795 B) - zit     - test-break   3.39 B/BC 
+  zsim  BIGGER +94 B
+    - =      65,269 cyc ( 2124 B) - zpjit   - test-break   3.63 B/ivm
+    + =      64,794 cyc ( 2218 B) - zsim    - test-break   3.79 B/ivm
+  arm-Or FASTER -26.1%
+    - =         659 us  ( 2481 B) - arm-Or  - test-break   4.24 B/ivm
+    + =         487 us  ( 2481 B) - arm-Or  - test-break   4.24 B/ivm
+  clang.s FASTER -27.1%
+    - =         671 us  ( 2472 B) - clang.s - test-break   4.23 B/ivm
+    + =         489 us  ( 2472 B) - clang.s - test-break   4.23 B/ivm
+  clang SLOWER +4.9%
+    - =       6,981 us  ( 6472 B) - clang   - test-break  11.06 B/ivm
+    + =       7,324 us  ( 6472 B) - clang   - test-break  11.06 B/ivm
+  arm   FASTER -26.4%
+    - =         662 us  ( 2737 B) - arm     - test-break   4.68 B/ivm
+    + =         487 us  ( 2737 B) - arm     - test-break   4.68 B/ivm
+  ivm   cycles -0.13%
+    - =     827,353 cyc (  585 B) - ivm     - test-break  530 BC
+    + =     826,269 cyc (  585 B) - ivm     - test-break  530 BC
+  fix   cycles +0.06%
+    - =     733,914 cyc (  585 B) - fix     - test-break
+    + =     734,318 cyc (  585 B) - fix     - test-break
+== test-bubble
+  asm   cycles -0.00%
+    - =   641,851,626 cyc (  248 B) - asm     - test-bubble
+    + =   641,836,561 cyc (  248 B) - asm     - test-bubble
+  zit   NEW
+    + =   103,131,188 cyc (  660 B) - zit     - test-bubble   3.28 B/BC 
+  zsim  BIGGER +94 B
+    - =   104,067,712 cyc ( 1123 B) - zpjit   - test-bubble   4.53 B/ivm
+    + =   104,565,148 cyc ( 1217 B) - zsim    - test-bubble   4.91 B/ivm
+  arm-Or cycles -0.22%
+    - =         3,187 us  ( 1394 B) - arm-Or  - test-bubble   5.62 B/ivm  DIFFERS 1/1
+    + =         3,180 us  ( 1394 B) - arm-Or  - test-bubble   5.62 B/ivm  DIFFERS 1/1
+  clang.s SLOWER +5.1%
+    - =         2,300 us  ( 1792 B) - clang.s - test-bubble   7.23 B/ivm  DIFFERS 1/1
+    + =         2,418 us  ( 1792 B) - clang.s - test-bubble   7.23 B/ivm  DIFFERS 1/1
+  clang FASTER -2.6%
+    - =         9,053 us  ( 5800 B) - clang   - test-bubble  23.39 B/ivm  DIFFERS 1/1
+    + =         8,821 us  ( 5800 B) - clang   - test-bubble  23.39 B/ivm  DIFFERS 1/1
+  arm   cycles +0.03%
+    - =         6,431 us  ( 1562 B) - arm     - test-bubble   6.30 B/ivm  DIFFERS 1/1
+    + =         6,433 us  ( 1562 B) - arm     - test-bubble   6.30 B/ivm  DIFFERS 1/1
+  ivm   cycles -0.31%
+    - = 1,928,545,818 cyc (  248 B) - ivm     - test-bubble  201 BC
+    + = 1,922,532,949 cyc (  248 B) - ivm     - test-bubble  201 BC
+  fix   cycles +0.00%
+    - =   530,975,271 cyc (  248 B) - fix     - test-bubble
+    + =   530,975,394 cyc (  248 B) - fix     - test-bubble
+== test-byte-sieve-array
+  asm   cycles -0.00%
+    - = 104,314,583 cyc (  133 B) - asm     - test-byte-sieve-array
+    + = 104,314,546 cyc (  133 B) - asm     - test-byte-sieve-array
+  zit   NEW
+    + =  11,497,703 cyc (  238 B) - zit     - test-byte-sieve-array   2.67 B/BC 
+  zsim  BIGGER +94 B
+    - =  11,584,087 cyc (  462 B) - zpjit   - test-byte-sieve-array   3.47 B/ivm
+    + =  11,582,474 cyc (  556 B) - zsim    - test-byte-sieve-array   4.18 B/ivm
+  arm-Or FASTER -3.2%
+    - =       1,103 us  ( 1017 B) - arm-Or  - test-byte-sieve-array   7.65 B/ivm
+    + =       1,068 us  ( 1017 B) - arm-Or  - test-byte-sieve-array   7.65 B/ivm
+  clang.s SLOWER +9.2%
+    - =       1,065 us  ( 1544 B) - clang.s - test-byte-sieve-array  11.61 B/ivm
+    + =       1,163 us  ( 1544 B) - clang.s - test-byte-sieve-array  11.61 B/ivm
+  clang FASTER -1.4%
+    - =       7,891 us  ( 5600 B) - clang   - test-byte-sieve-array  42.11 B/ivm
+    + =       7,777 us  ( 5600 B) - clang   - test-byte-sieve-array  42.11 B/ivm
+  arm   SLOWER +19.2%
+    - =       1,744 us  ( 1057 B) - arm     - test-byte-sieve-array   7.95 B/ivm
+    + =       2,078 us  ( 1057 B) - arm     - test-byte-sieve-array   7.95 B/ivm
+  ivm   cycles -0.29%
+    - = 334,296,482 cyc (  133 B) - ivm     - test-byte-sieve-array  89 BC
+    + = 333,331,623 cyc (  133 B) - ivm     - test-byte-sieve-array  89 BC
+  fix   cycles +0.00%
+    - =  81,479,532 cyc (  133 B) - fix     - test-byte-sieve-array
+    + =  81,479,636 cyc (  133 B) - fix     - test-byte-sieve-array
+== test-byte-sieve-large
+  zit   NEW, FAILED
+    + =           - FAILED        - zit     - test-byte-sieve-large
+  arm-Or FASTER -2.3%
+    - =       4,330 us  ( 1009 B) - arm-Or  - test-byte-sieve-large   7.64 B/ivm
+    + =       4,232 us  ( 1009 B) - arm-Or  - test-byte-sieve-large   7.64 B/ivm
+  clang.s SLOWER +1.7%
+    - =       4,740 us  ( 1448 B) - clang.s - test-byte-sieve-large  10.97 B/ivm
+    + =       4,820 us  ( 1448 B) - clang.s - test-byte-sieve-large  10.97 B/ivm
+  clang cycles -0.10%
+    - =      11,358 us  ( 5528 B) - clang   - test-byte-sieve-large  41.88 B/ivm
+    + =      11,347 us  ( 5528 B) - clang   - test-byte-sieve-large  41.88 B/ivm
+  arm   FASTER -2.0%
+    - =      11,358 us  ( 1065 B) - arm     - test-byte-sieve-large   8.07 B/ivm
+    + =      11,135 us  ( 1065 B) - arm     - test-byte-sieve-large   8.07 B/ivm
+== test-byte-sieve-prime
+  asm   cycles -0.00%
+    - = 104,325,142 cyc (  132 B) - asm     - test-byte-sieve-prime
+    + = 104,325,105 cyc (  132 B) - asm     - test-byte-sieve-prime
+  zit   NEW
+    + =  12,957,219 cyc (  252 B) - zit     - test-byte-sieve-prime   2.74 B/BC 
+  zsim  BIGGER +94 B
+    - =  13,051,898 cyc (  691 B) - zpjit   - test-byte-sieve-prime   5.23 B/ivm
+    + =  13,050,284 cyc (  785 B) - zsim    - test-byte-sieve-prime   5.95 B/ivm
+  arm-Or SLOWER +7.1%
+    - =         933 us  ( 1009 B) - arm-Or  - test-byte-sieve-prime   7.64 B/ivm
+    + =         999 us  ( 1009 B) - arm-Or  - test-byte-sieve-prime   7.64 B/ivm
+  clang.s FASTER -1.4%
+    - =       1,034 us  ( 1448 B) - clang.s - test-byte-sieve-prime  10.97 B/ivm
+    + =       1,020 us  ( 1448 B) - clang.s - test-byte-sieve-prime  10.97 B/ivm
+  clang FASTER -2.1%
+    - =       7,763 us  ( 5528 B) - clang   - test-byte-sieve-prime  41.88 B/ivm
+    + =       7,600 us  ( 5528 B) - clang   - test-byte-sieve-prime  41.88 B/ivm
+  arm   FASTER -8.4%
+    - =       1,923 us  ( 1065 B) - arm     - test-byte-sieve-prime   8.07 B/ivm
+    + =       1,761 us  ( 1065 B) - arm     - test-byte-sieve-prime   8.07 B/ivm
+  ivm   cycles -0.29%
+    - = 334,292,642 cyc (  132 B) - ivm     - test-byte-sieve-prime  92 BC
+    + = 333,327,770 cyc (  132 B) - ivm     - test-byte-sieve-prime  92 BC
+  fix   cycles +0.00%
+    - =  81,490,079 cyc (  132 B) - fix     - test-byte-sieve-prime
+    + =  81,490,182 cyc (  132 B) - fix     - test-byte-sieve-prime
+== test-call-nested
+  asm   cycles -0.03%
+    - =     270,500 cyc (  141 B) - asm     - test-call-nested
+    + =     270,431 cyc (  141 B) - asm     - test-call-nested
+  zit   NEW
+    + =         743 cyc (  305 B) - zit     - test-call-nested   3.35 B/BC 
+  zsim  DIFFS GONE, BIGGER +141 B, SLOWER +2.7%
+    - =       5,364 cyc (  622 B) - zpjit   - test-call-nested   4.41 B/ivm  DIFFERS 1/7
+    + =       5,511 cyc (  763 B) - zsim    - test-call-nested   5.41 B/ivm
+  ztap  BIGGER +47 B
+    - =       norun cyc (  609 B) - ztap    - test-call-nested   4.32 B/ivm
+    + =       norun cyc (  656 B) - ztap    - test-call-nested   4.65 B/ivm
+  arm-Or SMALLER -16 B, FASTER -11.2%
+    - =         493 us  ( 1145 B) - arm-Or  - test-call-nested   8.12 B/ivm
+    + =         438 us  ( 1129 B) - arm-Or  - test-call-nested   8.01 B/ivm
+  clang.s FASTER -3.7%
+    - =         457 us  ( 1272 B) - clang.s - test-call-nested   9.02 B/ivm
+    + =         440 us  ( 1272 B) - clang.s - test-call-nested   9.02 B/ivm
+  clang FASTER -2.6%
+    - =       7,209 us  ( 5288 B) - clang   - test-call-nested  37.50 B/ivm
+    + =       7,020 us  ( 5288 B) - clang   - test-call-nested  37.50 B/ivm
+  arm   SMALLER -16 B, FASTER -11.8%
+    - =         482 us  ( 1217 B) - arm     - test-call-nested   8.63 B/ivm
+    + =         425 us  ( 1201 B) - arm     - test-call-nested   8.52 B/ivm
+  ivm   cycles -0.02%
+    - =     178,338 cyc (  141 B) - ivm     - test-call-nested  91 BC
+    + =     178,299 cyc (  141 B) - ivm     - test-call-nested  91 BC
+  fix   cycles +0.04%
+    - =     269,439 cyc (  141 B) - fix     - test-call-nested
+    + =     269,539 cyc (  141 B) - fix     - test-call-nested
+  jit   DIFFS GONE, BIGGER +65 B, SLOWER +22.1%
+    - =         700 cyc (  320 B) - hjit    - test-call-nested   3.52 B/BC   DIFFERS 1/7
+    + =         855 cyc (  385 B) - jit     - test-call-nested   4.23 B/BC 
+== test-char
+  asm   cycles -0.02%
+    - =     252,223 cyc (  161 B) - asm     - test-char
+    + =     252,166 cyc (  161 B) - asm     - test-char
+  zit   NEW
+    + =         765 cyc (  179 B) - zit     - test-char   2.11 B/BC 
+  zsim  BIGGER +94 B, FASTER -36.9%
+    - =       7,467 cyc (  434 B) - zpjit   - test-char   2.70 B/ivm
+    + =       4,712 cyc (  528 B) - zsim    - test-char   3.28 B/ivm
+  arm-Or FASTER -19.1%
+    - =         523 us  (  997 B) - arm-Or  - test-char   6.19 B/ivm
+    + =         423 us  (  997 B) - arm-Or  - test-char   6.19 B/ivm
+  clang.s FASTER -5.5%
+    - =         493 us  ( 1464 B) - clang.s - test-char   9.09 B/ivm
+    + =         466 us  ( 1464 B) - clang.s - test-char   9.09 B/ivm
+  clang cycles -0.03%
+    - =       7,050 us  ( 5624 B) - clang   - test-char  34.93 B/ivm
+    + =       7,048 us  ( 5624 B) - clang   - test-char  34.93 B/ivm
+  arm   FASTER -11.3%
+    - =         471 us  ( 1013 B) - arm     - test-char   6.29 B/ivm
+    + =         418 us  ( 1013 B) - arm     - test-char   6.29 B/ivm
+  ivm   cycles -0.05%
+    - =     172,425 cyc (  161 B) - ivm     - test-char  85 BC
+    + =     172,340 cyc (  161 B) - ivm     - test-char  85 BC
+  fix   cycles +0.06%
+    - =     250,840 cyc (  161 B) - fix     - test-char
+    + =     250,978 cyc (  161 B) - fix     - test-char
+== test-compare-signed
+  asm   cycles +0.02%
+    - =     591,056 cyc (  881 B) - asm     - test-compare-signed
+    + =     591,150 cyc (  881 B) - asm     - test-compare-signed
+  zit   NEW
+    + =       6,616 cyc ( 1972 B) - zit     - test-compare-signed   2.46 B/BC 
+  zsim  BIGGER +94 B, FASTER -36.6%
+    - =      60,321 cyc ( 2205 B) - zpjit   - test-compare-signed   2.50 B/ivm
+    + =      38,259 cyc ( 2299 B) - zsim    - test-compare-signed   2.61 B/ivm
+  arm-Or FASTER -15.0%
+    - =         532 us  ( 2665 B) - arm-Or  - test-compare-signed   3.02 B/ivm  DIFFERS 2/34
+    + =         452 us  ( 2665 B) - arm-Or  - test-compare-signed   3.02 B/ivm  DIFFERS 2/34
+  clang.s FASTER -18.3%
+    - =         569 us  ( 2992 B) - clang.s - test-compare-signed   3.40 B/ivm
+    + =         465 us  ( 2992 B) - clang.s - test-compare-signed   3.40 B/ivm
+  clang FASTER -7.0%
+    - =       7,423 us  ( 7288 B) - clang   - test-compare-signed   8.27 B/ivm
+    + =       6,905 us  ( 7288 B) - clang   - test-compare-signed   8.27 B/ivm
+  arm   FASTER -16.5%
+    - =         563 us  ( 2945 B) - arm     - test-compare-signed   3.34 B/ivm  DIFFERS 2/34
+    + =         470 us  ( 2945 B) - arm     - test-compare-signed   3.34 B/ivm  DIFFERS 2/34
+  ivm   cycles -0.08%
+    - =     599,407 cyc (  881 B) - ivm     - test-compare-signed  803 BC
+    + =     598,940 cyc (  881 B) - ivm     - test-compare-signed  803 BC
+  fix   cycles +0.10%
+    - =     585,751 cyc (  881 B) - fix     - test-compare-signed
+    + =     586,308 cyc (  881 B) - fix     - test-compare-signed
+== test-const
+  asm   cycles -0.02%
+    - =     195,549 cyc (   59 B) - asm     - test-const
+    + =     195,514 cyc (   59 B) - asm     - test-const
+  zit   NEW
+    + =          33 cyc (   17 B) - zit     - test-const   1.06 B/BC 
+  arm-Or FASTER -11.8%
+    - =         465 us  (  373 B) - arm-Or  - test-const   6.32 B/ivm
+    + =         410 us  (  373 B) - arm-Or  - test-const   6.32 B/ivm
+  clang.s FASTER -10.1%
+    - =         466 us  (  600 B) - clang.s - test-const  10.17 B/ivm
+    + =         419 us  (  600 B) - clang.s - test-const  10.17 B/ivm
+  clang FASTER -5.0%
+    - =       7,331 us  ( 4272 B) - clang   - test-const  72.41 B/ivm
+    + =       6,962 us  ( 4272 B) - clang   - test-const  72.41 B/ivm
+  arm   SLOWER +1.5%
+    - =         452 us  (  373 B) - arm     - test-const   6.32 B/ivm
+    + =         459 us  (  373 B) - arm     - test-const   6.32 B/ivm
+  ivm   cycles +0.02%
+    - =     114,047 cyc (   59 B) - ivm     - test-const  16 BC
+    + =     114,075 cyc (   59 B) - ivm     - test-const  16 BC
+  fix   cycles +0.04%
+    - =     195,306 cyc (   59 B) - fix     - test-const
+    + =     195,385 cyc (   59 B) - fix     - test-const
+== test-constexpr
+  asm   cycles +0.00%
+    - =     537,387 cyc (  495 B) - asm     - test-constexpr
+    + =     537,389 cyc (  495 B) - asm     - test-constexpr
+  zit   NEW
+    + =         818 cyc (  713 B) - zit     - test-constexpr   1.77 B/BC 
+  zsim  BIGGER +94 B, FASTER -11.0%
+    - =     121,184 cyc (  960 B) - zpjit   - test-constexpr   1.94 B/ivm
+    + =     107,895 cyc ( 1054 B) - zsim    - test-constexpr   2.13 B/ivm
+  arm-Or FASTER -23.7%
+    - =         570 us  ( 1801 B) - arm-Or  - test-constexpr   3.64 B/ivm
+    + =         435 us  ( 1801 B) - arm-Or  - test-constexpr   3.64 B/ivm
+  clang.s FASTER -20.1%
+    - =         541 us  ( 1888 B) - clang.s - test-constexpr   3.81 B/ivm  DIFFERS 3/20
+    + =         432 us  ( 1888 B) - clang.s - test-constexpr   3.81 B/ivm  DIFFERS 3/20
+  clang FASTER -7.9%
+    - =       7,593 us  ( 5776 B) - clang   - test-constexpr  11.67 B/ivm  DIFFERS 3/20
+    + =       6,993 us  ( 5776 B) - clang   - test-constexpr  11.67 B/ivm  DIFFERS 3/20
+  arm   FASTER -18.2%
+    - =         593 us  ( 1833 B) - arm     - test-constexpr   3.70 B/ivm
+    + =         485 us  ( 1833 B) - arm     - test-constexpr   3.70 B/ivm
+  ivm   cycles -0.01%
+    - =     446,043 cyc (  495 B) - ivm     - test-constexpr  402 BC
+    + =     445,982 cyc (  495 B) - ivm     - test-constexpr  402 BC
+  fix   cycles +0.06%
+    - =     536,244 cyc (  495 B) - fix     - test-constexpr
+    + =     536,578 cyc (  495 B) - fix     - test-constexpr
+== test-cse
+  asm   cycles -0.00%
+    - =     368,676 cyc (  385 B) - asm     - test-cse
+    + =     368,662 cyc (  385 B) - asm     - test-cse
+  zit   NEW
+    + =       2,575 cyc (  944 B) - zit     - test-cse   2.83 B/BC 
+  zsim  BIGGER +94 B, FASTER -27.0%
+    - =      29,718 cyc ( 1383 B) - zpjit   - test-cse   3.59 B/ivm
+    + =      21,687 cyc ( 1477 B) - zsim    - test-cse   3.84 B/ivm
+  arm-Or FASTER -18.6%
+    - =         554 us  ( 1593 B) - arm-Or  - test-cse   4.14 B/ivm
+    + =         451 us  ( 1593 B) - arm-Or  - test-cse   4.14 B/ivm
+  clang.s FASTER -9.7%
+    - =         534 us  ( 1600 B) - clang.s - test-cse   4.16 B/ivm
+    + =         482 us  ( 1600 B) - clang.s - test-cse   4.16 B/ivm
+  clang FASTER -7.7%
+    - =       7,650 us  ( 5600 B) - clang   - test-cse  14.55 B/ivm
+    + =       7,062 us  ( 5600 B) - clang   - test-cse  14.55 B/ivm
+  arm   FASTER -26.6%
+    - =         549 us  ( 1769 B) - arm     - test-cse   4.59 B/ivm
+    + =         403 us  ( 1769 B) - arm     - test-cse   4.59 B/ivm
+  ivm   cycles -0.03%
+    - =     299,484 cyc (  385 B) - ivm     - test-cse  333 BC
+    + =     299,380 cyc (  385 B) - ivm     - test-cse  333 BC
+  fix   cycles +0.06%
+    - =     367,122 cyc (  385 B) - fix     - test-cse
+    + =     367,355 cyc (  385 B) - fix     - test-cse
+== test-dispatch-fun
+  asm   cycles -0.00%
+    - =   2,036,222 cyc (   54 B) - asm     - test-dispatch-fun
+    + =   2,036,185 cyc (   54 B) - asm     - test-dispatch-fun
+  zit   NEW
+    + =     190,310 cyc (   47 B) - zit     - test-dispatch-fun   3.13 B/BC 
+  arm-Or FASTER -18.3%
+    - =         502 us  (  369 B) - arm-Or  - test-dispatch-fun   6.83 B/ivm
+    + =         410 us  (  369 B) - arm-Or  - test-dispatch-fun   6.83 B/ivm
+  clang.s cycles +0.65%
+    - =         459 us  (  600 B) - clang.s - test-dispatch-fun  11.11 B/ivm
+    + =         462 us  (  600 B) - clang.s - test-dispatch-fun  11.11 B/ivm
+  clang FASTER -4.4%
+    - =       7,710 us  ( 4192 B) - clang   - test-dispatch-fun  77.63 B/ivm
+    + =       7,374 us  ( 4192 B) - clang   - test-dispatch-fun  77.63 B/ivm
+  arm   FASTER -27.9%
+    - =         562 us  (  377 B) - arm     - test-dispatch-fun   6.98 B/ivm
+    + =         405 us  (  377 B) - arm     - test-dispatch-fun   6.98 B/ivm
+  ivm   cycles -0.25%
+    - =   7,983,519 cyc (   54 B) - ivm     - test-dispatch-fun  15 BC
+    + =   7,963,550 cyc (   54 B) - ivm     - test-dispatch-fun  15 BC
+  fix   cycles +0.00%
+    - =   1,756,160 cyc (   54 B) - fix     - test-dispatch-fun
+    + =   1,756,238 cyc (   54 B) - fix     - test-dispatch-fun
+== test-dispatch-inc
+  asm   cycles -0.00%
+    - =  76,215,851 cyc (  249 B) - asm     - test-dispatch-inc
+    + =  76,215,825 cyc (  249 B) - asm     - test-dispatch-inc
+  zit   NEW
+    + =   8,245,918 cyc (  643 B) - zit     - test-dispatch-inc   3.00 B/BC 
+  arm-Or FASTER -4.7%
+    - =       1,117 us  ( 1145 B) - arm-Or  - test-dispatch-inc   4.60 B/ivm
+    + =       1,065 us  ( 1145 B) - arm-Or  - test-dispatch-inc   4.60 B/ivm
+  clang.s FASTER -9.4%
+    - =         447 us  (  600 B) - clang.s - test-dispatch-inc   2.41 B/ivm
+    + =         405 us  (  600 B) - clang.s - test-dispatch-inc   2.41 B/ivm
+  clang SLOWER +4.0%
+    - =       7,435 us  ( 4144 B) - clang   - test-dispatch-inc  16.64 B/ivm
+    + =       7,732 us  ( 4144 B) - clang   - test-dispatch-inc  16.64 B/ivm
+  arm   SLOWER +12.7%
+    - =       2,947 us  ( 1545 B) - arm     - test-dispatch-inc   6.20 B/ivm
+    + =       3,322 us  ( 1545 B) - arm     - test-dispatch-inc   6.20 B/ivm
+  ivm   cycles -0.59%
+    - = 336,159,971 cyc (  249 B) - ivm     - test-dispatch-inc  214 BC
+    + = 334,159,996 cyc (  249 B) - ivm     - test-dispatch-inc  214 BC
+  fix   cycles +0.00%
+    - =  66,045,817 cyc (  249 B) - fix     - test-dispatch-inc
+    + =  66,045,895 cyc (  249 B) - fix     - test-dispatch-inc
+== test-dispatch-loop
+  asm   cycles -0.00%
+    - = 1,283,092,524 cyc (  138 B) - asm     - test-dispatch-loop
+    + = 1,283,092,498 cyc (  138 B) - asm     - test-dispatch-loop
+  zit   NEW
+    + =   204,646,230 cyc (  353 B) - zit     - test-dispatch-loop   3.43 B/BC 
+  arm-Or FASTER -7.8%
+    - =         5,734 us  (  649 B) - arm-Or  - test-dispatch-loop   4.70 B/ivm
+    + =         5,284 us  (  649 B) - arm-Or  - test-dispatch-loop   4.70 B/ivm
+  clang.s FASTER -6.5%
+    - =           462 us  (  736 B) - clang.s - test-dispatch-loop   5.33 B/ivm
+    + =           432 us  (  736 B) - clang.s - test-dispatch-loop   5.33 B/ivm
+  clang FASTER -10.2%
+    - =         7,743 us  ( 4160 B) - clang   - test-dispatch-loop  30.14 B/ivm
+    + =         6,951 us  ( 4160 B) - clang   - test-dispatch-loop  30.14 B/ivm
+  arm   FASTER -10.7%
+    - =        26,350 us  (  697 B) - arm     - test-dispatch-loop   5.05 B/ivm
+    + =        23,537 us  (  697 B) - arm     - test-dispatch-loop   5.05 B/ivm
+  fix   cycles +0.00%
+    - = 1,172,512,293 cyc (  138 B) - fix     - test-dispatch-loop
+    + = 1,172,512,371 cyc (  138 B) - fix     - test-dispatch-loop
+== test-dispatch-pon
+  asm   cycles -0.00%
+    - =  41,763,775 cyc (  148 B) - asm     - test-dispatch-pon
+    + =  41,763,752 cyc (  148 B) - asm     - test-dispatch-pon
+  zit   NEW
+    + =     190,310 cyc (   40 B) - zit     - test-dispatch-pon   0.35 B/BC 
+  arm-Or FASTER -16.5%
+    - =         533 us  (  345 B) - arm-Or  - test-dispatch-pon   2.33 B/ivm
+    + =         445 us  (  345 B) - arm-Or  - test-dispatch-pon   2.33 B/ivm
+  clang.s FASTER -8.4%
+    - =         474 us  (  600 B) - clang.s - test-dispatch-pon   4.05 B/ivm
+    + =         434 us  (  600 B) - clang.s - test-dispatch-pon   4.05 B/ivm
+  clang FASTER -2.2%
+    - =       7,171 us  ( 4144 B) - clang   - test-dispatch-pon  28.00 B/ivm
+    + =       7,012 us  ( 4144 B) - clang   - test-dispatch-pon  28.00 B/ivm
+  arm   FASTER -26.6%
+    - =         608 us  (  337 B) - arm     - test-dispatch-pon   2.28 B/ivm
+    + =         446 us  (  337 B) - arm     - test-dispatch-pon   2.28 B/ivm
+  ivm   cycles +0.00%
+    - = 119,034,961 cyc (  148 B) - ivm     - test-dispatch-pon  113 BC
+    + = 119,034,971 cyc (  148 B) - ivm     - test-dispatch-pon  113 BC
+  fix   cycles +0.00%
+    - =  41,593,727 cyc (  148 B) - fix     - test-dispatch-pon
+    + =  41,593,805 cyc (  148 B) - fix     - test-dispatch-pon
+== test-dispatch-switch-ifif
+  asm   DIFFS 138>256
+    - =   4,673,467 cyc (  399 B) - asm     - test-dispatch-switch-ifif  DIFFERS 138/138
+    + =   4,677,247 cyc (  399 B) - asm     - test-dispatch-switch-ifif  DIFFERS 256/256
+  zit   NEW
+    + =     124,469 cyc ( 1045 B) - zit     - test-dispatch-switch-ifif   2.99 B/BC 
+  zsim  DIFFS 139>256, BIGGER +94 B, FASTER -9.2%
+    - =     813,834 cyc ( 1262 B) - zpjit   - test-dispatch-switch-ifif   3.16 B/ivm  DIFFERS 139/139
+    + =     739,354 cyc ( 1356 B) - zsim    - test-dispatch-switch-ifif   3.40 B/ivm  DIFFERS 256/256
+  cc65  DIFFS 130>255
+    - =   3,027,275 cyc ( 1689 B) - cc65    - test-dispatch-switch-ifif   4.23 B/ivm  DIFFERS 130/130
+    + =   3,027,275 cyc ( 1689 B) - cc65    - test-dispatch-switch-ifif   4.23 B/ivm  DIFFERS 255/256
+  ivm   DIFFS 140>256, SLOWER +5.6%
+    - =   6,410,616 cyc (  399 B) - ivm     - test-dispatch-switch-ifif  349 BC  DIFFERS 140/140
+    + =   6,766,958 cyc (  399 B) - ivm     - test-dispatch-switch-ifif  349 BC  DIFFERS 256/256
+  fix   DIFFS 126>255
+    - =   4,275,761 cyc (  399 B) - fix     - test-dispatch-switch-ifif  DIFFERS 126/126
+    + =   4,277,352 cyc (  399 B) - fix     - test-dispatch-switch-ifif  DIFFERS 255/256
+  jit   DIFFS GONE
+    - =     145,724 cyc ( 1294 B) - hjit    - test-dispatch-switch-ifif   3.71 B/BC   DIFFERS 256/256
+    + =     145,724 cyc ( 1294 B) - jit     - test-dispatch-switch-ifif   3.71 B/BC 
+== test-dispatch
+  asm   cycles -0.00%
+    - =  27,922,336 cyc (  149 B) - asm     - test-dispatch
+    + =  27,922,316 cyc (  149 B) - asm     - test-dispatch
+  zit   NEW
+    + =     230,200 cyc (   37 B) - zit     - test-dispatch   0.32 B/BC 
+  arm-Or FASTER -17.5%
+    - =         520 us  (  329 B) - arm-Or  - test-dispatch   2.21 B/ivm
+    + =         429 us  (  329 B) - arm-Or  - test-dispatch   2.21 B/ivm
+  clang.s FASTER -6.8%
+    - =         469 us  (  600 B) - clang.s - test-dispatch   4.03 B/ivm
+    + =         437 us  (  600 B) - clang.s - test-dispatch   4.03 B/ivm
+  clang SLOWER +1.1%
+    - =       7,021 us  ( 4144 B) - clang   - test-dispatch  27.81 B/ivm
+    + =       7,098 us  ( 4144 B) - clang   - test-dispatch  27.81 B/ivm
+  arm   FASTER -24.9%
+    - =         611 us  (  329 B) - arm     - test-dispatch   2.21 B/ivm
+    + =         459 us  (  329 B) - arm     - test-dispatch   2.21 B/ivm
+  ivm   FASTER -1.1%
+    - =  99,505,863 cyc (  149 B) - ivm     - test-dispatch  115 BC
+    + =  98,425,871 cyc (  149 B) - ivm     - test-dispatch  115 BC
+  fix   cycles +0.00%
+    - =  24,432,124 cyc (  149 B) - fix     - test-dispatch
+    + =  24,432,202 cyc (  149 B) - fix     - test-dispatch
+== test-empty
+  asm   cycles -0.01%
+    - =     183,220 cyc (   32 B) - asm     - test-empty
+    + =     183,209 cyc (   32 B) - asm     - test-empty
+  zit   NEW
+    + =          29 cyc (   13 B) - zit     - test-empty   4.33 B/BC 
+  arm-Or FASTER -25.9%
+    - =         590 us  (  224 B) - arm-Or  - test-empty   7.00 B/ivm
+    + =         437 us  (  224 B) - arm-Or  - test-empty   7.00 B/ivm
+  clang.s FASTER -5.1%
+    - =         472 us  (  600 B) - clang.s - test-empty  18.75 B/ivm
+    + =         448 us  (  600 B) - clang.s - test-empty  18.75 B/ivm
+  clang SLOWER +1.9%
+    - =       6,987 us  ( 4144 B) - clang   - test-empty  129.50 B/ivm
+    + =       7,121 us  ( 4144 B) - clang   - test-empty  129.50 B/ivm
+  arm   FASTER -6.0%
+    - =         500 us  (  224 B) - arm     - test-empty   7.00 B/ivm
+    + =         470 us  (  224 B) - arm     - test-empty   7.00 B/ivm
+  ivm   cycles +0.02%
+    - =     107,978 cyc (   32 B) - ivm     - test-empty  3 BC
+    + =     108,001 cyc (   32 B) - ivm     - test-empty  3 BC
+  fix   cycles +0.04%
+    - =     183,075 cyc (   32 B) - fix     - test-empty
+    + =     183,153 cyc (   32 B) - fix     - test-empty
+== test-entry
+  asm   cycles +0.00%
+    - =     287,056 cyc (  193 B) - asm     - test-entry  DIFFERS 2/4
+    + =     287,069 cyc (  193 B) - asm     - test-entry  DIFFERS 2/4
+  zit   NEW, DIFFERS 2/4
+    + =         323 cyc (  264 B) - zit     - test-entry   1.77 B/BC   DIFFERS 2/4
+  zsim  BIGGER +94 B, FASTER -28.2%
+    - =      15,226 cyc (  593 B) - zpjit   - test-entry   3.07 B/ivm  DIFFERS 2/4
+    + =      10,926 cyc (  687 B) - zsim    - test-entry   3.56 B/ivm  DIFFERS 2/4
+  arm-Or FASTER -25.5%
+    - =         589 us  (  994 B) - arm-Or  - test-entry   5.15 B/ivm  DIFFERS 2/4
+    + =         439 us  (  994 B) - arm-Or  - test-entry   5.15 B/ivm  DIFFERS 2/4
+  clang.s FASTER -14.6%
+    - =         536 us  ( 1272 B) - clang.s - test-entry   6.59 B/ivm  DIFFERS 2/4
+    + =         458 us  ( 1272 B) - clang.s - test-entry   6.59 B/ivm  DIFFERS 2/4
+  clang FASTER -4.3%
+    - =       7,358 us  ( 5256 B) - clang   - test-entry  27.23 B/ivm  DIFFERS 2/4
+    + =       7,043 us  ( 5256 B) - clang   - test-entry  27.23 B/ivm  DIFFERS 2/4
+  arm   FASTER -11.1%
+    - =         486 us  (  994 B) - arm     - test-entry   5.15 B/ivm  DIFFERS 2/4
+    + =         432 us  (  994 B) - arm     - test-entry   5.15 B/ivm  DIFFERS 2/4
+  ivm   cycles +0.00%
+    - =     211,638 cyc (  193 B) - ivm     - test-entry  149 BC  DIFFERS 2/4
+    + =     211,641 cyc (  193 B) - ivm     - test-entry  149 BC  DIFFERS 2/4
+  fix   cycles +0.06%
+    - =     286,461 cyc (  193 B) - fix     - test-entry  DIFFERS 2/4
+    + =     286,623 cyc (  193 B) - fix     - test-entry  DIFFERS 2/4
+== test-expr
+  asm   cycles +0.03%
+    - =   1,229,715 cyc (  134 B) - asm     - test-expr
+    + =   1,230,042 cyc (  134 B) - asm     - test-expr
+  zit   NEW
+    + =       9,363 cyc (  182 B) - zit     - test-expr   1.86 B/BC 
+  zsim  BIGGER +94 B, FASTER -40.7%
+    - =     185,692 cyc (  397 B) - zpjit   - test-expr   2.96 B/ivm
+    + =     110,194 cyc (  491 B) - zsim    - test-expr   3.66 B/ivm
+  arm-Or FASTER -24.1%
+    - =         669 us  (  809 B) - arm-Or  - test-expr   6.04 B/ivm
+    + =         508 us  (  809 B) - arm-Or  - test-expr   6.04 B/ivm
+  clang.s FASTER -20.8%
+    - =         655 us  ( 1376 B) - clang.s - test-expr  10.27 B/ivm
+    + =         519 us  ( 1376 B) - clang.s - test-expr  10.27 B/ivm
+  clang FASTER -9.9%
+    - =       7,893 us  ( 5432 B) - clang   - test-expr  40.54 B/ivm
+    + =       7,111 us  ( 5432 B) - clang   - test-expr  40.54 B/ivm
+  arm   FASTER -28.2%
+    - =         709 us  (  841 B) - arm     - test-expr   6.28 B/ivm
+    + =         509 us  (  841 B) - arm     - test-expr   6.28 B/ivm
+  ivm   cycles -0.05%
+    - =   1,394,703 cyc (  134 B) - ivm     - test-expr  98 BC
+    + =   1,393,980 cyc (  134 B) - ivm     - test-expr  98 BC
+  fix   cycles +0.12%
+    - =   1,214,161 cyc (  134 B) - fix     - test-expr
+    + =   1,215,644 cyc (  134 B) - fix     - test-expr
+== test-exprinc
+  asm   cycles +0.01%
+    - =     348,932 cyc (  268 B) - asm     - test-exprinc
+    + =     348,982 cyc (  268 B) - asm     - test-exprinc
+  zit   NEW
+    + =       1,260 cyc (  654 B) - zit     - test-exprinc   3.00 B/BC 
+  zsim  BIGGER +94 B, FASTER -3.5%
+    - =      19,274 cyc (  869 B) - zpjit   - test-exprinc   3.24 B/ivm
+    + =      18,599 cyc (  963 B) - zsim    - test-exprinc   3.59 B/ivm
+  arm-Or FASTER -22.6%
+    - =         585 us  ( 1433 B) - arm-Or  - test-exprinc   5.35 B/ivm
+    + =         453 us  ( 1433 B) - arm-Or  - test-exprinc   5.35 B/ivm
+  clang.s FASTER -24.4%
+    - =         561 us  ( 1288 B) - clang.s - test-exprinc   4.81 B/ivm
+    + =         424 us  ( 1288 B) - clang.s - test-exprinc   4.81 B/ivm
+  clang FASTER -10.3%
+    - =       7,823 us  ( 5176 B) - clang   - test-exprinc  19.31 B/ivm
+    + =       7,019 us  ( 5176 B) - clang   - test-exprinc  19.31 B/ivm
+  arm   FASTER -25.8%
+    - =         577 us  ( 1521 B) - arm     - test-exprinc   5.68 B/ivm
+    + =         428 us  ( 1521 B) - arm     - test-exprinc   5.68 B/ivm
+  ivm   cycles -0.05%
+    - =     275,152 cyc (  268 B) - ivm     - test-exprinc  218 BC
+    + =     275,018 cyc (  268 B) - ivm     - test-exprinc  218 BC
+  fix   cycles +0.05%
+    - =     347,079 cyc (  268 B) - fix     - test-exprinc
+    + =     347,237 cyc (  268 B) - fix     - test-exprinc
+== test-fixipc-op
+  asm   cycles -0.00%
+    - =     349,690 cyc (  978 B) - asm     - test-fixipc-op
+    + =     349,676 cyc (  978 B) - asm     - test-fixipc-op
+  zit   NEW
+    + =      14,675 cyc ( 2739 B) - zit     - test-fixipc-op   2.91 B/BC 
+  zsim  BIGGER +94 B, FASTER -4.2%
+    - =      23,571 cyc ( 2965 B) - zpjit   - test-fixipc-op   3.03 B/ivm
+    + =      22,577 cyc ( 3059 B) - zsim    - test-fixipc-op   3.13 B/ivm
+  arm-Or FASTER -12.2%
+    - =         482 us  ( 1921 B) - arm-Or  - test-fixipc-op   1.96 B/ivm
+    + =         423 us  ( 1921 B) - arm-Or  - test-fixipc-op   1.96 B/ivm
+  clang.s FASTER -3.7%
+    - =         463 us  ( 1048 B) - clang.s - test-fixipc-op   1.07 B/ivm
+    + =         446 us  ( 1048 B) - clang.s - test-fixipc-op   1.07 B/ivm
+  clang FASTER -6.3%
+    - =       7,559 us  ( 4936 B) - clang   - test-fixipc-op   5.05 B/ivm
+    + =       7,086 us  ( 4936 B) - clang   - test-fixipc-op   5.05 B/ivm
+  arm   SLOWER +3.0%
+    - =         440 us  ( 3993 B) - arm     - test-fixipc-op   4.08 B/ivm
+    + =         453 us  ( 3993 B) - arm     - test-fixipc-op   4.08 B/ivm
+  ivm   cycles -0.22%
+    - =     538,425 cyc (  978 B) - ivm     - test-fixipc-op  942 BC
+    + =     537,239 cyc (  978 B) - ivm     - test-fixipc-op  942 BC
+  fix   cycles +0.03%
+    - =     327,649 cyc (  978 B) - fix     - test-fixipc-op
+    + =     327,739 cyc (  978 B) - fix     - test-fixipc-op
+== test-fun-nested-call-bug
+  asm   cycles -0.03%
+    - =     216,886 cyc (   62 B) - asm     - test-fun-nested-call-bug
+    + =     216,828 cyc (   62 B) - asm     - test-fun-nested-call-bug
+  zit   NEW
+    + =          57 cyc (   55 B) - zit     - test-fun-nested-call-bug   2.29 B/BC 
+  zsim  BIGGER +94 B, FASTER -35.9%
+    - =       2,736 cyc (  270 B) - zpjit   - test-fun-nested-call-bug   4.35 B/ivm
+    + =       1,753 cyc (  364 B) - zsim    - test-fun-nested-call-bug   5.87 B/ivm
+  arm-Or FASTER -3.6%
+    - =         446 us  (  761 B) - arm-Or  - test-fun-nested-call-bug  12.27 B/ivm
+    + =         430 us  (  761 B) - arm-Or  - test-fun-nested-call-bug  12.27 B/ivm
+  clang.s SLOWER +16.3%
+    - =         417 us  ( 1136 B) - clang.s - test-fun-nested-call-bug  18.32 B/ivm
+    + =         485 us  ( 1136 B) - clang.s - test-fun-nested-call-bug  18.32 B/ivm
+  clang FASTER -4.9%
+    - =       7,448 us  ( 5144 B) - clang   - test-fun-nested-call-bug  82.97 B/ivm
+    + =       7,086 us  ( 5144 B) - clang   - test-fun-nested-call-bug  82.97 B/ivm
+  arm   FASTER -8.8%
+    - =         465 us  (  761 B) - arm     - test-fun-nested-call-bug  12.27 B/ivm
+    + =         424 us  (  761 B) - arm     - test-fun-nested-call-bug  12.27 B/ivm
+  ivm   cycles +0.02%
+    - =     126,957 cyc (   62 B) - ivm     - test-fun-nested-call-bug  24 BC
+    + =     126,988 cyc (   62 B) - ivm     - test-fun-nested-call-bug  24 BC
+  fix   cycles +0.04%
+    - =     216,651 cyc (   62 B) - fix     - test-fun-nested-call-bug
+    + =     216,746 cyc (   62 B) - fix     - test-fun-nested-call-bug
+== test-fun-nested-recurse
+  asm   cycles -0.10%
+    - =     608,406 cyc (  332 B) - asm     - test-fun-nested-recurse
+    + =     607,820 cyc (  332 B) - asm     - test-fun-nested-recurse
+  zit   NEW
+    + =       6,177 cyc ( 1143 B) - zit     - test-fun-nested-recurse   4.16 B/BC 
+  zsim  DIFFS GONE, BIGGER +596 B, SLOWER +45.4%
+    - =      10,945 cyc (  977 B) - zpjit   - test-fun-nested-recurse   2.94 B/ivm  DIFFERS 1/2
+    + =      15,914 cyc ( 1573 B) - zsim    - test-fun-nested-recurse   4.74 B/ivm
+  ztap  BIGGER +502 B
+    - =       norun cyc (  964 B) - ztap    - test-fun-nested-recurse   2.90 B/ivm
+    + =       norun cyc ( 1466 B) - ztap    - test-fun-nested-recurse   4.42 B/ivm
+  arm-Or SMALLER -176 B, FASTER -10.6%
+    - =         483 us  ( 1825 B) - arm-Or  - test-fun-nested-recurse   5.50 B/ivm
+    + =         432 us  ( 1649 B) - arm-Or  - test-fun-nested-recurse   4.97 B/ivm
+  clang.s FASTER -13.3%
+    - =         505 us  ( 1520 B) - clang.s - test-fun-nested-recurse   4.58 B/ivm
+    + =         438 us  ( 1520 B) - clang.s - test-fun-nested-recurse   4.58 B/ivm
+  clang FASTER -3.6%
+    - =       7,326 us  ( 5688 B) - clang   - test-fun-nested-recurse  17.13 B/ivm
+    + =       7,063 us  ( 5688 B) - clang   - test-fun-nested-recurse  17.13 B/ivm
+  arm   SMALLER -184 B, FASTER -18.0%
+    - =         527 us  ( 2289 B) - arm     - test-fun-nested-recurse   6.89 B/ivm
+    + =         432 us  ( 2105 B) - arm     - test-fun-nested-recurse   6.34 B/ivm
+  ivm   cycles -0.41%
+    - =     545,207 cyc (  332 B) - ivm     - test-fun-nested-recurse  275 BC
+    + =     542,979 cyc (  332 B) - ivm     - test-fun-nested-recurse  275 BC
+  fix   cycles -0.06%
+    - =     603,409 cyc (  332 B) - fix     - test-fun-nested-recurse
+    + =     603,021 cyc (  332 B) - fix     - test-fun-nested-recurse
+  jit   DIFFS GONE, BIGGER +684 B, SLOWER +455.4%
+    - =       1,318 cyc (  785 B) - hjit    - test-fun-nested-recurse   2.85 B/BC   DIFFERS 1/2
+    + =       7,320 cyc ( 1469 B) - jit     - test-fun-nested-recurse   5.34 B/BC 
+== test-fun-proxy-clobber
+  pc-O0 NEW
+    + =         224 ops (  204 B) - pc-O0   - test-fun-proxy-clobber  154 BC
+  asm   NEW
+    + =     419,350 cyc (  199 B) - asm     - test-fun-proxy-clobber
+  zit   NEW
+    + =       3,079 cyc (  585 B) - zit     - test-fun-proxy-clobber   3.93 B/BC 
+  zsim  NEW
+    + =       7,567 cyc ( 1013 B) - zsim    - test-fun-proxy-clobber   5.09 B/ivm
+  ztap  NEW
+    + =       norun cyc (  906 B) - ztap    - test-fun-proxy-clobber   4.55 B/ivm
+  cc65  NEW
+    + =      30,074 cyc ( 1273 B) - cc65    - test-fun-proxy-clobber   6.40 B/ivm
+  oscar NEW
+    + =      10,003 cyc ( 1243 B) - oscar   - test-fun-proxy-clobber   6.25 B/ivm
+  arm-Or NEW
+    + =         434 us  ( 1305 B) - arm-Or  - test-fun-proxy-clobber   6.56 B/ivm
+  clang.s NEW
+    + =         442 us  ( 1248 B) - clang.s - test-fun-proxy-clobber   6.27 B/ivm
+  clang NEW
+    + =       7,016 us  ( 5368 B) - clang   - test-fun-proxy-clobber  26.97 B/ivm
+  arm   NEW
+    + =         416 us  ( 1609 B) - arm     - test-fun-proxy-clobber   8.09 B/ivm
+  ivm   NEW
+    + =     320,546 cyc (  199 B) - ivm     - test-fun-proxy-clobber  149 BC
+  fix   NEW
+    + =     417,222 cyc (  199 B) - fix     - test-fun-proxy-clobber
+  jit   NEW
+    + =       3,633 cyc (  747 B) - jit     - test-fun-proxy-clobber   5.01 B/BC 
+== test-fun-proxy-frame
+  pc-O0 SMALLER -3 B
+    - =         418 ops (  133 B) - pc-O0   - test-fun-proxy-frame  87 BC
+    + =         418 ops (  130 B) - pc-O0   - test-fun-proxy-frame  87 BC
+  asm   SMALLER -3 B, FASTER -10.8%
+    - =     680,339 cyc (  127 B) - asm     - test-fun-proxy-frame
+    + =     606,616 cyc (  124 B) - asm     - test-fun-proxy-frame
+  zit   NEW
+    + =       5,533 cyc (  252 B) - zit     - test-fun-proxy-frame   3.11 B/BC 
+  zsim  BIGGER +126 B, SLOWER +76.6%
+    - =       4,646 cyc (  659 B) - zpjit   - test-fun-proxy-frame   5.19 B/ivm
+    + =       8,203 cyc (  785 B) - zsim    - test-fun-proxy-frame   6.33 B/ivm
+  ztap  BIGGER +32 B
+    - =       norun cyc (  648 B) - ztap    - test-fun-proxy-frame   5.10 B/ivm
+    + =       norun cyc (  680 B) - ztap    - test-fun-proxy-frame   5.48 B/ivm
+  arm-Or SMALLER -128 B, FASTER -14.2%
+    - =         501 us  ( 1153 B) - arm-Or  - test-fun-proxy-frame   9.08 B/ivm
+    + =         430 us  ( 1025 B) - arm-Or  - test-fun-proxy-frame   8.27 B/ivm
+  clang.s FASTER -11.8%
+    - =         499 us  ( 1384 B) - clang.s - test-fun-proxy-frame  10.90 B/ivm
+    + =         440 us  ( 1384 B) - clang.s - test-fun-proxy-frame  11.16 B/ivm
+  clang FASTER -3.2%
+    - =       7,323 us  ( 5424 B) - clang   - test-fun-proxy-frame  42.71 B/ivm
+    + =       7,089 us  ( 5424 B) - clang   - test-fun-proxy-frame  43.74 B/ivm
+  arm   SMALLER -160 B, FASTER -14.4%
+    - =         520 us  ( 1265 B) - arm     - test-fun-proxy-frame   9.96 B/ivm
+    + =         445 us  ( 1105 B) - arm     - test-fun-proxy-frame   8.91 B/ivm
+  ivm   SMALLER -3 B, FASTER -11.3%
+    - =     570,222 cyc (  127 B) - ivm     - test-fun-proxy-frame  81 BC
+    + =     505,688 cyc (  124 B) - ivm     - test-fun-proxy-frame  81 BC
+  fix   SMALLER -3 B, FASTER -10.9%
+    - =     674,900 cyc (  127 B) - fix     - test-fun-proxy-frame
+    + =     601,294 cyc (  124 B) - fix     - test-fun-proxy-frame
+  jit   BIGGER +46 B, SLOWER +624.4%
+    - =         885 cyc (  260 B) - hjit    - test-fun-proxy-frame   3.21 B/BC 
+    + =       6,411 cyc (  306 B) - jit     - test-fun-proxy-frame   3.78 B/BC 
+== test-fun-recurse-array
+  pc-O0 SMALLER -3 B
+    - =         395 ops (  241 B) - pc-O0   - test-fun-recurse-array  189 BC
+    + =         395 ops (  238 B) - pc-O0   - test-fun-recurse-array  189 BC
+  asm   SMALLER -5 B, FASTER -11.3%
+    - =     496,525 cyc (  232 B) - asm     - test-fun-recurse-array
+    + =     440,435 cyc (  227 B) - asm     - test-fun-recurse-array
+  zit   NEW
+    + =       5,416 cyc (  591 B) - zit     - test-fun-recurse-array   3.32 B/BC 
+  zsim  DIFFS GONE, BIGGER +110 B, SLOWER +6.9%
+    - =      11,310 cyc (  799 B) - zpjit   - test-fun-recurse-array   3.44 B/ivm  DIFFERS 1/2
+    + =      12,088 cyc (  909 B) - zsim    - test-fun-recurse-array   4.00 B/ivm
+  ztap  BIGGER +16 B
+    - =       norun cyc (  786 B) - ztap    - test-fun-recurse-array   3.39 B/ivm
+    + =       norun cyc (  802 B) - ztap    - test-fun-recurse-array   3.53 B/ivm
+  arm-Or SMALLER -160 B, FASTER -9.6%
+    - =         502 us  ( 1369 B) - arm-Or  - test-fun-recurse-array   5.90 B/ivm  DIFFERS 1/2
+    + =         454 us  ( 1209 B) - arm-Or  - test-fun-recurse-array   5.33 B/ivm  DIFFERS 1/2
+  clang.s FASTER -13.6%
+    - =         508 us  ( 1480 B) - clang.s - test-fun-recurse-array   6.38 B/ivm
+    + =         439 us  ( 1480 B) - clang.s - test-fun-recurse-array   6.52 B/ivm
+  clang FASTER -7.3%
+    - =       7,461 us  ( 5656 B) - clang   - test-fun-recurse-array  24.38 B/ivm
+    + =       6,919 us  ( 5656 B) - clang   - test-fun-recurse-array  24.92 B/ivm
+  arm   SMALLER -216 B, FASTER -7.8%
+    - =         489 us  ( 1609 B) - arm     - test-fun-recurse-array   6.94 B/ivm  DIFFERS 1/2
+    + =         451 us  ( 1393 B) - arm     - test-fun-recurse-array   6.14 B/ivm  DIFFERS 1/2
+  ivm   SMALLER -5 B, FASTER -10.0%
+    - =     420,179 cyc (  232 B) - ivm     - test-fun-recurse-array  180 BC
+    + =     378,065 cyc (  227 B) - ivm     - test-fun-recurse-array  178 BC
+  fix   SMALLER -5 B, FASTER -11.4%
+    - =     492,610 cyc (  232 B) - fix     - test-fun-recurse-array
+    + =     436,595 cyc (  227 B) - fix     - test-fun-recurse-array
+  jit   DIFFS GONE, BIGGER +22 B, SLOWER +130.0%
+    - =       2,700 cyc (  711 B) - hjit    - test-fun-recurse-array   3.95 B/BC   DIFFERS 1/2
+    + =       6,210 cyc (  733 B) - jit     - test-fun-recurse-array   4.12 B/BC 
+== test-fun-recurse-const
+  asm   cycles +0.01%
+    - =     327,283 cyc (  192 B) - asm     - test-fun-recurse-const
+    + =     327,300 cyc (  192 B) - asm     - test-fun-recurse-const
+  zit   NEW
+    + =         337 cyc (  293 B) - zit     - test-fun-recurse-const   2.19 B/BC 
+  zsim  BIGGER +94 B, FASTER -26.0%
+    - =      18,705 cyc (  508 B) - zpjit   - test-fun-recurse-const   2.65 B/ivm
+    + =      13,845 cyc (  602 B) - zsim    - test-fun-recurse-const   3.14 B/ivm
+  arm-Or FASTER -11.0%
+    - =         492 us  ( 1050 B) - arm-Or  - test-fun-recurse-const   5.47 B/ivm
+    + =         438 us  ( 1050 B) - arm-Or  - test-fun-recurse-const   5.47 B/ivm
+  clang.s FASTER -18.2%
+    - =         584 us  ( 1544 B) - clang.s - test-fun-recurse-const   8.04 B/ivm
+    + =         478 us  ( 1544 B) - clang.s - test-fun-recurse-const   8.04 B/ivm
+  clang cycles -1.00%
+    - =       7,125 us  ( 5688 B) - clang   - test-fun-recurse-const  29.62 B/ivm
+    + =       7,054 us  ( 5688 B) - clang   - test-fun-recurse-const  29.62 B/ivm
+  arm   FASTER -19.9%
+    - =         528 us  ( 1050 B) - arm     - test-fun-recurse-const   5.47 B/ivm
+    + =         423 us  ( 1050 B) - arm     - test-fun-recurse-const   5.47 B/ivm
+  ivm   cycles +0.00%
+    - =     242,583 cyc (  192 B) - ivm     - test-fun-recurse-const  134 BC
+    + =     242,585 cyc (  192 B) - ivm     - test-fun-recurse-const  134 BC
+  fix   cycles +0.06%
+    - =     326,733 cyc (  192 B) - fix     - test-fun-recurse-const
+    + =     326,922 cyc (  192 B) - fix     - test-fun-recurse-const
+== test-fun-recurse-two
+  pc-O0 NEW
+    + =          66 ops (   97 B) - pc-O0   - test-fun-recurse-two  60 BC
+  asm   NEW
+    + =     253,219 cyc (   92 B) - asm     - test-fun-recurse-two
+  zit   NEW
+    + =         430 cyc (  116 B) - zit     - test-fun-recurse-two   2.11 B/BC 
+  zsim  NEW
+    + =       1,990 cyc (  426 B) - zsim    - test-fun-recurse-two   4.63 B/ivm
+  ztap  NEW
+    + =       norun cyc (  319 B) - ztap    - test-fun-recurse-two   3.47 B/ivm
+  cc65  NEW
+    + =      14,258 cyc (  888 B) - cc65    - test-fun-recurse-two   9.65 B/ivm
+  oscar NEW
+    + =       3,135 cyc (  604 B) - oscar   - test-fun-recurse-two   6.57 B/ivm
+  arm-Or NEW
+    + =         451 us  (  777 B) - arm-Or  - test-fun-recurse-two   8.45 B/ivm
+  clang.s NEW
+    + =         455 us  ( 1168 B) - clang.s - test-fun-recurse-two  12.70 B/ivm
+  clang NEW
+    + =       6,997 us  ( 5192 B) - clang   - test-fun-recurse-two  56.43 B/ivm
+  arm   NEW
+    + =         452 us  (  809 B) - arm     - test-fun-recurse-two   8.79 B/ivm
+  ivm   NEW
+    + =     170,983 cyc (   92 B) - ivm     - test-fun-recurse-two  55 BC
+  fix   NEW
+    + =     252,624 cyc (   92 B) - fix     - test-fun-recurse-two
+  jit   NEW
+    + =         487 cyc (  134 B) - jit     - test-fun-recurse-two   2.44 B/BC 
+== test-fun-recurse
+  asm   cycles -0.01%
+    - =  18,803,261 cyc (  223 B) - asm     - test-fun-recurse
+    + =  18,801,075 cyc (  223 B) - asm     - test-fun-recurse
+  zit   NEW
+    + =     204,076 cyc (  416 B) - zit     - test-fun-recurse   2.38 B/BC 
+  zsim  DIFFS GONE, BIGGER +127 B, SLOWER +1058.4%
+    - =      18,969 cyc (  712 B) - zpjit   - test-fun-recurse   3.19 B/ivm  DIFFERS 2/4
+    + =     219,729 cyc (  839 B) - zsim    - test-fun-recurse   3.76 B/ivm
+  ztap  BIGGER +33 B
+    - =       norun cyc (  699 B) - ztap    - test-fun-recurse   3.13 B/ivm
+    + =       norun cyc (  732 B) - ztap    - test-fun-recurse   3.28 B/ivm
+  arm-Or SMALLER -32 B, FASTER -9.0%
+    - =         534 us  ( 1161 B) - arm-Or  - test-fun-recurse   5.21 B/ivm
+    + =         486 us  ( 1129 B) - arm-Or  - test-fun-recurse   5.06 B/ivm
+  clang.s FASTER -19.0%
+    - =         552 us  ( 1552 B) - clang.s - test-fun-recurse   6.96 B/ivm
+    + =         447 us  ( 1552 B) - clang.s - test-fun-recurse   6.96 B/ivm
+  clang FASTER -3.7%
+    - =       7,211 us  ( 5704 B) - clang   - test-fun-recurse  25.58 B/ivm
+    + =       6,944 us  ( 5704 B) - clang   - test-fun-recurse  25.58 B/ivm
+  arm   SMALLER -32 B, FASTER -26.6%
+    - =         568 us  ( 1233 B) - arm     - test-fun-recurse   5.53 B/ivm
+    + =         417 us  ( 1201 B) - arm     - test-fun-recurse   5.39 B/ivm
+  ivm   cycles -0.05%
+    - =  17,697,351 cyc (  223 B) - ivm     - test-fun-recurse  175 BC
+    + =  17,687,943 cyc (  223 B) - ivm     - test-fun-recurse  175 BC
+  fix   cycles -0.02%
+    - =  18,579,198 cyc (  223 B) - fix     - test-fun-recurse
+    + =  18,574,955 cyc (  223 B) - fix     - test-fun-recurse
+  jit   DIFFS GONE, BIGGER +45 B, SLOWER +11752.2%
+    - =       1,966 cyc (  433 B) - hjit    - test-fun-recurse   2.47 B/BC   DIFFERS 2/4
+    + =     233,015 cyc (  478 B) - jit     - test-fun-recurse   2.73 B/BC 
+== test-fun-straddle-chain-err
+  pc    NEW, FAILED
+    + =           - FAILED        - pc      - test-fun-straddle-chain-err
+  pc-O0 NEW, FAILED
+    + =           - FAILED        - pc-O0   - test-fun-straddle-chain-err
+  cc65  NEW
+    + =      11,616 cyc (  959 B) - cc65    - test-fun-straddle-chain-err
+  oscar NEW
+    + =       1,238 cyc (  408 B) - oscar   - test-fun-straddle-chain-err
+  clang.s NEW
+    + =         444 us  ( 1112 B) - clang.s - test-fun-straddle-chain-err
+  clang NEW
+    + =       6,929 us  ( 5128 B) - clang   - test-fun-straddle-chain-err
+== test-fun-straddle-indirect
+  asm   cycles -0.03%
+    - =     268,430 cyc (  139 B) - asm     - test-fun-straddle-indirect
+    + =     268,362 cyc (  139 B) - asm     - test-fun-straddle-indirect
+  zit   NEW
+    + =         754 cyc (  277 B) - zit     - test-fun-straddle-indirect   2.89 B/BC 
+  zsim  DIFFS GONE, BIGGER +170 B, FASTER -22.8%
+    - =       5,148 cyc (  419 B) - zpjit   - test-fun-straddle-indirect   3.01 B/ivm  DIFFERS 1/2
+    + =       3,975 cyc (  589 B) - zsim    - test-fun-straddle-indirect   4.24 B/ivm
+  ztap  BIGGER +76 B
+    - =       norun cyc (  406 B) - ztap    - test-fun-straddle-indirect   2.92 B/ivm
+    + =       norun cyc (  482 B) - ztap    - test-fun-straddle-indirect   3.47 B/ivm
+  arm-Or SMALLER -32 B
+    - =         429 us  ( 1105 B) - arm-Or  - test-fun-straddle-indirect   7.95 B/ivm
+    + =         432 us  ( 1073 B) - arm-Or  - test-fun-straddle-indirect   7.72 B/ivm
+  clang.s FASTER -15.3%
+    - =         537 us  ( 1256 B) - clang.s - test-fun-straddle-indirect   9.04 B/ivm
+    + =         455 us  ( 1256 B) - clang.s - test-fun-straddle-indirect   9.04 B/ivm
+  clang FASTER -1.5%
+    - =       7,175 us  ( 5352 B) - clang   - test-fun-straddle-indirect  38.50 B/ivm
+    + =       7,070 us  ( 5352 B) - clang   - test-fun-straddle-indirect  38.50 B/ivm
+  arm   SMALLER -32 B, FASTER -14.6%
+    - =         514 us  ( 1177 B) - arm     - test-fun-straddle-indirect   8.47 B/ivm
+    + =         439 us  ( 1145 B) - arm     - test-fun-straddle-indirect   8.24 B/ivm
+  ivm   cycles -0.02%
+    - =     181,281 cyc (  139 B) - ivm     - test-fun-straddle-indirect  96 BC
+    + =     181,248 cyc (  139 B) - ivm     - test-fun-straddle-indirect  96 BC
+  fix   cycles +0.04%
+    - =     267,434 cyc (  139 B) - fix     - test-fun-straddle-indirect
+    + =     267,544 cyc (  139 B) - fix     - test-fun-straddle-indirect
+  jit   DIFFS GONE, BIGGER +100 B, SLOWER +26.8%
+    - =         680 cyc (  239 B) - hjit    - test-fun-straddle-indirect   2.49 B/BC   DIFFERS 1/2
+    + =         862 cyc (  339 B) - jit     - test-fun-straddle-indirect   3.53 B/BC 
+== test-fun-straddle-three-err
+  pc    NEW, FAILED
+    + =           - FAILED        - pc      - test-fun-straddle-three-err
+  pc-O0 NEW, FAILED
+    + =           - FAILED        - pc-O0   - test-fun-straddle-three-err
+  cc65  NEW
+    + =      25,226 cyc ( 1183 B) - cc65    - test-fun-straddle-three-err
+  oscar NEW
+    + =       4,362 cyc (  408 B) - oscar   - test-fun-straddle-three-err
+  clang.s NEW, DIFFERS 2/2
+    + =         448 us  ( 1112 B) - clang.s - test-fun-straddle-three-err  DIFFERS 2/2
+  clang NEW, DIFFERS 2/2
+    + =       6,846 us  ( 5160 B) - clang   - test-fun-straddle-three-err  DIFFERS 2/2
+== test-fun-straddle-transitive-err
+  pc    NEW, FAILED
+    + =           - FAILED        - pc      - test-fun-straddle-transitive-err
+  pc-O0 NEW, FAILED
+    + =           - FAILED        - pc-O0   - test-fun-straddle-transitive-err
+  cc65  NEW
+    + =      12,716 cyc ( 1146 B) - cc65    - test-fun-straddle-transitive-err
+  oscar NEW
+    + =       1,238 cyc (  408 B) - oscar   - test-fun-straddle-transitive-err
+  clang.s NEW
+    + =         406 us  ( 1112 B) - clang.s - test-fun-straddle-transitive-err
+  clang NEW
+    + =       7,066 us  ( 5160 B) - clang   - test-fun-straddle-transitive-err
+== test-fun-straddle-two-err
+  clang.s FASTER -8.1%
+    - =         471 us  ( 1088 B) - clang.s - test-fun-straddle-two-err
+    + =         433 us  ( 1088 B) - clang.s - test-fun-straddle-two-err
+  clang cycles -0.76%
+    - =       7,121 us  ( 5096 B) - clang   - test-fun-straddle-two-err
+    + =       7,067 us  ( 5096 B) - clang   - test-fun-straddle-two-err
+== test-fun-straddle
+  asm   cycles -0.03%
+    - =     256,942 cyc (  159 B) - asm     - test-fun-straddle
+    + =     256,873 cyc (  159 B) - asm     - test-fun-straddle
+  zit   NEW
+    + =         661 cyc (  288 B) - zit     - test-fun-straddle   2.57 B/BC 
+  zsim  BIGGER +94 B, FASTER -23.5%
+    - =       7,429 cyc (  622 B) - zpjit   - test-fun-straddle   3.91 B/ivm
+    + =       5,682 cyc (  716 B) - zsim    - test-fun-straddle   4.50 B/ivm
+  arm-Or FASTER -7.2%
+    - =         457 us  ( 1065 B) - arm-Or  - test-fun-straddle   6.70 B/ivm
+    + =         424 us  ( 1065 B) - arm-Or  - test-fun-straddle   6.70 B/ivm
+  clang.s FASTER -1.1%
+    - =         446 us  ( 1288 B) - clang.s - test-fun-straddle   8.10 B/ivm
+    + =         441 us  ( 1288 B) - clang.s - test-fun-straddle   8.10 B/ivm
+  clang FASTER -2.0%
+    - =       7,107 us  ( 5384 B) - clang   - test-fun-straddle  33.86 B/ivm
+    + =       6,967 us  ( 5384 B) - clang   - test-fun-straddle  33.86 B/ivm
+  arm   FASTER -12.7%
+    - =         471 us  ( 1129 B) - arm     - test-fun-straddle   7.10 B/ivm
+    + =         411 us  ( 1129 B) - arm     - test-fun-straddle   7.10 B/ivm
+  ivm   cycles -0.02%
+    - =     170,547 cyc (  159 B) - ivm     - test-fun-straddle  112 BC
+    + =     170,513 cyc (  159 B) - ivm     - test-fun-straddle  112 BC
+  fix   cycles +0.05%
+    - =     255,964 cyc (  159 B) - fix     - test-fun-straddle
+    + =     256,080 cyc (  159 B) - fix     - test-fun-straddle
+== test-fun-tail-loop-norec
+  asm   cycles -0.00%
+    - =  19,277,156 cyc (   71 B) - asm     - test-fun-tail-loop-norec
+    + =  19,277,133 cyc (   71 B) - asm     - test-fun-tail-loop-norec
+  zit   NEW
+    + =   2,558,006 cyc (   95 B) - zit     - test-fun-tail-loop-norec   2.64 B/BC 
+  zsim  BIGGER +94 B
+    - =   2,560,075 cyc (  310 B) - zpjit   - test-fun-tail-loop-norec   4.37 B/ivm
+    + =   2,559,092 cyc (  404 B) - zsim    - test-fun-tail-loop-norec   5.69 B/ivm
+  arm-Or FASTER -18.4%
+    - =         630 us  (  706 B) - arm-Or  - test-fun-tail-loop-norec   9.94 B/ivm
+    + =         514 us  (  706 B) - arm-Or  - test-fun-tail-loop-norec   9.94 B/ivm
+  clang.s FASTER -9.8%
+    - =         481 us  ( 1136 B) - clang.s - test-fun-tail-loop-norec  16.00 B/ivm
+    + =         434 us  ( 1136 B) - clang.s - test-fun-tail-loop-norec  16.00 B/ivm
+  clang FASTER -2.7%
+    - =       7,249 us  ( 5144 B) - clang   - test-fun-tail-loop-norec  72.45 B/ivm
+    + =       7,055 us  ( 5144 B) - clang   - test-fun-tail-loop-norec  72.45 B/ivm
+  arm   FASTER -31.6%
+    - =         870 us  (  706 B) - arm     - test-fun-tail-loop-norec   9.94 B/ivm
+    + =         595 us  (  706 B) - arm     - test-fun-tail-loop-norec   9.94 B/ivm
+  ivm   cycles -0.89%
+    - =  66,448,788 cyc (   71 B) - ivm     - test-fun-tail-loop-norec  36 BC
+    + =  65,858,999 cyc (   71 B) - ivm     - test-fun-tail-loop-norec  36 BC
+  fix   cycles +0.00%
+    - =  17,507,196 cyc (   71 B) - fix     - test-fun-tail-loop-norec
+    + =  17,507,292 cyc (   71 B) - fix     - test-fun-tail-loop-norec
+== test-fun-tail-loop
+  asm   cycles -0.00%
+    - =  25,371,251 cyc (   75 B) - asm     - test-fun-tail-loop
+    + =  25,371,225 cyc (   75 B) - asm     - test-fun-tail-loop
+  zit   NEW
+    + =   2,229,811 cyc (   86 B) - zit     - test-fun-tail-loop   2.26 B/BC 
+  zsim  BIGGER +94 B
+    - =   2,231,879 cyc (  301 B) - zpjit   - test-fun-tail-loop   4.01 B/ivm
+    + =   2,230,897 cyc (  395 B) - zsim    - test-fun-tail-loop   5.27 B/ivm
+  arm-Or FASTER -15.6%
+    - =         590 us  (  714 B) - arm-Or  - test-fun-tail-loop   9.52 B/ivm
+    + =         498 us  (  714 B) - arm-Or  - test-fun-tail-loop   9.52 B/ivm
+  clang.s SLOWER +3.1%
+    - =         454 us  ( 1136 B) - clang.s - test-fun-tail-loop  15.15 B/ivm
+    + =         468 us  ( 1136 B) - clang.s - test-fun-tail-loop  15.15 B/ivm
+  clang FASTER -5.8%
+    - =       7,410 us  ( 5144 B) - clang   - test-fun-tail-loop  68.59 B/ivm
+    + =       6,982 us  ( 5144 B) - clang   - test-fun-tail-loop  68.59 B/ivm
+  arm   FASTER -23.4%
+    - =         778 us  (  722 B) - arm     - test-fun-tail-loop   9.63 B/ivm
+    + =         596 us  (  722 B) - arm     - test-fun-tail-loop   9.63 B/ivm
+  ivm   cycles -0.21%
+    - =  93,317,611 cyc (   75 B) - ivm     - test-fun-tail-loop  38 BC
+    + =  93,121,037 cyc (   75 B) - ivm     - test-fun-tail-loop  38 BC
+  fix   cycles +0.00%
+    - =  21,899,703 cyc (   75 B) - fix     - test-fun-tail-loop
+    + =  21,899,799 cyc (   75 B) - fix     - test-fun-tail-loop
+== test-fun-tail
+  pc-O0 BIGGER +45 B, SLOWER +1.6%
+    - =       1,030 ops (  332 B) - pc-O0   - test-fun-tail  257 BC
+    + =       1,046 ops (  377 B) - pc-O0   - test-fun-tail  302 BC
+  asm   BIGGER +142 B, SLOWER +29.1%
+    - =     342,784 cyc (  212 B) - asm     - test-fun-tail
+    + =     442,676 cyc (  354 B) - asm     - test-fun-tail
+  zit   NEW
+    + =       7,459 cyc (  560 B) - zit     - test-fun-tail   2.01 B/BC 
+  zsim  BIGGER +500 B, SLOWER +47.5%
+    - =      19,589 cyc (  514 B) - zpjit   - test-fun-tail   2.42 B/ivm
+    + =      28,895 cyc ( 1014 B) - zsim    - test-fun-tail   2.86 B/ivm
+  ztap  BIGGER +406 B
+    - =       norun cyc (  501 B) - ztap    - test-fun-tail   2.36 B/ivm
+    + =       norun cyc (  907 B) - ztap    - test-fun-tail   2.56 B/ivm
+  cc65  BIGGER +182 B
+    - =     123,858 cyc ( 1338 B) - cc65    - test-fun-tail   6.31 B/ivm
+    + =     124,540 cyc ( 1520 B) - cc65    - test-fun-tail   4.29 B/ivm
+  oscar BIGGER +555 B, SLOWER +104.1%
+    - =      16,611 cyc (  709 B) - oscar   - test-fun-tail   3.34 B/ivm
+    + =      33,910 cyc ( 1264 B) - oscar   - test-fun-tail   3.57 B/ivm
+  arm-Or BIGGER +599 B, FASTER -15.8%
+    - =         549 us  ( 1186 B) - arm-Or  - test-fun-tail   5.59 B/ivm
+    + =         462 us  ( 1785 B) - arm-Or  - test-fun-tail   5.04 B/ivm
+  clang.s BIGGER +792 B, FASTER -19.6%
+    - =         541 us  ( 1520 B) - clang.s - test-fun-tail   7.17 B/ivm
+    + =         435 us  ( 2312 B) - clang.s - test-fun-tail   6.53 B/ivm
+  clang BIGGER +832 B, FASTER -3.5%
+    - =       7,424 us  ( 5656 B) - clang   - test-fun-tail  26.68 B/ivm
+    + =       7,162 us  ( 6488 B) - clang   - test-fun-tail  18.33 B/ivm
+  arm   BIGGER +647 B, FASTER -3.2%
+    - =         473 us  ( 1186 B) - arm     - test-fun-tail   5.59 B/ivm
+    + =         458 us  ( 1833 B) - arm     - test-fun-tail   5.18 B/ivm
+  ivm   BIGGER +142 B, SLOWER +100.0%
+    - =     242,016 cyc (  212 B) - ivm     - test-fun-tail  143 BC
+    + =     483,949 cyc (  354 B) - ivm     - test-fun-tail  279 BC
+  fix   BIGGER +142 B, SLOWER +26.0%
+    - =     342,261 cyc (  212 B) - fix     - test-fun-tail
+    + =     431,376 cyc (  354 B) - fix     - test-fun-tail
+  jit   BIGGER +363 B, SLOWER +2834.5%
+    - =         313 cyc (  309 B) - hjit    - test-fun-tail   2.16 B/BC 
+    + =       9,185 cyc (  672 B) - jit     - test-fun-tail   2.41 B/BC 
+== test-fun-unused
+  asm   cycles -0.02%
+    - =     251,447 cyc (  131 B) - asm     - test-fun-unused
+    + =     251,392 cyc (  131 B) - asm     - test-fun-unused
+  zit   NEW
+    + =         147 cyc (  168 B) - zit     - test-fun-unused   2.21 B/BC 
+  zsim  BIGGER +94 B, FASTER -39.7%
+    - =       7,028 cyc (  383 B) - zpjit   - test-fun-unused   2.92 B/ivm
+    + =       4,235 cyc (  477 B) - zsim    - test-fun-unused   3.64 B/ivm
+  arm-Or FASTER -5.3%
+    - =         470 us  (  897 B) - arm-Or  - test-fun-unused   6.85 B/ivm
+    + =         445 us  (  897 B) - arm-Or  - test-fun-unused   6.85 B/ivm
+  clang.s FASTER -11.2%
+    - =         491 us  ( 1248 B) - clang.s - test-fun-unused   9.53 B/ivm
+    + =         436 us  ( 1248 B) - clang.s - test-fun-unused   9.53 B/ivm
+  clang cycles +0.10%
+    - =       7,017 us  ( 5448 B) - clang   - test-fun-unused  41.59 B/ivm
+    + =       7,024 us  ( 5448 B) - clang   - test-fun-unused  41.59 B/ivm
+  arm   FASTER -9.6%
+    - =         470 us  (  897 B) - arm     - test-fun-unused   6.85 B/ivm
+    + =         425 us  (  897 B) - arm     - test-fun-unused   6.85 B/ivm
+  ivm   cycles -0.00%
+    - =     161,835 cyc (  131 B) - ivm     - test-fun-unused  76 BC
+    + =     161,832 cyc (  131 B) - ivm     - test-fun-unused  76 BC
+  fix   cycles +0.05%
+    - =     251,117 cyc (  131 B) - fix     - test-fun-unused
+    + =     251,254 cyc (  131 B) - fix     - test-fun-unused
+== test-getchar
+  asm   cycles -0.04%
+    - =     229,453 cyc (  541 B) - asm     - test-getchar
+    + =     229,370 cyc (  541 B) - asm     - test-getchar
+  zit   NEW
+    + =         117 cyc ( 1139 B) - zit     - test-getchar   2.40 B/BC 
+  zsim  BIGGER +94 B, FASTER -61.6%
+    - =       2,849 cyc ( 1602 B) - zpjit   - test-getchar   2.96 B/ivm
+    + =       1,094 cyc ( 1696 B) - zsim    - test-getchar   3.13 B/ivm
+  arm-Or FASTER -9.9%
+    - =         476 us  ( 2065 B) - arm-Or  - test-getchar   3.82 B/ivm
+    + =         429 us  ( 2065 B) - arm-Or  - test-getchar   3.82 B/ivm
+  clang.s FASTER -18.5%
+    - =         519 us  ( 1936 B) - clang.s - test-getchar   3.58 B/ivm
+    + =         423 us  ( 1936 B) - clang.s - test-getchar   3.58 B/ivm
+  clang FASTER -2.8%
+    - =       7,229 us  ( 6352 B) - clang   - test-getchar  11.74 B/ivm
+    + =       7,024 us  ( 6352 B) - clang   - test-getchar  11.74 B/ivm
+  arm   FASTER -11.0%
+    - =         518 us  ( 2225 B) - arm     - test-getchar   4.11 B/ivm
+    + =         461 us  ( 2225 B) - arm     - test-getchar   4.11 B/ivm
+  ivm   cycles +0.01%
+    - =     134,480 cyc (  541 B) - ivm     - test-getchar  475 BC
+    + =     134,492 cyc (  541 B) - ivm     - test-getchar  475 BC
+  fix   cycles +0.05%
+    - =     229,145 cyc (  541 B) - fix     - test-getchar
+    + =     229,251 cyc (  541 B) - fix     - test-getchar
+== test-hello
+  asm   cycles -0.01%
+    - =     193,021 cyc (   51 B) - asm     - test-hello
+    + =     193,007 cyc (   51 B) - asm     - test-hello
+  zit   NEW
+    + =          47 cyc (   39 B) - zit     - test-hello   1.95 B/BC 
+  zsim  BIGGER +66 B, FASTER -61.1%
+    - =       1,378 cyc (  204 B) - zpjit   - test-hello   4.00 B/ivm
+    + =         536 cyc (  270 B) - zsim    - test-hello   5.29 B/ivm
+  arm-Or FASTER -7.7%
+    - =         456 us  (  473 B) - arm-Or  - test-hello   9.27 B/ivm
+    + =         421 us  (  473 B) - arm-Or  - test-hello   9.27 B/ivm
+  clang.s cycles +0.48%
+    - =         417 us  (  792 B) - clang.s - test-hello  15.53 B/ivm
+    + =         419 us  (  792 B) - clang.s - test-hello  15.53 B/ivm
+  clang FASTER -5.1%
+    - =       7,364 us  ( 4368 B) - clang   - test-hello  85.65 B/ivm
+    + =       6,991 us  ( 4368 B) - clang   - test-hello  85.65 B/ivm
+  arm   FASTER -9.9%
+    - =         477 us  (  473 B) - arm     - test-hello   9.27 B/ivm
+    + =         430 us  (  473 B) - arm     - test-hello   9.27 B/ivm
+  ivm   cycles +0.03%
+    - =     117,549 cyc (   51 B) - ivm     - test-hello  20 BC
+    + =     117,582 cyc (   51 B) - ivm     - test-hello  20 BC
+  fix   cycles +0.05%
+    - =     192,856 cyc (   51 B) - fix     - test-hello
+    + =     192,948 cyc (   51 B) - fix     - test-hello
+== test-ifdef
+  zit   NEW
+    + =         365 cyc (  330 B) - zit     - test-ifdef   1.81 B/BC 
+  zsim  BIGGER +94 B, FASTER -35.2%
+    - =      16,620 cyc (  545 B) - zpjit   - test-ifdef   2.34 B/ivm
+    + =      10,774 cyc (  639 B) - zsim    - test-ifdef   2.74 B/ivm
+  arm-Or FASTER -7.7%
+    - =         504 us  ( 1066 B) - arm-Or  - test-ifdef   4.58 B/ivm
+    + =         465 us  ( 1066 B) - arm-Or  - test-ifdef   4.58 B/ivm
+  clang.s FASTER -10.2%
+    - =         532 us  ( 1456 B) - clang.s - test-ifdef   6.25 B/ivm  DIFFERS 1/10
+    + =         478 us  ( 1456 B) - clang.s - test-ifdef   6.25 B/ivm  DIFFERS 1/10
+  clang FASTER -2.8%
+    - =       7,208 us  ( 5600 B) - clang   - test-ifdef  24.03 B/ivm  DIFFERS 1/10
+    + =       7,003 us  ( 5600 B) - clang   - test-ifdef  24.03 B/ivm  DIFFERS 1/10
+  arm   FASTER -11.5%
+    - =         479 us  ( 1066 B) - arm     - test-ifdef   4.58 B/ivm
+    + =         424 us  ( 1066 B) - arm     - test-ifdef   4.58 B/ivm
+  ivm   cycles -0.01%
+    - =     228,251 cyc (  233 B) - ivm     - test-ifdef  182 BC
+    + =     228,233 cyc (  233 B) - ivm     - test-ifdef  182 BC
+  fix   cycles +0.07%
+    - =     306,898 cyc (  233 B) - fix     - test-ifdef
+    + =     307,099 cyc (  233 B) - fix     - test-ifdef
+== test-ifeq
+  asm   cycles +0.02%
+    - =     861,270 cyc (  583 B) - asm     - test-ifeq  DIFFERS 2/7
+    + =     861,463 cyc (  583 B) - asm     - test-ifeq  DIFFERS 2/7
+  zit   NEW, DIFFERS 2/7
+    + =      29,004 cyc ( 1753 B) - zit     - test-ifeq   3.47 B/BC   DIFFERS 2/7
+  zsim  BIGGER +94 B
+    - =      83,706 cyc ( 2087 B) - zpjit   - test-ifeq   3.58 B/ivm  DIFFERS 2/7
+    + =      83,402 cyc ( 2181 B) - zsim    - test-ifeq   3.74 B/ivm  DIFFERS 2/7
+  arm-Or FASTER -4.6%
+    - =         502 us  ( 2457 B) - arm-Or  - test-ifeq   4.21 B/ivm  DIFFERS 2/7
+    + =         479 us  ( 2457 B) - arm-Or  - test-ifeq   4.21 B/ivm  DIFFERS 2/7
+  clang.s FASTER -13.1%
+    - =         557 us  ( 1696 B) - clang.s - test-ifeq   2.91 B/ivm  DIFFERS 2/7
+    + =         484 us  ( 1696 B) - clang.s - test-ifeq   2.91 B/ivm  DIFFERS 2/7
+  clang FASTER -3.3%
+    - =       7,341 us  ( 5744 B) - clang   - test-ifeq   9.85 B/ivm  DIFFERS 2/7
+    + =       7,098 us  ( 5744 B) - clang   - test-ifeq   9.85 B/ivm  DIFFERS 2/7
+  arm   FASTER -20.2%
+    - =         589 us  ( 2665 B) - arm     - test-ifeq   4.57 B/ivm  DIFFERS 2/7
+    + =         470 us  ( 2665 B) - arm     - test-ifeq   4.57 B/ivm  DIFFERS 2/7
+  ivm   cycles -0.16%
+    - =   1,428,468 cyc (  583 B) - ivm     - test-ifeq  505 BC  DIFFERS 2/7
+    + =   1,426,214 cyc (  583 B) - ivm     - test-ifeq  505 BC  DIFFERS 2/7
+  fix   cycles +0.03%
+    - =     835,302 cyc (  583 B) - fix     - test-ifeq  DIFFERS 2/7
+    + =     835,590 cyc (  583 B) - fix     - test-ifeq  DIFFERS 2/7
+== test-incdec
+  asm   cycles +0.02%
+    - =     664,928 cyc (  875 B) - asm     - test-incdec
+    + =     665,055 cyc (  875 B) - asm     - test-incdec
+  zit   NEW
+    + =       4,372 cyc ( 1776 B) - zit     - test-incdec   2.20 B/BC 
+  zsim  BIGGER +94 B, FASTER -29.2%
+    - =      81,755 cyc ( 2215 B) - zpjit   - test-incdec   2.53 B/ivm
+    + =      57,845 cyc ( 2309 B) - zsim    - test-incdec   2.64 B/ivm
+  arm-Or FASTER -11.8%
+    - =         561 us  ( 2753 B) - arm-Or  - test-incdec   3.15 B/ivm  DIFFERS 2/24
+    + =         495 us  ( 2753 B) - arm-Or  - test-incdec   3.15 B/ivm  DIFFERS 2/24
+  clang.s FASTER -11.5%
+    - =         529 us  ( 2224 B) - clang.s - test-incdec   2.54 B/ivm
+    + =         468 us  ( 2224 B) - clang.s - test-incdec   2.54 B/ivm
+  clang FASTER -5.7%
+    - =       7,172 us  ( 6272 B) - clang   - test-incdec   7.17 B/ivm
+    + =       6,761 us  ( 6272 B) - clang   - test-incdec   7.17 B/ivm
+  arm   FASTER -9.3%
+    - =         538 us  ( 3113 B) - arm     - test-incdec   3.56 B/ivm  DIFFERS 2/24
+    + =         488 us  ( 3113 B) - arm     - test-incdec   3.56 B/ivm  DIFFERS 2/24
+  ivm   cycles -0.06%
+    - =     635,545 cyc (  875 B) - ivm     - test-incdec  807 BC
+    + =     635,163 cyc (  875 B) - ivm     - test-incdec  807 BC
+  fix   cycles +0.08%
+    - =     661,124 cyc (  875 B) - fix     - test-incdec
+    + =     661,653 cyc (  875 B) - fix     - test-incdec
+== test-io-printnum-in-c
+  pc-O0 NEW
+    + =      71,529 ops (  126 B) - pc-O0   - test-io-printnum-in-c  81 BC
+  asm   NEW
+    + =   9,641,272 cyc (  120 B) - asm     - test-io-printnum-in-c
+  zit   NEW
+    + =     581,044 cyc (  238 B) - zit     - test-io-printnum-in-c   3.17 B/BC 
+  zsim  NEW
+    + =   6,370,621 cyc (  674 B) - zsim    - test-io-printnum-in-c   5.62 B/ivm
+  ztap  NEW
+    + =       norun cyc (  567 B) - ztap    - test-io-printnum-in-c   4.72 B/ivm
+  cc65  NEW
+    + =   6,333,718 cyc ( 1154 B) - cc65    - test-io-printnum-in-c   9.62 B/ivm
+  oscar NEW
+    + =   1,275,727 cyc (  441 B) - oscar   - test-io-printnum-in-c   3.67 B/ivm
+  arm-Or NEW
+    + =       1,386 us  (  658 B) - arm-Or  - test-io-printnum-in-c   5.48 B/ivm
+  clang.s NEW
+    + =       1,367 us  ( 1016 B) - clang.s - test-io-printnum-in-c   8.47 B/ivm
+  clang NEW
+    + =       7,270 us  ( 5352 B) - clang   - test-io-printnum-in-c  44.60 B/ivm
+  arm   NEW
+    + =       1,422 us  (  730 B) - arm     - test-io-printnum-in-c   6.08 B/ivm
+  ivm   NEW
+    + =  18,355,335 cyc (  120 B) - ivm     - test-io-printnum-in-c  75 BC
+  fix   NEW
+    + =   8,951,631 cyc (  120 B) - fix     - test-io-printnum-in-c
+  jit   NEW
+    + =     641,320 cyc (  277 B) - jit     - test-io-printnum-in-c   3.69 B/BC 
+== test-io-putchar
+  pc-O0 NEW
+    + =      20,580 ops (   83 B) - pc-O0   - test-io-putchar  45 BC
+  asm   NEW
+    + =   3,806,648 cyc (   79 B) - asm     - test-io-putchar
+  zit   NEW
+    + =     239,143 cyc (  100 B) - zit     - test-io-putchar   2.44 B/BC 
+  zsim  NEW
+    + =     497,455 cyc (  350 B) - zsim    - test-io-putchar   4.43 B/ivm
+  ztap  NEW
+    + =       norun cyc (  271 B) - ztap    - test-io-putchar   3.43 B/ivm
+  cc65  NEW
+    + =   2,209,190 cyc (  557 B) - cc65    - test-io-putchar   7.05 B/ivm
+  oscar NEW
+    + =     233,358 cyc (  229 B) - oscar   - test-io-putchar   2.90 B/ivm
+  arm-Or NEW
+    + =       1,479 us  (  529 B) - arm-Or  - test-io-putchar   6.70 B/ivm
+  clang.s NEW
+    + =       1,459 us  (  928 B) - clang.s - test-io-putchar  11.75 B/ivm
+  clang NEW
+    + =       7,085 us  ( 4440 B) - clang   - test-io-putchar  56.20 B/ivm
+  arm   NEW
+    + =       1,515 us  (  569 B) - arm     - test-io-putchar   7.20 B/ivm
+  ivm   NEW
+    + =   8,603,668 cyc (   79 B) - ivm     - test-io-putchar  41 BC
+  fix   NEW
+    + =   3,424,942 cyc (   79 B) - fix     - test-io-putchar
+  jit   NEW
+    + =     280,483 cyc (  124 B) - jit     - test-io-putchar   3.02 B/BC 
+== test-io-putn
+  pc-O0 NEW
+    + =       4,329 ops (   72 B) - pc-O0   - test-io-putn  38 BC
+  asm   NEW
+    + =   6,251,433 cyc (   69 B) - asm     - test-io-putn
+  zit   NEW
+    + =      42,836 cyc (   81 B) - zit     - test-io-putn   2.31 B/BC 
+  zsim  NEW
+    + =   1,337,252 cyc (  394 B) - zsim    - test-io-putn   5.71 B/ivm
+  ztap  NEW
+    + =       norun cyc (  287 B) - ztap    - test-io-putn   4.16 B/ivm
+  cc65  NEW
+    + =   6,299,998 cyc (  904 B) - cc65    - test-io-putn  13.10 B/ivm
+  oscar NEW
+    + =   1,351,778 cyc (  472 B) - oscar   - test-io-putn   6.84 B/ivm
+  arm-Or NEW
+    + =         788 us  (  738 B) - arm-Or  - test-io-putn  10.70 B/ivm
+  clang.s NEW
+    + =         797 us  ( 1120 B) - clang.s - test-io-putn  16.23 B/ivm
+  clang NEW
+    + =       7,047 us  ( 5016 B) - clang   - test-io-putn  72.70 B/ivm
+  arm   NEW
+    + =         774 us  (  762 B) - arm     - test-io-putn  11.04 B/ivm
+  ivm   NEW
+    + =   6,998,450 cyc (   69 B) - ivm     - test-io-putn  35 BC
+  fix   NEW
+    + =   6,213,401 cyc (   69 B) - fix     - test-io-putn
+  jit   NEW
+    + =      47,912 cyc (   97 B) - jit     - test-io-putn   2.77 B/BC 
+== test-io-puts
+  pc-O0 NEW
+    + =         307 ops (   97 B) - pc-O0   - test-io-puts  65 BC
+  asm   NEW
+    + =   2,258,053 cyc (   94 B) - asm     - test-io-puts
+  zit   NEW
+    + =       3,952 cyc (   90 B) - zit     - test-io-puts   1.45 B/BC 
+  zsim  NEW
+    + =      82,018 cyc (  324 B) - zsim    - test-io-puts   3.45 B/ivm
+  ztap  NEW
+    + =       norun cyc (  245 B) - ztap    - test-io-puts   2.61 B/ivm
+  cc65  NEW
+    + =     101,556 cyc ( 1014 B) - cc65    - test-io-puts  10.79 B/ivm
+  oscar NEW, DIFFERS 100/100
+    + =     167,932 cyc (  284 B) - oscar   - test-io-puts   3.02 B/ivm  DIFFERS 100/100
+  arm-Or NEW
+    + =         470 us  (  569 B) - arm-Or  - test-io-puts   6.05 B/ivm
+  clang.s NEW
+    + =         476 us  ( 1000 B) - clang.s - test-io-puts  10.64 B/ivm
+  clang NEW
+    + =       6,861 us  ( 5176 B) - clang   - test-io-puts  55.06 B/ivm
+  arm   NEW
+    + =         466 us  (  577 B) - arm     - test-io-puts   6.14 B/ivm
+  ivm   NEW
+    + =   2,439,437 cyc (   94 B) - ivm     - test-io-puts  62 BC
+  fix   NEW
+    + =   2,260,693 cyc (   94 B) - fix     - test-io-puts
+  jit   NEW
+    + =       4,458 cyc (   98 B) - jit     - test-io-puts   1.58 B/BC 
+== test-io-putz
+  pc-O0 NEW
+    + =         207 ops (   97 B) - pc-O0   - test-io-putz  65 BC
+  asm   NEW
+    + =   2,256,153 cyc (   94 B) - asm     - test-io-putz
+  zit   NEW
+    + =       3,152 cyc (   86 B) - zit     - test-io-putz   1.39 B/BC 
+  zsim  NEW
+    + =      76,318 cyc (  320 B) - zsim    - test-io-putz   3.40 B/ivm
+  ztap  NEW
+    + =       norun cyc (  241 B) - ztap    - test-io-putz   2.56 B/ivm
+  cc65  NEW
+    + =   2,451,656 cyc (  878 B) - cc65    - test-io-putz   9.34 B/ivm
+  oscar NEW
+    + =     210,432 cyc (  281 B) - oscar   - test-io-putz   2.99 B/ivm
+  arm-Or NEW
+    + =         427 us  (  561 B) - arm-Or  - test-io-putz   5.97 B/ivm
+  clang.s NEW
+    + =         460 us  ( 1056 B) - clang.s - test-io-putz  11.23 B/ivm
+  clang NEW
+    + =       6,930 us  ( 5192 B) - clang   - test-io-putz  55.23 B/ivm
+  arm   NEW
+    + =         482 us  (  569 B) - arm     - test-io-putz   6.05 B/ivm
+  ivm   NEW
+    + =   2,433,737 cyc (   94 B) - ivm     - test-io-putz  62 BC
+  fix   NEW
+    + =   2,258,793 cyc (   94 B) - fix     - test-io-putz
+  jit   NEW
+    + =       3,658 cyc (   94 B) - jit     - test-io-putz   1.52 B/BC 
+== test-io-write
+  pc-O0 NEW
+    + =         308 ops (  107 B) - pc-O0   - test-io-write  25 BC
+  asm   NEW
+    + =     369,644 cyc (  104 B) - asm     - test-io-write
+  zit   NEW
+    + =       5,752 cyc (   60 B) - zit     - test-io-write   2.73 B/BC 
+  zsim  NEW
+    + =      11,068 cyc (  353 B) - zsim    - test-io-write   3.39 B/ivm
+  ztap  NEW
+    + =       norun cyc (  161 B) - ztap    - test-io-write   1.55 B/ivm
+  cc65  NEW
+    + =   2,429,226 cyc (  984 B) - cc65    - test-io-write   9.46 B/ivm
+  oscar NEW
+    + =     239,568 cyc (  310 B) - oscar   - test-io-write   2.98 B/ivm
+  arm-Or NEW
+    + =         432 us  ( 1222 B) - arm-Or  - test-io-write  11.75 B/ivm
+  clang.s NEW
+    + =       1,626 us  ( 1024 B) - clang.s - test-io-write   9.85 B/ivm
+  clang NEW
+    + =       7,165 us  ( 5168 B) - clang   - test-io-write  49.69 B/ivm
+  arm   NEW
+    + =         476 us  ( 1222 B) - arm     - test-io-write  11.75 B/ivm
+  ivm   NEW
+    + =     433,264 cyc (  104 B) - ivm     - test-io-write  22 BC
+  fix   NEW, DIFFERS 100/100
+    + =     198,474 cyc (  104 B) - fix     - test-io-write  DIFFERS 100/100
+  jit   NEW
+    + =       6,458 cyc (   70 B) - jit     - test-io-write   3.18 B/BC 
+== test-logic
+  asm   cycles +0.02%
+    - =     361,263 cyc (  425 B) - asm     - test-logic
+    + =     361,318 cyc (  425 B) - asm     - test-logic
+  zit   NEW
+    + =       2,460 cyc ( 1611 B) - zit     - test-logic   4.28 B/BC 
+  zsim  BIGGER +94 B
+    - =      17,960 cyc ( 1849 B) - zpjit   - test-logic   4.35 B/ivm
+    + =      18,012 cyc ( 1943 B) - zsim    - test-logic   4.57 B/ivm
+  arm-Or FASTER -20.0%
+    - =         521 us  ( 2353 B) - arm-Or  - test-logic   5.54 B/ivm
+    + =         417 us  ( 2353 B) - arm-Or  - test-logic   5.54 B/ivm
+  clang.s FASTER -16.1%
+    - =         571 us  ( 1376 B) - clang.s - test-logic   3.24 B/ivm
+    + =         479 us  ( 1376 B) - clang.s - test-logic   3.24 B/ivm
+  clang FASTER -3.9%
+    - =       7,498 us  ( 5320 B) - clang   - test-logic  12.52 B/ivm
+    + =       7,202 us  ( 5320 B) - clang   - test-logic  12.52 B/ivm
+  arm   FASTER -5.7%
+    - =         493 us  ( 2569 B) - arm     - test-logic   6.04 B/ivm
+    + =         465 us  ( 2569 B) - arm     - test-logic   6.04 B/ivm
+  ivm   cycles -0.13%
+    - =     296,046 cyc (  425 B) - ivm     - test-logic  376 BC
+    + =     295,666 cyc (  425 B) - ivm     - test-logic  376 BC
+  fix   cycles +0.05%
+    - =     359,257 cyc (  425 B) - fix     - test-logic
+    + =     359,428 cyc (  425 B) - fix     - test-logic
+== test-loop-count
+  asm   cycles -0.00%
+    - =   2,225,712 cyc (   71 B) - asm     - test-loop-count
+    + =   2,225,694 cyc (   71 B) - asm     - test-loop-count
+  zit   NEW
+    + =     270,494 cyc (   82 B) - zit     - test-loop-count   2.10 B/BC 
+  zsim  BIGGER +94 B, FASTER -4.0%
+    - =     284,396 cyc (  297 B) - zpjit   - test-loop-count   4.18 B/ivm
+    + =     273,126 cyc (  391 B) - zsim    - test-loop-count   5.51 B/ivm
+  arm-Or FASTER -10.1%
+    - =         493 us  (  698 B) - arm-Or  - test-loop-count   9.83 B/ivm
+    + =         443 us  (  698 B) - arm-Or  - test-loop-count   9.83 B/ivm
+  clang.s SLOWER +1.3%
+    - =         460 us  ( 1136 B) - clang.s - test-loop-count  16.00 B/ivm
+    + =         466 us  ( 1136 B) - clang.s - test-loop-count  16.00 B/ivm
+  clang FASTER -7.3%
+    - =       7,716 us  ( 5112 B) - clang   - test-loop-count  72.00 B/ivm
+    + =       7,156 us  ( 5112 B) - clang   - test-loop-count  72.00 B/ivm
+  arm   FASTER -11.6%
+    - =         526 us  (  722 B) - arm     - test-loop-count  10.17 B/ivm
+    + =         465 us  (  722 B) - arm     - test-loop-count  10.17 B/ivm
+  ivm   cycles -0.29%
+    - =  10,327,813 cyc (   71 B) - ivm     - test-loop-count  39 BC
+    + =  10,297,842 cyc (   71 B) - ivm     - test-loop-count  39 BC
+  fix   cycles +0.00%
+    - =   2,015,623 cyc (   71 B) - fix     - test-loop-count
+    + =   2,015,719 cyc (   71 B) - fix     - test-loop-count
+== test-loop-down
+  asm   cycles -0.00%
+    - =   3,605,461 cyc (   75 B) - asm     - test-loop-down
+    + =   3,605,440 cyc (   75 B) - asm     - test-loop-down
+  zit   NEW
+    + =     450,243 cyc (   93 B) - zit     - test-loop-down   2.27 B/BC 
+  zsim  BIGGER +94 B
+    - =     453,510 cyc (  308 B) - zpjit   - test-loop-down   4.11 B/ivm
+    + =     452,453 cyc (  402 B) - zsim    - test-loop-down   5.36 B/ivm
+  arm-Or FASTER -19.0%
+    - =         525 us  (  706 B) - arm-Or  - test-loop-down   9.41 B/ivm
+    + =         425 us  (  706 B) - arm-Or  - test-loop-down   9.41 B/ivm
+  clang.s SLOWER +7.1%
+    - =         439 us  ( 1136 B) - clang.s - test-loop-down  15.15 B/ivm
+    + =         470 us  ( 1136 B) - clang.s - test-loop-down  15.15 B/ivm
+  clang FASTER -4.5%
+    - =       7,081 us  ( 5112 B) - clang   - test-loop-down  68.16 B/ivm
+    + =       6,765 us  ( 5112 B) - clang   - test-loop-down  68.16 B/ivm
+  arm   FASTER -22.7%
+    - =         591 us  (  730 B) - arm     - test-loop-down   9.73 B/ivm
+    + =         457 us  (  730 B) - arm     - test-loop-down   9.73 B/ivm
+  ivm   cycles -0.47%
+    - =  10,656,959 cyc (   75 B) - ivm     - test-loop-down  41 BC
+    + =  10,606,987 cyc (   75 B) - ivm     - test-loop-down  41 BC
+  fix   cycles +0.00%
+    - =   2,865,182 cyc (   75 B) - fix     - test-loop-down
+    + =   2,865,276 cyc (   75 B) - fix     - test-loop-down
+== test-loop-for-acc
+  asm   cycles -0.00%
+    - =   2,548,869 cyc (   78 B) - asm     - test-loop-for-acc
+    + =   2,548,848 cyc (   78 B) - asm     - test-loop-for-acc
+  zit   NEW
+    + =     390,350 cyc (   99 B) - zit     - test-loop-for-acc   2.25 B/BC 
+  zsim  BIGGER +94 B, FASTER -2.8%
+    - =     404,442 cyc (  314 B) - zpjit   - test-loop-for-acc   4.03 B/ivm
+    + =     393,030 cyc (  408 B) - zsim    - test-loop-for-acc   5.23 B/ivm
+  arm-Or FASTER -6.7%
+    - =         477 us  (  722 B) - arm-Or  - test-loop-for-acc   9.26 B/ivm
+    + =         445 us  (  722 B) - arm-Or  - test-loop-for-acc   9.26 B/ivm
+  clang.s SLOWER +6.1%
+    - =         446 us  ( 1136 B) - clang.s - test-loop-for-acc  14.56 B/ivm
+    + =         473 us  ( 1136 B) - clang.s - test-loop-for-acc  14.56 B/ivm
+  clang FASTER -8.6%
+    - =       7,523 us  ( 5112 B) - clang   - test-loop-for-acc  65.54 B/ivm
+    + =       6,875 us  ( 5112 B) - clang   - test-loop-for-acc  65.54 B/ivm
+  arm   FASTER -12.9%
+    - =         528 us  (  746 B) - arm     - test-loop-for-acc   9.56 B/ivm
+    + =         460 us  (  746 B) - arm     - test-loop-for-acc   9.56 B/ivm
+  ivm   cycles -0.09%
+    - =  11,080,270 cyc (   78 B) - ivm     - test-loop-for-acc  44 BC
+    + =  11,070,298 cyc (   78 B) - ivm     - test-loop-for-acc  44 BC
+  fix   cycles +0.00%
+    - =   2,308,765 cyc (   78 B) - fix     - test-loop-for-acc
+    + =   2,308,863 cyc (   78 B) - fix     - test-loop-for-acc
+== test-loop-for-le-expr
+  asm   cycles -0.00%
+    - =   2,552,986 cyc (   90 B) - asm     - test-loop-for-le-expr
+    + =   2,552,959 cyc (   90 B) - asm     - test-loop-for-le-expr
+  zit   NEW
+    + =     450,298 cyc (  112 B) - zit     - test-loop-for-le-expr   2.07 B/BC 
+  zsim  BIGGER +94 B
+    - =     454,744 cyc (  327 B) - zpjit   - test-loop-for-le-expr   3.63 B/ivm
+    + =     453,048 cyc (  421 B) - zsim    - test-loop-for-le-expr   4.68 B/ivm
+  arm-Or FASTER -15.4%
+    - =         505 us  (  738 B) - arm-Or  - test-loop-for-le-expr   8.20 B/ivm
+    + =         427 us  (  738 B) - arm-Or  - test-loop-for-le-expr   8.20 B/ivm
+  clang.s SLOWER +1.5%
+    - =         473 us  ( 1144 B) - clang.s - test-loop-for-le-expr  12.71 B/ivm
+    + =         480 us  ( 1144 B) - clang.s - test-loop-for-le-expr  12.71 B/ivm
+  clang FASTER -4.3%
+    - =       7,400 us  ( 5128 B) - clang   - test-loop-for-le-expr  56.98 B/ivm
+    + =       7,085 us  ( 5128 B) - clang   - test-loop-for-le-expr  56.98 B/ivm
+  arm   FASTER -11.3%
+    - =         556 us  (  778 B) - arm     - test-loop-for-le-expr   8.64 B/ivm
+    + =         493 us  (  778 B) - arm     - test-loop-for-le-expr   8.64 B/ivm
+  ivm   cycles -0.09%
+    - =  11,082,959 cyc (   90 B) - ivm     - test-loop-for-le-expr  54 BC
+    + =  11,072,984 cyc (   90 B) - ivm     - test-loop-for-le-expr  54 BC
+  fix   cycles +0.00%
+    - =   2,312,822 cyc (   90 B) - fix     - test-loop-for-le-expr
+    + =   2,312,924 cyc (   90 B) - fix     - test-loop-for-le-expr
+== test-loop-for-le
+  asm   cycles -0.00%
+    - =   2,548,384 cyc (   77 B) - asm     - test-loop-for-le
+    + =   2,548,363 cyc (   77 B) - asm     - test-loop-for-le
+  zit   NEW
+    + =     390,350 cyc (   98 B) - zit     - test-loop-for-le   2.28 B/BC 
+  zsim  BIGGER +94 B, FASTER -2.8%
+    - =     404,359 cyc (  313 B) - zpjit   - test-loop-for-le   4.06 B/ivm
+    + =     393,018 cyc (  407 B) - zsim    - test-loop-for-le   5.29 B/ivm
+  arm-Or FASTER -14.2%
+    - =         499 us  (  722 B) - arm-Or  - test-loop-for-le   9.38 B/ivm
+    + =         428 us  (  722 B) - arm-Or  - test-loop-for-le   9.38 B/ivm
+  clang.s SLOWER +10.2%
+    - =         442 us  ( 1136 B) - clang.s - test-loop-for-le  14.75 B/ivm
+    + =         487 us  ( 1136 B) - clang.s - test-loop-for-le  14.75 B/ivm
+  clang cycles -0.74%
+    - =       7,136 us  ( 5112 B) - clang   - test-loop-for-le  66.39 B/ivm
+    + =       7,083 us  ( 5112 B) - clang   - test-loop-for-le  66.39 B/ivm
+  arm   FASTER -9.1%
+    - =         547 us  (  746 B) - arm     - test-loop-for-le   9.69 B/ivm
+    + =         497 us  (  746 B) - arm     - test-loop-for-le   9.69 B/ivm
+  ivm   cycles -0.09%
+    - =  11,079,763 cyc (   77 B) - ivm     - test-loop-for-le  43 BC
+    + =  11,069,791 cyc (   77 B) - ivm     - test-loop-for-le  43 BC
+  fix   cycles +0.00%
+    - =   2,308,290 cyc (   77 B) - fix     - test-loop-for-le
+    + =   2,308,387 cyc (   77 B) - fix     - test-loop-for-le
+== test-loop-for-lt
+  asm   cycles -0.00%
+    - =   2,548,395 cyc (   77 B) - asm     - test-loop-for-lt
+    + =   2,548,374 cyc (   77 B) - asm     - test-loop-for-lt
+  zit   NEW
+    + =     390,350 cyc (   98 B) - zit     - test-loop-for-lt   2.28 B/BC 
+  zsim  BIGGER +94 B, FASTER -2.8%
+    - =     404,359 cyc (  313 B) - zpjit   - test-loop-for-lt   4.06 B/ivm
+    + =     393,018 cyc (  407 B) - zsim    - test-loop-for-lt   5.29 B/ivm
+  arm-Or FASTER -14.3%
+    - =         497 us  (  722 B) - arm-Or  - test-loop-for-lt   9.38 B/ivm
+    + =         426 us  (  722 B) - arm-Or  - test-loop-for-lt   9.38 B/ivm
+  clang.s SLOWER +6.8%
+    - =         454 us  ( 1136 B) - clang.s - test-loop-for-lt  14.75 B/ivm
+    + =         485 us  ( 1136 B) - clang.s - test-loop-for-lt  14.75 B/ivm
+  clang FASTER -4.4%
+    - =       7,408 us  ( 5112 B) - clang   - test-loop-for-lt  66.39 B/ivm
+    + =       7,080 us  ( 5112 B) - clang   - test-loop-for-lt  66.39 B/ivm
+  arm   FASTER -6.9%
+    - =         539 us  (  746 B) - arm     - test-loop-for-lt   9.69 B/ivm
+    + =         502 us  (  746 B) - arm     - test-loop-for-lt   9.69 B/ivm
+  ivm   cycles -0.09%
+    - =  11,079,753 cyc (   77 B) - ivm     - test-loop-for-lt  43 BC
+    + =  11,069,782 cyc (   77 B) - ivm     - test-loop-for-lt  43 BC
+  fix   cycles +0.00%
+    - =   2,308,291 cyc (   77 B) - fix     - test-loop-for-lt
+    + =   2,308,388 cyc (   77 B) - fix     - test-loop-for-lt
+== test-loop-for-pluseq
+  asm   cycles -0.00%
+    - =   2,550,242 cyc (   81 B) - asm     - test-loop-for-pluseq
+    + =   2,550,221 cyc (   81 B) - asm     - test-loop-for-pluseq
+  zit   NEW
+    + =     390,350 cyc (  102 B) - zit     - test-loop-for-pluseq   2.17 B/BC 
+  zsim  BIGGER +94 B, FASTER -2.9%
+    - =     404,691 cyc (  317 B) - zpjit   - test-loop-for-pluseq   3.91 B/ivm
+    + =     393,066 cyc (  411 B) - zsim    - test-loop-for-pluseq   5.07 B/ivm
+  arm-Or FASTER -19.5%
+    - =         522 us  (  722 B) - arm-Or  - test-loop-for-pluseq   8.91 B/ivm
+    + =         420 us  (  722 B) - arm-Or  - test-loop-for-pluseq   8.91 B/ivm
+  clang.s SLOWER +8.2%
+    - =         452 us  ( 1144 B) - clang.s - test-loop-for-pluseq  14.12 B/ivm
+    + =         489 us  ( 1144 B) - clang.s - test-loop-for-pluseq  14.12 B/ivm
+  clang FASTER -4.1%
+    - =       7,351 us  ( 5128 B) - clang   - test-loop-for-pluseq  63.31 B/ivm
+    + =       7,051 us  ( 5128 B) - clang   - test-loop-for-pluseq  63.31 B/ivm
+  arm   FASTER -8.5%
+    - =         539 us  (  746 B) - arm     - test-loop-for-pluseq   9.21 B/ivm
+    + =         493 us  (  746 B) - arm     - test-loop-for-pluseq   9.21 B/ivm
+  ivm   cycles -0.09%
+    - =  11,081,779 cyc (   81 B) - ivm     - test-loop-for-pluseq  47 BC
+    + =  11,071,809 cyc (   81 B) - ivm     - test-loop-for-pluseq  47 BC
+  fix   cycles +0.00%
+    - =   2,310,138 cyc (   81 B) - fix     - test-loop-for-pluseq
+    + =   2,310,239 cyc (   81 B) - fix     - test-loop-for-pluseq
+== test-loop-for-var
+  asm   cycles -0.00%
+    - =   2,548,932 cyc (   81 B) - asm     - test-loop-for-var
+    + =   2,548,911 cyc (   81 B) - asm     - test-loop-for-var
+  zit   NEW
+    + =     430,296 cyc (  105 B) - zit     - test-loop-for-var   2.23 B/BC 
+  zsim  BIGGER +94 B
+    - =     434,388 cyc (  320 B) - zpjit   - test-loop-for-var   3.95 B/ivm
+    + =     432,976 cyc (  414 B) - zsim    - test-loop-for-var   5.11 B/ivm
+  arm-Or FASTER -16.1%
+    - =         504 us  (  722 B) - arm-Or  - test-loop-for-var   8.91 B/ivm
+    + =         423 us  (  722 B) - arm-Or  - test-loop-for-var   8.91 B/ivm
+  clang.s cycles +0.41%
+    - =         482 us  ( 1136 B) - clang.s - test-loop-for-var  14.02 B/ivm
+    + =         484 us  ( 1136 B) - clang.s - test-loop-for-var  14.02 B/ivm
+  clang FASTER -6.5%
+    - =       7,566 us  ( 5112 B) - clang   - test-loop-for-var  63.11 B/ivm
+    + =       7,075 us  ( 5112 B) - clang   - test-loop-for-var  63.11 B/ivm
+  arm   FASTER -8.8%
+    - =         537 us  (  754 B) - arm     - test-loop-for-var   9.31 B/ivm
+    + =         490 us  (  754 B) - arm     - test-loop-for-var   9.31 B/ivm
+  ivm   cycles -0.09%
+    - =  11,080,715 cyc (   81 B) - ivm     - test-loop-for-var  47 BC
+    + =  11,070,743 cyc (   81 B) - ivm     - test-loop-for-var  47 BC
+  fix   cycles +0.00%
+    - =   2,308,814 cyc (   81 B) - fix     - test-loop-for-var
+    + =   2,308,912 cyc (   81 B) - fix     - test-loop-for-var
+== test-loop-postdec
+  asm   cycles -0.00%
+    - =   3,798,602 cyc (   84 B) - asm     - test-loop-postdec
+    + =   3,798,581 cyc (   84 B) - asm     - test-loop-postdec
+  zit   NEW
+    + =     500,263 cyc (  109 B) - zit     - test-loop-postdec   2.18 B/BC 
+  zsim  BIGGER +94 B
+    - =     504,356 cyc (  324 B) - zpjit   - test-loop-postdec   3.86 B/ivm
+    + =     502,943 cyc (  418 B) - zsim    - test-loop-postdec   4.98 B/ivm
+  arm-Or FASTER -29.5%
+    - =         545 us  (  722 B) - arm-Or  - test-loop-postdec   8.60 B/ivm
+    + =         384 us  (  722 B) - arm-Or  - test-loop-postdec   8.60 B/ivm
+  clang.s cycles +0.43%
+    - =         470 us  ( 1136 B) - clang.s - test-loop-postdec  13.52 B/ivm
+    + =         472 us  ( 1136 B) - clang.s - test-loop-postdec  13.52 B/ivm
+  clang FASTER -4.0%
+    - =       7,326 us  ( 5112 B) - clang   - test-loop-postdec  60.86 B/ivm
+    + =       7,036 us  ( 5112 B) - clang   - test-loop-postdec  60.86 B/ivm
+  arm   FASTER -6.6%
+    - =         542 us  (  754 B) - arm     - test-loop-postdec   8.98 B/ivm
+    + =         506 us  (  754 B) - arm     - test-loop-postdec   8.98 B/ivm
+  ivm   cycles -0.61%
+    - =  11,550,704 cyc (   84 B) - ivm     - test-loop-postdec  50 BC
+    + =  11,480,728 cyc (   84 B) - ivm     - test-loop-postdec  50 BC
+  fix   cycles +0.00%
+    - =   3,088,313 cyc (   84 B) - fix     - test-loop-postdec
+    + =   3,088,411 cyc (   84 B) - fix     - test-loop-postdec
+== test-loop-while-count
+  asm   cycles -0.00%
+    - =   3,438,507 cyc (   79 B) - asm     - test-loop-while-count
+    + =   3,438,489 cyc (   79 B) - asm     - test-loop-while-count
+  zit   NEW
+    + =     270,494 cyc (   88 B) - zit     - test-loop-while-count   1.87 B/BC 
+  zsim  BIGGER +94 B, FASTER -4.1%
+    - =     284,894 cyc (  303 B) - zpjit   - test-loop-while-count   3.84 B/ivm
+    + =     273,198 cyc (  397 B) - zsim    - test-loop-while-count   5.03 B/ivm
+  arm-Or FASTER -24.4%
+    - =         561 us  (  706 B) - arm-Or  - test-loop-while-count   8.94 B/ivm
+    + =         424 us  (  706 B) - arm-Or  - test-loop-while-count   8.94 B/ivm
+  clang.s SLOWER +4.4%
+    - =         450 us  ( 1144 B) - clang.s - test-loop-while-count  14.48 B/ivm
+    + =         470 us  ( 1144 B) - clang.s - test-loop-while-count  14.48 B/ivm
+  clang FASTER -7.7%
+    - =       7,734 us  ( 5128 B) - clang   - test-loop-while-count  64.91 B/ivm
+    + =       7,141 us  ( 5128 B) - clang   - test-loop-while-count  64.91 B/ivm
+  arm   FASTER -15.1%
+    - =         588 us  (  722 B) - arm     - test-loop-while-count   9.14 B/ivm
+    + =         499 us  (  722 B) - arm     - test-loop-while-count   9.14 B/ivm
+  ivm   cycles -0.51%
+    - =  11,730,923 cyc (   79 B) - ivm     - test-loop-while-count  47 BC
+    + =  11,670,953 cyc (   79 B) - ivm     - test-loop-while-count  47 BC
+  fix   cycles +0.00%
+    - =   2,667,825 cyc (   79 B) - fix     - test-loop-while-count
+    + =   2,667,927 cyc (   79 B) - fix     - test-loop-while-count
+== test-loop-while-expr
+  asm   cycles -0.00%
+    - =   4,960,953 cyc (   88 B) - asm     - test-loop-while-expr
+    + =   4,960,929 cyc (   88 B) - asm     - test-loop-while-expr
+  zit   NEW
+    + =     580,302 cyc (  110 B) - zit     - test-loop-while-expr   2.12 B/BC 
+  zsim  BIGGER +94 B
+    - =     584,643 cyc (  325 B) - zpjit   - test-loop-while-expr   3.69 B/ivm
+    + =     583,018 cyc (  419 B) - zsim    - test-loop-while-expr   4.76 B/ivm
+  arm-Or FASTER -1.0%
+    - =         498 us  (  722 B) - arm-Or  - test-loop-while-expr   8.20 B/ivm
+    + =         493 us  (  722 B) - arm-Or  - test-loop-while-expr   8.20 B/ivm
+  clang.s SLOWER +4.7%
+    - =         465 us  ( 1144 B) - clang.s - test-loop-while-expr  13.00 B/ivm
+    + =         487 us  ( 1144 B) - clang.s - test-loop-while-expr  13.00 B/ivm
+  clang FASTER -3.7%
+    - =       7,247 us  ( 5128 B) - clang   - test-loop-while-expr  58.27 B/ivm
+    + =       6,982 us  ( 5128 B) - clang   - test-loop-while-expr  58.27 B/ivm
+  arm   FASTER -3.9%
+    - =         561 us  (  754 B) - arm     - test-loop-while-expr   8.57 B/ivm
+    + =         539 us  (  754 B) - arm     - test-loop-while-expr   8.57 B/ivm
+  ivm   cycles -0.62%
+    - =  16,222,250 cyc (   88 B) - ivm     - test-loop-while-expr  52 BC
+    + =  16,122,272 cyc (   88 B) - ivm     - test-loop-while-expr  52 BC
+  fix   cycles +0.00%
+    - =   4,140,670 cyc (   88 B) - fix     - test-loop-while-expr
+    + =   4,140,771 cyc (   88 B) - fix     - test-loop-while-expr
+== test-loop-while
+  asm   cycles -0.00%
+    - =   3,757,942 cyc (   78 B) - asm     - test-loop-while
+    + =   3,757,921 cyc (   78 B) - asm     - test-loop-while
+  zit   NEW
+    + =     390,350 cyc (   97 B) - zit     - test-loop-while   2.20 B/BC 
+  zsim  BIGGER +94 B, FASTER -2.8%
+    - =     404,276 cyc (  312 B) - zpjit   - test-loop-while   4.00 B/ivm
+    + =     393,006 cyc (  406 B) - zsim    - test-loop-while   5.21 B/ivm
+  arm-Or FASTER -10.4%
+    - =         510 us  (  714 B) - arm-Or  - test-loop-while   9.15 B/ivm
+    + =         457 us  (  714 B) - arm-Or  - test-loop-while   9.15 B/ivm
+  clang.s FASTER -6.7%
+    - =         504 us  ( 1136 B) - clang.s - test-loop-while  14.56 B/ivm
+    + =         470 us  ( 1136 B) - clang.s - test-loop-while  14.56 B/ivm
+  clang cycles +0.31%
+    - =       7,030 us  ( 5112 B) - clang   - test-loop-while  65.54 B/ivm
+    + =       7,052 us  ( 5112 B) - clang   - test-loop-while  65.54 B/ivm
+  arm   FASTER -4.1%
+    - =         512 us  (  730 B) - arm     - test-loop-while   9.36 B/ivm
+    + =         491 us  (  730 B) - arm     - test-loop-while   9.36 B/ivm
+  ivm   cycles -0.40%
+    - =  12,479,314 cyc (   78 B) - ivm     - test-loop-while  44 BC
+    + =  12,429,342 cyc (   78 B) - ivm     - test-loop-while  44 BC
+  fix   cycles +0.00%
+    - =   2,957,245 cyc (   78 B) - fix     - test-loop-while
+    + =   2,957,341 cyc (   78 B) - fix     - test-loop-while
+== test-loops
+  asm   cycles +0.03%
+    - =   1,992,544 cyc ( 1073 B) - asm     - test-loops  DIFFERS 4/19
+    + =   1,993,075 cyc ( 1073 B) - asm     - test-loops  DIFFERS 4/19
+  zit   NEW, DIFFERS 4/19
+    + =     154,168 cyc ( 3102 B) - zit     - test-loops   3.13 B/BC   DIFFERS 4/19
+  zsim  BIGGER +94 B, FASTER -1.4%
+    - =     267,726 cyc ( 3541 B) - zpjit   - test-loops   3.30 B/ivm  DIFFERS 4/19
+    + =     263,958 cyc ( 3635 B) - zsim    - test-loops   3.39 B/ivm  DIFFERS 4/19
+  arm-Or FASTER -15.3%
+    - =         707 us  ( 4305 B) - arm-Or  - test-loops   4.01 B/ivm  DIFFERS 4/19
+    + =         599 us  ( 4305 B) - arm-Or  - test-loops   4.01 B/ivm  DIFFERS 4/19
+  clang.s FASTER -8.2%
+    - =         674 us  ( 5168 B) - clang.s - test-loops   4.82 B/ivm  DIFFERS 4/19
+    + =         619 us  ( 5168 B) - clang.s - test-loops   4.82 B/ivm  DIFFERS 4/19
+  clang FASTER -9.6%
+    - =       7,795 us  ( 9112 B) - clang   - test-loops   8.49 B/ivm  DIFFERS 4/19
+    + =       7,048 us  ( 9112 B) - clang   - test-loops   8.49 B/ivm  DIFFERS 4/19
+  arm   FASTER -3.0%
+    - =         659 us  ( 4865 B) - arm     - test-loops   4.53 B/ivm  DIFFERS 4/19
+    + =         639 us  ( 4865 B) - arm     - test-loops   4.53 B/ivm  DIFFERS 4/19
+  ivm   cycles -0.16%
+    - =   5,055,251 cyc ( 1073 B) - ivm     - test-loops  992 BC  DIFFERS 4/19
+    + =   5,047,305 cyc ( 1073 B) - ivm     - test-loops  992 BC  DIFFERS 4/19
+  fix   cycles +0.03%
+    - =   1,876,668 cyc ( 1073 B) - fix     - test-loops  DIFFERS 4/19
+    + =   1,877,270 cyc ( 1073 B) - fix     - test-loops  DIFFERS 4/19
+== test-memset
+  asm   cycles -0.00%
+    - =   4,793,346 cyc (  416 B) - asm     - test-memset
+    + =   4,793,283 cyc (  416 B) - asm     - test-memset
+  zit   NEW
+    + =     619,336 cyc (  971 B) - zit     - test-memset   3.00 B/BC 
+  zsim  BIGGER +94 B
+    - =     729,276 cyc ( 1410 B) - zpjit   - test-memset   3.39 B/ivm
+    + =     727,316 cyc ( 1504 B) - zsim    - test-memset   3.62 B/ivm
+  arm-Or FASTER -20.7%
+    - =         581 us  ( 1946 B) - arm-Or  - test-memset   4.68 B/ivm  DIFFERS 2/15
+    + =         461 us  ( 1946 B) - arm-Or  - test-memset   4.68 B/ivm  DIFFERS 2/15
+  clang.s FASTER -9.2%
+    - =         607 us  ( 2912 B) - clang.s - test-memset   7.00 B/ivm  DIFFERS 2/15
+    + =         551 us  ( 2912 B) - clang.s - test-memset   7.00 B/ivm  DIFFERS 2/15
+  clang FASTER -10.2%
+    - =       7,888 us  ( 7208 B) - clang   - test-memset  17.33 B/ivm  DIFFERS 2/15
+    + =       7,086 us  ( 7208 B) - clang   - test-memset  17.33 B/ivm  DIFFERS 2/15
+  arm   FASTER -6.3%
+    - =         590 us  ( 2114 B) - arm     - test-memset   5.08 B/ivm  DIFFERS 2/15
+    + =         553 us  ( 2114 B) - arm     - test-memset   5.08 B/ivm  DIFFERS 2/15
+  ivm   cycles -0.60%
+    - =  14,026,813 cyc (  416 B) - ivm     - test-memset  324 BC
+    + =  13,942,722 cyc (  416 B) - ivm     - test-memset  324 BC
+  fix   cycles +0.00%
+    - =   3,761,988 cyc (  416 B) - fix     - test-memset
+    + =   3,762,120 cyc (  416 B) - fix     - test-memset
+== test-nullread
+  asm   cycles -0.00%
+    - =     195,187 cyc (   52 B) - asm     - test-nullread
+    + =     195,178 cyc (   52 B) - asm     - test-nullread
+  zit   NEW
+    + =          77 cyc (   52 B) - zit     - test-nullread   2.26 B/BC 
+  zsim  BIGGER +94 B, FASTER -37.7%
+    - =       1,662 cyc (  265 B) - zpjit   - test-nullread   5.10 B/ivm
+    + =       1,035 cyc (  359 B) - zsim    - test-nullread   6.90 B/ivm
+  clang.s FASTER -4.8%
+    - =         477 us  ( 1128 B) - clang.s - test-nullread  21.69 B/ivm
+    + =         454 us  ( 1128 B) - clang.s - test-nullread  21.69 B/ivm
+  clang cycles -0.40%
+    - =       7,425 us  ( 5096 B) - clang   - test-nullread  98.00 B/ivm  DIFFERS 1/2
+    + =       7,395 us  ( 5096 B) - clang   - test-nullread  98.00 B/ivm  DIFFERS 1/2
+  ivm   cycles +0.03%
+    - =     119,903 cyc (   52 B) - ivm     - test-nullread  23 BC
+    + =     119,934 cyc (   52 B) - ivm     - test-nullread  23 BC
+  fix   cycles +0.05%
+    - =     195,006 cyc (   52 B) - fix     - test-nullread
+    + =     195,097 cyc (   52 B) - fix     - test-nullread
+== test-number-err
+  clang.s FASTER -6.0%
+    - =         486 us  ( 1024 B) - clang.s - test-number-err  DIFFERS 1/1
+    + =         457 us  ( 1024 B) - clang.s - test-number-err  DIFFERS 1/1
+  clang FASTER -7.0%
+    - =       7,738 us  ( 4920 B) - clang   - test-number-err  DIFFERS 1/1
+    + =       7,196 us  ( 4920 B) - clang   - test-number-err  DIFFERS 1/1
+== test-nums
+  asm   cycles +0.01%
+    - =     293,221 cyc (  145 B) - asm     - test-nums
+    + =     293,248 cyc (  145 B) - asm     - test-nums
+  zit   NEW
+    + =         321 cyc (  252 B) - zit     - test-nums   2.33 B/BC 
+  zsim  BIGGER +94 B, FASTER -21.0%
+    - =      21,169 cyc (  465 B) - zpjit   - test-nums   3.21 B/ivm
+    + =      16,723 cyc (  559 B) - zsim    - test-nums   3.86 B/ivm
+  arm-Or FASTER -17.5%
+    - =         513 us  (  898 B) - arm-Or  - test-nums   6.19 B/ivm
+    + =         423 us  (  898 B) - arm-Or  - test-nums   6.19 B/ivm
+  clang.s FASTER -6.9%
+    - =         507 us  ( 1488 B) - clang.s - test-nums  10.26 B/ivm
+    + =         472 us  ( 1488 B) - clang.s - test-nums  10.26 B/ivm
+  clang FASTER -6.5%
+    - =       7,552 us  ( 5432 B) - clang   - test-nums  37.46 B/ivm
+    + =       7,062 us  ( 5432 B) - clang   - test-nums  37.46 B/ivm
+  arm   FASTER -5.3%
+    - =         506 us  (  898 B) - arm     - test-nums   6.19 B/ivm
+    + =         479 us  (  898 B) - arm     - test-nums   6.19 B/ivm
+  ivm   cycles -0.01%
+    - =     219,091 cyc (  145 B) - ivm     - test-nums  108 BC
+    + =     219,075 cyc (  145 B) - ivm     - test-nums  108 BC
+  fix   cycles +0.05%
+    - =     292,837 cyc (  145 B) - fix     - test-nums
+    + =     292,998 cyc (  145 B) - fix     - test-nums
+== test-opts
+  asm   cycles -0.00%
+    - =   9,066,435 cyc (  366 B) - asm     - test-opts  DIFFERS 12/14
+    + =   9,066,380 cyc (  366 B) - asm     - test-opts  DIFFERS 12/14
+  zit   NEW, DIFFERS 12/14
+    + =   1,348,136 cyc (  835 B) - zit     - test-opts   2.68 B/BC   DIFFERS 12/14
+  zsim  BIGGER +94 B
+    - =   1,373,282 cyc ( 1274 B) - zpjit   - test-opts   3.48 B/ivm  DIFFERS 12/14
+    + =   1,365,342 cyc ( 1368 B) - zsim    - test-opts   3.74 B/ivm  DIFFERS 12/14
+  arm-Or FASTER -18.1%
+    - =         663 us  ( 1673 B) - arm-Or  - test-opts   4.57 B/ivm  DIFFERS 12/14
+    + =         543 us  ( 1673 B) - arm-Or  - test-opts   4.57 B/ivm  DIFFERS 12/14
+  clang.s FASTER -15.2%
+    - =         551 us  ( 1720 B) - clang.s - test-opts   4.70 B/ivm  DIFFERS 12/14
+    + =         467 us  ( 1720 B) - clang.s - test-opts   4.70 B/ivm  DIFFERS 12/14
+  clang FASTER -2.9%
+    - =       7,265 us  ( 5656 B) - clang   - test-opts  15.45 B/ivm  DIFFERS 12/14
+    + =       7,051 us  ( 5656 B) - clang   - test-opts  15.45 B/ivm  DIFFERS 12/14
+  arm   FASTER -30.6%
+    - =         801 us  ( 1825 B) - arm     - test-opts   4.99 B/ivm  DIFFERS 12/14
+    + =         556 us  ( 1825 B) - arm     - test-opts   4.99 B/ivm  DIFFERS 12/14
+  ivm   cycles -0.38%
+    - =  43,747,205 cyc (  366 B) - ivm     - test-opts  312 BC  DIFFERS 12/14
+    + =  43,579,754 cyc (  366 B) - ivm     - test-opts  312 BC  DIFFERS 12/14
+  fix   cycles +0.00%
+    - =   8,133,058 cyc (  366 B) - fix     - test-opts  DIFFERS 12/14
+    + =   8,133,263 cyc (  366 B) - fix     - test-opts  DIFFERS 12/14
+== test-peekpoke
+  asm   cycles -0.02%
+    - =     267,247 cyc (  206 B) - asm     - test-peekpoke
+    + =     267,195 cyc (  206 B) - asm     - test-peekpoke
+  zit   NEW
+    + =         387 cyc (  309 B) - zit     - test-peekpoke   1.98 B/BC 
+  zsim  BIGGER +94 B, FASTER -42.3%
+    - =      11,075 cyc (  748 B) - zpjit   - test-peekpoke   3.63 B/ivm
+    + =       6,390 cyc (  842 B) - zsim    - test-peekpoke   4.09 B/ivm
+  arm-Or FASTER -6.0%
+    - =         532 us  ( 1113 B) - arm-Or  - test-peekpoke   5.40 B/ivm
+    + =         500 us  ( 1113 B) - arm-Or  - test-peekpoke   5.40 B/ivm
+  arm   FASTER -29.3%
+    - =         576 us  ( 1193 B) - arm     - test-peekpoke   5.79 B/ivm
+    + =         407 us  ( 1193 B) - arm     - test-peekpoke   5.79 B/ivm
+  ivm   cycles -0.01%
+    - =     182,726 cyc (  206 B) - ivm     - test-peekpoke  156 BC
+    + =     182,709 cyc (  206 B) - ivm     - test-peekpoke  156 BC
+  fix   cycles +0.06%
+    - =     266,620 cyc (  206 B) - fix     - test-peekpoke
+    + =     266,778 cyc (  206 B) - fix     - test-peekpoke
+== test-peval
+  asm   cycles -0.01%
+    - =     511,874 cyc (  595 B) - asm     - test-peval
+    + =     511,805 cyc (  595 B) - asm     - test-peval
+  zit   NEW
+    + =       1,567 cyc ( 1028 B) - zit     - test-peval   2.17 B/BC 
+  zsim  DIFFS GONE, BIGGER +96 B, FASTER -34.2%
+    - =      39,331 cyc ( 1358 B) - zpjit   - test-peval   2.28 B/ivm  DIFFERS 1/30
+    + =      25,893 cyc ( 1454 B) - zsim    - test-peval   2.44 B/ivm
+  ztap  BIGGER +2 B
+    - =       norun cyc ( 1345 B) - ztap    - test-peval   2.26 B/ivm
+    + =       norun cyc ( 1347 B) - ztap    - test-peval   2.26 B/ivm
+  arm-Or SMALLER -16 B, FASTER -32.6%
+    - =         571 us  ( 2081 B) - arm-Or  - test-peval   3.50 B/ivm
+    + =         385 us  ( 2065 B) - arm-Or  - test-peval   3.47 B/ivm
+  clang.s FASTER -9.2%
+    - =         553 us  ( 2272 B) - clang.s - test-peval   3.82 B/ivm
+    + =         502 us  ( 2272 B) - clang.s - test-peval   3.82 B/ivm
+  clang SLOWER +2.4%
+    - =       6,990 us  ( 6328 B) - clang   - test-peval  10.64 B/ivm
+    + =       7,158 us  ( 6328 B) - clang   - test-peval  10.64 B/ivm
+  arm   SMALLER -16 B, FASTER -11.9%
+    - =         572 us  ( 2121 B) - arm     - test-peval   3.56 B/ivm
+    + =         504 us  ( 2105 B) - arm     - test-peval   3.54 B/ivm
+  ivm   cycles -0.01%
+    - =     424,690 cyc (  595 B) - ivm     - test-peval  473 BC
+    + =     424,627 cyc (  595 B) - ivm     - test-peval  473 BC
+  fix   cycles +0.07%
+    - =     510,002 cyc (  595 B) - fix     - test-peval
+    + =     510,361 cyc (  595 B) - fix     - test-peval
+  jit   DIFFS GONE, BIGGER +4 B, SLOWER +40.9%
+    - =       1,230 cyc ( 1135 B) - hjit    - test-peval   2.40 B/BC   DIFFERS 1/30
+    + =       1,733 cyc ( 1139 B) - jit     - test-peval   2.41 B/BC 
+== test-pluseq
+  asm   cycles -0.00%
+    - =     365,646 cyc (  429 B) - asm     - test-pluseq
+    + =     365,634 cyc (  429 B) - asm     - test-pluseq
+  zit   NEW
+    + =       1,224 cyc (  884 B) - zit     - test-pluseq   2.41 B/BC 
+  zsim  BIGGER +94 B, FASTER -29.7%
+    - =      26,117 cyc ( 1323 B) - zpjit   - test-pluseq   3.08 B/ivm
+    + =      18,353 cyc ( 1417 B) - zsim    - test-pluseq   3.30 B/ivm
+  arm-Or FASTER -18.3%
+    - =         619 us  ( 1649 B) - arm-Or  - test-pluseq   3.84 B/ivm  DIFFERS 4/8
+    + =         506 us  ( 1649 B) - arm-Or  - test-pluseq   3.84 B/ivm  DIFFERS 4/8
+  clang.s FASTER -15.9%
+    - =         603 us  ( 1544 B) - clang.s - test-pluseq   3.60 B/ivm  DIFFERS 2/8
+    + =         507 us  ( 1544 B) - clang.s - test-pluseq   3.60 B/ivm  DIFFERS 2/8
+  clang SLOWER +15.1%
+    - =       6,940 us  ( 5536 B) - clang   - test-pluseq  12.90 B/ivm  DIFFERS 2/8
+    + =       7,988 us  ( 5536 B) - clang   - test-pluseq  12.90 B/ivm  DIFFERS 2/8
+  arm   FASTER -12.2%
+    - =         599 us  ( 1897 B) - arm     - test-pluseq   4.42 B/ivm  DIFFERS 4/8
+    + =         526 us  ( 1897 B) - arm     - test-pluseq   4.42 B/ivm  DIFFERS 4/8
+  ivm   cycles -0.04%
+    - =     287,307 cyc (  429 B) - ivm     - test-pluseq  367 BC
+    + =     287,190 cyc (  429 B) - ivm     - test-pluseq  367 BC
+  fix   cycles +0.06%
+    - =     364,074 cyc (  429 B) - fix     - test-pluseq
+    + =     364,301 cyc (  429 B) - fix     - test-pluseq
+== test-precedence
+  asm   cycles +0.02%
+    - =     568,466 cyc (  774 B) - asm     - test-precedence
+    + =     568,585 cyc (  774 B) - asm     - test-precedence
+  zit   NEW
+    + =       2,920 cyc ( 1934 B) - zit     - test-precedence   2.67 B/BC 
+  zsim  BIGGER +94 B, FASTER -24.8%
+    - =      61,700 cyc ( 2284 B) - zpjit   - test-precedence   2.95 B/ivm
+    + =      46,385 cyc ( 2378 B) - zsim    - test-precedence   3.07 B/ivm
+  arm-Or FASTER -21.5%
+    - =         613 us  ( 2489 B) - arm-Or  - test-precedence   3.22 B/ivm
+    + =         481 us  ( 2489 B) - arm-Or  - test-precedence   3.22 B/ivm
+  clang.s FASTER -24.6%
+    - =         619 us  ( 1952 B) - clang.s - test-precedence   2.52 B/ivm
+    + =         467 us  ( 1952 B) - clang.s - test-precedence   2.52 B/ivm
+  clang cycles +0.43%
+    - =       7,203 us  ( 6112 B) - clang   - test-precedence   7.90 B/ivm
+    + =       7,234 us  ( 6112 B) - clang   - test-precedence   7.90 B/ivm
+  arm   FASTER -10.4%
+    - =         598 us  ( 2889 B) - arm     - test-precedence   3.73 B/ivm
+    + =         536 us  ( 2889 B) - arm     - test-precedence   3.73 B/ivm
+  ivm   cycles -0.03%
+    - =     517,747 cyc (  774 B) - ivm     - test-precedence  725 BC
+    + =     517,566 cyc (  774 B) - ivm     - test-precedence  725 BC
+  fix   cycles +0.08%
+    - =     565,691 cyc (  774 B) - fix     - test-precedence
+    + =     566,119 cyc (  774 B) - fix     - test-precedence
+== test-printf-asm
+  lib   BIGGER +111 B
+    - =      45,245 cyc ( 2163 B) - lib     - test-printf-asm
+    + =      45,224 cyc ( 2274 B) - lib     - test-printf-asm
+== test-printf
+  clang SLOWER +6.4%
+    - =       6,981 us  ( 5120 B) - clang   - test-printf
+    + =       7,429 us  ( 5120 B) - clang   - test-printf
+== test-qsort
+  asm   cycles -0.00%
+    - = 156,789,114 cyc (  404 B) - asm     - test-qsort
+    + = 156,789,040 cyc (  404 B) - asm     - test-qsort
+  zit   NEW
+    + =  35,116,489 cyc ( 1478 B) - zit     - test-qsort   4.14 B/BC 
+  zsim  BIGGER +94 B
+    - =  35,251,533 cyc ( 1941 B) - zpjit   - test-qsort   4.80 B/ivm
+    + =  35,333,786 cyc ( 2035 B) - zsim    - test-qsort   5.04 B/ivm
+  arm-Or SLOWER +6.3%
+    - =       1,544 us  ( 1745 B) - arm-Or  - test-qsort   4.32 B/ivm  DIFFERS 1/1
+    + =       1,641 us  ( 1745 B) - arm-Or  - test-qsort   4.32 B/ivm  DIFFERS 1/1
+  clang.s SLOWER +6.5%
+    - =       1,242 us  ( 2032 B) - clang.s - test-qsort   5.03 B/ivm  DIFFERS 1/1
+    + =       1,323 us  ( 2032 B) - clang.s - test-qsort   5.03 B/ivm  DIFFERS 1/1
+  clang SLOWER +1.6%
+    - =       7,870 us  ( 6040 B) - clang   - test-qsort  14.95 B/ivm  DIFFERS 1/1
+    + =       7,999 us  ( 6040 B) - clang   - test-qsort  14.95 B/ivm  DIFFERS 1/1
+  arm   SLOWER +6.2%
+    - =       2,218 us  ( 2137 B) - arm     - test-qsort   5.29 B/ivm  DIFFERS 1/1
+    + =       2,356 us  ( 2137 B) - arm     - test-qsort   5.29 B/ivm  DIFFERS 1/1
+  ivm   cycles -0.37%
+    - = 521,743,168 cyc (  404 B) - ivm     - test-qsort  357 BC
+    + = 519,817,654 cyc (  404 B) - ivm     - test-qsort  357 BC
+  fix   cycles +0.00%
+    - = 135,959,753 cyc (  404 B) - fix     - test-qsort
+    + = 135,959,890 cyc (  404 B) - fix     - test-qsort
+== test-shiftrules
+  asm   cycles +0.00%
+    - =     345,028 cyc (  282 B) - asm     - test-shiftrules  DIFFERS 8/10
+    + =     345,039 cyc (  282 B) - asm     - test-shiftrules  DIFFERS 8/10
+  zit   NEW, DIFFERS 8/10
+    + =         774 cyc (  428 B) - zit     - test-shiftrules   1.84 B/BC   DIFFERS 8/10
+  zsim  BIGGER +94 B, FASTER -33.3%
+    - =      27,964 cyc (  656 B) - zpjit   - test-shiftrules   2.33 B/ivm  DIFFERS 8/10
+    + =      18,642 cyc (  750 B) - zsim    - test-shiftrules   2.66 B/ivm  DIFFERS 8/10
+  arm-Or FASTER -17.8%
+    - =         510 us  ( 1153 B) - arm-Or  - test-shiftrules   4.09 B/ivm  DIFFERS 8/10
+    + =         419 us  ( 1153 B) - arm-Or  - test-shiftrules   4.09 B/ivm  DIFFERS 8/10
+  clang.s FASTER -21.9%
+    - =         553 us  ( 1408 B) - clang.s - test-shiftrules   4.99 B/ivm  DIFFERS 8/10
+    + =         432 us  ( 1408 B) - clang.s - test-shiftrules   4.99 B/ivm  DIFFERS 8/10
+  clang SLOWER +7.1%
+    - =       7,005 us  ( 5416 B) - clang   - test-shiftrules  19.21 B/ivm  DIFFERS 8/10
+    + =       7,501 us  ( 5416 B) - clang   - test-shiftrules  19.21 B/ivm  DIFFERS 8/10
+  arm   FASTER -23.8%
+    - =         562 us  ( 1201 B) - arm     - test-shiftrules   4.26 B/ivm  DIFFERS 8/10
+    + =         428 us  ( 1201 B) - arm     - test-shiftrules   4.26 B/ivm  DIFFERS 8/10
+  fix   cycles +0.07%
+    - =     344,333 cyc (  282 B) - fix     - test-shiftrules  DIFFERS 8/10
+    + =     344,561 cyc (  282 B) - fix     - test-shiftrules  DIFFERS 8/10
+== test-shifts
+  asm   cycles +0.02%
+    - =   1,046,412 cyc ( 1221 B) - asm     - test-shifts
+    + =   1,046,607 cyc ( 1221 B) - asm     - test-shifts
+  zit   NEW
+    + =       5,047 cyc ( 2560 B) - zit     - test-shifts   2.22 B/BC 
+  zsim  BIGGER +94 B, FASTER -24.6%
+    - =     170,910 cyc ( 2785 B) - zpjit   - test-shifts   2.28 B/ivm
+    + =     128,936 cyc ( 2879 B) - zsim    - test-shifts   2.36 B/ivm
+  arm-Or FASTER -29.6%
+    - =         663 us  ( 3209 B) - arm-Or  - test-shifts   2.63 B/ivm  DIFFERS 4/18
+    + =         467 us  ( 3209 B) - arm-Or  - test-shifts   2.63 B/ivm  DIFFERS 4/18
+  clang.s FASTER -25.2%
+    - =         631 us  ( 2528 B) - clang.s - test-shifts   2.07 B/ivm  DIFFERS 4/18
+    + =         472 us  ( 2528 B) - clang.s - test-shifts   2.07 B/ivm  DIFFERS 4/18
+  clang SLOWER +4.9%
+    - =       7,103 us  ( 6640 B) - clang   - test-shifts   5.44 B/ivm  DIFFERS 4/18
+    + =       7,451 us  ( 6640 B) - clang   - test-shifts   5.44 B/ivm  DIFFERS 4/18
+  arm   FASTER -28.9%
+    - =         644 us  ( 3553 B) - arm     - test-shifts   2.91 B/ivm  DIFFERS 4/18
+    + =         458 us  ( 3553 B) - arm     - test-shifts   2.91 B/ivm  DIFFERS 4/18
+  ivm   cycles -0.02%
+    - =   1,028,805 cyc ( 1221 B) - ivm     - test-shifts  1153 BC  DIFFERS 4/18
+    + =   1,028,578 cyc ( 1221 B) - ivm     - test-shifts  1153 BC  DIFFERS 4/18
+  fix   cycles +0.07%
+    - =   1,042,987 cyc ( 1221 B) - fix     - test-shifts
+    + =   1,043,720 cyc ( 1221 B) - fix     - test-shifts
+== test-static
+  asm   cycles -0.01%
+    - =     282,798 cyc (  167 B) - asm     - test-static
+    + =     282,775 cyc (  167 B) - asm     - test-static
+  zit   NEW
+    + =         848 cyc (  318 B) - zit     - test-static   2.92 B/BC 
+  zsim  BIGGER +94 B, FASTER -5.0%
+    - =      11,185 cyc (  546 B) - zpjit   - test-static   3.27 B/ivm
+    + =      10,626 cyc (  640 B) - zsim    - test-static   3.83 B/ivm
+  arm-Or FASTER -10.1%
+    - =         524 us  ( 1133 B) - arm-Or  - test-static   6.78 B/ivm
+    + =         471 us  ( 1133 B) - arm-Or  - test-static   6.78 B/ivm
+  clang.s FASTER -22.4%
+    - =         608 us  ( 1584 B) - clang.s - test-static   9.49 B/ivm
+    + =         472 us  ( 1584 B) - clang.s - test-static   9.49 B/ivm
+  clang SLOWER +2.2%
+    - =       7,014 us  ( 5736 B) - clang   - test-static  34.35 B/ivm
+    + =       7,171 us  ( 5736 B) - clang   - test-static  34.35 B/ivm
+  arm   FASTER -10.9%
+    - =         558 us  ( 1197 B) - arm     - test-static   7.17 B/ivm
+    + =         497 us  ( 1197 B) - arm     - test-static   7.17 B/ivm
+  ivm   cycles -0.04%
+    - =     207,958 cyc (  167 B) - ivm     - test-static  109 BC
+    + =     207,883 cyc (  167 B) - ivm     - test-static  109 BC
+  fix   cycles +0.04%
+    - =     281,759 cyc (  167 B) - fix     - test-static
+    + =     281,885 cyc (  167 B) - fix     - test-static
+== test-string
+  asm   cycles -0.00%
+    - =     380,436 cyc (  436 B) - asm     - test-string  DIFFERS 2/5
+    + =     380,426 cyc (  436 B) - asm     - test-string  DIFFERS 2/5
+  zit   NEW, DIFFERS 2/5
+    + =       2,021 cyc ( 1128 B) - zit     - test-string   4.22 B/BC   DIFFERS 2/5
+  zsim  BIGGER +108 B, FASTER -4.6%
+    - =      30,087 cyc ( 2062 B) - zpjit   - test-string   4.73 B/ivm  DIFFERS 2/5
+    + =      28,716 cyc ( 2170 B) - zsim    - test-string   4.98 B/ivm  DIFFERS 2/5
+  ztap  SMALLER -12 B
+    - =       norun cyc ( 2047 B) - ztap    - test-string   4.69 B/ivm
+    + =       norun cyc ( 2035 B) - ztap    - test-string   4.67 B/ivm
+  arm-Or BIGGER +24 B, FASTER -26.3%
+    - =         600 us  ( 2438 B) - arm-Or  - test-string   5.59 B/ivm  DIFFERS 2/5
+    + =         442 us  ( 2462 B) - arm-Or  - test-string   5.65 B/ivm  DIFFERS 2/5
+  clang.s FASTER -19.0%
+    - =         563 us  ( 3096 B) - clang.s - test-string   7.10 B/ivm  DIFFERS 2/5
+    + =         456 us  ( 3096 B) - clang.s - test-string   7.10 B/ivm  DIFFERS 2/5
+  clang SLOWER +2.2%
+    - =       7,201 us  ( 6344 B) - clang   - test-string  14.55 B/ivm  DIFFERS 2/5
+    + =       7,357 us  ( 6344 B) - clang   - test-string  14.55 B/ivm  DIFFERS 2/5
+  arm   BIGGER +24 B, FASTER -17.8%
+    - =         563 us  ( 2438 B) - arm     - test-string   5.59 B/ivm  DIFFERS 2/5
+    + =         463 us  ( 2462 B) - arm     - test-string   5.65 B/ivm  DIFFERS 2/5
+  ivm   cycles -0.06%
+    - =     305,609 cyc (  436 B) - ivm     - test-string  267 BC  DIFFERS 2/5
+    + =     305,420 cyc (  436 B) - ivm     - test-string  267 BC  DIFFERS 2/5
+  fix   cycles +0.04%
+    - =     252,947 cyc (  436 B) - fix     - test-string  DIFFERS 5/5
+    + =     253,047 cyc (  436 B) - fix     - test-string  DIFFERS 5/5
+== test-strlen-in-c
+  pc-O0 NEW
+    + =     865,012 ops (  106 B) - pc-O0   - test-strlen-in-c  50 BC
+  asm   NEW
+    + =  51,520,017 cyc (   99 B) - asm     - test-strlen-in-c
+  zit   NEW
+    + =   5,770,324 cyc (  120 B) - zit     - test-strlen-in-c   2.79 B/BC 
+  zsim  NEW
+    + =   5,772,741 cyc (  447 B) - zsim    - test-strlen-in-c   4.52 B/ivm
+  ztap  NEW
+    + =       norun cyc (  342 B) - ztap    - test-strlen-in-c   3.45 B/ivm
+  cc65  NEW
+    + =  19,666,013 cyc ( 1065 B) - cc65    - test-strlen-in-c  10.76 B/ivm
+  oscar NEW
+    + =   3,462,256 cyc (  497 B) - oscar   - test-strlen-in-c   5.02 B/ivm
+  arm-Or NEW, DIFFERS 1/1
+    + =         636 us  (  809 B) - arm-Or  - test-strlen-in-c   8.17 B/ivm  DIFFERS 1/1
+  clang.s NEW, DIFFERS 1/1
+    + =         605 us  ( 1176 B) - clang.s - test-strlen-in-c  11.88 B/ivm  DIFFERS 1/1
+  clang NEW, DIFFERS 1/1
+    + =       7,506 us  ( 5288 B) - clang   - test-strlen-in-c  53.41 B/ivm  DIFFERS 1/1
+  arm   NEW, DIFFERS 1/1
+    + =       1,025 us  (  849 B) - arm     - test-strlen-in-c   8.58 B/ivm  DIFFERS 1/1
+  ivm   NEW
+    + = 161,659,646 cyc (   99 B) - ivm     - test-strlen-in-c  43 BC
+  fix   NEW
+    + =  41,880,010 cyc (   99 B) - fix     - test-strlen-in-c
+  jit   NEW
+    + =   8,390,369 cyc (  154 B) - jit     - test-strlen-in-c   3.58 B/BC 
+== test-strlen
+  pc-O0 NEW
+    + =      80,013 ops (   93 B) - pc-O0   - test-strlen  40 BC
+  asm   NEW
+    + =   8,540,163 cyc (   90 B) - asm     - test-strlen
+  zit   NEW
+    + =     830,260 cyc (   87 B) - zit     - test-strlen   2.35 B/BC 
+  zsim  NEW
+    + =   2,932,578 cyc ( 1064 B) - zsim    - test-strlen  11.82 B/ivm
+  ztap  NEW
+    + =       norun cyc (  929 B) - ztap    - test-strlen  10.32 B/ivm
+  cc65  NEW
+    + =   5,620,978 cyc ( 1019 B) - cc65    - test-strlen  11.32 B/ivm
+  oscar NEW
+    + =   2,447,256 cyc (  491 B) - oscar   - test-strlen   5.46 B/ivm
+  arm-Or NEW, DIFFERS 1/1
+    + =         636 us  ( 1225 B) - arm-Or  - test-strlen  13.61 B/ivm  DIFFERS 1/1
+  clang.s NEW, DIFFERS 1/1
+    + =         641 us  ( 1288 B) - clang.s - test-strlen  14.31 B/ivm  DIFFERS 1/1
+  clang NEW, DIFFERS 1/1
+    + =       7,319 us  ( 5184 B) - clang   - test-strlen  57.60 B/ivm  DIFFERS 1/1
+  arm   NEW, DIFFERS 1/1
+    + =         757 us  ( 1249 B) - arm     - test-strlen  13.88 B/ivm  DIFFERS 1/1
+  ivm   NEW
+    + =  21,838,099 cyc (   90 B) - ivm     - test-strlen  37 BC
+  fix   NEW
+    + =   7,150,142 cyc (   90 B) - fix     - test-strlen
+  jit   NEW
+    + =     970,323 cyc (  107 B) - jit     - test-strlen   2.89 B/BC 
+== test-struct
+  clang.s FASTER -24.2%
+    - =         662 us  ( 3080 B) - clang.s - test-struct
+    + =         502 us  ( 3080 B) - clang.s - test-struct
+  clang SLOWER +1.7%
+    - =       7,229 us  ( 7320 B) - clang   - test-struct
+    + =       7,352 us  ( 7320 B) - clang   - test-struct
+== test-swap
+  asm   cycles +0.00%
+    - =     378,156 cyc (  404 B) - asm     - test-swap
+    + =     378,170 cyc (  404 B) - asm     - test-swap
+  zit   NEW
+    + =       3,368 cyc ( 1153 B) - zit     - test-swap   3.28 B/BC 
+  zsim  BIGGER +94 B, FASTER -26.0%
+    - =      32,029 cyc ( 1592 B) - zpjit   - test-swap   3.94 B/ivm
+    + =      23,704 cyc ( 1686 B) - zsim    - test-swap   4.17 B/ivm
+  arm-Or FASTER -30.3%
+    - =         591 us  ( 1761 B) - arm-Or  - test-swap   4.36 B/ivm
+    + =         412 us  ( 1761 B) - arm-Or  - test-swap   4.36 B/ivm
+  clang.s FASTER -30.2%
+    - =         589 us  ( 1632 B) - clang.s - test-swap   4.04 B/ivm
+    + =         411 us  ( 1632 B) - clang.s - test-swap   4.04 B/ivm
+  clang SLOWER +2.2%
+    - =       7,166 us  ( 5632 B) - clang   - test-swap  13.94 B/ivm
+    + =       7,323 us  ( 5632 B) - clang   - test-swap  13.94 B/ivm
+  arm   FASTER -23.3%
+    - =         572 us  ( 1873 B) - arm     - test-swap   4.64 B/ivm
+    + =         439 us  ( 1873 B) - arm     - test-swap   4.64 B/ivm
+  ivm   cycles -0.04%
+    - =     326,514 cyc (  404 B) - ivm     - test-swap  352 BC
+    + =     326,382 cyc (  404 B) - ivm     - test-swap  352 BC
+  fix   cycles +0.06%
+    - =     376,227 cyc (  404 B) - fix     - test-swap
+    + =     376,470 cyc (  404 B) - fix     - test-swap
+== test-ternary
+  asm   cycles -0.02%
+    - =     313,787 cyc (  384 B) - asm     - test-ternary
+    + =     313,716 cyc (  384 B) - asm     - test-ternary
+  zit   NEW
+    + =       1,083 cyc (  961 B) - zit     - test-ternary   3.04 B/BC 
+  zsim  BIGGER +94 B, FASTER -2.4%
+    - =      10,930 cyc ( 1185 B) - zpjit   - test-ternary   3.09 B/ivm
+    + =      10,666 cyc ( 1279 B) - zsim    - test-ternary   3.33 B/ivm
+  arm-Or FASTER -34.3%
+    - =         604 us  ( 1721 B) - arm-Or  - test-ternary   4.48 B/ivm
+    + =         397 us  ( 1721 B) - arm-Or  - test-ternary   4.48 B/ivm
+  clang.s FASTER -12.3%
+    - =         567 us  ( 1280 B) - clang.s - test-ternary   3.33 B/ivm
+    + =         497 us  ( 1280 B) - clang.s - test-ternary   3.33 B/ivm
+  clang FASTER -1.0%
+    - =       7,045 us  ( 5256 B) - clang   - test-ternary  13.69 B/ivm
+    + =       6,974 us  ( 5256 B) - clang   - test-ternary  13.69 B/ivm
+  arm   FASTER -8.5%
+    - =         531 us  ( 1817 B) - arm     - test-ternary   4.73 B/ivm
+    + =         486 us  ( 1817 B) - arm     - test-ternary   4.73 B/ivm
+  ivm   cycles -0.05%
+    - =     216,057 cyc (  384 B) - ivm     - test-ternary  316 BC
+    + =     215,946 cyc (  384 B) - ivm     - test-ternary  316 BC
+  fix   cycles +0.04%
+    - =     312,165 cyc (  384 B) - fix     - test-ternary
+    + =     312,299 cyc (  384 B) - fix     - test-ternary
+== test-vnalias
+  asm   cycles -0.02%
+    - =     257,500 cyc (  140 B) - asm     - test-vnalias  DIFFERS 1/2
+    + =     257,455 cyc (  140 B) - asm     - test-vnalias  DIFFERS 1/2
+  zit   NEW, DIFFERS 2/2
+    + =       1,622 cyc (  398 B) - zit     - test-vnalias   3.98 B/BC   DIFFERS 2/2
+  zsim  BIGGER +94 B, FASTER -3.3%
+    - =       9,153 cyc (  837 B) - zpjit   - test-vnalias   5.98 B/ivm  DIFFERS 2/2
+    + =       8,855 cyc (  931 B) - zsim    - test-vnalias   6.65 B/ivm  DIFFERS 2/2
+  arm-Or FASTER -7.3%
+    - =         508 us  ( 1033 B) - arm-Or  - test-vnalias   7.38 B/ivm  DIFFERS 2/2
+    + =         471 us  ( 1033 B) - arm-Or  - test-vnalias   7.38 B/ivm  DIFFERS 2/2
+  clang.s SLOWER +4.2%
+    - =         471 us  ( 1160 B) - clang.s - test-vnalias   8.29 B/ivm  DIFFERS 2/2
+    + =         491 us  ( 1160 B) - clang.s - test-vnalias   8.29 B/ivm  DIFFERS 2/2
+  clang SLOWER +2.3%
+    - =       7,226 us  ( 4952 B) - clang   - test-vnalias  35.37 B/ivm  DIFFERS 2/2
+    + =       7,393 us  ( 4952 B) - clang   - test-vnalias  35.37 B/ivm  DIFFERS 2/2
+  arm   FASTER -20.7%
+    - =         488 us  ( 1129 B) - arm     - test-vnalias   8.06 B/ivm  DIFFERS 2/2
+    + =         387 us  ( 1129 B) - arm     - test-vnalias   8.06 B/ivm  DIFFERS 2/2
+  ivm   cycles -0.04%
+    - =     169,191 cyc (  140 B) - ivm     - test-vnalias  100 BC  DIFFERS 2/2
+    + =     169,125 cyc (  140 B) - ivm     - test-vnalias  100 BC  DIFFERS 2/2
+  fix   cycles +0.04%
+    - =     228,392 cyc (  140 B) - fix     - test-vnalias  DIFFERS 1/2
+    + =     228,480 cyc (  140 B) - fix     - test-vnalias  DIFFERS 1/2
+== test-rax-01-dummy
+  asm   cycles -0.01%
+    - =     183,374 cyc (   33 B) - asm     - test-rax-01-dummy
+    + =     183,363 cyc (   33 B) - asm     - test-rax-01-dummy
+  zit   NEW
+    + =          33 cyc (   16 B) - zit     - test-rax-01-dummy   4.00 B/BC 
+  arm-Or SLOWER +5.2%
+    - =         462 us  (  228 B) - arm-Or  - test-rax-01-dummy   6.91 B/ivm
+    + =         486 us  (  228 B) - arm-Or  - test-rax-01-dummy   6.91 B/ivm
+  arm   FASTER -25.5%
+    - =         568 us  (  228 B) - arm     - test-rax-01-dummy   6.91 B/ivm
+    + =         423 us  (  228 B) - arm     - test-rax-01-dummy   6.91 B/ivm
+  ivm   cycles +0.03%
+    - =     108,157 cyc (   33 B) - ivm     - test-rax-01-dummy  4 BC
+    + =     108,193 cyc (   33 B) - ivm     - test-rax-01-dummy  4 BC
+  fix   cycles +0.04%
+    - =     183,212 cyc (   33 B) - fix     - test-rax-01-dummy
+    + =     183,290 cyc (   33 B) - fix     - test-rax-01-dummy
+== test-rax-02-hello-world
+  asm   cycles -0.01%
+    - =     192,842 cyc (   53 B) - asm     - test-rax-02-hello-world
+    + =     192,831 cyc (   53 B) - asm     - test-rax-02-hello-world
+  zit   NEW
+    + =          39 cyc (   38 B) - zit     - test-rax-02-hello-world   1.58 B/BC 
+  zsim  BIGGER +66 B, FASTER -69.1%
+    - =       1,723 cyc (  203 B) - zpjit   - test-rax-02-hello-world   3.83 B/ivm
+    + =         532 cyc (  269 B) - zsim    - test-rax-02-hello-world   5.08 B/ivm
+  arm-Or SLOWER +12.9%
+    - =         435 us  (  428 B) - arm-Or  - test-rax-02-hello-world   8.08 B/ivm
+    + =         491 us  (  428 B) - arm-Or  - test-rax-02-hello-world   8.08 B/ivm
+  arm   FASTER -10.2%
+    - =         560 us  (  428 B) - arm     - test-rax-02-hello-world   8.08 B/ivm
+    + =         503 us  (  428 B) - arm     - test-rax-02-hello-world   8.08 B/ivm
+  ivm   cycles +0.03%
+    - =     118,476 cyc (   53 B) - ivm     - test-rax-02-hello-world  24 BC
+    + =     118,511 cyc (   53 B) - ivm     - test-rax-02-hello-world  24 BC
+  fix   cycles +0.05%
+    - =     192,680 cyc (   53 B) - fix     - test-rax-02-hello-world
+    + =     192,776 cyc (   53 B) - fix     - test-rax-02-hello-world
+== test-rax-04-memcopy
+  asm   FIXED
+    - =           - FAILED        - asm     - test-rax-04-memcopy
+    + =   3,061,995 cyc (   58 B) - asm     - test-rax-04-memcopy
+  zit   NEW
+    + =     614,574 cyc (   64 B) - zit     - test-rax-04-memcopy   2.67 B/BC 
+== test-rax-05-0xcafe
+  asm   cycles -0.03%
+    - =     219,315 cyc (  158 B) - asm     - test-rax-05-0xcafe
+    + =     219,257 cyc (  158 B) - asm     - test-rax-05-0xcafe
+  zit   NEW
+    + =         302 cyc (  224 B) - zit     - test-rax-05-0xcafe   2.67 B/BC 
+  zsim  BIGGER +66 B, FASTER -39.8%
+    - =       2,242 cyc (  417 B) - zpjit   - test-rax-05-0xcafe   2.64 B/ivm
+    + =       1,350 cyc (  483 B) - zsim    - test-rax-05-0xcafe   3.06 B/ivm
+  arm-Or FASTER -13.6%
+    - =         546 us  (  801 B) - arm-Or  - test-rax-05-0xcafe   5.07 B/ivm
+    + =         472 us  (  801 B) - arm-Or  - test-rax-05-0xcafe   5.07 B/ivm
+  arm   SLOWER +6.8%
+    - =         454 us  (  849 B) - arm     - test-rax-05-0xcafe   5.37 B/ivm
+    + =         485 us  (  849 B) - arm     - test-rax-05-0xcafe   5.37 B/ivm
+  ivm   cycles -0.01%
+    - =     136,839 cyc (  158 B) - ivm     - test-rax-05-0xcafe  84 BC
+    + =     136,822 cyc (  158 B) - ivm     - test-rax-05-0xcafe  84 BC
+  fix   cycles +0.05%
+    - =     218,749 cyc (  158 B) - fix     - test-rax-05-0xcafe
+    + =     218,850 cyc (  158 B) - fix     - test-rax-05-0xcafe
+== test-rax-12-bubble-sort
+  asm   cycles -0.00%
+    - =  32,117,155 cyc (  712 B) - asm     - test-rax-12-bubble-sort
+    + =  32,115,762 cyc (  712 B) - asm     - test-rax-12-bubble-sort
+  zit   NEW
+    + =   5,755,864 cyc (  562 B) - zit     - test-rax-12-bubble-sort   3.93 B/BC 
+  zsim  BIGGER +94 B
+    - =   7,032,601 cyc ( 1426 B) - zpjit   - test-rax-12-bubble-sort   2.00 B/ivm
+    + =   7,000,454 cyc ( 1520 B) - zsim    - test-rax-12-bubble-sort   2.13 B/ivm
+  arm-Or cycles +0.43%
+    - =         940 us  ( 3513 B) - arm-Or  - test-rax-12-bubble-sort   4.93 B/ivm
+    + =         944 us  ( 3513 B) - arm-Or  - test-rax-12-bubble-sort   4.93 B/ivm
+  arm   FASTER -8.4%
+    - =       1,233 us  ( 3665 B) - arm     - test-rax-12-bubble-sort   5.15 B/ivm
+    + =       1,129 us  ( 3665 B) - arm     - test-rax-12-bubble-sort   5.15 B/ivm
+  ivm   cycles -0.26%
+    - = 102,521,676 cyc (  712 B) - ivm     - test-rax-12-bubble-sort  143 BC
+    + = 102,254,559 cyc (  712 B) - ivm     - test-rax-12-bubble-sort  143 BC
+  fix   cycles +0.00%
+    - =  28,563,566 cyc (  712 B) - fix     - test-rax-12-bubble-sort
+    + =  28,564,562 cyc (  712 B) - fix     - test-rax-12-bubble-sort
+== test-rax-13-selection-sort
+  asm   cycles -0.01%
+    - =  21,977,390 cyc (  745 B) - asm     - test-rax-13-selection-sort
+    + =  21,975,947 cyc (  745 B) - asm     - test-rax-13-selection-sort
+  zit   NEW
+    + =   5,074,013 cyc (  626 B) - zit     - test-rax-13-selection-sort   3.62 B/BC 
+  zsim  BIGGER +94 B
+    - =   6,318,625 cyc ( 1532 B) - zpjit   - test-rax-13-selection-sort   2.06 B/ivm
+    + =   6,285,985 cyc ( 1626 B) - zsim    - test-rax-13-selection-sort   2.18 B/ivm
+  arm-Or FASTER -2.7%
+    - =         902 us  ( 3705 B) - arm-Or  - test-rax-13-selection-sort   4.97 B/ivm  DIFFERS 1/1
+    + =         878 us  ( 3705 B) - arm-Or  - test-rax-13-selection-sort   4.97 B/ivm  DIFFERS 1/1
+  arm   SLOWER +19.8%
+    - =         873 us  ( 3857 B) - arm     - test-rax-13-selection-sort   5.18 B/ivm  DIFFERS 1/1
+    + =       1,046 us  ( 3857 B) - arm     - test-rax-13-selection-sort   5.18 B/ivm  DIFFERS 1/1
+  ivm   cycles -0.29%
+    - =  68,708,332 cyc (  745 B) - ivm     - test-rax-13-selection-sort  173 BC
+    + =  68,510,632 cyc (  745 B) - ivm     - test-rax-13-selection-sort  173 BC
+  fix   cycles +0.01%
+    - =  19,237,530 cyc (  745 B) - fix     - test-rax-13-selection-sort
+    + =  19,238,527 cyc (  745 B) - fix     - test-rax-13-selection-sort
+== test-rax-14-insertion-sort
+  asm   cycles -0.01%
+    - =  19,239,658 cyc (  719 B) - asm     - test-rax-14-insertion-sort
+    + =  19,238,268 cyc (  719 B) - asm     - test-rax-14-insertion-sort
+  zit   NEW
+    + =   3,833,345 cyc (  642 B) - zit     - test-rax-14-insertion-sort   4.34 B/BC 
+  zsim  BIGGER +94 B
+    - =   5,077,838 cyc ( 1506 B) - zpjit   - test-rax-14-insertion-sort   2.09 B/ivm
+    + =   5,077,844 cyc ( 1600 B) - zsim    - test-rax-14-insertion-sort   2.23 B/ivm
+  arm-Or FASTER -13.3%
+    - =         894 us  ( 3521 B) - arm-Or  - test-rax-14-insertion-sort   4.90 B/ivm
+    + =         775 us  ( 3521 B) - arm-Or  - test-rax-14-insertion-sort   4.90 B/ivm
+  arm   FASTER -5.9%
+    - =         984 us  ( 3681 B) - arm     - test-rax-14-insertion-sort   5.12 B/ivm
+    + =         926 us  ( 3681 B) - arm     - test-rax-14-insertion-sort   5.12 B/ivm
+  ivm   cycles -0.67%
+    - =  53,570,792 cyc (  719 B) - ivm     - test-rax-14-insertion-sort  148 BC
+    + =  53,213,269 cyc (  719 B) - ivm     - test-rax-14-insertion-sort  148 BC
+  fix   cycles +0.01%
+    - =  17,199,473 cyc (  719 B) - fix     - test-rax-14-insertion-sort
+    + =  17,200,469 cyc (  719 B) - fix     - test-rax-14-insertion-sort
+== test-rax-16-quick-sort
+  pc-O0 SMALLER -3 B
+    - =      62,829 ops (  819 B) - pc-O0   - test-rax-16-quick-sort  241 BC
+    + =      62,829 ops (  816 B) - pc-O0   - test-rax-16-quick-sort  241 BC
+  asm   SMALLER -3 B, FASTER -11.5%
+    - =  10,370,758 cyc (  807 B) - asm     - test-rax-16-quick-sort
+    + =   9,180,760 cyc (  804 B) - asm     - test-rax-16-quick-sort
+  zit   NEW
+    + =     705,889 cyc (  766 B) - zit     - test-rax-16-quick-sort   3.34 B/BC 
+  zsim  DIFFS GONE, BIGGER +114 B, SLOWER +29.0%
+    - =   1,510,110 cyc ( 1640 B) - zpjit   - test-rax-16-quick-sort   2.03 B/ivm  DIFFERS 1/1
+    + =   1,947,790 cyc ( 1754 B) - zsim    - test-rax-16-quick-sort   2.18 B/ivm
+  ztap  BIGGER +20 B
+    - =       norun cyc ( 1627 B) - ztap    - test-rax-16-quick-sort   2.02 B/ivm
+    + =       norun cyc ( 1647 B) - ztap    - test-rax-16-quick-sort   2.05 B/ivm
+  arm-Or SMALLER -184 B, SLOWER +10.2%
+    - =         896 us  ( 4041 B) - arm-Or  - test-rax-16-quick-sort   5.01 B/ivm  DIFFERS 1/1
+    + =         987 us  ( 3857 B) - arm-Or  - test-rax-16-quick-sort   4.80 B/ivm  DIFFERS 1/1
+  arm   SMALLER -224 B
+    - =         942 us  ( 4329 B) - arm     - test-rax-16-quick-sort   5.36 B/ivm  DIFFERS 1/1
+    + =         942 us  ( 4105 B) - arm     - test-rax-16-quick-sort   5.11 B/ivm  DIFFERS 1/1
+  ivm   SMALLER -3 B, FASTER -5.9%
+    - =  18,859,164 cyc (  807 B) - ivm     - test-rax-16-quick-sort  229 BC
+    + =  17,752,021 cyc (  804 B) - ivm     - test-rax-16-quick-sort  229 BC
+  fix   SMALLER -3 B, FASTER -12.1%
+    - =   9,818,244 cyc (  807 B) - fix     - test-rax-16-quick-sort
+    + =   8,629,721 cyc (  804 B) - fix     - test-rax-16-quick-sort
+  jit   DIFFS GONE, BIGGER +28 B, SLOWER +182.9%
+    - =     304,749 cyc (  934 B) - hjit    - test-rax-16-quick-sort   4.08 B/BC   DIFFERS 1/1
+    + =     862,010 cyc (  962 B) - jit     - test-rax-16-quick-sort   4.20 B/BC 
+== test-rax-20-heap-sort
+  pc-O0 SMALLER -3 B
+    - =     143,748 ops (  877 B) - pc-O0   - test-rax-20-heap-sort  295 BC
+    + =     143,748 ops (  874 B) - pc-O0   - test-rax-20-heap-sort  295 BC
+  asm   SMALLER -3 B, FASTER -13.7%
+    - =  40,669,103 cyc (  871 B) - asm     - test-rax-20-heap-sort
+    + =  35,093,966 cyc (  868 B) - asm     - test-rax-20-heap-sort
+  zit   NEW
+    + =   1,452,289 cyc (  971 B) - zit     - test-rax-20-heap-sort   3.36 B/BC 
+  zsim  DIFFS GONE, BIGGER +63 B, SLOWER +56.8%
+    - =   1,720,754 cyc ( 1942 B) - zpjit   - test-rax-20-heap-sort   2.23 B/ivm  DIFFERS 1/1
+    + =   2,697,867 cyc ( 2005 B) - zsim    - test-rax-20-heap-sort   2.31 B/ivm
+  ztap  SMALLER -31 B
+    - =       norun cyc ( 1929 B) - ztap    - test-rax-20-heap-sort   2.21 B/ivm
+    + =       norun cyc ( 1898 B) - ztap    - test-rax-20-heap-sort   2.19 B/ivm
+  arm-Or SMALLER -168 B, SLOWER +35.8%
+    - =       1,024 us  ( 4321 B) - arm-Or  - test-rax-20-heap-sort   4.96 B/ivm  DIFFERS 1/1
+    + =       1,391 us  ( 4153 B) - arm-Or  - test-rax-20-heap-sort   4.78 B/ivm  DIFFERS 1/1
+  arm   SMALLER -184 B, SLOWER +38.4%
+    - =       1,021 us  ( 4593 B) - arm     - test-rax-20-heap-sort   5.27 B/ivm  DIFFERS 1/1
+    + =       1,413 us  ( 4409 B) - arm     - test-rax-20-heap-sort   5.08 B/ivm  DIFFERS 1/1
+  ivm   SMALLER -3 B, FASTER -9.3%
+    - =  54,364,744 cyc (  871 B) - ivm     - test-rax-20-heap-sort  289 BC
+    + =  49,284,462 cyc (  868 B) - ivm     - test-rax-20-heap-sort  289 BC
+  fix   SMALLER -3 B, FASTER -14.0%
+    - =  39,697,914 cyc (  871 B) - fix     - test-rax-20-heap-sort
+    + =  34,120,534 cyc (  868 B) - fix     - test-rax-20-heap-sort
+  jit   DIFFS GONE, SMALLER -13 B, SLOWER +214.2%
+    - =     546,191 cyc ( 1197 B) - hjit    - test-rax-20-heap-sort   4.14 B/BC   DIFFERS 1/1
+    + =   1,716,070 cyc ( 1184 B) - jit     - test-rax-20-heap-sort   4.10 B/BC 
+
+== summary  127 tests (114 in old)  slower > 1%  bigger > 0 B
+  bigger 103  diffs 5  slower 83
+  diffs 17  faster 305  fixed 1  smaller 45
+  new differs 19  new failed 7
+  new tests 13:
+    test-fun-proxy-clobber           ok
+    test-fun-recurse-two             ok
+    test-fun-straddle-chain-err      fails: pc pc-O0
+    test-fun-straddle-three-err      fails: pc pc-O0 clang.s clang
+    test-fun-straddle-transitive-err fails: pc pc-O0
+    test-io-printnum-in-c            ok
+    test-io-putchar                  ok
+    test-io-putn                     ok
+    test-io-puts                     fails: oscar
+    test-io-putz                     ok
+    test-io-write                    fails: fix
+    test-strlen-in-c                 fails: arm-Or clang.s clang arm
+    test-strlen                      fails: arm-Or clang.s clang arm
+
+  0:            cat ptest.out
+  ptest.result: cat ptest.result
+~/GIT/OrwinClaude_1 $ 
