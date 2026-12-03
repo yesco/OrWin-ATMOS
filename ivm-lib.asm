@@ -836,6 +836,11 @@ _ivmlib_cut2:
 NUMBUF  = $0100                         ;; 5 digits (65535), the low end
 NUMBUFN = 6                             ;; of the stack page
 
+
+
+
+
+
 ;;; ===== PADDING (sim65 only): for _opputnum's digit loop ============
 ;;;
 ;;; 13 B, never run (NOPs). Keeps _opputnum's division loop, @bit ..
@@ -851,6 +856,11 @@ NUMBUFN = 6                             ;; of the stack page
 ;;; cut 1 -2 B, retax merged into _opprintstr's end)
         .res    13, $EA
 ;;; ===== /PADDING ======================================================
+
+
+
+
+
 
 _opputnum:
         sta     tmp3                   ; AX kept for the return

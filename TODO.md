@@ -1713,6 +1713,15 @@ To see which fits best, tell me:
      cases write (id 23): buf from its slot into ptr1, the length (ACC)
      into Y / X, jsr writeXY: no args buffer, cut 1 only
 
+   - later (Jonas, 2026-12-03): the 13 B padding before _opputnum is
+     free space in every putn image: _opwrite could live there; or the
+     cut 1..4 variables (now inline by their routine: pcbuf pcx pcy in
+     putchar's code, pvframe pvfd after it, _ivmlib_heap heapend in
+     cut 4) moved there: for free
+   - test-string fails on oscar64: the test assigns string literals to
+     int variables (lines 34 67 70 73: 'u16' != 'u8[]'); oscar64 is
+     strict. Fix the test (char *), not ptest
+
 3) ivm-slot.c: a calling variant for the asm VM: R as APPLY with the
    args as slot numbers (R f a b c: the caller's slots, the callee
    lists its params). Expected faster to interpret for pass-through
