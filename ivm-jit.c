@@ -404,7 +404,8 @@ extern void   ivm_free(ivmvar p);
     SIM_opputchar, SIM_opgetchar, SIM_opputs, SIM_opprintstr,
     SIM_opmalloc, SIM_opfree, SIM_optimed,
     SIM_opmove, SIM_opstrlen, SIM_opstrcmp, SIM_opstrncmp, SIM_opmemcmp,
-    SIM_opstrchr, SIM_opmemchr, SIM_opstrcpy, SIM_opstrncpy, SIM_end
+    SIM_opstrchr, SIM_opmemchr, SIM_opstrcpy, SIM_opstrncpy, SIM_opwrite,
+    SIM_end
   };
   #define SIM_ivmlib_args  0xFDF0        // their arguments (a0 a1 a2)
   // opmemset is real 6502 code (its loop costs cycles): sim_memset[] at
@@ -3825,7 +3826,7 @@ static int sim_trap(Cpu6502 *c) {
     SIM_AX(c, t);
     break;
   case SIM_opstrcmp: case SIM_opstrncmp: case SIM_opmemcmp: case SIM_opstrchr:
-  case SIM_opmemchr: case SIM_opstrcpy: case SIM_opstrncpy:
+  case SIM_opmemchr: case SIM_opstrcpy: case SIM_opstrncpy: case SIM_opwrite:
     t = ivm_lib(cpu_mem, (uchar)(16 + c->pc - SIM_opstrcmp),
                 (word)SIM_W(SIM_ivmlib_args), (word)SIM_W(SIM_ivmlib_args + 2),
                 (word)SIM_W(SIM_ivmlib_args + 4));
@@ -4195,15 +4196,17 @@ static void arm_bc(unsigned op, unsigned to) {
 #define ARM_VADDR 0x200000u
 #define ARM_DATA  0x10000000u
 
-// K V $ x y: their lib routine (x y: by id, as ivm_libv[])
+// K V $ x y: their lib routine (x y: by id, as ivm_libv[]: the same
+// order, IVM_NLIB of them)
 static const char *arm_lib(uchar op, uchar id) {
   static const char *xy[] = {
     "_opstrcmp", "_opstrncmp", "_opmemcmp", "_opstrchr", "_opmemchr",
-    "_opstrcpy", "_opstrncpy" };
+    "_opstrcpy", "_opstrncpy", "_opwrite" };
+  typedef char xy_as_ivm_libv[sizeof xy / sizeof xy[0] == IVM_NLIB ? 1 : -1];
   if (op == 'K') return "_opgetchar";
   if (op == 'V') return "_opmove";
   if (op == '$') return "_opstrlen";
-  return id >= 16 && id < 16 + 7 ? xy[id - 16] : "_ivmlib_exit";
+  return id >= 16 && id < 16 + IVM_NLIB ? xy[id - 16] : "_ivmlib_exit";
 }
 
 // the program (ivm-image.c sets it): the blob, its code, vectors,
@@ -5020,7 +5023,7 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
     if (lc_alias && strchr("!,w)]mAVxy", op) && acc_at == ACC_AX) acc_s = 0xff;
 
     // the rules (arm_rules) for the ops they have
-    if ((op == 'x' || op == 'y') && (w < 16 || w >= 16 + 7)) { aj_bad = 1; continue; }
+    if ((op == 'x' || op == 'y') && (w < 16 || w >= 16 + IVM_NLIB)) { aj_bad = 1; continue; }
     // < = > then a zero jump or G (? between: each inverts), ACC dead on
     // both ways (fuse_branch, as the 6502's): cmp, b.cond. No 0 / 1
     if (op == '<' || op == '=' || op == '>') {

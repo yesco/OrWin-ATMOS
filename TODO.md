@@ -1694,6 +1694,25 @@ To see which fits best, tell me:
      at: what an image takes that it doesn't need, the padding (cut 1
      3 B smaller would remove it), pvio / writeXY's frame setup twice
 
+   - TODO (Jonas): revisit _opmove (memmove, V): a massive ~90 B, and
+     slow (a byte a turn, both directions, 16-bit counter via ndec)
+   - TODO (Jonas): x / y / V / $ arguments (2026-12-03): the JIT stores
+     them into _ivmlib_args (6 B, absolute, cut 6), then every routine
+     copies them (sargs) into ptr1 ptr2 tmp3/tmp4. Instead: the JIT
+     stores straight into zero page (sta zp: 2 B 3 c, not 3 B 4 c), no
+     sargs. Catches:
+     - routines that return a0 (memmove, strcpy: their d) walk ptr1:
+       the JIT sets ACC from the slot it passed instead (it knows it)
+     - the Atmos: ptr1 + 4 is ptr3 (cc65's zeropage.inc), not tmp3:
+       a2 as _ivmlib_args + 4, its own name, on both targets
+     - the host sim's traps read SIM_ivmlib_args: the same address
+   - write's image: test-io-write's zsim image is 1,076 B (putz's:
+     322 B): _opwrite needs _ivmlib_args (cut 6), so it pulls in
+     putnum mul div mod malloc getchar memmove strlen strcmp.. (~750 B
+     it never calls). Claude's next (option 1): the 6502 JIT special
+     cases write (id 23): buf from its slot into ptr1, the length (ACC)
+     into Y / X, jsr writeXY: no args buffer, cut 1 only
+
 3) ivm-slot.c: a calling variant for the asm VM: R as APPLY with the
    args as slot numbers (R f a b c: the caller's slots, the callee
    lists its params). Expected faster to interpret for pass-through

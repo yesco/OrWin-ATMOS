@@ -58,7 +58,7 @@
 	.global _opmul, _opdiv, _opmod, _opputnum
 	.global _opmalloc, _opfree, _opmemset, _opmemset_adr
 	.global _opmove, _opstrlen, _opstrcmp, _opstrncmp, _opmemcmp
-	.global _opstrchr, _opmemchr, _opstrcpy, _opstrncpy
+	.global _opstrchr, _opmemchr, _opstrcpy, _opstrncpy, _opwrite
 
 	.text
 	.align 2
@@ -412,6 +412,16 @@ _opstrncpy:
 	b	1b
 2:	ret
 
+// _opwrite: write(stdout, buf, n) (x 23: the fd faked): X0 = buf,
+// X1 = n (ACC). X0 = the count written, as write
+_opwrite:
+	mov	x2, x1			// count
+	mov	x1, x0			// buf
+	mov	x0, #1			// fd = stdout
+	mov	x8, #64			// SYS_write
+	svc	#0
+	ret
+
 // ---- cut 7 ----
 _ivmlib_cut7:
 
@@ -442,7 +452,7 @@ _ivmlib_zpdst:
 	.quad	0
 _ivmlib_libv:
 	.quad	_opstrcmp, _opstrncmp, _opmemcmp, _opstrchr, _opmemchr
-	.quad	_opstrcpy, _opstrncpy
+	.quad	_opstrcpy, _opstrncpy, _opwrite
 
 _ivmlib_load:
 	ret
