@@ -185,6 +185,7 @@ zp01 = $01
 .ifndef PUTS_PUTCHAR
         PV_WRITE = 1
 .export _opwrite                        ;; write(): sim65 only for now
+.export _opwritexy, _ivmlib_ptr1        ;; the JIT's write: ptr1, X:Y
 .endif
 
         ;; sim65's arg pointer: the running program's header names it, so
@@ -635,6 +636,7 @@ strwrite:
 ;;; 28 B; ~45 c + the write
 
 writeXY:
+_opwritexy:
 	;; TODO: why are we not writing direcctly to pvframe?
         lda     ptr1
         sta     pvframe
@@ -833,6 +835,7 @@ _ivmlib_cut2:
 ;;;
 ;;; ~38 B; the division as the generic one + ~60 c + the write
 
+_ivmlib_ptr1 = ptr1                     ;; (the JIT: write straight to writeXY)
 NUMBUF  = $0100                         ;; 5 digits (65535), the low end
 NUMBUFN = 6                             ;; of the stack page
 
@@ -1310,32 +1313,22 @@ _opmove:
 
 ;;; strlen(s)
 _opstrlen:
-;;; 39 B
+;;; 27 B; ~12 c a char: the count in X:Y (Y the low byte, X the pages)
         lda     _ivmlib_args
         sta     ptr1
         lda     _ivmlib_args+1
         sta     ptr1+1
-
-;;; TODO: this is bad implenmtnation, keep count in X hi and Y low
-
         ldy     #0
-        sty     tmp3
-        sty     tmp4
-
-@loop:     lda     (ptr1),y
+        ldx     #0
+@loop:  lda     (ptr1),y
         beq     @done
-        inc     ptr1
-        bne     :+
-        inc     ptr1+1
-:       inc     tmp3
+        iny
         bne     @loop
-        inc     tmp4
-        bne     @loop		; (always)
-
-@done:
-	lda     tmp3
-        ldx     tmp4
-
+        inc     ptr1+1
+        inx
+        bne     @loop                  ; (always)
+        .assert >* = >@loop, warning, "_opstrlen: its loop crosses a page (+1 c a turn)"
+@done:  tya                            ; AX = X:Y
         rts
 
 ;;; strcmp(a, b) > strncmp(a, b, n) > memcmp(a, b, n)

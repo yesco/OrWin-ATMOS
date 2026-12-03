@@ -3126,6 +3126,25 @@ static word ivm_jit1(const uchar *code, word code_len,
       uchar xy = op == 'x' || op == 'y', k;
       uchar ns = op == 'V' ? 3 : op == 'y' ? 2 : 1;      // slot operands
       const uchar *sl = xy ? p + 1 : p;
+
+      // write (x 23), its count unread, a lib with writeXY (sim65):
+      // buf -> ptr1, the length (ACC) -> Y X, jsr writeXY. No args
+      // buffer: the image needs cut 1 only
+    #ifdef HOSTSIM
+      if (op == 'x' && p[0] == 23 && hl_lib && hl_sym("_opwritexy") &&
+          acc_unread((word)(lc_bc + 3))) {
+        word wxy = hl_sym("_opwritexy"), z = hl_sym("_ivmlib_ptr1");
+        acc_need();
+        em(TAY);
+        emop2(LDA, slotlo(p[1])); emop2(STA, z);
+        emop2(LDA, slothi(p[1])); emop2(STA, (word)(z + 1));
+        if (wxy > lc_libtop) lc_libtop = wxy;
+        ema(JSR, wxy);
+        acc_lost();
+        p += 2;
+        break;
+      }
+    #endif
       if (xy) {
         // the routine: from ivm-lib's vector (the simulator: its traps,
         // in the same order)
