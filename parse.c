@@ -3037,8 +3037,11 @@ int run() {
         apply_ensure();
         cv = apply_vec;
       } else if (cv == last_func_vec || stack[sp - 1].rsave == 1) {
-        recurse_ensure();
-        cv = recurse_vec;
+        // direct self call (rdir_safe, as \k): straight into its own params
+        if (!stack[sp - 1].rdirect) {
+          recurse_ensure();
+          cv = recurse_vec;
+        }
       }
       emit('S');
       emit(arg_slot(cv, cur.arg_i));
