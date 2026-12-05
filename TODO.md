@@ -1,16 +1,21 @@
 # OrWIN-ATMOS
 
+--- Opt flags
+
+    -Or: (arm) do register assignment optimization
+    -Oa: (arm) nop Alignemnt of loop starts
+    
 
 --- TODO: 
 The -C (Check) Flag Cluster
 
-    • -Cb: Bounds checking (array indexing)
-    • -Cs: Stack overflow checking (crucial when the 6502 hardware stack is 256 bytes or cc65's software stack is tight)
-    • -Co: Overflow checking (integer wrap-around)
-    • -Cn: Null pointer dereference checking
-    • -Cp: Pointer alignment / valid RAM range checking (e.g., catching accidental writes to ROM or zero-page)
-    • -Ci: Initialized variable checking (compile-time warning/error)
-    • -Ca: All checks enabled (equivalent to -Cbsonpi, --pascal alias!)
+    -Cb: Bounds checking (array indexing)
+    -Cs: Stack overflow checking (crucial when the 6502 hardware stack is 256 bytes or cc65's software stack is tight)
+    -Co: Overflow checking (integer wrap-around)
+    -Cn: Null pointer dereference checking
+    -Cp: Pointer alignment / valid RAM range checking (e.g., catching accidental writes to ROM or zero-page)
+    -Ci: Initialized variable checking (compile-time warning/error)
+    -Ca: All checks enabled (equivalent to -Cbsonpi, --pascal alias!)
 
     can be combined -Cbsonpi
 
