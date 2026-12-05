@@ -1,5 +1,45 @@
 # OrWIN-ATMOS
 
+-- ptest-host takes forever, I thought you fixed it.
+   Also, claude seems to cheat when checking in!!!
+   (new tests would trigger force run ptest-host)
+   
+-- TODO: ` nn ii should be our operator that does CELLS!
+   for pointer arith: p - x + 1;  === p += (0 - x + 1)<<n
+   where n == 1 or 6502 or n == 3 for 64 bit etc. 
+
+-- Also: we can make ,ivm extensible. 16 last slots not
+   to be used by any image "small-target", platform.
+   I.e., we're limited to 256-16.
+   
+   However, for larger targets, with larger platforms
+   we allow for larger mem[] sizes (up to 4096 for arm).
+   by encoding OAQ-28K slot numbers in bytecode!
+   Furthermore, an image can have an extended pointer
+   area, iff any constant >= 0xffff: it could trigger
+   big model immediately, where n constants get's OAQ-28K
+   encoded. Are we interested in making it the default?
+   It's relatively small savings typically.
+   
+   Remaining issue is word-arrays. Do they imply imply
+   small model and 2-byte words, can they be converted?
+   Problem is we don't know if it's a const array!
+   
+   Also, the vectors are relocated, and then "constant
+   DATA pointers", are currently limited to 64K.
+   
+   TODO: are the const vectors ordered in increasing order?
+   If we packed them with OAK-28K we could handle it...
+
+   One possibity is to start byte arrays on odd offsets.
+   And word arrays on even.
+
+   We could just have one flag byte (do we have any?).
+   Alt, have a implied word size word: (bytes,shifts)
+   Normal is (2,1), 64 bit is (8,3) and 32 bit is (4,2).
+   it could run in 64 bit but it would then know it needs
+   to convert the const values.
+
 
 --- TODO: 
 The -C (Check) Flag Cluster

@@ -37,6 +37,7 @@
       t['M'] = &&op_M;    t['F'] = &&op_F;
       t['m'] = &&op_m;
       t['@'] = &&op_at;   t['!'] = &&op_bang;
+      t['D'] = &&op_D;    t[':'] = &&op_colon;
       t['r'] = &&op_r;    t['w'] = &&op_w;
       t['\'']= &&op_ri;   t[','] = &&op_wi;
       t['('] = &&op_idxl; t[')'] = &&op_idxs;

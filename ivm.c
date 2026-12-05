@@ -94,10 +94,8 @@
 // BYTE CODES OVERVIEW
 // ====================
 // 0-31                 - fast var load (load typically 4x more common th store)
-// \ : _                - FREE to use
+// \                    - FREE to use
 // 12345678             - local vars 1-7, 8 ist last var (AX)
-// D                    - FREE op vars
-//   possibly usage: Dlink/next Recurse  Tail-call V+=accumulator;
 //
 // ? cdefgh             - FREEE (lisp?)
 // ? op                 - ?index stuff, oo 
@@ -143,7 +141,7 @@
 //  1234576 - parameter/local var read
 //  8 - first parameter
 //  9 - ACC= -1/TRUE/0xffff
-//? : - TODO: store ACC by name :cc (cc - const char* ptr), see _
+//  : - CxxxxR: 0 = done, 01 = car, 10 = cdr, 11 = ??? 
 //  ; - return (ACC=returnvalue, for pascal), see X and Q, too.
 //  <=> - cmp - lt eq gt => 0 or 1
 //  ? - NOT acc (C: !)
@@ -151,15 +149,15 @@
 //  A - array swap "Abbiijj": swap ((word*)b)[i] and [j], ACC = the old [i]
 //  B - back jump "B03" = back 3 bytes
 //  C - copy ... cons(acc, $) - a variant of alloc cell and
-//? D - cdr acc= acc[1] == 2 + @, LOL TODO: good for linked list
+//  D - CDR: acc= acc[1] == 2 + @
 //  E - emit char = putchar(acc)
 //  F - free var, set it 0 "Fvv"
 //  G - conditional acc > 0: goto 1-255
-//  H - word pointer += 2: "Hvv" ACC= var += 2
-//  IJ - inc/dec var, leave val in ACC
+//  H - word pointer += 2 or +=8: "Hvv" pw = pw + 1;
+//  IJ - inc/dec var, leave val in ACC, see ij for byte
 //  K - key = getchar (waits?)
-//  L - load var
-//  M - calloc to variable and acc "Mvv"
+//  L - Lvv = load var
+//  M - Mvv = calloc ACC bytes store in variable
 //  N - print newline
 //  O - output next byte "O:" putchar(':')
 //  P - print string from ACC global address, acc points to \0
@@ -182,39 +180,45 @@
 //  Y - yes: variable = 1 "Yvv" (a flag), see Z
 //  Z - zero variable Zvv
 //
-//? a-h - save local param (h needed, meaning ACC?)
-//  ?    = lisp functions = ???
-//     a   - car/append
-//     b   - memBer
-//     c   - cons or :
-//     d   - cdr
+// LISP FUNCTIONS:
+           
+//     #   - acc &= ~1; (reset bit 0)
+//     =vv - equal
+//     ?   - not
+//     X   - return acc
+//     Q   - return 0 / nil
+//     @pp - car(pp)
+//     !pp - setcar(pp, acc)
+//     Dpp - cdr(pp)
+// (pp\x02 - setcdr(pp, acc)
+//
+//     c   - cons
+//     d   - cdr(acc)
 //     e   - eval
-//     f   - filter
-//     g   - assoc/G
-//     h   - happend
+//     f   - tail Function
+//     g   - condpIF
+//     h   - (h)intern
 //
-//   ( m   - map(car) )
-//     o   - ordinal/length
-//     p   - print any (readable?)
-//     t   - terpri
-//     u   - null
-//     v   - 
-//   ( w   - write/while )
+//     :HH - C...R   HH = high bit set
 //
-//     #   - numberp or MKINT (like *2 ?)
-//     $   = string or consp ?
-//     \   - lambda
+//     :vv - various lisp related:
+//
+//           pointer arith: ACC = vv + ii * sizeof(*vvv);
+//           
+//           append
+//           member
+//           assoc
+//           map
+//           length
 //           nlist
 //           read
-//           setq   == !
-//           setcar == !
-//           setcdr
-//           not    == ?
-//           eq
 //           equal
 //           nth
-//           consp
+//           consp etc...
 //
+//     \   - TODO: \ambda / closures
+//
+
 //  i   - inc byte var, leave val in ACC "ivv" (char ++)
 //  j   - dec byte var, leave val in ACC "jvv" (char --)
 //
@@ -246,16 +250,14 @@
 //? '\' possible use instead of 'O'!!! \ is like literal... lol
 //  ] - write index byte array "] bb ii" <= ACC
 //  ^ - xor "^vv"
-//? _ - load ACC by name _cc (cc - const char* ptr)
-
-//  ` - address of a variable "`vv": ACC = &mem[vv] (C: &x)
+//  _ - _ oo == Unconditional jump forwaard (ELSE)
+//  ` - 1 vv == addr of var
 //  { - shift ACC left fixed steps "{nn}
 //  | - or w var "|vv"
 //  } - shift ACC right "}nn"
 //
 //  ~ - inverse ACC (oric: gray)
-//? - PON; (ivm.c: nop backwards for bench)
-//  - TODO: NEXTPAGE: DEL not visible (oric: full block)
+//  - FIXIPC: optimization for interpreter
 //
 // $80-$bf (64) conditional relative jump (forward) get rid of G
 // $bf-$ff (64) subroutine calls (vectorized)
@@ -491,7 +493,7 @@ void REPORT_COUNTS() {
   #define SOFT_BASE 2
   uchar soft_heap[SOFT_HEAP_MAX];
   word soft_top;
-  #define IVM_PTR(addr) ((ivmvar *)(soft_heap + (unsigned)(addr)))
+  #define IVM_PTR(addr) ((addr)?((ivmvar *)(soft_heap + (unsigned)(addr))):0)
   #define IVM_ADR(p)    ((ivmvar)((uchar *)(p) - soft_heap))   // the reverse
   #define IVM_MEM       soft_heap        // + address: its bytes
 
@@ -538,14 +540,12 @@ void ivm_free(ivmvar p) {
   (void)p;
 }
 
-
-
 #else
 
   #define IVM_PTR(addr) ((ivmvar *)(unsigned)(addr))
   #define IVM_ADR(p)    ((ivmvar)(unsigned)(p))
   #define IVM_MEM       ((uchar *)0)
-  #define CHKP(a, n) ((void)0)
+  #define CHKP(a, n)    ((void)0)
 
 ivmvar ivm_zalloc(word n) {
   return (ivmvar)(unsigned)calloc(n, 1);
@@ -556,6 +556,34 @@ void ivm_free(ivmvar p) {
 }
  
 #endif
+
+
+// 256 bytes on 6502 and 2048 bytes on arm64
+#define CONSBLOCKSIZE (64*sizeof(ivmvar))
+#define BLOCKNCONS    ((CONSBLOCKSIZE / (2*sizeof(ivmvar))) - 1)
+
+ivmvar lastcons = 0;
+uchar  consleft = 0;
+
+ivmvar ivm_cons(ivmvar a, ivmvar d) {
+
+  if (!consleft) {
+    // allocate a block
+    lastcons = ivm_zalloc(CONSBLOCKSIZE) + CONSBLOCKSIZE;
+    // mis-align for cons ...11
+    while((lastcons & 0b11) != 0b11) lastcons--;
+
+    consleft = BLOCKNCONS;
+  }
+
+  // allocate one
+  *IVM_PTR(lastcons -= sizeof(ivmvar)) = d;
+  *IVM_PTR(lastcons -= sizeof(ivmvar)) = a;
+
+  --consleft;
+
+  return lastcons;
+}
 
 
 
@@ -1689,10 +1717,10 @@ ZL(op_shr, '}')  zp.acc >>= PAR; goto pnext;
 
 // Memory ops - slots
 ZL(op_L,   'L')  zp.acc = PAR;             goto pnext;
-ZL(op_addr,'`')  zp.acc = IVM_ADR(zp.mem + *zp.ipc); goto pnext;
 ZL(op_S,   'S')  zp.mem[*zp.ipc] = zp.acc; goto pnext;
 ZL(op_Z,   'Z')  zp.mem[*zp.ipc] = 0;      goto pnext;
 ZL(op_Y,   'Y')  zp.mem[*zp.ipc] = 1;      goto pnext;
+ZL(op_addr,'`')  zp.acc = IVM_ADR(zp.mem + *zp.ipc); goto pnext;
 
 // C dest src: mem[dest] = mem[src]; ACC = value  (simple assign without L+S)
 ZL(op_C,   'C')  {
@@ -1703,11 +1731,181 @@ ZL(op_C,   'C')  {
                  goto xnext;
 
 // Memory ops - word raw using variable
-// TODO: why not use ACC???
+// TODO: consider IVM host car(nil) cdr(nil) and setcar() setcdr()
 ZL(op_at,  '@')  CHKP(PAR, 2); zp.acc = *IVM_PTR(PAR); goto pnext;
 ZL(op_bang,'!')  CHKP(PAR, 2); *IVM_PTR(PAR) = zp.acc; goto pnext;
 
+// D vv : acc = CDR(vv)
+// d    : acc = CDR(acc)
+ZL(op_D,   'D')  CHKP(PAR+2, 2);    zp.acc = *IVM_PTR(PAR+2);    goto pnext;
+ZL(op_d,   'd')  CHKP(zp.acc+2, 2); zp.acc = *IVM_PTR(zp.acc+2); goto pnext;
 
+// LISP OPS
+// ========
+// #  - fixnumber  : acc & 0b1111 1110 (reset lowest big)
+// D  - cdr vv     : acc = RAM[mem[vv]+2]
+//
+// c  - cons aa    : acc = cons(v, acc) TODO: rcons? (acc, v)
+// d  - cdr acc
+// g  - consp      : 
+// h  - (f)hintern :
+
+// : 'nn - C...R  == acc -> x x x x x x -> acc
+// -------------------------------------------
+// 1 xxxxxx1  - Cxxx xxxR = 6 car/cdr
+// 1 xxxxx1 0 - Cxxx xxR  = 5
+// 1 xxxx1 00 - Cxxx xR
+// 1 xxx1 000 - Cxxx R
+// 1 xx1 0000 - CxxR
+// 1 x1 00000 - CxR - redundant but not using vv
+// 1 1 000000 - NOP (2 bytes)
+
+// : nn - various ops!
+//
+// 0 iii ####
+//   ===
+//   000 - extra ops test typeIF
+//       0 = numberPIF oo
+//       1 = symbolpIF oo
+//       2 = stringpIF oo (not malloc:ed)
+//      (3 = otherpIF  oo)
+//       
+//       4 = length
+//       5 = singlep
+//       6 = last
+//       7 = copy-list
+
+//       8 = nreverse 
+//       9 = 
+//      10 = member    vv - find acc in vv member-list
+//      11 = assoc     vv - find acc in vv assoc-list
+
+//      12 = GC (not common)
+//      13 = equal
+//      14 = tuple N ...
+//      15 = list  N ...
+
+// rcons butlast copy-tree
+
+//   001 - add#(acc)
+//   010 - shr#(acc)
+//   011 - shl#(acc)
+//
+//   100 - nth#(acc)
+//   101 - nthcdr#(acc)
+//   110 - slot-get   :  acc = slot[acc+#];
+//   111 - slot-set vv:  slot[ptr+#] = acc;
+ 
+
+ZL(op_colon,':') {
+  // TODO: make sharable global / temps?
+  static uchar bits;
+  static uchar disp;
+
+  bits = PAR;
+
+  // C....R
+  if (bits & 0x80) {
+
+    // While a bit is set (the top sentinel most bit isn't interpreted)
+    bits <<= 1;
+
+    // consp => nil    
+    while((zp.acc & 0b11) == 0b11) {
+
+      disp = (bits & 0x80) ? sizeof(ivmvar) : 0;
+      bits >>= 1;
+
+      // still ahve sentinel bit?
+      if (!bits) goto pnext;
+
+      zp.acc += disp;
+      CHKP(zp.acc, 2);
+      zp.acc = *(ivmvar*)IVM_PTR(zp.acc);
+
+      goto pnext;
+    }
+
+    // fail
+    zp.acc = 0; goto pnext;
+  }
+ 
+  disp = bits & 0xf;
+
+  switch(bits >> 4) {
+
+  case  0: switch(disp) {
+
+    // : x0? oo - TODO: these perform jump forward oo steps if not true
+    case 0: // numberpIF
+    case 1: // symbolpIF
+    case 2: // otherpIF
+    case 3: ; // conspIF
+
+//       0 = numberPIF oo
+//       1 = symbolpIF oo
+//       2 = stringpIF oo (not malloc:ed)
+//      (3 = otherpIF  oo)
+//       
+//       4 = length
+//       5 = singlep
+//       6 = last
+//       7 = copy-list
+
+//       8 = nreverse 
+//       9 = 
+//      10 = member    vv - find acc in vv member-list
+//      11 = assoc     vv - find acc in vv assoc-list
+
+//      12 = GC (not common)
+//      13 = equal
+//      14 = tuple N ...
+//      15 = list  N ...
+
+    }
+    goto pnext;
+
+//   001 - add#(acc)
+//   010 - shr#(acc)
+//   011 - shl#(acc)
+//
+//   100 - nth#(acc)
+//   101 - nthcdr#(acc)
+//   110 - slot-get   :  acc = slot[acc+#];
+//   111 - slot-set vv:  slot[ptr+#] = acc;
+
+  case  1: zp.acc  += disp ? disp : -1; goto pnext; // add#
+  case  2: zp.acc >>= disp;             goto pnext; // shr#
+  case  3: zp.acc <<= disp;             goto pnext; // shl#
+
+  case  4: // nth#
+  case  5: // nthcdr#
+    bits = 0xf;
+    while(bits-- && zp.acc) {
+      zp.acc += sizeof(ivmvar);
+      // CDR
+      CHKP(zp.acc, 2);
+      zp.acc = *IVM_PTR(zp.acc); 
+    }
+
+    if (!bits) goto pnext;
+
+    // nth (car)
+    zp.acc = *IVM_PTR(zp.acc); 
+
+    goto pnext;
+
+  case  6: // slot-get#
+    zp.acc = *IVM_PTR(zp.acc + disp * sizeof(ivmvar));
+    goto pnext; 
+  case  7: // slot-set# vv
+    zp.acc = *IVM_PTR(zp.acc + disp * sizeof(ivmvar));  
+    zp.ipc += 2; goto xnext; // 2 args
+  } 
+
+  goto pnext; }
+
+  
 // We use a full 2 byte slot for single byte var, lol
 ZL(op_l,   'l')  zp.acc = *(char*)(zp.mem+*zp.ipc); goto pnext;
 ZL(op_s,   's')  zp.mem[*zp.ipc] = zp.acc & 0xff;   goto pnext;
@@ -1768,7 +1966,14 @@ ZL(op_sidxs,'b') {
     zp.ipc += 2; goto xnext; } // 2 args
  
 // M: malloc: operand = slot of pointer var; ACC = size in bytes
+// TODO: make them word aligned (as numbers),
+//   up to programmer / type-system to keep safe
 ZL(op_M,   'M') zp.acc = zp.mem[*zp.ipc] = ivm_zalloc(zp.acc); goto pnext;
+
+// TODO: make it a cheap bump per fixed page allocator
+ZL(op_c,   'c') zp.acc = ivm_cons(PAR, zp.acc); goto pnext;
+// acc = rcons(zp.acc, PAR);
+// TODO: GC lol
 
 // m ptr val - memset ACC bytes
 // TODO: we need same for Word (?) consider o p operator
@@ -1829,13 +2034,24 @@ ZL(op_dot, '.')  printf("%u", zp.acc);  goto xnext;
 ZL(op_str, '"')  while (*zp.ipc) putchar(*zp.ipc++);
                                         goto pnext;
 // #TIMED "name": skip the name (the JIT on the host sim reports cycles)
-ZL(op_time,'#')  while (*zp.ipc) zp.ipc++;  goto pnext;
+//ZL(op_time,'#')  while (*zp.ipc) zp.ipc++;  goto pnext;
 // TODO: T printing string ? Type w length (from index)
 
+// TODO: make #TIMED a longer op
 
+// Fix lisp number ...0
+ZL(op_time,'#')  zp.acc &= ~1;          goto pnext;
+
+
+// B oo : back!
+// G oo : acc >= (no hibit in X)
+// _ oo : forward (unconditionally)
+// g oo : conspIF
+ZL(op_B,   'B')  zp.ipc -= *zp.ipc;        goto pnext;
 ZL(op_G,   'G')  if ((int16_t)zp.acc > 0)
-                   zp.ipc += *zp.ipc;   goto pnext;
-ZL(op_B,   'B')  zp.ipc -= *zp.ipc;     goto pnext;
+ZL(op__,   '_')    zp.ipc += *zp.ipc;      goto pnext;
+ZL(op_g,   'g')  if ((zp.acc & 0b11) != 0b11)
+                   zp.ipc += *zp.ipc;      goto pnext;
 
 
 // -- Loop ops (save 6 bytes per *counting* loop)
