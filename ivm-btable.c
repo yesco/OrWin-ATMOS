@@ -122,6 +122,9 @@
       goto op_sidxl;
     }
     if (op < 'c') goto op_sidxs;
+    if (op < 'e') goto op_unk;
+    if (op < 'f') goto op_e;
+    if (op < 'g') goto op_f;
     if (op < 'i') goto op_unk;
     goto op_bi;
   }

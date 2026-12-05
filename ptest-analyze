@@ -216,8 +216,8 @@ def judge(o, n, known):
             out.append(("BAD", "slower", "SLOWER %+.1f%%" % p))
         elif p < -slower:
             out.append(("GOOD", "faster", "FASTER %+.1f%%" % p))
-        elif p:
-            out.append(("INFO", "cycles", "cycles %+.2f%%" % p))
+#        elif p:
+#            out.append(("INFO", "cycles", "cycles %+.2f%%" % p))
     return out
 
 def wdiff(a, b):

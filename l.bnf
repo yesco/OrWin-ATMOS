@@ -21,6 +21,13 @@
 # Memory: aref (setf (aref ..)) peek poke deek doke strlen
 # I/O:    print prin1 princ terpri putchar getchar
 #
+# Functions as values: #'name is its vector (a const). (f args) with f a
+# variable, and (funcall f args), are APPLY: ops e / f (ivm.c), the
+# arguments staged on the proxy frame like a tail call's. Limits: the
+# callee is a plain call (not re-entrant: a recursive one is the R way),
+# a nested apply in the arguments of another apply shares the proxy, don't
+# use #'self inside itself.
+#
 # Tail position (the last form of a defun, and through if cond when unless
 # progn let): rule R, it always returns; a self call there is T (a loop).
 #
@@ -35,7 +42,7 @@
 #= ;
 
 # - Top level
-P=(defun \o\f\{($A)\r$B\}[X]\o\<
+P=(defun \o\f\{($A)\r$B\}\z[X]\o\<
 |(defvar $G)\o\<
 |(defparameter $G)\o\<
 |(defconstant \'w\+$y)\c[\g]\o\<
@@ -60,12 +67,14 @@ N=)|$y\,\<
 y=[\m]$E\=!
 
 # - Bodies. B: in tail position, eats the ")". b: for the value
-B=)[Q]|$R)|$E\<
-b=)[]|$E\<
+B=)[Q]|$R)|$E\w\<
+b=)[]|$E\w\<
 
 # - Tail position: the value is returned from here
 R=($U|$E[X]
 U=\h\i$Z[\vX]
+|funcall $S$Z[f\n\1]
+|\a\i$Z[f\n\1]
 |if $E[?G\x]$R[\y]$r
 |cond $C
 |when $E[?G\x]$B[\y0X]
@@ -79,13 +88,14 @@ C=)[0X]|($E[?G\x]$B[\y]\<
 # - Expressions: the value is in ACC
 E=($L[]|$S[\l1]
 
-S='()\#0000|\d|\s|\a\i|nil\#0000|t\#0001
+S='()\#0000|#'\h\i\v|\d|\s|\a\i|nil\#0000|t\#0001
 
 # call arguments
-Z=)|$E\l\<
+Z=)\e|$E\l\<
 
 # - Control (a user function first: its name is never taken for a form)
 L=\h\i$Z[\v]
+|funcall $S$Z[e\n\1]
 |if $E[?G\x]$E[S\t0?G\x\w\y]$e[S\3\yL\3]
 |cond $c
 |when $E[?G\x]$b[S\t0?G\x\w\y0S\3\yL\3]
@@ -99,6 +109,7 @@ L=\h\i$Z[\v]
 |and $E$n[]
 |or $E$q[]
 |$M[]
+|\a\i$Z[e\n\1]
 
 e=)[0]|$E)[]
 c=)[0]|($E[?G\x]$b[S\t0?G\x\w\y]$c[S\3\yL\3]
