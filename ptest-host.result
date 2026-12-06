@@ -1,79 +1,81 @@
-= src e77532cac4a9
+= src 33e9290cc736
 === ./ptest 42.c
 =           4 ops (   38 B) - pc-O0   - test-42.c  7 BC
 =           4 ops (   35 B) - ivm     - test-42.c  4 BC
 =         155 cyc (   68 B) - zsim    - test-42.c   1.94 B/ivm
 =       norun     (   28 B) - Csyntax - test-42.c   0.80 B/ivm
-=         814 us  (  273 B) - arm-Or  - test-42.c   7.80 B/ivm
+=         993 us  (  273 B) - arm-Or  - test-42.c   7.80 B/ivm
 === ./ptest addr.c
 =         163 ops (  355 B) - pc-O0   - test-addr.c  279 BC
 =         162 ops (  343 B) - ivm     - test-addr.c  267 BC
 =      17,055 cyc ( 1097 B) - zsim    - test-addr.c   3.20 B/ivm
 =       norun     ( 2076 B) - Csyntax - test-addr.c   6.05 B/ivm
-=       1,029 us  ( 1705 B) - arm-Or  - test-addr.c   4.97 B/ivm  DIFFERS 1/6
+=         901 us  ( 1705 B) - arm-Or  - test-addr.c   4.97 B/ivm  DIFFERS 1/6
 =             ./jit-arm.x -tarm -Or -oTMP/test-addr.arm-Or.x TMP/test-addr.ivm && TMP/test-addr.arm-Or.x
 === ./ptest apply.l
 =         584 ops (  545 B) - pc-O0   - test-apply.l  470 BC
 =         546 ops (  525 B) - ivm     - test-apply.l  450 BC
 =      14,754 cyc ( 1688 B) - zsim    - test-apply.l   3.22 B/ivm  DIFFERS 6/6
 =             ./ivm-jit.x -z -tsim6502 -oTMP/test-apply-l.jit.sim TMP/test-apply-l.ivm && sim65 -c TMP/test-apply-l.jit.sim
+=           - us  ( 2417 B) - arm-Or  - test-apply.l   4.60 B/ivm  TODO
 === ./ptest array.c
 =         250 ops (  601 B) - pc-O0   - test-array.c  520 BC
 =         229 ops (  571 B) - ivm     - test-array.c  490 BC
 =      56,824 cyc ( 1509 B) - zsim    - test-array.c   2.64 B/ivm
 =       norun     ( 3242 B) - Csyntax - test-array.c   5.68 B/ivm
-=         560 us  ( 1937 B) - arm-Or  - test-array.c   3.39 B/ivm
+=       1,139 us  ( 1937 B) - arm-Or  - test-array.c   3.39 B/ivm
 === ./ptest arrayinit.c
 =         152 ops (  498 B) - pc-O0   - test-arrayinit.c  396 BC
 =         133 ops (  473 B) - ivm     - test-arrayinit.c  371 BC
 =      21,848 cyc ( 1028 B) - zsim    - test-arrayinit.c   2.17 B/ivm
 =       norun     ( 2500 B) - Csyntax - test-arrayinit.c   5.29 B/ivm
-=         992 us  ( 1681 B) - arm-Or  - test-arrayinit.c   3.55 B/ivm
+=       1,110 us  ( 1681 B) - arm-Or  - test-arrayinit.c   3.55 B/ivm
 === ./ptest bench-striped-struct.c
 =     122,924 ops (  208 B) - pc-O0   - test-bench-striped-struct.c  154 BC
 =     110,155 ops (  199 B) - ivm     - test-bench-striped-struct.c  145 BC
 =   2,838,536 cyc ( 1201 B) - zsim    - test-bench-striped-struct.c   6.04 B/ivm
 =       norun     ( 1326 B) - Csyntax - test-bench-striped-struct.c   6.66 B/ivm
-=         758 us  ( 1066 B) - arm-Or  - test-bench-striped-struct.c   5.36 B/ivm
+=         757 us  ( 1066 B) - arm-Or  - test-bench-striped-struct.c   5.36 B/ivm
 === ./ptest big-ack.c
-=      40,827 us  (  913 B) - arm-Or  - test-big-ack.c   8.15 B/ivm
+=      44,449 us  (  913 B) - arm-Or  - test-big-ack.c   8.15 B/ivm
 === ./ptest big-calls.c
-=     152,074 us  ( 1386 B) - arm-Or  - test-big-calls.c   7.88 B/ivm
+=     151,683 us  ( 1386 B) - arm-Or  - test-big-calls.c   7.88 B/ivm
 === ./ptest big-collatz.c
-=     250,463 us  (  905 B) - arm-Or  - test-big-collatz.c   6.75 B/ivm
+=     250,619 us  (  905 B) - arm-Or  - test-big-collatz.c   6.75 B/ivm
 === ./ptest big-fib.c
-=      97,968 us  (  785 B) - arm-Or  - test-big-fib.c   8.72 B/ivm
+=     100,371 us  (  785 B) - arm-Or  - test-big-fib.c   8.72 B/ivm
 === ./ptest big-matmul.c
-=      75,980 us  ( 1241 B) - arm-Or  - test-big-matmul.c   6.24 B/ivm
+=      79,539 us  ( 1241 B) - arm-Or  - test-big-matmul.c   6.24 B/ivm
 === ./ptest big-qsort.c
-=     252,870 us  ( 1561 B) - arm-Or  - test-big-qsort.c   5.59 B/ivm
+=     254,194 us  ( 1561 B) - arm-Or  - test-big-qsort.c   5.59 B/ivm
 === ./ptest big-sieve.c
-=     223,279 us  ( 1001 B) - arm-Or  - test-big-sieve.c   8.20 B/ivm
+=     216,482 us  ( 1001 B) - arm-Or  - test-big-sieve.c   8.20 B/ivm
 === ./ptest big-tail.c
-=      58,772 us  (  850 B) - arm-Or  - test-big-tail.c   8.10 B/ivm
+=      58,890 us  (  850 B) - arm-Or  - test-big-tail.c   8.10 B/ivm
 === ./ptest break.c
-=       1,237 ops (  671 B) - pc-O0   - test-break.c  616 BC
-=       1,092 ops (  585 B) - ivm     - test-break.c  530 BC
-=      64,794 cyc ( 2218 B) - zsim    - test-break.c   3.79 B/ivm
+=       1,179 ops (  619 B) - pc-O0   - test-break.c  564 BC
+=       1,063 ops (  585 B) - ivm     - test-break.c  530 BC
+=      64,460 cyc ( 2015 B) - zsim    - test-break.c   3.44 B/ivm
 =       norun     ( 3236 B) - Csyntax - test-break.c   5.53 B/ivm
-=           0 us  ( 2481 B) - arm-Or  - test-break.c   4.24 B/ivm
+=       1,073 us  ( 2481 B) - arm-Or  - test-break.c   4.24 B/ivm
 === ./ptest bubble.c
-=   8,549,805 ops (  262 B) - pc-O0   - test-bubble.c  215 BC
-=   8,046,305 ops (  248 B) - ivm     - test-bubble.c  201 BC
+=   8,549,803 ops (  260 B) - pc-O0   - test-bubble.c  213 BC
+=   8,046,304 ops (  248 B) - ivm     - test-bubble.c  201 BC
 = 104,565,148 cyc ( 1217 B) - zsim    - test-bubble.c   4.91 B/ivm
 =       norun     (  827 B) - Csyntax - test-bubble.c   3.33 B/ivm
-=       4,237 us  ( 1394 B) - arm-Or  - test-bubble.c   5.62 B/ivm  DIFFERS 1/1
+=       5,388 us  ( 1394 B) - arm-Or  - test-bubble.c   5.62 B/ivm  DIFFERS 1/1
 =             ./jit-arm.x -tarm -Or -oTMP/test-bubble.arm-Or.x TMP/test-bubble.ivm && TMP/test-bubble.arm-Or.x
 === ./ptest byte-sieve-array.c
 =   1,248,581 ops (  141 B) - pc-O0   - test-byte-sieve-array.c  97 BC
 =   1,166,671 ops (  133 B) - ivm     - test-byte-sieve-array.c  89 BC
 =  11,582,474 cyc (  556 B) - zsim    - test-byte-sieve-array.c   4.18 B/ivm
 =       norun     (  917 B) - Csyntax - test-byte-sieve-array.c   6.89 B/ivm
-=       1,494 us  ( 1017 B) - arm-Or  - test-byte-sieve-array.c   7.65 B/ivm
+=       1,317 us  ( 1017 B) - arm-Or  - test-byte-sieve-array.c   7.65 B/ivm
 === ./ptest byte-sieve-array.l
-=   2,810,967 ops (  209 B) - pc-O0   - test-byte-sieve-array.l  162 BC
-=   2,372,107 ops (  186 B) - ivm     - test-byte-sieve-array.l  139 BC
-=  18,458,937 cyc (  680 B) - zsim    - test-byte-sieve-array.l   3.66 B/ivm
+=   2,609,167 ops (  201 B) - pc-O0   - test-byte-sieve-array.l  154 BC
+=   2,189,297 ops (  181 B) - ivm     - test-byte-sieve-array.l  134 BC
+=  17,443,955 cyc (  658 B) - zsim    - test-byte-sieve-array.l   3.64 B/ivm
+=       1,255 us  ( 1041 B) - arm-Or  - test-byte-sieve-array.l   5.75 B/ivm
 === ./ptest byte-sieve-large.c
 =           - FAILED        - pc-O0   - test-byte-sieve-large.c
 =             ./pc TMP/test-byte-sieve-large -O0
@@ -82,81 +84,80 @@
 =           - FAILED        - zsim    - test-byte-sieve-large.c
 =             ./ivm-jit.x -z -tsim6502 -oTMP/test-byte-sieve-large.jit.sim TMP/test-byte-sieve-large.ivm && sim65 -c TMP/test-byte-sieve-large.jit.sim
 =       norun     (  943 B) - Csyntax - test-byte-sieve-large.c   7.14 B/ivm
-=       6,390 us  ( 1009 B) - arm-Or  - test-byte-sieve-large.c   7.64 B/ivm  DIFFERS 13/14
-=             ./jit-arm.x -tarm -Or -oTMP/test-byte-sieve-large.arm-Or.x TMP/test-byte-sieve-large.ivm && TMP/test-byte-sieve-large.arm-Or.x
+=       5,085 us  ( 1009 B) - arm-Or  - test-byte-sieve-large.c   7.64 B/ivm
 === ./ptest byte-sieve-prime.c
 =   1,248,583 ops (  141 B) - pc-O0   - test-byte-sieve-prime.c  101 BC
 =   1,166,673 ops (  132 B) - ivm     - test-byte-sieve-prime.c  92 BC
 =  13,050,284 cyc (  785 B) - zsim    - test-byte-sieve-prime.c   5.95 B/ivm
 =       norun     (  899 B) - Csyntax - test-byte-sieve-prime.c   6.81 B/ivm
-=       2,060 us  ( 1009 B) - arm-Or  - test-byte-sieve-prime.c   7.64 B/ivm
+=       1,401 us  ( 1009 B) - arm-Or  - test-byte-sieve-prime.c   7.64 B/ivm
 === ./ptest call-nested.c
 =         450 ops (  209 B) - pc-O0   - test-call-nested.c  161 BC
 =          91 ops (  141 B) - ivm     - test-call-nested.c  91 BC
 =       5,511 cyc (  763 B) - zsim    - test-call-nested.c   5.41 B/ivm
 =       norun     ( 1313 B) - Csyntax - test-call-nested.c   9.31 B/ivm
-=       1,113 us  ( 1129 B) - arm-Or  - test-call-nested.c   8.01 B/ivm
+=         647 us  ( 1129 B) - arm-Or  - test-call-nested.c   8.01 B/ivm
 === ./ptest char.c
 =         123 ops (  171 B) - pc-O0   - test-char.c  95 BC
 =         106 ops (  161 B) - ivm     - test-char.c  85 BC
 =       4,712 cyc (  528 B) - zsim    - test-char.c   3.28 B/ivm
 =       norun     (  931 B) - Csyntax - test-char.c   5.78 B/ivm
-=       1,165 us  (  997 B) - arm-Or  - test-char.c   6.19 B/ivm
+=       1,281 us  (  997 B) - arm-Or  - test-char.c   6.19 B/ivm
 === ./ptest compare-signed.c
-=         568 ops (  914 B) - pc-O0   - test-compare-signed.c  836 BC
-=         513 ops (  881 B) - ivm     - test-compare-signed.c  803 BC
-=      38,259 cyc ( 2299 B) - zsim    - test-compare-signed.c   2.61 B/ivm
+=         540 ops (  900 B) - pc-O0   - test-compare-signed.c  822 BC
+=         499 ops (  881 B) - ivm     - test-compare-signed.c  803 BC
+=      38,109 cyc ( 2243 B) - zsim    - test-compare-signed.c   2.55 B/ivm
 =       norun     ( 3587 B) - Csyntax - test-compare-signed.c   4.07 B/ivm
-=         720 us  ( 2665 B) - arm-Or  - test-compare-signed.c   3.02 B/ivm  DIFFERS 2/34
+=         838 us  ( 2665 B) - arm-Or  - test-compare-signed.c   3.02 B/ivm  DIFFERS 2/34
 =             ./jit-arm.x -tarm -Or -oTMP/test-compare-signed.arm-Or.x TMP/test-compare-signed.ivm && TMP/test-compare-signed.arm-Or.x
 === ./ptest const.c
 =           8 ops (   62 B) - pc-O0   - test-const.c  19 BC
 =           8 ops (   59 B) - ivm     - test-const.c  16 BC
 =         257 cyc (   82 B) - zsim    - test-const.c   1.39 B/ivm
 =       norun     (   86 B) - Csyntax - test-const.c   1.46 B/ivm
-=         652 us  (  373 B) - arm-Or  - test-const.c   6.32 B/ivm
+=         979 us  (  373 B) - arm-Or  - test-const.c   6.32 B/ivm
 === ./ptest constexpr.c
 =         136 ops (  509 B) - pc-O0   - test-constexpr.c  416 BC
 =         126 ops (  495 B) - ivm     - test-constexpr.c  402 BC
 =     107,895 cyc ( 1054 B) - zsim    - test-constexpr.c   2.13 B/ivm
 =       norun     ( 2394 B) - Csyntax - test-constexpr.c   4.84 B/ivm
-=       1,049 us  ( 1801 B) - arm-Or  - test-constexpr.c   3.64 B/ivm
+=       1,208 us  ( 1801 B) - arm-Or  - test-constexpr.c   3.64 B/ivm
 === ./ptest cse.c
 =         162 ops (  391 B) - pc-O0   - test-cse.c  339 BC
 =         161 ops (  385 B) - ivm     - test-cse.c  333 BC
 =      21,687 cyc ( 1477 B) - zsim    - test-cse.c   3.84 B/ivm
 =       norun     ( 1705 B) - Csyntax - test-cse.c   4.43 B/ivm
-=       1,117 us  ( 1593 B) - arm-Or  - test-cse.c   4.14 B/ivm
+=         679 us  ( 1593 B) - arm-Or  - test-cse.c   4.14 B/ivm
 === ./ptest dispatch.c
 =   1,050,008 ops (  152 B) - pc-O0   - test-dispatch.c  118 BC
 =   1,050,008 ops (  149 B) - ivm     - test-dispatch.c  115 BC
 =     230,349 cyc (   85 B) - zsim    - test-dispatch.c   0.57 B/ivm
 =       norun     ( 3312 B) - Csyntax - test-dispatch.c  22.23 B/ivm
-=         944 us  (  329 B) - arm-Or  - test-dispatch.c   2.21 B/ivm
+=         914 us  (  329 B) - arm-Or  - test-dispatch.c   2.21 B/ivm
 === ./ptest dispatch-fun.c
 =   2,010,006 ops (  156 B) - pc-O0   - test-dispatch-fun.c  117 BC
 =      20,006 ops (   54 B) - ivm     - test-dispatch-fun.c  15 BC
 =     190,572 cyc (  115 B) - zsim    - test-dispatch-fun.c   2.13 B/ivm
 =       norun     (  678 B) - Csyntax - test-dispatch-fun.c  12.56 B/ivm
-=         724 us  (  369 B) - arm-Or  - test-dispatch-fun.c   6.83 B/ivm
+=         779 us  (  369 B) - arm-Or  - test-dispatch-fun.c   6.83 B/ivm
 === ./ptest dispatch-inc.c
 =   1,020,006 ops (  252 B) - pc-O0   - test-dispatch-inc.c  217 BC
 =   1,020,006 ops (  249 B) - ivm     - test-dispatch-inc.c  214 BC
 =   8,255,944 cyc (  703 B) - zsim    - test-dispatch-inc.c   2.82 B/ivm
 =       norun     (  673 B) - Csyntax - test-dispatch-inc.c   2.70 B/ivm
-=       1,767 us  ( 1145 B) - arm-Or  - test-dispatch-inc.c   4.60 B/ivm
+=       1,716 us  ( 1145 B) - arm-Or  - test-dispatch-inc.c   4.60 B/ivm
 === ./ptest dispatch-loop.c
 =  10,021,006 ops (  141 B) - pc-O0   - test-dispatch-loop.c  106 BC
 =  10,021,006 ops (  138 B) - ivm     - test-dispatch-loop.c  103 BC
 = 204,413,416 cyc (  415 B) - zsim    - test-dispatch-loop.c   3.01 B/ivm
 =       norun     (  478 B) - Csyntax - test-dispatch-loop.c   3.46 B/ivm
-=       7,150 us  (  649 B) - arm-Or  - test-dispatch-loop.c   4.70 B/ivm
+=       7,250 us  (  649 B) - arm-Or  - test-dispatch-loop.c   4.70 B/ivm
 === ./ptest dispatch-pon.c
 =   1,010,006 ops (  151 B) - pc-O0   - test-dispatch-pon.c  116 BC
 =   1,010,006 ops (  148 B) - ivm     - test-dispatch-pon.c  113 BC
 =     190,470 cyc (  100 B) - zsim    - test-dispatch-pon.c   0.68 B/ivm
 =       norun     (  837 B) - Csyntax - test-dispatch-pon.c   5.66 B/ivm
-=         633 us  (  345 B) - arm-Or  - test-dispatch-pon.c   2.33 B/ivm
+=         751 us  (  345 B) - arm-Or  - test-dispatch-pon.c   2.33 B/ivm
 === ./ptest dispatch-switch.c
 =           - FAILED        - pc      - test-dispatch-switch.c
 =             ./pc TMP/test-dispatch-switch
@@ -168,10 +169,9 @@
 =             ./pc TMP/test-dispatch-switch-ifif -O0
 =           - FAILED        - ivm     - test-dispatch-switch-ifif.c
 =             ./ivm TMP/test-dispatch-switch-ifif
-=     739,354 cyc ( 1356 B) - zsim    - test-dispatch-switch-ifif.c   3.40 B/ivm  DIFFERS 137/137
-=             ./ivm-jit.x -z -tsim6502 -oTMP/test-dispatch-switch-ifif.jit.sim TMP/test-dispatch-switch-ifif.ivm && sim65 -c TMP/test-dispatch-switch-ifif.jit.sim
+=     739,354 cyc ( 1356 B) - zsim    - test-dispatch-switch-ifif.c   3.40 B/ivm
 =           - FAILED        - Csyntax - test-dispatch-switch-ifif.c
-=             clang -fsyntax-only -w -Wno-error=implicit-function-declaration -Dputz(s)=fputs(s,stdout) TMP/test-dispatch-switch-ifif.c
+=             clang -fsyntax-only -w -Wno-error=implicit-function-declaration '-Dputz(s)=fputs(s,stdout)' TMP/test-dispatch-switch-ifif.c
 =           - FAILED        - arm-Or  - test-dispatch-switch-ifif.c
 =             ./jit-arm.x -tarm -Or -oTMP/test-dispatch-switch-ifif.arm-Or.x TMP/test-dispatch-switch-ifif.ivm && TMP/test-dispatch-switch-ifif.arm-Or.x
 === ./ptest empty.c
@@ -179,7 +179,7 @@
 =           3 ops (   32 B) - ivm     - test-empty.c  3 BC
 =         151 cyc (   64 B) - zsim    - test-empty.c   2.00 B/ivm
 =       norun     (  363 B) - Csyntax - test-empty.c  11.34 B/ivm
-=         863 us  (  224 B) - arm-Or  - test-empty.c   7.00 B/ivm
+=         715 us  (  224 B) - arm-Or  - test-empty.c   7.00 B/ivm
 === ./ptest entry.c
 =          69 ops (  215 B) - pc-O0   - test-entry.c  171 BC  DIFFERS 2/4
 =             ./pc TMP/test-entry -O0
@@ -188,81 +188,81 @@
 =      10,926 cyc (  687 B) - zsim    - test-entry.c   3.56 B/ivm  DIFFERS 2/4
 =             ./ivm-jit.x -z -tsim6502 -oTMP/test-entry.jit.sim TMP/test-entry.ivm && sim65 -c TMP/test-entry.jit.sim
 =       norun     (  925 B) - Csyntax - test-entry.c   4.79 B/ivm
-=         872 us  (  994 B) - arm-Or  - test-entry.c   5.15 B/ivm  DIFFERS 2/4
+=       1,208 us  (  994 B) - arm-Or  - test-entry.c   5.15 B/ivm  DIFFERS 2/4
 =             ./jit-arm.x -tarm -Or -oTMP/test-entry.arm-Or.x TMP/test-entry.ivm && TMP/test-entry.arm-Or.x
 === ./ptest expr.c
 =         925 ops (  135 B) - pc-O0   - test-expr.c  99 BC
 =         925 ops (  134 B) - ivm     - test-expr.c  98 BC
 =     110,194 cyc (  491 B) - zsim    - test-expr.c   3.66 B/ivm
 =       norun     (  479 B) - Csyntax - test-expr.c   3.57 B/ivm
-=       1,005 us  (  809 B) - arm-Or  - test-expr.c   6.04 B/ivm
+=         710 us  (  809 B) - arm-Or  - test-expr.c   6.04 B/ivm
 === ./ptest exprinc.c
 =         200 ops (  292 B) - pc-O0   - test-exprinc.c  242 BC
 =         184 ops (  268 B) - ivm     - test-exprinc.c  218 BC
 =      18,599 cyc (  963 B) - zsim    - test-exprinc.c   3.59 B/ivm
 =       norun     ( 1294 B) - Csyntax - test-exprinc.c   4.83 B/ivm
-=       1,227 us  ( 1433 B) - arm-Or  - test-exprinc.c   5.35 B/ivm
+=         739 us  ( 1433 B) - arm-Or  - test-exprinc.c   5.35 B/ivm
 === ./ptest fixipc-op.c
 =       1,582 ops ( 1028 B) - pc-O0   - test-fixipc-op.c  992 BC
 =       1,584 ops (  978 B) - ivm     - test-fixipc-op.c  942 BC
 =      22,577 cyc ( 3059 B) - zsim    - test-fixipc-op.c   3.13 B/ivm
 =       norun     ( 3561 B) - Csyntax - test-fixipc-op.c   3.64 B/ivm
-=       1,067 us  ( 1921 B) - arm-Or  - test-fixipc-op.c   1.96 B/ivm
+=       1,045 us  ( 1921 B) - arm-Or  - test-fixipc-op.c   1.96 B/ivm
 === ./ptest fun-nested-call-bug.c
 =          28 ops (  101 B) - pc-O0   - test-fun-nested-call-bug.c  57 BC
 =           8 ops (   62 B) - ivm     - test-fun-nested-call-bug.c  24 BC
 =       1,753 cyc (  364 B) - zsim    - test-fun-nested-call-bug.c   5.87 B/ivm
 =       norun     ( 1527 B) - Csyntax - test-fun-nested-call-bug.c  24.63 B/ivm
-=         641 us  (  761 B) - arm-Or  - test-fun-nested-call-bug.c  12.27 B/ivm
+=         741 us  (  761 B) - arm-Or  - test-fun-nested-call-bug.c  12.27 B/ivm
 === ./ptest fun-nested-recurse.c
 =         517 ops (  347 B) - pc-O0   - test-fun-nested-recurse.c  290 BC
 =         517 ops (  332 B) - ivm     - test-fun-nested-recurse.c  275 BC
 =      15,914 cyc ( 1573 B) - zsim    - test-fun-nested-recurse.c   4.74 B/ivm
 =       norun     ( 1304 B) - Csyntax - test-fun-nested-recurse.c   3.93 B/ivm
-=         587 us  ( 1649 B) - arm-Or  - test-fun-nested-recurse.c   4.97 B/ivm
+=         957 us  ( 1649 B) - arm-Or  - test-fun-nested-recurse.c   4.97 B/ivm
 === ./ptest fun-proxy-clobber.c
 =         224 ops (  204 B) - pc-O0   - test-fun-proxy-clobber.c  154 BC
 =         224 ops (  199 B) - ivm     - test-fun-proxy-clobber.c  149 BC
 =       7,567 cyc ( 1013 B) - zsim    - test-fun-proxy-clobber.c   5.09 B/ivm
 =       norun     ( 1512 B) - Csyntax - test-fun-proxy-clobber.c   7.60 B/ivm
-=         563 us  ( 1305 B) - arm-Or  - test-fun-proxy-clobber.c   6.56 B/ivm
+=       1,068 us  ( 1305 B) - arm-Or  - test-fun-proxy-clobber.c   6.56 B/ivm
 === ./ptest fun-proxy-frame.c
 =         418 ops (  130 B) - pc-O0   - test-fun-proxy-frame.c  87 BC
 =         418 ops (  124 B) - ivm     - test-fun-proxy-frame.c  81 BC
 =       8,203 cyc (  785 B) - zsim    - test-fun-proxy-frame.c   6.33 B/ivm
 =       norun     (  851 B) - Csyntax - test-fun-proxy-frame.c   6.86 B/ivm
-=         756 us  ( 1025 B) - arm-Or  - test-fun-proxy-frame.c   8.27 B/ivm
+=       1,183 us  ( 1025 B) - arm-Or  - test-fun-proxy-frame.c   8.27 B/ivm
 === ./ptest fun-recurse.c
 =      16,759 ops (  232 B) - pc-O0   - test-fun-recurse.c  184 BC
 =      16,757 ops (  223 B) - ivm     - test-fun-recurse.c  175 BC
 =     219,729 cyc (  839 B) - zsim    - test-fun-recurse.c   3.76 B/ivm
 =       norun     ( 1430 B) - Csyntax - test-fun-recurse.c   6.41 B/ivm
-=         571 us  ( 1129 B) - arm-Or  - test-fun-recurse.c   5.06 B/ivm
+=         854 us  ( 1129 B) - arm-Or  - test-fun-recurse.c   5.06 B/ivm
 === ./ptest fun-recurse-array.c
 =         395 ops (  238 B) - pc-O0   - test-fun-recurse-array.c  189 BC
 =         386 ops (  227 B) - ivm     - test-fun-recurse-array.c  178 BC
 =      12,088 cyc (  909 B) - zsim    - test-fun-recurse-array.c   4.00 B/ivm
 =       norun     ( 1212 B) - Csyntax - test-fun-recurse-array.c   5.34 B/ivm
-=         741 us  ( 1209 B) - arm-Or  - test-fun-recurse-array.c   5.33 B/ivm  DIFFERS 1/2
+=       1,011 us  ( 1209 B) - arm-Or  - test-fun-recurse-array.c   5.33 B/ivm  DIFFERS 1/2
 =             ./jit-arm.x -tarm -Or -oTMP/test-fun-recurse-array.arm-Or.x TMP/test-fun-recurse-array.ivm && TMP/test-fun-recurse-array.arm-Or.x
 === ./ptest fun-recurse-const.c
 =      16,730 ops (  271 B) - pc-O0   - test-fun-recurse-const.c  217 BC
 =          54 ops (  192 B) - ivm     - test-fun-recurse-const.c  134 BC
 =      13,845 cyc (  602 B) - zsim    - test-fun-recurse-const.c   3.14 B/ivm
 =       norun     ( 1612 B) - Csyntax - test-fun-recurse-const.c   8.40 B/ivm
-=         722 us  ( 1050 B) - arm-Or  - test-fun-recurse-const.c   5.47 B/ivm
+=         856 us  ( 1050 B) - arm-Or  - test-fun-recurse-const.c   5.47 B/ivm
 === ./ptest fun-recurse-two.c
 =          66 ops (   97 B) - pc-O0   - test-fun-recurse-two.c  60 BC
 =          66 ops (   92 B) - ivm     - test-fun-recurse-two.c  55 BC
 =       1,990 cyc (  426 B) - zsim    - test-fun-recurse-two.c   4.63 B/ivm
 =       norun     (  650 B) - Csyntax - test-fun-recurse-two.c   7.07 B/ivm
-=         548 us  (  777 B) - arm-Or  - test-fun-recurse-two.c   8.45 B/ivm
+=         930 us  (  777 B) - arm-Or  - test-fun-recurse-two.c   8.45 B/ivm
 === ./ptest fun-straddle.c
 =          88 ops (  170 B) - pc-O0   - test-fun-straddle.c  125 BC
 =          82 ops (  159 B) - ivm     - test-fun-straddle.c  112 BC
 =       5,682 cyc (  716 B) - zsim    - test-fun-straddle.c   4.50 B/ivm
 =       norun     (  842 B) - Csyntax - test-fun-straddle.c   5.30 B/ivm
-=         539 us  ( 1065 B) - arm-Or  - test-fun-straddle.c   6.70 B/ivm
+=       1,020 us  ( 1065 B) - arm-Or  - test-fun-straddle.c   6.70 B/ivm
 === ./ptest fun-straddle-chain-err.c
 =           - FAILED        - pc      - test-fun-straddle-chain-err.c
 =             ./pc TMP/test-fun-straddle-chain-err
@@ -274,7 +274,7 @@
 =          88 ops (  139 B) - ivm     - test-fun-straddle-indirect.c  96 BC
 =       3,975 cyc (  589 B) - zsim    - test-fun-straddle-indirect.c   4.24 B/ivm
 =       norun     ( 1069 B) - Csyntax - test-fun-straddle-indirect.c   7.69 B/ivm
-=         630 us  ( 1073 B) - arm-Or  - test-fun-straddle-indirect.c   7.72 B/ivm
+=         667 us  ( 1073 B) - arm-Or  - test-fun-straddle-indirect.c   7.72 B/ivm
 === ./ptest fun-straddle-three-err.c
 =           - FAILED        - pc      - test-fun-straddle-three-err.c
 =             ./pc TMP/test-fun-straddle-three-err
@@ -298,199 +298,202 @@
 =       1,046 ops (  354 B) - ivm     - test-fun-tail.c  279 BC
 =      28,895 cyc ( 1014 B) - zsim    - test-fun-tail.c   2.86 B/ivm
 =       norun     ( 1609 B) - Csyntax - test-fun-tail.c   4.55 B/ivm
-=         559 us  ( 1785 B) - arm-Or  - test-fun-tail.c   5.04 B/ivm
+=         751 us  ( 1785 B) - arm-Or  - test-fun-tail.c   5.04 B/ivm
 === ./ptest fun-tail-loop.c
 =     262,152 ops (   80 B) - pc-O0   - test-fun-tail-loop.c  43 BC
 =     262,152 ops (   75 B) - ivm     - test-fun-tail-loop.c  38 BC
 =   2,230,897 cyc (  395 B) - zsim    - test-fun-tail-loop.c   5.27 B/ivm
 =       norun     (  562 B) - Csyntax - test-fun-tail-loop.c   7.49 B/ivm
-=         631 us  (  714 B) - arm-Or  - test-fun-tail-loop.c   9.52 B/ivm
+=         872 us  (  714 B) - arm-Or  - test-fun-tail-loop.c   9.52 B/ivm
 === ./ptest fun-tail-loop-norec.c
 =     458,761 ops (   78 B) - pc-O0   - test-fun-tail-loop-norec.c  43 BC
 =     327,689 ops (   71 B) - ivm     - test-fun-tail-loop-norec.c  36 BC
 =   2,559,092 cyc (  404 B) - zsim    - test-fun-tail-loop-norec.c   5.69 B/ivm
 =       norun     (  499 B) - Csyntax - test-fun-tail-loop-norec.c   7.03 B/ivm
-=       1,007 us  (  706 B) - arm-Or  - test-fun-tail-loop-norec.c   9.94 B/ivm
+=       1,288 us  (  706 B) - arm-Or  - test-fun-tail-loop-norec.c   9.94 B/ivm
 === ./ptest fun-unused.c
 =          75 ops (  327 B) - pc-O0   - test-fun-unused.c  266 BC
 =          22 ops (  131 B) - ivm     - test-fun-unused.c  76 BC
 =       4,235 cyc (  477 B) - zsim    - test-fun-unused.c   3.64 B/ivm
 =       norun     ( 2961 B) - Csyntax - test-fun-unused.c  22.60 B/ivm
-=         899 us  (  897 B) - arm-Or  - test-fun-unused.c   6.85 B/ivm
+=       1,102 us  (  897 B) - arm-Or  - test-fun-unused.c   6.85 B/ivm
 === ./ptest getchar.c
-=          16 ops (  574 B) - pc-O0   - test-getchar.c  508 BC
-=          16 ops (  541 B) - ivm     - test-getchar.c  475 BC
-=       1,094 cyc ( 1696 B) - zsim    - test-getchar.c   3.13 B/ivm
-=       norun     ( 2486 B) - Csyntax - test-getchar.c   4.60 B/ivm
-=         672 us  ( 2065 B) - arm-Or  - test-getchar.c   3.82 B/ivm
+=          14 ops (  560 B) - pc-O0   - test-getchar.c  494 BC
+=          14 ops (  533 B) - ivm     - test-getchar.c  467 BC
+=       1,072 cyc ( 1609 B) - zsim    - test-getchar.c   3.02 B/ivm
+=       norun     ( 2486 B) - Csyntax - test-getchar.c   4.66 B/ivm
+=         682 us  ( 2009 B) - arm-Or  - test-getchar.c   3.77 B/ivm
 === ./ptest hello.c
 =           6 ops (   54 B) - pc-O0   - test-hello.c  23 BC
 =           6 ops (   51 B) - ivm     - test-hello.c  20 BC
 =         536 cyc (  270 B) - zsim    - test-hello.c   5.29 B/ivm
 =       norun     (   74 B) - Csyntax - test-hello.c   1.45 B/ivm
-=         763 us  (  473 B) - arm-Or  - test-hello.c   9.27 B/ivm
+=         730 us  (  473 B) - arm-Or  - test-hello.c   9.27 B/ivm
 === ./ptest ifdef.c
 =          57 ops (  241 B) - pc-O0   - test-ifdef.c  190 BC
 =          55 ops (  233 B) - ivm     - test-ifdef.c  182 BC
 =      10,774 cyc (  639 B) - zsim    - test-ifdef.c   2.74 B/ivm
 =       norun     ( 2279 B) - Csyntax - test-ifdef.c   9.78 B/ivm
-=         574 us  ( 1066 B) - arm-Or  - test-ifdef.c   4.58 B/ivm
+=       1,110 us  ( 1066 B) - arm-Or  - test-ifdef.c   4.58 B/ivm
 === ./ptest ifeq.c
-=       3,430 ops (  679 B) - pc-O0   - test-ifeq.c  601 BC  DIFFERS 2/7
+=       3,417 ops (  652 B) - pc-O0   - test-ifeq.c  574 BC  DIFFERS 2/7
 =             ./pc TMP/test-ifeq -O0
-=       3,291 ops (  583 B) - ivm     - test-ifeq.c  505 BC  DIFFERS 2/7
+=       3,285 ops (  583 B) - ivm     - test-ifeq.c  505 BC  DIFFERS 2/7
 =             ./ivm TMP/test-ifeq
-=      83,402 cyc ( 2181 B) - zsim    - test-ifeq.c   3.74 B/ivm  DIFFERS 2/7
+=      83,367 cyc ( 2101 B) - zsim    - test-ifeq.c   3.60 B/ivm  DIFFERS 2/7
 =             ./ivm-jit.x -z -tsim6502 -oTMP/test-ifeq.jit.sim TMP/test-ifeq.ivm && sim65 -c TMP/test-ifeq.jit.sim
 =       norun     ( 3000 B) - Csyntax - test-ifeq.c   5.15 B/ivm
-=       1,080 us  ( 2457 B) - arm-Or  - test-ifeq.c   4.21 B/ivm  DIFFERS 2/7
+=       1,066 us  ( 2441 B) - arm-Or  - test-ifeq.c   4.19 B/ivm  DIFFERS 2/7
 =             ./jit-arm.x -tarm -Or -oTMP/test-ifeq.arm-Or.x TMP/test-ifeq.ivm && TMP/test-ifeq.arm-Or.x
 === ./ptest incdec.c
 =         458 ops (  915 B) - pc-O0   - test-incdec.c  847 BC
 =         414 ops (  875 B) - ivm     - test-incdec.c  807 BC
 =      57,845 cyc ( 2309 B) - zsim    - test-incdec.c   2.64 B/ivm
 =       norun     ( 3355 B) - Csyntax - test-incdec.c   3.83 B/ivm
-=       1,071 us  ( 2753 B) - arm-Or  - test-incdec.c   3.15 B/ivm  DIFFERS 2/24
+=       1,157 us  ( 2753 B) - arm-Or  - test-incdec.c   3.15 B/ivm  DIFFERS 2/24
 =             ./jit-arm.x -tarm -Or -oTMP/test-incdec.arm-Or.x TMP/test-incdec.ivm && TMP/test-incdec.arm-Or.x
 === ./ptest io-printnum-in-c.c
-=      71,529 ops (  126 B) - pc-O0   - test-io-printnum-in-c.c  81 BC
-=      64,329 ops (  120 B) - ivm     - test-io-printnum-in-c.c  75 BC
-=   6,370,621 cyc (  674 B) - zsim    - test-io-printnum-in-c.c   5.62 B/ivm
-=       norun     ( 1052 B) - Csyntax - test-io-printnum-in-c.c   8.77 B/ivm
-=       2,389 us  (  658 B) - arm-Or  - test-io-printnum-in-c.c   5.48 B/ivm
+=      70,329 ops (  124 B) - pc-O0   - test-io-printnum-in-c.c  79 BC
+=      63,129 ops (  118 B) - ivm     - test-io-printnum-in-c.c  73 BC
+=   6,362,221 cyc (  664 B) - zsim    - test-io-printnum-in-c.c   5.63 B/ivm
+=       norun     ( 1052 B) - Csyntax - test-io-printnum-in-c.c   8.92 B/ivm
+=       2,195 us  (  658 B) - arm-Or  - test-io-printnum-in-c.c   5.58 B/ivm
 === ./ptest io-putchar.c
 =      20,580 ops (   83 B) - pc-O0   - test-io-putchar.c  45 BC
 =      20,580 ops (   79 B) - ivm     - test-io-putchar.c  41 BC
 =     497,455 cyc (  350 B) - zsim    - test-io-putchar.c   4.43 B/ivm
 =       norun     (  656 B) - Csyntax - test-io-putchar.c   8.30 B/ivm
-=       2,352 us  (  529 B) - arm-Or  - test-io-putchar.c   6.70 B/ivm
+=       2,538 us  (  529 B) - arm-Or  - test-io-putchar.c   6.70 B/ivm
 === ./ptest io-putn.c
 =       4,329 ops (   72 B) - pc-O0   - test-io-putn.c  38 BC
 =       4,329 ops (   69 B) - ivm     - test-io-putn.c  35 BC
 =   1,337,252 cyc (  394 B) - zsim    - test-io-putn.c   5.71 B/ivm
 =       norun     (  692 B) - Csyntax - test-io-putn.c  10.03 B/ivm
-=       1,452 us  (  738 B) - arm-Or  - test-io-putn.c  10.70 B/ivm
+=       1,326 us  (  738 B) - arm-Or  - test-io-putn.c  10.70 B/ivm
 === ./ptest io-puts.c
 =         307 ops (   97 B) - pc-O0   - test-io-puts.c  65 BC
 =         307 ops (   94 B) - ivm     - test-io-puts.c  62 BC
 =      82,018 cyc (  324 B) - zsim    - test-io-puts.c   3.45 B/ivm
 =       norun     (  575 B) - Csyntax - test-io-puts.c   6.12 B/ivm
-=         748 us  (  569 B) - arm-Or  - test-io-puts.c   6.05 B/ivm
+=         832 us  (  569 B) - arm-Or  - test-io-puts.c   6.05 B/ivm
 === ./ptest io-putz.c
 =         207 ops (   97 B) - pc-O0   - test-io-putz.c  65 BC
 =         207 ops (   94 B) - ivm     - test-io-putz.c  62 BC
 =      76,318 cyc (  320 B) - zsim    - test-io-putz.c   3.40 B/ivm
 =       norun     (  568 B) - Csyntax - test-io-putz.c   6.04 B/ivm
-=         823 us  (  561 B) - arm-Or  - test-io-putz.c   5.97 B/ivm
+=         863 us  (  561 B) - arm-Or  - test-io-putz.c   5.97 B/ivm
 === ./ptest io-write.c
 =         308 ops (  107 B) - pc-O0   - test-io-write.c  25 BC
 =         308 ops (  104 B) - ivm     - test-io-write.c  22 BC
 =      11,068 cyc (  353 B) - zsim    - test-io-write.c   3.39 B/ivm
 =       norun     ( 1010 B) - Csyntax - test-io-write.c   9.71 B/ivm
-=         664 us  ( 1222 B) - arm-Or  - test-io-write.c  11.75 B/ivm
+=         704 us  ( 1222 B) - arm-Or  - test-io-write.c  11.75 B/ivm
 === ./ptest lisp.l
-=       6,160 ops ( 1280 B) - pc-O0   - test-lisp.l  1159 BC
-=       6,041 ops ( 1092 B) - ivm     - test-lisp.l  971 BC
-=     106,642 cyc ( 3810 B) - zsim    - test-lisp.l   3.49 B/ivm
+=       6,131 ops ( 1199 B) - pc-O0   - test-lisp.l  1078 BC
+=       6,017 ops ( 1043 B) - ivm     - test-lisp.l  922 BC
+=     106,483 cyc ( 3614 B) - zsim    - test-lisp.l   3.47 B/ivm
+=           - FAILED        - arm-Or  - test-lisp.l
+=             ./jit-arm.x -tarm -Or -oTMP/test-lisp-l.arm-Or.x TMP/test-lisp-l.ivm && TMP/test-lisp-l.arm-Or.x
 === ./ptest lisp-apply.l
 =         584 ops (  545 B) - pc-O0   - test-lisp-apply.l  470 BC
 =         546 ops (  525 B) - ivm     - test-lisp-apply.l  450 BC
 =      14,754 cyc ( 1688 B) - zsim    - test-lisp-apply.l   3.22 B/ivm  DIFFERS 6/6
 =             ./ivm-jit.x -z -tsim6502 -oTMP/test-lisp-apply-l.jit.sim TMP/test-lisp-apply-l.ivm && sim65 -c TMP/test-lisp-apply-l.jit.sim
+=           - us  ( 2417 B) - arm-Or  - test-lisp-apply.l   4.60 B/ivm  TODO
 === ./ptest logic.c
-=         325 ops (  461 B) - pc-O0   - test-logic.c  412 BC
-=         305 ops (  425 B) - ivm     - test-logic.c  376 BC
-=      18,012 cyc ( 1943 B) - zsim    - test-logic.c   4.57 B/ivm
+=         323 ops (  457 B) - pc-O0   - test-logic.c  408 BC
+=         304 ops (  425 B) - ivm     - test-logic.c  376 BC
+=      18,006 cyc ( 1931 B) - zsim    - test-logic.c   4.54 B/ivm
 =       norun     ( 1806 B) - Csyntax - test-logic.c   4.25 B/ivm
-=         573 us  ( 2353 B) - arm-Or  - test-logic.c   5.54 B/ivm
+=         666 us  ( 2353 B) - arm-Or  - test-logic.c   5.54 B/ivm
 === ./ptest loop-count.c
 =      20,012 ops (   74 B) - pc-O0   - test-loop-count.c  42 BC
 =      20,012 ops (   71 B) - ivm     - test-loop-count.c  39 BC
 =     273,126 cyc (  391 B) - zsim    - test-loop-count.c   5.51 B/ivm
 =       norun     (  706 B) - Csyntax - test-loop-count.c   9.94 B/ivm
-=         691 us  (  698 B) - arm-Or  - test-loop-count.c   9.83 B/ivm
+=       1,052 us  (  698 B) - arm-Or  - test-loop-count.c   9.83 B/ivm
 === ./ptest loop-down.c
 =      60,016 ops (   82 B) - pc-O0   - test-loop-down.c  48 BC
 =      50,015 ops (   75 B) - ivm     - test-loop-down.c  41 BC
 =     452,453 cyc (  402 B) - zsim    - test-loop-down.c   5.36 B/ivm
 =       norun     (  698 B) - Csyntax - test-loop-down.c   9.31 B/ivm
-=         706 us  (  706 B) - arm-Or  - test-loop-down.c   9.41 B/ivm
+=         944 us  (  706 B) - arm-Or  - test-loop-down.c   9.41 B/ivm
 === ./ptest loop-for-acc.c
 =      20,013 ops (   81 B) - pc-O0   - test-loop-for-acc.c  47 BC
 =      20,013 ops (   78 B) - ivm     - test-loop-for-acc.c  44 BC
 =     393,030 cyc (  408 B) - zsim    - test-loop-for-acc.c   5.23 B/ivm
 =       norun     (  944 B) - Csyntax - test-loop-for-acc.c  12.10 B/ivm
-=         930 us  (  722 B) - arm-Or  - test-loop-for-acc.c   9.26 B/ivm
+=         898 us  (  722 B) - arm-Or  - test-loop-for-acc.c   9.26 B/ivm
 === ./ptest loop-for-le.c
 =      20,013 ops (   80 B) - pc-O0   - test-loop-for-le.c  46 BC
 =      20,013 ops (   77 B) - ivm     - test-loop-for-le.c  43 BC
 =     393,018 cyc (  407 B) - zsim    - test-loop-for-le.c   5.29 B/ivm
 =       norun     (  720 B) - Csyntax - test-loop-for-le.c   9.35 B/ivm
-=         611 us  (  722 B) - arm-Or  - test-loop-for-le.c   9.38 B/ivm
+=       1,031 us  (  722 B) - arm-Or  - test-loop-for-le.c   9.38 B/ivm
 === ./ptest loop-for-le-expr.c
 =      20,017 ops (   95 B) - pc-O0   - test-loop-for-le-expr.c  59 BC
 =      20,017 ops (   90 B) - ivm     - test-loop-for-le-expr.c  54 BC
 =     453,048 cyc (  421 B) - zsim    - test-loop-for-le-expr.c   4.68 B/ivm
 =       norun     (  800 B) - Csyntax - test-loop-for-le-expr.c   8.89 B/ivm
-=         701 us  (  738 B) - arm-Or  - test-loop-for-le-expr.c   8.20 B/ivm
+=         802 us  (  738 B) - arm-Or  - test-loop-for-le-expr.c   8.20 B/ivm
 === ./ptest loop-for-lt.c
 =      20,013 ops (   80 B) - pc-O0   - test-loop-for-lt.c  46 BC
 =      20,013 ops (   77 B) - ivm     - test-loop-for-lt.c  43 BC
 =     393,018 cyc (  407 B) - zsim    - test-loop-for-lt.c   5.29 B/ivm
 =       norun     (  784 B) - Csyntax - test-loop-for-lt.c  10.18 B/ivm
-=         686 us  (  722 B) - arm-Or  - test-loop-for-lt.c   9.38 B/ivm
+=         998 us  (  722 B) - arm-Or  - test-loop-for-lt.c   9.38 B/ivm
 === ./ptest loop-for-pluseq.c
 =      20,013 ops (   84 B) - pc-O0   - test-loop-for-pluseq.c  50 BC
 =      20,013 ops (   81 B) - ivm     - test-loop-for-pluseq.c  47 BC
 =     393,066 cyc (  411 B) - zsim    - test-loop-for-pluseq.c   5.07 B/ivm
 =       norun     (  763 B) - Csyntax - test-loop-for-pluseq.c   9.42 B/ivm
-=         647 us  (  722 B) - arm-Or  - test-loop-for-pluseq.c   8.91 B/ivm
+=       1,039 us  (  722 B) - arm-Or  - test-loop-for-pluseq.c   8.91 B/ivm
 === ./ptest loop-for-var.c
 =      20,014 ops (   84 B) - pc-O0   - test-loop-for-var.c  50 BC
 =      20,014 ops (   81 B) - ivm     - test-loop-for-var.c  47 BC
 =     432,976 cyc (  414 B) - zsim    - test-loop-for-var.c   5.11 B/ivm
 =       norun     (  729 B) - Csyntax - test-loop-for-var.c   9.00 B/ivm
-=         599 us  (  722 B) - arm-Or  - test-loop-for-var.c   8.91 B/ivm
+=       1,109 us  (  722 B) - arm-Or  - test-loop-for-var.c   8.91 B/ivm
 === ./ptest loop-postdec.c
-=      50,019 ops (   91 B) - pc-O0   - test-loop-postdec.c  57 BC
-=      50,018 ops (   84 B) - ivm     - test-loop-postdec.c  50 BC
+=      50,017 ops (   89 B) - pc-O0   - test-loop-postdec.c  55 BC
+=      50,017 ops (   84 B) - ivm     - test-loop-postdec.c  50 BC
 =     502,943 cyc (  418 B) - zsim    - test-loop-postdec.c   4.98 B/ivm
 =       norun     (  719 B) - Csyntax - test-loop-postdec.c   8.56 B/ivm
-=         560 us  (  722 B) - arm-Or  - test-loop-postdec.c   8.60 B/ivm
+=           0 us  (  722 B) - arm-Or  - test-loop-postdec.c   8.60 B/ivm
 === ./ptest loop-while.c
 =      40,013 ops (   81 B) - pc-O0   - test-loop-while.c  47 BC
 =      40,013 ops (   78 B) - ivm     - test-loop-while.c  44 BC
 =     393,006 cyc (  406 B) - zsim    - test-loop-while.c   5.21 B/ivm
 =       norun     (  919 B) - Csyntax - test-loop-while.c  11.78 B/ivm
-=         760 us  (  714 B) - arm-Or  - test-loop-while.c   9.15 B/ivm
+=       1,083 us  (  714 B) - arm-Or  - test-loop-while.c   9.15 B/ivm
 === ./ptest loop-while-count.c
 =      40,012 ops (   82 B) - pc-O0   - test-loop-while-count.c  50 BC
 =      40,012 ops (   79 B) - ivm     - test-loop-while-count.c  47 BC
 =     273,198 cyc (  397 B) - zsim    - test-loop-while-count.c   5.03 B/ivm
 =       norun     (  745 B) - Csyntax - test-loop-while-count.c   9.43 B/ivm
-=         574 us  (  706 B) - arm-Or  - test-loop-while-count.c   8.94 B/ivm
+=         944 us  (  706 B) - arm-Or  - test-loop-while-count.c   8.94 B/ivm
 === ./ptest loop-while-expr.c
 =      90,018 ops (   93 B) - pc-O0   - test-loop-while-expr.c  57 BC
 =      70,016 ops (   88 B) - ivm     - test-loop-while-expr.c  52 BC
 =     583,018 cyc (  419 B) - zsim    - test-loop-while-expr.c   4.76 B/ivm
 =       norun     (  757 B) - Csyntax - test-loop-while-expr.c   8.60 B/ivm
-=         563 us  (  722 B) - arm-Or  - test-loop-while-expr.c   8.20 B/ivm
+=       1,070 us  (  722 B) - arm-Or  - test-loop-while-expr.c   8.20 B/ivm
 === ./ptest loops.c
-=      10,455 ops ( 1126 B) - pc-O0   - test-loops.c  1045 BC  DIFFERS 4/19
+=      10,449 ops ( 1120 B) - pc-O0   - test-loops.c  1039 BC  DIFFERS 4/19
 =             ./pc TMP/test-loops -O0
-=      10,401 ops ( 1073 B) - ivm     - test-loops.c  992 BC  DIFFERS 4/19
+=      10,398 ops ( 1073 B) - ivm     - test-loops.c  992 BC  DIFFERS 4/19
 =             ./ivm TMP/test-loops
 =     263,958 cyc ( 3635 B) - zsim    - test-loops.c   3.39 B/ivm  DIFFERS 4/19
 =             ./ivm-jit.x -z -tsim6502 -oTMP/test-loops.jit.sim TMP/test-loops.ivm && sim65 -c TMP/test-loops.jit.sim
 =       norun     ( 7290 B) - Csyntax - test-loops.c   6.79 B/ivm
-=         696 us  ( 4305 B) - arm-Or  - test-loops.c   4.01 B/ivm  DIFFERS 4/19
+=       1,184 us  ( 4305 B) - arm-Or  - test-loops.c   4.01 B/ivm  DIFFERS 4/19
 =             ./jit-arm.x -tarm -Or -oTMP/test-loops.arm-Or.x TMP/test-loops.ivm && TMP/test-loops.arm-Or.x
 === ./ptest memset.c
 =      52,922 ops (  467 B) - pc-O0   - test-memset.c  375 BC
 =      52,788 ops (  416 B) - ivm     - test-memset.c  324 BC
 =     727,316 cyc ( 1504 B) - zsim    - test-memset.c   3.62 B/ivm
 =       norun     ( 2627 B) - Csyntax - test-memset.c   6.31 B/ivm
-=         895 us  ( 1946 B) - arm-Or  - test-memset.c   4.68 B/ivm  DIFFERS 2/15
+=         749 us  ( 1946 B) - arm-Or  - test-memset.c   4.68 B/ivm  DIFFERS 2/15
 =             ./jit-arm.x -tarm -Or -oTMP/test-memset.arm-Or.x TMP/test-memset.ivm && TMP/test-memset.arm-Or.x
 === ./ptest nullread.c
 =           - FAILED        - pc-O0   - test-nullread.c
@@ -512,7 +515,7 @@
 =          45 ops (  145 B) - ivm     - test-nums.c  108 BC
 =      16,723 cyc (  559 B) - zsim    - test-nums.c   3.86 B/ivm
 =       norun     (  361 B) - Csyntax - test-nums.c   2.49 B/ivm
-=         612 us  (  898 B) - arm-Or  - test-nums.c   6.19 B/ivm
+=       1,124 us  (  898 B) - arm-Or  - test-nums.c   6.19 B/ivm
 === ./ptest opts.c
 =      90,104 ops (  400 B) - pc-O0   - test-opts.c  344 BC  DIFFERS 12/14
 =             ./pc TMP/test-opts -O0
@@ -521,27 +524,27 @@
 =   1,365,342 cyc ( 1368 B) - zsim    - test-opts.c   3.74 B/ivm  DIFFERS 12/14
 =             ./ivm-jit.x -z -tsim6502 -oTMP/test-opts.jit.sim TMP/test-opts.ivm && sim65 -c TMP/test-opts.jit.sim
 =       norun     ( 2575 B) - Csyntax - test-opts.c   7.04 B/ivm
-=         796 us  ( 1673 B) - arm-Or  - test-opts.c   4.57 B/ivm  DIFFERS 12/14
+=         911 us  ( 1673 B) - arm-Or  - test-opts.c   4.57 B/ivm  DIFFERS 12/14
 =             ./jit-arm.x -tarm -Or -oTMP/test-opts.arm-Or.x TMP/test-opts.ivm && TMP/test-opts.arm-Or.x
 === ./ptest peekpoke.c
 =          59 ops (  217 B) - pc-O0   - test-peekpoke.c  167 BC
 =          58 ops (  206 B) - ivm     - test-peekpoke.c  156 BC
 =       6,390 cyc (  842 B) - zsim    - test-peekpoke.c   4.09 B/ivm
 =           - FAILED        - Csyntax - test-peekpoke.c
-=             clang -fsyntax-only -w -Wno-error=implicit-function-declaration -Dputz(s)=fputs(s,stdout) TMP/test-peekpoke.c
-=         633 us  ( 1113 B) - arm-Or  - test-peekpoke.c   5.40 B/ivm
+=             clang -fsyntax-only -w -Wno-error=implicit-function-declaration '-Dputz(s)=fputs(s,stdout)' TMP/test-peekpoke.c
+=       1,136 us  ( 1113 B) - arm-Or  - test-peekpoke.c   5.40 B/ivm
 === ./ptest peval.c
 =      15,128 ops (  739 B) - pc-O0   - test-peval.c  625 BC
 =         184 ops (  595 B) - ivm     - test-peval.c  473 BC
 =      25,893 cyc ( 1454 B) - zsim    - test-peval.c   2.44 B/ivm
 =       norun     ( 3129 B) - Csyntax - test-peval.c   5.26 B/ivm
-=           0 us  ( 2065 B) - arm-Or  - test-peval.c   3.47 B/ivm
+=       1,131 us  ( 2065 B) - arm-Or  - test-peval.c   3.47 B/ivm
 === ./ptest pluseq.c
 =         148 ops (  454 B) - pc-O0   - test-pluseq.c  392 BC
 =         145 ops (  429 B) - ivm     - test-pluseq.c  367 BC
 =      18,353 cyc ( 1417 B) - zsim    - test-pluseq.c   3.30 B/ivm
 =       norun     ( 1803 B) - Csyntax - test-pluseq.c   4.20 B/ivm
-=         856 us  ( 1649 B) - arm-Or  - test-pluseq.c   3.84 B/ivm  DIFFERS 4/8
+=         625 us  ( 1649 B) - arm-Or  - test-pluseq.c   3.84 B/ivm  DIFFERS 4/8
 =             ./jit-arm.x -tarm -Or -oTMP/test-pluseq.arm-Or.x TMP/test-pluseq.ivm && TMP/test-pluseq.arm-Or.x
 === ./ptest pointers.p
 =           - FAILED        - pc      - test-pointers.p
@@ -553,14 +556,14 @@
 =         327 ops (  774 B) - ivm     - test-precedence.c  725 BC
 =      46,385 cyc ( 2378 B) - zsim    - test-precedence.c   3.07 B/ivm
 =       norun     ( 3449 B) - Csyntax - test-precedence.c   4.46 B/ivm
-=         632 us  ( 2489 B) - arm-Or  - test-precedence.c   3.22 B/ivm
+=       1,171 us  ( 2489 B) - arm-Or  - test-precedence.c   3.22 B/ivm
 === ./ptest precedence-err.c
 =           - FAILED        - pc      - test-precedence-err.c
 =             ./pc TMP/test-precedence-err
 =           - FAILED        - pc-O0   - test-precedence-err.c
 =             ./pc TMP/test-precedence-err -O0
 =           - FAILED        - Csyntax - test-precedence-err.c
-=             clang -fsyntax-only -w -Wno-error=implicit-function-declaration -Dputz(s)=fputs(s,stdout) TMP/test-precedence-err.c
+=             clang -fsyntax-only -w -Wno-error=implicit-function-declaration '-Dputz(s)=fputs(s,stdout)' TMP/test-precedence-err.c
 === ./ptest printf.c
 =           - FAILED        - pc      - test-printf.c
 =             ./pc TMP/test-printf
@@ -570,11 +573,11 @@
 === ./ptest printf-asm
 =      45,224 cyc ( 2274 B) - lib     - test-printf-asm
 === ./ptest qsort.c
-=   2,001,724 ops (  430 B) - pc-O0   - test-qsort.c  383 BC
-=   1,767,665 ops (  404 B) - ivm     - test-qsort.c  357 BC
-=  35,333,786 cyc ( 2035 B) - zsim    - test-qsort.c   5.04 B/ivm
+=   1,995,550 ops (  428 B) - pc-O0   - test-qsort.c  381 BC
+=   1,764,578 ops (  404 B) - ivm     - test-qsort.c  357 BC
+=  35,305,686 cyc ( 2028 B) - zsim    - test-qsort.c   5.02 B/ivm
 =       norun     ( 1799 B) - Csyntax - test-qsort.c   4.45 B/ivm
-=       2,262 us  ( 1745 B) - arm-Or  - test-qsort.c   4.32 B/ivm  DIFFERS 1/1
+=       1,876 us  ( 1761 B) - arm-Or  - test-qsort.c   4.36 B/ivm  DIFFERS 1/1
 =             ./jit-arm.x -tarm -Or -oTMP/test-qsort.arm-Or.x TMP/test-qsort.ivm && TMP/test-qsort.arm-Or.x
 === ./ptest recover-err.c
 =           - FAILED        - pc      - test-recover-err.c
@@ -582,7 +585,7 @@
 =           - FAILED        - pc-O0   - test-recover-err.c
 =             ./pc TMP/test-recover-err -O0
 =           - FAILED        - Csyntax - test-recover-err.c
-=             clang -fsyntax-only -w -Wno-error=implicit-function-declaration -Dputz(s)=fputs(s,stdout) TMP/test-recover-err.c
+=             clang -fsyntax-only -w -Wno-error=implicit-function-declaration '-Dputz(s)=fputs(s,stdout)' TMP/test-recover-err.c
 === ./ptest shiftrules.c
 =          85 ops (  298 B) - pc-O0   - test-shiftrules.c  248 BC  DIFFERS 8/10
 =             ./pc TMP/test-shiftrules -O0
@@ -591,44 +594,44 @@
 =      18,642 cyc (  750 B) - zsim    - test-shiftrules.c   2.66 B/ivm  DIFFERS 8/10
 =             ./ivm-jit.x -z -tsim6502 -oTMP/test-shiftrules.jit.sim TMP/test-shiftrules.ivm && sim65 -c TMP/test-shiftrules.jit.sim
 =       norun     ( 1343 B) - Csyntax - test-shiftrules.c   4.76 B/ivm
-=         577 us  ( 1153 B) - arm-Or  - test-shiftrules.c   4.09 B/ivm  DIFFERS 8/10
+=         993 us  ( 1153 B) - arm-Or  - test-shiftrules.c   4.09 B/ivm  DIFFERS 8/10
 =             ./jit-arm.x -tarm -Or -oTMP/test-shiftrules.arm-Or.x TMP/test-shiftrules.ivm && TMP/test-shiftrules.arm-Or.x
 === ./ptest shifts.c
 =         513 ops ( 1307 B) - pc-O0   - test-shifts.c  1239 BC
 =         434 ops ( 1221 B) - ivm     - test-shifts.c  1153 BC
 =     128,936 cyc ( 2879 B) - zsim    - test-shifts.c   2.36 B/ivm
 =       norun     ( 3880 B) - Csyntax - test-shifts.c   3.18 B/ivm
-=         700 us  ( 3209 B) - arm-Or  - test-shifts.c   2.63 B/ivm  DIFFERS 4/18
+=       1,003 us  ( 3209 B) - arm-Or  - test-shifts.c   2.63 B/ivm  DIFFERS 4/18
 =             ./jit-arm.x -tarm -Or -oTMP/test-shifts.arm-Or.x TMP/test-shifts.ivm && TMP/test-shifts.arm-Or.x
 === ./ptest static.c
 =         124 ops (  200 B) - pc-O0   - test-static.c  138 BC
 =         111 ops (  167 B) - ivm     - test-static.c  109 BC
 =      10,626 cyc (  640 B) - zsim    - test-static.c   3.83 B/ivm
 =       norun     ( 1365 B) - Csyntax - test-static.c   8.17 B/ivm
-=         821 us  ( 1133 B) - arm-Or  - test-static.c   6.78 B/ivm
+=         819 us  ( 1133 B) - arm-Or  - test-static.c   6.78 B/ivm
 === ./ptest string.c
-=         195 ops (  461 B) - pc-O0   - test-string.c  292 BC  DIFFERS 2/5
+=         187 ops (  457 B) - pc-O0   - test-string.c  288 BC  DIFFERS 2/5
 =             ./pc TMP/test-string -O0
-=         188 ops (  436 B) - ivm     - test-string.c  267 BC  DIFFERS 2/5
+=         180 ops (  432 B) - ivm     - test-string.c  263 BC  DIFFERS 2/5
 =             ./ivm TMP/test-string
-=      28,716 cyc ( 2170 B) - zsim    - test-string.c   4.98 B/ivm  DIFFERS 2/5
+=      28,644 cyc ( 2144 B) - zsim    - test-string.c   4.96 B/ivm  DIFFERS 2/5
 =             ./ivm-jit.x -z -tsim6502 -oTMP/test-string.jit.sim TMP/test-string.ivm && sim65 -c TMP/test-string.jit.sim
-=       norun     ( 1887 B) - Csyntax - test-string.c   4.33 B/ivm
-=       1,007 us  ( 2462 B) - arm-Or  - test-string.c   5.65 B/ivm  DIFFERS 2/5
+=       norun     ( 1887 B) - Csyntax - test-string.c   4.37 B/ivm
+=       1,123 us  ( 2430 B) - arm-Or  - test-string.c   5.62 B/ivm  DIFFERS 2/5
 =             ./jit-arm.x -tarm -Or -oTMP/test-string.arm-Or.x TMP/test-string.ivm && TMP/test-string.arm-Or.x
 === ./ptest strlen.c
 =      80,013 ops (   93 B) - pc-O0   - test-strlen.c  40 BC
 =      80,013 ops (   90 B) - ivm     - test-strlen.c  37 BC
 =   2,932,578 cyc ( 1064 B) - zsim    - test-strlen.c  11.82 B/ivm
 =       norun     (  341 B) - Csyntax - test-strlen.c   3.79 B/ivm
-=       1,333 us  ( 1225 B) - arm-Or  - test-strlen.c  13.61 B/ivm  DIFFERS 1/1
+=       1,439 us  ( 1225 B) - arm-Or  - test-strlen.c  13.61 B/ivm  DIFFERS 1/1
 =             ./jit-arm.x -tarm -Or -oTMP/test-strlen.arm-Or.x TMP/test-strlen.ivm && TMP/test-strlen.arm-Or.x
 === ./ptest strlen-in-c.c
 =     865,012 ops (  106 B) - pc-O0   - test-strlen-in-c.c  50 BC
 =     710,012 ops (   99 B) - ivm     - test-strlen-in-c.c  43 BC
 =   5,772,741 cyc (  447 B) - zsim    - test-strlen-in-c.c   4.52 B/ivm
 =       norun     (  480 B) - Csyntax - test-strlen-in-c.c   4.85 B/ivm
-=       1,497 us  (  809 B) - arm-Or  - test-strlen-in-c.c   8.17 B/ivm  DIFFERS 1/1
+=         894 us  (  809 B) - arm-Or  - test-strlen-in-c.c   8.17 B/ivm  DIFFERS 1/1
 =             ./jit-arm.x -tarm -Or -oTMP/test-strlen-in-c.arm-Or.x TMP/test-strlen-in-c.ivm && TMP/test-strlen-in-c.arm-Or.x
 === ./ptest struct.c
 =           - FAILED        - pc      - test-struct.c
@@ -642,19 +645,19 @@
 =           - FAILED        - pc-O0   - test-struct-err.c
 =             ./pc TMP/test-struct-err -O0
 =           - FAILED        - Csyntax - test-struct-err.c
-=             clang -fsyntax-only -w -Wno-error=implicit-function-declaration -Dputz(s)=fputs(s,stdout) TMP/test-struct-err.c
+=             clang -fsyntax-only -w -Wno-error=implicit-function-declaration '-Dputz(s)=fputs(s,stdout)' TMP/test-struct-err.c
 === ./ptest swap.c
 =         184 ops (  409 B) - pc-O0   - test-swap.c  357 BC
 =         184 ops (  404 B) - ivm     - test-swap.c  352 BC
 =      23,704 cyc ( 1686 B) - zsim    - test-swap.c   4.17 B/ivm
 =       norun     ( 1867 B) - Csyntax - test-swap.c   4.62 B/ivm
-=         985 us  ( 1761 B) - arm-Or  - test-swap.c   4.36 B/ivm
+=       1,114 us  ( 1761 B) - arm-Or  - test-swap.c   4.36 B/ivm
 === ./ptest ternary.c
-=         212 ops (  493 B) - pc-O0   - test-ternary.c  425 BC
-=         164 ops (  384 B) - ivm     - test-ternary.c  316 BC
-=      10,666 cyc ( 1279 B) - zsim    - test-ternary.c   3.33 B/ivm
-=       norun     ( 1675 B) - Csyntax - test-ternary.c   4.36 B/ivm
-=       1,123 us  ( 1721 B) - arm-Or  - test-ternary.c   4.48 B/ivm
+=         165 ops (  377 B) - pc-O0   - test-ternary.c  309 BC
+=         141 ops (  305 B) - ivm     - test-ternary.c  237 BC
+=      10,200 cyc ( 1043 B) - zsim    - test-ternary.c   3.42 B/ivm
+=       norun     ( 1675 B) - Csyntax - test-ternary.c   5.49 B/ivm
+=         662 us  ( 1513 B) - arm-Or  - test-ternary.c   4.96 B/ivm
 === ./ptest vnalias.c
 =          93 ops (  147 B) - pc-O0   - test-vnalias.c  107 BC  DIFFERS 2/2
 =             ./pc TMP/test-vnalias -O0
@@ -663,7 +666,7 @@
 =       8,855 cyc (  931 B) - zsim    - test-vnalias.c   6.65 B/ivm  DIFFERS 2/2
 =             ./ivm-jit.x -z -tsim6502 -oTMP/test-vnalias.jit.sim TMP/test-vnalias.ivm && sim65 -c TMP/test-vnalias.jit.sim
 =       norun     (  729 B) - Csyntax - test-vnalias.c   5.21 B/ivm
-=       1,243 us  ( 1033 B) - arm-Or  - test-vnalias.c   7.38 B/ivm  DIFFERS 2/2
+=         873 us  ( 1033 B) - arm-Or  - test-vnalias.c   7.38 B/ivm  DIFFERS 2/2
 =             ./jit-arm.x -tarm -Or -oTMP/test-vnalias.arm-Or.x TMP/test-vnalias.ivm && TMP/test-vnalias.arm-Or.x
 === ./ptest wrong.p
 =           - FAILED        - pc      - test-wrong.p
@@ -676,19 +679,19 @@
 =           - FAILED        - pc-O0   - test-rax-00-type-sizes.c
 =             ./pc TMP/test-rax-00-type-sizes -O0
 =           - FAILED        - Csyntax - test-rax-00-type-sizes.c
-=             clang -fsyntax-only -w -Wno-error=implicit-function-declaration -Dputz(s)=fputs(s,stdout) TMP/test-rax-00-type-sizes.c
+=             clang -fsyntax-only -w -Wno-error=implicit-function-declaration '-Dputz(s)=fputs(s,stdout)' TMP/test-rax-00-type-sizes.c
 === ./ptest rax-01-dummy.c
 =           4 ops (   36 B) - pc-O0   - test-rax-01-dummy.c  7 BC
 =           4 ops (   33 B) - ivm     - test-rax-01-dummy.c  4 BC
 =         155 cyc (   67 B) - zsim    - test-rax-01-dummy.c   2.03 B/ivm
 =       norun     (  268 B) - Csyntax - test-rax-01-dummy.c   8.12 B/ivm
-=         730 us  (  228 B) - arm-Or  - test-rax-01-dummy.c   6.91 B/ivm
+=         993 us  (  228 B) - arm-Or  - test-rax-01-dummy.c   6.91 B/ivm
 === ./ptest rax-02-hello-world.c
 =           5 ops (   56 B) - pc-O0   - test-rax-02-hello-world.c  27 BC
 =           5 ops (   53 B) - ivm     - test-rax-02-hello-world.c  24 BC
 =         532 cyc (  269 B) - zsim    - test-rax-02-hello-world.c   5.08 B/ivm
 =       norun     (  340 B) - Csyntax - test-rax-02-hello-world.c   6.42 B/ivm
-=         996 us  (  428 B) - arm-Or  - test-rax-02-hello-world.c   8.08 B/ivm
+=         993 us  (  428 B) - arm-Or  - test-rax-02-hello-world.c   8.08 B/ivm
 === ./ptest rax-03-bytecpy.c
 =           - FAILED        - pc      - test-rax-03-bytecpy.c
 =             ./pc TMP/test-rax-03-bytecpy
@@ -705,11 +708,11 @@
 =           - FAILED        - arm-Or  - test-rax-04-memcopy.c
 =             ./jit-arm.x -tarm -Or -oTMP/test-rax-04-memcopy.arm-Or.x TMP/test-rax-04-memcopy.ivm && TMP/test-rax-04-memcopy.arm-Or.x
 === ./ptest rax-05-0xcafe.c
-=          45 ops (  168 B) - pc-O0   - test-rax-05-0xcafe.c  94 BC
-=          43 ops (  158 B) - ivm     - test-rax-05-0xcafe.c  84 BC
-=       1,350 cyc (  483 B) - zsim    - test-rax-05-0xcafe.c   3.06 B/ivm
-=       norun     (  698 B) - Csyntax - test-rax-05-0xcafe.c   4.42 B/ivm
-=         894 us  (  801 B) - arm-Or  - test-rax-05-0xcafe.c   5.07 B/ivm
+=          41 ops (  160 B) - pc-O0   - test-rax-05-0xcafe.c  86 BC
+=          40 ops (  153 B) - ivm     - test-rax-05-0xcafe.c  79 BC
+=       1,306 cyc (  463 B) - zsim    - test-rax-05-0xcafe.c   3.03 B/ivm
+=       norun     (  698 B) - Csyntax - test-rax-05-0xcafe.c   4.56 B/ivm
+=       1,118 us  (  793 B) - arm-Or  - test-rax-05-0xcafe.c   5.18 B/ivm
 === ./ptest rax-06-sieve.c
 =           - FAILED        - pc      - test-rax-06-sieve.c
 =             ./pc TMP/test-rax-06-sieve
@@ -747,26 +750,26 @@
 =             ./pc TMP/test-rax-11-shuffle -O0
 =       norun     ( 2530 B) - Csyntax - test-rax-11-shuffle.c
 === ./ptest rax-12-bubble-sort.c
-=     380,465 ops (  734 B) - pc-O0   - test-rax-12-bubble-sort.c  165 BC
-=     345,745 ops (  712 B) - ivm     - test-rax-12-bubble-sort.c  143 BC
-=   7,000,454 cyc ( 1520 B) - zsim    - test-rax-12-bubble-sort.c   2.13 B/ivm
-=       norun     ( 2646 B) - Csyntax - test-rax-12-bubble-sort.c   3.72 B/ivm
-=       1,244 us  ( 3513 B) - arm-Or  - test-rax-12-bubble-sort.c   4.93 B/ivm
+=     380,463 ops (  732 B) - pc-O0   - test-rax-12-bubble-sort.c  163 BC
+=     345,743 ops (  710 B) - ivm     - test-rax-12-bubble-sort.c  141 BC
+=   7,000,432 cyc ( 1503 B) - zsim    - test-rax-12-bubble-sort.c   2.12 B/ivm
+=       norun     ( 2646 B) - Csyntax - test-rax-12-bubble-sort.c   3.73 B/ivm
+=       1,621 us  ( 3497 B) - arm-Or  - test-rax-12-bubble-sort.c   4.93 B/ivm
 === ./ptest rax-13-selection-sort.c
-=     257,975 ops (  754 B) - pc-O0   - test-rax-13-selection-sort.c  182 BC
-=     223,255 ops (  745 B) - ivm     - test-rax-13-selection-sort.c  173 BC
-=   6,285,985 cyc ( 1626 B) - zsim    - test-rax-13-selection-sort.c   2.18 B/ivm
-=       norun     ( 2659 B) - Csyntax - test-rax-13-selection-sort.c   3.57 B/ivm
-=       1,400 us  ( 3705 B) - arm-Or  - test-rax-13-selection-sort.c   4.97 B/ivm  DIFFERS 1/1
+=     257,973 ops (  752 B) - pc-O0   - test-rax-13-selection-sort.c  180 BC
+=     223,253 ops (  743 B) - ivm     - test-rax-13-selection-sort.c  171 BC
+=   6,286,218 cyc ( 1609 B) - zsim    - test-rax-13-selection-sort.c   2.17 B/ivm
+=       norun     ( 2659 B) - Csyntax - test-rax-13-selection-sort.c   3.58 B/ivm
+=       1,364 us  ( 3673 B) - arm-Or  - test-rax-13-selection-sort.c   4.94 B/ivm  DIFFERS 1/1
 =             ./jit-arm.x -tarm -Or -oTMP/test-rax-13-selection-sort.arm-Or.x TMP/test-rax-13-selection-sort.ivm && TMP/test-rax-13-selection-sort.arm-Or.x
 === ./ptest rax-14-insertion-sort.c
 =           - FAILED        - pc-O0   - test-rax-14-insertion-sort.c
 =             ./pc TMP/test-rax-14-insertion-sort -O0
 =           - FAILED        - ivm     - test-rax-14-insertion-sort.c
 =             ./ivm TMP/test-rax-14-insertion-sort
-=   5,077,844 cyc ( 1600 B) - zsim    - test-rax-14-insertion-sort.c   2.23 B/ivm
-=       norun     ( 2534 B) - Csyntax - test-rax-14-insertion-sort.c   3.52 B/ivm
-=         851 us  ( 3521 B) - arm-Or  - test-rax-14-insertion-sort.c   4.90 B/ivm
+=   5,077,821 cyc ( 1583 B) - zsim    - test-rax-14-insertion-sort.c   2.21 B/ivm
+=       norun     ( 2534 B) - Csyntax - test-rax-14-insertion-sort.c   3.53 B/ivm
+=       1,655 us  ( 3505 B) - arm-Or  - test-rax-14-insertion-sort.c   4.89 B/ivm
 === ./ptest rax-15-merge-sort.c
 =           - FAILED        - pc      - test-rax-15-merge-sort.c
 =             ./pc TMP/test-rax-15-merge-sort
@@ -774,11 +777,11 @@
 =             ./pc TMP/test-rax-15-merge-sort -O0
 =       norun     ( 3398 B) - Csyntax - test-rax-15-merge-sort.c
 === ./ptest rax-16-quick-sort.c
-=      62,829 ops (  816 B) - pc-O0   - test-rax-16-quick-sort.c  241 BC
-=      56,467 ops (  804 B) - ivm     - test-rax-16-quick-sort.c  229 BC
-=   1,947,790 cyc ( 1754 B) - zsim    - test-rax-16-quick-sort.c   2.18 B/ivm
-=       norun     ( 3333 B) - Csyntax - test-rax-16-quick-sort.c   4.15 B/ivm
-=       1,403 us  ( 3857 B) - arm-Or  - test-rax-16-quick-sort.c   4.80 B/ivm  DIFFERS 1/1
+=      62,827 ops (  814 B) - pc-O0   - test-rax-16-quick-sort.c  239 BC
+=      56,465 ops (  802 B) - ivm     - test-rax-16-quick-sort.c  227 BC
+=   1,948,023 cyc ( 1737 B) - zsim    - test-rax-16-quick-sort.c   2.17 B/ivm
+=       norun     ( 3333 B) - Csyntax - test-rax-16-quick-sort.c   4.16 B/ivm
+=       1,062 us  ( 3841 B) - arm-Or  - test-rax-16-quick-sort.c   4.79 B/ivm  DIFFERS 1/1
 =             ./jit-arm.x -tarm -Or -oTMP/test-rax-16-quick-sort.arm-Or.x TMP/test-rax-16-quick-sort.ivm && TMP/test-rax-16-quick-sort.arm-Or.x
 === ./ptest rax-17-counting-sort.c
 =           - FAILED        - pc      - test-rax-17-counting-sort.c
@@ -799,11 +802,11 @@
 =             ./pc TMP/test-rax-19-shell-sort -O0
 =       norun     ( 2516 B) - Csyntax - test-rax-19-shell-sort.c
 === ./ptest rax-20-heap-sort.c
-=     143,748 ops (  874 B) - pc-O0   - test-rax-20-heap-sort.c  295 BC
-=     133,655 ops (  868 B) - ivm     - test-rax-20-heap-sort.c  289 BC
-=   2,697,867 cyc ( 2005 B) - zsim    - test-rax-20-heap-sort.c   2.31 B/ivm
-=       norun     ( 2972 B) - Csyntax - test-rax-20-heap-sort.c   3.42 B/ivm
-=       1,369 us  ( 4153 B) - arm-Or  - test-rax-20-heap-sort.c   4.78 B/ivm  DIFFERS 1/1
+=     143,746 ops (  872 B) - pc-O0   - test-rax-20-heap-sort.c  293 BC
+=     133,653 ops (  866 B) - ivm     - test-rax-20-heap-sort.c  287 BC
+=   2,697,844 cyc ( 1988 B) - zsim    - test-rax-20-heap-sort.c   2.30 B/ivm
+=       norun     ( 2972 B) - Csyntax - test-rax-20-heap-sort.c   3.43 B/ivm
+=       1,511 us  ( 4137 B) - arm-Or  - test-rax-20-heap-sort.c   4.78 B/ivm  DIFFERS 1/1
 =             ./jit-arm.x -tarm -Or -oTMP/test-rax-20-heap-sort.arm-Or.x TMP/test-rax-20-heap-sort.ivm && TMP/test-rax-20-heap-sort.arm-Or.x
 === ./ptest rax-21-eight-queens.c
 =           - FAILED        - pc      - test-rax-21-eight-queens.c
@@ -811,7 +814,7 @@
 =           - FAILED        - pc-O0   - test-rax-21-eight-queens.c
 =             ./pc TMP/test-rax-21-eight-queens -O0
 =           - FAILED        - Csyntax - test-rax-21-eight-queens.c
-=             clang -fsyntax-only -w -Wno-error=implicit-function-declaration -Dputz(s)=fputs(s,stdout) TMP/test-rax-21-eight-queens.c
+=             clang -fsyntax-only -w -Wno-error=implicit-function-declaration '-Dputz(s)=fputs(s,stdout)' TMP/test-rax-21-eight-queens.c
 === ./ptest rax-22-qrcode.c
 =           - FAILED        - pc      - test-rax-22-qrcode.c
 =             ./pc TMP/test-rax-22-qrcode
@@ -820,137 +823,137 @@
 =       norun     (43821 B) - Csyntax - test-rax-22-qrcode.c
 === ./ptest    (133 tests)
 = test                                  pc-O0           zsim         arm-Or            ivm        Csyntax
-= test-42.c                                4            155            814              4          norun 
-= test-addr.c                            163         17,055          1,029*           162          norun 
-= test-apply.l                           584         14,754*             -            546              - 
-= test-array.c                           250         56,824            560            229          norun 
-= test-arrayinit.c                       152         21,848            992            133          norun 
-= test-bench-striped-struct.c        122,924      2,838,536            758        110,155          norun 
-= test-big-ack.c                           -              -         40,827              -              - 
-= test-big-calls.c                         -              -        152,074              -              - 
-= test-big-collatz.c                       -              -        250,463              -              - 
-= test-big-fib.c                           -              -         97,968              -              - 
-= test-big-matmul.c                        -              -         75,980              -              - 
-= test-big-qsort.c                         -              -        252,870              -              - 
-= test-big-sieve.c                         -              -        223,279              -              - 
-= test-big-tail.c                          -              -         58,772              -              - 
-= test-break.c                         1,237         64,794              0          1,092          norun 
-= test-bubble.c                    8,549,805    104,565,148          4,237*     8,046,305          norun 
-= test-byte-sieve-array.c          1,248,581     11,582,474          1,494      1,166,671          norun 
-= test-byte-sieve-array.l          2,810,967     18,458,937              -      2,372,107              - 
-= test-byte-sieve-large.c               FAIL           FAIL          6,390*          FAIL          norun 
-= test-byte-sieve-prime.c          1,248,583     13,050,284          2,060      1,166,673          norun 
-= test-call-nested.c                     450          5,511          1,113             91          norun 
-= test-char.c                            123          4,712          1,165            106          norun 
-= test-compare-signed.c                  568         38,259            720*           513          norun 
-= test-const.c                             8            257            652              8          norun 
-= test-constexpr.c                       136        107,895          1,049            126          norun 
-= test-cse.c                             162         21,687          1,117            161          norun 
-= test-dispatch.c                  1,050,008        230,349            944      1,050,008          norun 
-= test-dispatch-fun.c              2,010,006        190,572            724         20,006          norun 
-= test-dispatch-inc.c              1,020,006      8,255,944          1,767      1,020,006          norun 
-= test-dispatch-loop.c            10,021,006    204,413,416          7,150     10,021,006          norun 
-= test-dispatch-pon.c              1,010,006        190,470            633      1,010,006          norun 
+= test-42.c                                4            155            993              4          norun 
+= test-addr.c                            163         17,055            901*           162          norun 
+= test-apply.l                           584         14,754*          TODO            546              - 
+= test-array.c                           250         56,824          1,139            229          norun 
+= test-arrayinit.c                       152         21,848          1,110            133          norun 
+= test-bench-striped-struct.c        122,924      2,838,536            757        110,155          norun 
+= test-big-ack.c                           -              -         44,449              -              - 
+= test-big-calls.c                         -              -        151,683              -              - 
+= test-big-collatz.c                       -              -        250,619              -              - 
+= test-big-fib.c                           -              -        100,371              -              - 
+= test-big-matmul.c                        -              -         79,539              -              - 
+= test-big-qsort.c                         -              -        254,194              -              - 
+= test-big-sieve.c                         -              -        216,482              -              - 
+= test-big-tail.c                          -              -         58,890              -              - 
+= test-break.c                         1,179         64,460          1,073          1,063          norun 
+= test-bubble.c                    8,549,803    104,565,148          5,388*     8,046,304          norun 
+= test-byte-sieve-array.c          1,248,581     11,582,474          1,317      1,166,671          norun 
+= test-byte-sieve-array.l          2,609,167     17,443,955          1,255      2,189,297              - 
+= test-byte-sieve-large.c               FAIL           FAIL          5,085           FAIL          norun 
+= test-byte-sieve-prime.c          1,248,583     13,050,284          1,401      1,166,673          norun 
+= test-call-nested.c                     450          5,511            647             91          norun 
+= test-char.c                            123          4,712          1,281            106          norun 
+= test-compare-signed.c                  540         38,109            838*           499          norun 
+= test-const.c                             8            257            979              8          norun 
+= test-constexpr.c                       136        107,895          1,208            126          norun 
+= test-cse.c                             162         21,687            679            161          norun 
+= test-dispatch.c                  1,050,008        230,349            914      1,050,008          norun 
+= test-dispatch-fun.c              2,010,006        190,572            779         20,006          norun 
+= test-dispatch-inc.c              1,020,006      8,255,944          1,716      1,020,006          norun 
+= test-dispatch-loop.c            10,021,006    204,413,416          7,250     10,021,006          norun 
+= test-dispatch-pon.c              1,010,006        190,470            751      1,010,006          norun 
 = test-dispatch-switch.c                FAIL              -              -              -          norun 
-= test-dispatch-switch-ifif.c           FAIL        739,354*          FAIL           FAIL           FAIL 
-= test-empty.c                             3            151            863              3          norun 
-= test-entry.c                            69*        10,926*           872*            60*         norun 
-= test-expr.c                            925        110,194          1,005            925          norun 
-= test-exprinc.c                         200         18,599          1,227            184          norun 
-= test-fixipc-op.c                     1,582         22,577          1,067          1,584          norun 
-= test-fun-nested-call-bug.c              28          1,753            641              8          norun 
-= test-fun-nested-recurse.c              517         15,914            587            517          norun 
-= test-fun-proxy-clobber.c               224          7,567            563            224          norun 
-= test-fun-proxy-frame.c                 418          8,203            756            418          norun 
-= test-fun-recurse.c                  16,759        219,729            571         16,757          norun 
-= test-fun-recurse-array.c               395         12,088            741*           386          norun 
-= test-fun-recurse-const.c            16,730         13,845            722             54          norun 
-= test-fun-recurse-two.c                  66          1,990            548             66          norun 
-= test-fun-straddle.c                     88          5,682            539             82          norun 
+= test-dispatch-switch-ifif.c           FAIL        739,354           FAIL           FAIL           FAIL 
+= test-empty.c                             3            151            715              3          norun 
+= test-entry.c                            69*        10,926*         1,208*            60*         norun 
+= test-expr.c                            925        110,194            710            925          norun 
+= test-exprinc.c                         200         18,599            739            184          norun 
+= test-fixipc-op.c                     1,582         22,577          1,045          1,584          norun 
+= test-fun-nested-call-bug.c              28          1,753            741              8          norun 
+= test-fun-nested-recurse.c              517         15,914            957            517          norun 
+= test-fun-proxy-clobber.c               224          7,567          1,068            224          norun 
+= test-fun-proxy-frame.c                 418          8,203          1,183            418          norun 
+= test-fun-recurse.c                  16,759        219,729            854         16,757          norun 
+= test-fun-recurse-array.c               395         12,088          1,011*           386          norun 
+= test-fun-recurse-const.c            16,730         13,845            856             54          norun 
+= test-fun-recurse-two.c                  66          1,990            930             66          norun 
+= test-fun-straddle.c                     88          5,682          1,020             82          norun 
 = test-fun-straddle-chain-err.c          FAIL              -              -              -          norun 
-= test-fun-straddle-indirect.c            88          3,975            630             88          norun 
+= test-fun-straddle-indirect.c            88          3,975            667             88          norun 
 = test-fun-straddle-three-err.c          FAIL              -              -              -          norun 
 = test-fun-straddle-transitive-err.c          FAIL              -              -              -          norun 
 = test-fun-straddle-two-err.c           FAIL              -              -              -          norun 
-= test-fun-tail.c                      1,046         28,895            559          1,046          norun 
-= test-fun-tail-loop.c               262,152      2,230,897            631        262,152          norun 
-= test-fun-tail-loop-norec.c         458,761      2,559,092          1,007        327,689          norun 
-= test-fun-unused.c                       75          4,235            899             22          norun 
-= test-getchar.c                          16          1,094            672             16          norun 
-= test-hello.c                             6            536            763              6          norun 
-= test-ifdef.c                            57         10,774            574             55          norun 
-= test-ifeq.c                          3,430*        83,402*         1,080*         3,291*         norun 
-= test-incdec.c                          458         57,845          1,071*           414          norun 
-= test-io-printnum-in-c.c             71,529      6,370,621          2,389         64,329          norun 
-= test-io-putchar.c                   20,580        497,455          2,352         20,580          norun 
-= test-io-putn.c                       4,329      1,337,252          1,452          4,329          norun 
-= test-io-puts.c                         307         82,018            748            307          norun 
-= test-io-putz.c                         207         76,318            823            207          norun 
-= test-io-write.c                        308         11,068            664            308          norun 
-= test-lisp.l                          6,160        106,642              -          6,041              - 
-= test-lisp-apply.l                      584         14,754*             -            546              - 
-= test-logic.c                           325         18,012            573            305          norun 
-= test-loop-count.c                   20,012        273,126            691         20,012          norun 
-= test-loop-down.c                    60,016        452,453            706         50,015          norun 
-= test-loop-for-acc.c                 20,013        393,030            930         20,013          norun 
-= test-loop-for-le.c                  20,013        393,018            611         20,013          norun 
-= test-loop-for-le-expr.c             20,017        453,048            701         20,017          norun 
-= test-loop-for-lt.c                  20,013        393,018            686         20,013          norun 
-= test-loop-for-pluseq.c              20,013        393,066            647         20,013          norun 
-= test-loop-for-var.c                 20,014        432,976            599         20,014          norun 
-= test-loop-postdec.c                 50,019        502,943            560         50,018          norun 
-= test-loop-while.c                   40,013        393,006            760         40,013          norun 
-= test-loop-while-count.c             40,012        273,198            574         40,012          norun 
-= test-loop-while-expr.c              90,018        583,018            563         70,016          norun 
-= test-loops.c                        10,455*       263,958*           696*        10,401*         norun 
-= test-memset.c                       52,922        727,316            895*        52,788          norun 
+= test-fun-tail.c                      1,046         28,895            751          1,046          norun 
+= test-fun-tail-loop.c               262,152      2,230,897            872        262,152          norun 
+= test-fun-tail-loop-norec.c         458,761      2,559,092          1,288        327,689          norun 
+= test-fun-unused.c                       75          4,235          1,102             22          norun 
+= test-getchar.c                          14          1,072            682             14          norun 
+= test-hello.c                             6            536            730              6          norun 
+= test-ifdef.c                            57         10,774          1,110             55          norun 
+= test-ifeq.c                          3,417*        83,367*         1,066*         3,285*         norun 
+= test-incdec.c                          458         57,845          1,157*           414          norun 
+= test-io-printnum-in-c.c             70,329      6,362,221          2,195         63,129          norun 
+= test-io-putchar.c                   20,580        497,455          2,538         20,580          norun 
+= test-io-putn.c                       4,329      1,337,252          1,326          4,329          norun 
+= test-io-puts.c                         307         82,018            832            307          norun 
+= test-io-putz.c                         207         76,318            863            207          norun 
+= test-io-write.c                        308         11,068            704            308          norun 
+= test-lisp.l                          6,131        106,483           FAIL          6,017              - 
+= test-lisp-apply.l                      584         14,754*          TODO            546              - 
+= test-logic.c                           323         18,006            666            304          norun 
+= test-loop-count.c                   20,012        273,126          1,052         20,012          norun 
+= test-loop-down.c                    60,016        452,453            944         50,015          norun 
+= test-loop-for-acc.c                 20,013        393,030            898         20,013          norun 
+= test-loop-for-le.c                  20,013        393,018          1,031         20,013          norun 
+= test-loop-for-le-expr.c             20,017        453,048            802         20,017          norun 
+= test-loop-for-lt.c                  20,013        393,018            998         20,013          norun 
+= test-loop-for-pluseq.c              20,013        393,066          1,039         20,013          norun 
+= test-loop-for-var.c                 20,014        432,976          1,109         20,014          norun 
+= test-loop-postdec.c                 50,017        502,943              0         50,017          norun 
+= test-loop-while.c                   40,013        393,006          1,083         40,013          norun 
+= test-loop-while-count.c             40,012        273,198            944         40,012          norun 
+= test-loop-while-expr.c              90,018        583,018          1,070         70,016          norun 
+= test-loops.c                        10,449*       263,958*         1,184*        10,398*         norun 
+= test-memset.c                       52,922        727,316            749*        52,788          norun 
 = test-nullread.c                       FAIL          1,035           FAIL           FAIL          norun 
 = test-number-err.c                     FAIL              -              -              -          norun 
-= test-nums.c                             45         16,723            612             45          norun 
-= test-opts.c                         90,104*     1,365,342*           796*        87,301*         norun 
-= test-peekpoke.c                         59          6,390            633             58           FAIL 
-= test-peval.c                        15,128         25,893              0            184          norun 
-= test-pluseq.c                          148         18,353            856*           145          norun 
+= test-nums.c                             45         16,723          1,124             45          norun 
+= test-opts.c                         90,104*     1,365,342*           911*        87,301*         norun 
+= test-peekpoke.c                         59          6,390          1,136             58           FAIL 
+= test-peval.c                        15,128         25,893          1,131            184          norun 
+= test-pluseq.c                          148         18,353            625*           145          norun 
 = test-pointers.p                       FAIL              -              -              -              - 
-= test-precedence.c                      375         46,385            632            327          norun 
+= test-precedence.c                      375         46,385          1,171            327          norun 
 = test-precedence-err.c                 FAIL              -              -              -           FAIL 
 = test-printf.c                         FAIL              -              -              -          norun 
 = test-printf-asm                          -              -              -              -              - 
-= test-qsort.c                     2,001,724     35,333,786          2,262*     1,767,665          norun 
+= test-qsort.c                     1,995,550     35,305,686          1,876*     1,764,578          norun 
 = test-recover-err.c                    FAIL              -              -              -           FAIL 
-= test-shiftrules.c                       85*        18,642*           577*            73*         norun 
-= test-shifts.c                          513        128,936            700*           434          norun 
-= test-static.c                          124         10,626            821            111          norun 
-= test-string.c                          195*        28,716*         1,007*           188*         norun 
-= test-strlen.c                       80,013      2,932,578          1,333*        80,013          norun 
-= test-strlen-in-c.c                 865,012      5,772,741          1,497*       710,012          norun 
+= test-shiftrules.c                       85*        18,642*           993*            73*         norun 
+= test-shifts.c                          513        128,936          1,003*           434          norun 
+= test-static.c                          124         10,626            819            111          norun 
+= test-string.c                          187*        28,644*         1,123*           180*         norun 
+= test-strlen.c                       80,013      2,932,578          1,439*        80,013          norun 
+= test-strlen-in-c.c                 865,012      5,772,741            894*       710,012          norun 
 = test-struct.c                         FAIL              -              -              -          norun 
 = test-struct-err.c                     FAIL              -              -              -           FAIL 
-= test-swap.c                            184         23,704            985            184          norun 
-= test-ternary.c                         212         10,666          1,123            164          norun 
-= test-vnalias.c                          93*         8,855*         1,243*            93*         norun 
+= test-swap.c                            184         23,704          1,114            184          norun 
+= test-ternary.c                         165         10,200            662            141          norun 
+= test-vnalias.c                          93*         8,855*           873*            93*         norun 
 = test-wrong.p                          FAIL              -              -              -              - 
 = test-rax-00-type-sizes.c              FAIL              -              -              -           FAIL 
-= test-rax-01-dummy.c                      4            155            730              4          norun 
-= test-rax-02-hello-world.c                5            532            996              5          norun 
+= test-rax-01-dummy.c                      4            155            993              4          norun 
+= test-rax-02-hello-world.c                5            532            993              5          norun 
 = test-rax-03-bytecpy.c                 FAIL              -              -              -          norun 
 = test-rax-04-memcopy.c                 FAIL        614,766           FAIL           FAIL          norun 
-= test-rax-05-0xcafe.c                    45          1,350            894             43          norun 
+= test-rax-05-0xcafe.c                    41          1,306          1,118             40          norun 
 = test-rax-06-sieve.c                   FAIL              -              -              -          norun 
 = test-rax-07-aes256.c                  FAIL              -              -              -          norun 
 = test-rax-08-mandelbrot.c              FAIL              -              -              -          norun 
 = test-rax-09-frogmove.c                FAIL              -              -              -          norun 
 = test-rax-10-pi.c                      FAIL              -              -              -          norun 
 = test-rax-11-shuffle.c                 FAIL              -              -              -          norun 
-= test-rax-12-bubble-sort.c          380,465      7,000,454          1,244        345,745          norun 
-= test-rax-13-selection-sort.c       257,975      6,285,985          1,400*       223,255          norun 
-= test-rax-14-insertion-sort.c          FAIL      5,077,844            851           FAIL          norun 
+= test-rax-12-bubble-sort.c          380,463      7,000,432          1,621        345,743          norun 
+= test-rax-13-selection-sort.c       257,973      6,286,218          1,364*       223,253          norun 
+= test-rax-14-insertion-sort.c          FAIL      5,077,821          1,655           FAIL          norun 
 = test-rax-15-merge-sort.c              FAIL              -              -              -          norun 
-= test-rax-16-quick-sort.c            62,829      1,947,790          1,403*        56,467          norun 
+= test-rax-16-quick-sort.c            62,827      1,948,023          1,062*        56,465          norun 
 = test-rax-17-counting-sort.c           FAIL              -              -              -          norun 
 = test-rax-18-radix-sort.c              FAIL              -              -              -          norun 
 = test-rax-19-shell-sort.c              FAIL              -              -              -          norun 
-= test-rax-20-heap-sort.c            143,748      2,697,867          1,369*       133,655          norun 
+= test-rax-20-heap-sort.c            143,746      2,697,844          1,511*       133,653          norun 
 = test-rax-21-eight-queens.c            FAIL              -              -              -           FAIL 
 = test-rax-22-qrcode.c                  FAIL              -              -              -          norun 
 = (* output differs, FAIL: failed, -: not run, TODO: arm codegen lacks an op; see each test's results above)
@@ -960,7 +963,7 @@
 = test                                pc-O0   zsim arm-Or    ivm Csyntax
 = test-42.c                              38     68    273     35      28
 = test-addr.c                           355  1,097  1,705    343   2,076
-= test-apply.l                          545  1,688      -    525       -
+= test-apply.l                          545  1,688  2,417    525       -
 = test-array.c                          601  1,509  1,937    571   3,242
 = test-arrayinit.c                      498  1,028  1,681    473   2,500
 = test-bench-striped-struct.c           208  1,201  1,066    199   1,326
@@ -972,15 +975,15 @@
 = test-big-qsort.c                        -      -  1,561      -       -
 = test-big-sieve.c                        -      -  1,001      -       -
 = test-big-tail.c                         -      -    850      -       -
-= test-break.c                          671  2,218  2,481    585   3,236
-= test-bubble.c                         262  1,217  1,394    248     827
+= test-break.c                          619  2,015  2,481    585   3,236
+= test-bubble.c                         260  1,217  1,394    248     827
 = test-byte-sieve-array.c               141    556  1,017    133     917
-= test-byte-sieve-array.l               209    680      -    186       -
+= test-byte-sieve-array.l               201    658  1,041    181       -
 = test-byte-sieve-large.c              FAIL   FAIL  1,009   FAIL     943
 = test-byte-sieve-prime.c               141    785  1,009    132     899
 = test-call-nested.c                    209    763  1,129    141   1,313
 = test-char.c                           171    528    997    161     931
-= test-compare-signed.c                 914  2,299  2,665    881   3,587
+= test-compare-signed.c                 900  2,243  2,665    881   3,587
 = test-const.c                           62     82    373     59      86
 = test-constexpr.c                      509  1,054  1,801    495   2,394
 = test-cse.c                            391  1,477  1,593    385   1,705
@@ -1014,20 +1017,20 @@
 = test-fun-tail-loop.c                   80    395    714     75     562
 = test-fun-tail-loop-norec.c             78    404    706     71     499
 = test-fun-unused.c                     327    477    897    131   2,961
-= test-getchar.c                        574  1,696  2,065    541   2,486
+= test-getchar.c                        560  1,609  2,009    533   2,486
 = test-hello.c                           54    270    473     51      74
 = test-ifdef.c                          241    639  1,066    233   2,279
-= test-ifeq.c                           679  2,181  2,457    583   3,000
+= test-ifeq.c                           652  2,101  2,441    583   3,000
 = test-incdec.c                         915  2,309  2,753    875   3,355
-= test-io-printnum-in-c.c               126    674    658    120   1,052
+= test-io-printnum-in-c.c               124    664    658    118   1,052
 = test-io-putchar.c                      83    350    529     79     656
 = test-io-putn.c                         72    394    738     69     692
 = test-io-puts.c                         97    324    569     94     575
 = test-io-putz.c                         97    320    561     94     568
 = test-io-write.c                       107    353  1,222    104   1,010
-= test-lisp.l                         1,280  3,810      -  1,092       -
-= test-lisp-apply.l                     545  1,688      -    525       -
-= test-logic.c                          461  1,943  2,353    425   1,806
+= test-lisp.l                         1,199  3,614   FAIL  1,043       -
+= test-lisp-apply.l                     545  1,688  2,417    525       -
+= test-logic.c                          457  1,931  2,353    425   1,806
 = test-loop-count.c                      74    391    698     71     706
 = test-loop-down.c                       82    402    706     75     698
 = test-loop-for-acc.c                    81    408    722     78     944
@@ -1036,11 +1039,11 @@
 = test-loop-for-lt.c                     80    407    722     77     784
 = test-loop-for-pluseq.c                 84    411    722     81     763
 = test-loop-for-var.c                    84    414    722     81     729
-= test-loop-postdec.c                    91    418    722     84     719
+= test-loop-postdec.c                    89    418    722     84     719
 = test-loop-while.c                      81    406    714     78     919
 = test-loop-while-count.c                82    397    706     79     745
 = test-loop-while-expr.c                 93    419    722     88     757
-= test-loops.c                        1,126  3,635  4,305  1,073   7,290
+= test-loops.c                        1,120  3,635  4,305  1,073   7,290
 = test-memset.c                         467  1,504  1,946    416   2,627
 = test-nullread.c                      FAIL    359   FAIL   FAIL     424
 = test-number-err.c                    FAIL      -      -      -     611
@@ -1054,18 +1057,18 @@
 = test-precedence-err.c                FAIL      -      -      -    FAIL
 = test-printf.c                        FAIL      -      -      -   1,434
 = test-printf-asm                         -      -      -      -       -
-= test-qsort.c                          430  2,035  1,745    404   1,799
+= test-qsort.c                          428  2,028  1,761    404   1,799
 = test-recover-err.c                   FAIL      -      -      -    FAIL
 = test-shiftrules.c                     298    750  1,153    282   1,343
 = test-shifts.c                       1,307  2,879  3,209  1,221   3,880
 = test-static.c                         200    640  1,133    167   1,365
-= test-string.c                         461  2,170  2,462    436   1,887
+= test-string.c                         457  2,144  2,430    432   1,887
 = test-strlen.c                          93  1,064  1,225     90     341
 = test-strlen-in-c.c                    106    447    809     99     480
 = test-struct.c                        FAIL      -      -      -   5,797
 = test-struct-err.c                    FAIL      -      -      -    FAIL
 = test-swap.c                           409  1,686  1,761    404   1,867
-= test-ternary.c                        493  1,279  1,721    384   1,675
+= test-ternary.c                        377  1,043  1,513    305   1,675
 = test-vnalias.c                        147    931  1,033    140     729
 = test-wrong.p                         FAIL      -      -      -       -
 = test-rax-00-type-sizes.c             FAIL      -      -      -    FAIL
@@ -1073,21 +1076,21 @@
 = test-rax-02-hello-world.c              56    269    428     53     340
 = test-rax-03-bytecpy.c                FAIL      -      -      -     345
 = test-rax-04-memcopy.c                FAIL    119   FAIL   FAIL     482
-= test-rax-05-0xcafe.c                  168    483    801    158     698
+= test-rax-05-0xcafe.c                  160    463    793    153     698
 = test-rax-06-sieve.c                  FAIL      -      -      -   1,111
 = test-rax-07-aes256.c                 FAIL      -      -      -  18,026
 = test-rax-08-mandelbrot.c             FAIL      -      -      -     864
 = test-rax-09-frogmove.c               FAIL      -      -      -   6,990
 = test-rax-10-pi.c                     FAIL      -      -      -   1,134
 = test-rax-11-shuffle.c                FAIL      -      -      -   2,530
-= test-rax-12-bubble-sort.c             734  1,520  3,513    712   2,646
-= test-rax-13-selection-sort.c          754  1,626  3,705    745   2,659
-= test-rax-14-insertion-sort.c         FAIL  1,600  3,521   FAIL   2,534
+= test-rax-12-bubble-sort.c             732  1,503  3,497    710   2,646
+= test-rax-13-selection-sort.c          752  1,609  3,673    743   2,659
+= test-rax-14-insertion-sort.c         FAIL  1,583  3,505   FAIL   2,534
 = test-rax-15-merge-sort.c             FAIL      -      -      -   3,398
-= test-rax-16-quick-sort.c              816  1,754  3,857    804   3,333
+= test-rax-16-quick-sort.c              814  1,737  3,841    802   3,333
 = test-rax-17-counting-sort.c          FAIL      -      -      -   3,185
 = test-rax-18-radix-sort.c             FAIL      -      -      -   3,423
 = test-rax-19-shell-sort.c             FAIL      -      -      -   2,516
-= test-rax-20-heap-sort.c               874  2,005  4,153    868   2,972
+= test-rax-20-heap-sort.c               872  1,988  4,137    866   2,972
 = test-rax-21-eight-queens.c           FAIL      -      -      -    FAIL
 = test-rax-22-qrcode.c                 FAIL      -      -      -  43,821

@@ -606,12 +606,10 @@ def test(t):
     # only pull putn.c if the test actually uses it
     putn = ["putn.c"] if needs_putn(t) else ["-Dputz=puts"]
 
-    if lang(t) != "c":                 # cc65 oscar clang: C compilers only
-        return results(t, res, have_ivm)
-
-    if host:
+    # cc65 oscar clang Csyntax: C compilers only (arm arm-Or: any .ivm)
+    if lang(t) == "c" and host:
         csyntax(t, res)
-    else:
+    elif lang(t) == "c":
         cc65(t, res, io, putn)
         oscar(t, res, io, putn)
     native(t, res, io, have_ivm)
@@ -742,7 +740,8 @@ def native(t, res, io, have_ivm):
              "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections",
              "-Wl,--build-id=none", "-Wl,-z,norelro"]
     for name, opt, lib in (("clang", [], []),
-                           ("clang.s", small, ["clang-mini.c"])):
+                           ("clang.s", small, ["clang-mini.c"])
+                           ) if lang(t) == "c" else ():
         if host and name not in HOSTRUN:
             continue
         step(t, name)
@@ -799,8 +798,12 @@ def results(t, res, have_ivm):
         e = open(t + ".out", encoding="latin-1").read()
         ref = norm(ivm_out(e) or e.splitlines())
         refname = re.sub(r"(-[lp])?$", ".out", base(t))
-    else:  # no .out: what most backends print (ties: the first, ivm)
-        outs = [tuple(norm(r[4])) for r in res if r[4] is not None]
+    else:  # no .out: what most backends print (ties: the first, ivm);
+           # no vote: a NORUN one (printed nothing), a failed one
+           # (a crash's output: pc-O0 ivm alike outvoted arm-Or)
+        outs = [tuple(norm(r[4])) for r in res
+                if r[4] is not None and r[1] is not None
+                and r[0] not in NORUN]
         if outs:
             ref = list(collections.Counter(outs).most_common(1)[0][0])
             refname = "majority"
