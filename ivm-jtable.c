@@ -59,7 +59,7 @@
       t['P'] = &&op_P;    t['O'] = &&op_O;   t['W'] = &&op_W;
       t['.'] = &&op_dot;  t['"'] = &&op_str;   t['#'] = &&op_time;
 
-      t['G'] = &&op_G;    t['B'] = &&op_B;
+      t['G'] = &&op_G;    t['B'] = &&op_B;  t['_'] = &&op__;
 
       t['x'] = &&op_x;    t['y'] = &&op_y;   t['z'] = &&op_z;
 

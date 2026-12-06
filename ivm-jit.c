@@ -2933,11 +2933,11 @@ static word ivm_jit1(const uchar *code, word code_len,
         word bc0 = (word)(p - code), skip;
         word fix;
 
-        // G over; 0 zj skip; over: = jump to skip if ACC <= 0 (if (x > 0))
+        // G over; _ skip; over: = jump to skip if ACC <= 0 (if (x > 0))
         //   LDA hi; BMI skip; ORA lo; BEQ skip
-        if (rel == 2 && p[0] == '0' && (uchar)(p[1] - 0x80) < 64 &&
+        if (rel == 2 && p[0] == '_' &&
             !is_label(bc0) && !is_label((word)(bc0 + 1))) {
-          skip = (word)(bc0 + 2 + (p[1] & 0x3f));
+          skip = (word)(bc0 + 2 + p[1]);
           if (acc_free_label(skip)) {
             emop2(LDA, slothi(s)); emjump(BMI, skip);
             emop2(ORA, slotlo(s)); emjump(BEQ, skip);
@@ -2967,6 +2967,15 @@ static word ivm_jit1(const uchar *code, word code_len,
       lc_tdest = dest;
       TPL(_CPXN "\x80" _BCS _TAY _BNE _CPXN "\0" _BEQ
           R_PATCHU R_BRD _JMP R_PATCH R_PATCH, 0);
+      break;
+    }
+    // _: unconditional forward  (KEEP)
+    case '_': {
+      word rel = PAR;
+      word dest = (word)((p - code) + rel);
+      if (!acc_free_label(dest)) acc_flush();  // label expects AX
+      acc_keep();
+      emjump(JMP, dest);
       break;
     }
     // B: unconditional back
@@ -5119,6 +5128,12 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
 
     // jumps
     case 'B':
+      v = ivm_jump(aj_code + i, i);
+      arm_to(v);
+      acc_keep();
+      arm_br(AR_B, aj_lab[v]); dead = 1;
+      break;
+    case '_':
       v = ivm_jump(aj_code + i, i);
       arm_to(v);
       acc_keep();

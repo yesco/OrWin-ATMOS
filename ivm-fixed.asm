@@ -1060,6 +1060,7 @@ op_G:
         bmi     gskip
         ora     _ivm_acc
         beq     gskip
+op__:                               ; _ delta: always
         tya
         sec                         ; +1
         adc     (_ivm_ipc),y
@@ -1394,7 +1395,6 @@ op_D:
                 ; op_R, op_T: real impl below, before op_del
 op_W:
 op_bslash:
-op__:
 op_c:
 op_d:
 op_e:

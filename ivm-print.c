@@ -133,7 +133,7 @@ unsigned ivm_print_code_range(
     t = ivm_jump(code + before, (word)before);
     if (t != 0xffff) fprintf(fp, ">%04x ", t);
 
-    if (wrap && ((strchr("tuvnGBmN;XQ", ch) != NULL) || ++n >= wrap)) {
+    if (wrap && ((strchr("tuvnGB_mN;XQ", ch) != NULL) || ++n >= wrap)) {
       fputc('\n', fp);
       bol = 1;
       n = 0;

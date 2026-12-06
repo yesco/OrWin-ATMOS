@@ -238,7 +238,7 @@ void emitop(uchar op) {
   emit(op);
   if (op >= 0xC0) fneed_call(op & 0x3f);
 
-  if (op == '0' || op == '9' || op == '~' || op == '?' || op == 'G' || op == 'B')
+  if (op == '0' || op == '9' || op == '~' || op == '?' || op == 'G' || op == 'B' || op == '_')
     acc_invalidate();
 }
 
@@ -968,7 +968,7 @@ static int gen_acc_dead(word pc) {
   for (k = 0; k < 64 && pc < (word)bin_ptr; k++) {   // (B loops: give up)
     op = bin[pc];
     if (op < 32 || strchr("LCUIJijH09Q@r'l([aKA`tuvnFV$", op)) return 1;
-    if (op == 'B') { pc = ivm_jump(bin + pc, pc); continue; }
+    if (op == 'B' || op == '_') { pc = ivm_jump(bin + pc, pc); continue; }
     if (!strchr(" \x7fONWYZ#\"", op)) return 0;
     if (!(n = ivm_oplen(bin + pc))) return 0;
     pc += n;
@@ -1085,7 +1085,8 @@ static void gen_peephole(void) {
 
     // nothing after these runs until the next target (X X, code after
     // return, the other branch of if (0) / if (1) ...)
-    if (op == 'X' || op == 'Q' || op == ';' || op == 'B') dead = 1;
+    if (op == 'X' || op == 'Q' || op == ';' || op == 'B' || op == '_')
+      dead = 1;
   }
 }
 

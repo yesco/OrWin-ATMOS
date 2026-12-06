@@ -115,7 +115,7 @@
         goto op_bidxs;
       }
       if (op < '_') goto op_xor;
-      if (op < '`') goto op_unk;
+      if (op < '`') goto op__;
       goto op_addr;
     }
     if (op < 'e') {

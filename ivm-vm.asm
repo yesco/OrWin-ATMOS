@@ -1559,7 +1559,8 @@ op_G:
         ora     _ivm_acc
         beq     gskip
 	
-gyes:	
+        ;; _ delta: always
+gyes:
         ;; ok: acc > 0: ipc += delta (ipc still points at delta)
 	FIXIPC
 	PARY
@@ -1589,6 +1590,7 @@ op_G:
         beq     gskip
 
         ;; ok: acc > 0: ipc += delta (ipc still points at delta)
+gyes:
         lda     (_ivm_ipc),y
         clc
         adc     _ivm_ipc
@@ -1602,6 +1604,11 @@ gskip:
 .endif ; !ALT_CODE
 	
 	
+;;; _ delta: forward, always
+op__:
+        FIXIPC
+        jmp     gyes
+
 op_B:
         FIXIPC                  ; Y=0
         sty     savey
@@ -2311,7 +2318,6 @@ op_W:
 
 
 op_bslash:
-op__:
 ;;; TODO: single opcode save local
 op_c:
 op_d:

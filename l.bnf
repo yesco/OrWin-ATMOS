@@ -96,10 +96,10 @@ Z=)\e|$E\l\<
 # - Control (a user function first: its name is never taken for a form)
 L=\h\i$Z[\v]
 |funcall $S$Z[e\n\1]
-|if $E[?G\x]$E[S\t0?G\x\w\y]$e[S\3\yL\3]
+|if $E[?G\x]$E[_\x\w\y]$e[\y]
 |cond $c
-|when $E[?G\x]$b[S\t0?G\x\w\y0S\3\yL\3]
-|unless $E[??G\x]$b[S\t0?G\x\w\y0S\3\yL\3]
+|when $E[?G\x]$b[_\x\w\y0\y]
+|unless $E[??G\x]$b[_\x\w\y0\y]
 |progn $b
 |let*\{($v)$b\}[]
 |let\{($v)$b\}[]
@@ -112,8 +112,8 @@ L=\h\i$Z[\v]
 |\a\i$Z[e\n\1]
 
 e=)[0]|$E)[]
-c=)[0]|($E[?G\x]$b[S\t0?G\x\w\y]$c[S\3\yL\3]
-n=)[]|[?G\x]$E$n[S\t0?G\x\w\y0S\3\yL\3]
+c=)[0]|($E[?G\x]$b[_\x\w\y]$c[\y]
+n=)[]|[?G\x]$E$n[_\x\w\y0\y]
 q=)[]|[S\t??G\x]$E$q[S\1\yL\1]
 
 # let is let*: one binding at a time.  captures: 1=type 2=name 3=value

@@ -22,6 +22,7 @@
 //
 // Every relative jump: target = (offset of the rel byte) + 1 +- rel
 //   G  rel           if ACC > 0 forward
+//   _  rel           forward, always (ACC kept)
 //   B  rel           back
 //   t  slot lim rel  FOR (<=): past body when done (forward)
 //   u  slot lim rel  FOR (<):  same
@@ -96,7 +97,7 @@ static const uchar ivm_optab[96] = {
   //  P    Q    R    S    T    U    V    W
   _A0, _A0, _SP, _S1, _D2, _S2, _S3, _S1,  // R: see ivm_oplen; T nn vec
   //  X    Y    Z    [   bsl   ]    ^    _
-  _A0, _S1, _S1, _S2, _SP, _S2, _S1, _SP,
+  _A0, _S1, _S1, _S2, _SP, _S2, _S1, _FW,
   //  `    a    b    c    d    e    f    g
   _S1, _S2, _S2, _SP, _SP, _A3, _A3, _SP,
   //  h    i    j    k    l    m    n    o
