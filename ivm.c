@@ -183,28 +183,27 @@
 // LISP FUNCTIONS:
            
 //     #   - acc &= ~1; (reset bit 0)
-//     =vv - equal
-//     ?   - not
+//     =vv - EQUAL
+//     ?   - NOT
 //     X   - return acc
 //     Q   - return 0 / nil
-//     @pp - car(pp)
-//     !pp - setcar(pp, acc)
-//     Dpp - cdr(pp)
-// (pp\x02 - setcdr(pp, acc)
+//     @pp - CAR(pp)
+//     !pp - SETCDR(pp, acc)
+//     Dpp - CDR(pp)
+// (pp\x02 - SETCDR(pp, acc)
 //
-//     c   - cons
-//     d   - cdr(acc)
-//     e   - eval
-//     f   - tail Function
-//     g   - condpIF
-//     h   - (h)intern
+//     c   - CONS
+//     d   - CDR(acc)
+//     e   - EVAL
+//     f   - TAIL Function
+//     g   - CONDP-IF
+//     h   - (h)intern ATOM
 //
 //     :HH - C...R   HH = high bit set
 //
-//     :vv - various lisp related:
+//     :0i 
+//           testers...
 //
-//           pointer arith: ACC = vv + ii * sizeof(*vvv);
-//           
 //           append
 //           member
 //           assoc
@@ -216,7 +215,18 @@
 //           nth
 //           consp etc...
 //
-//     \   - TODO: \ambda / closures
+//     :v# - various lisp related:
+//
+//       1 - add#(acc)
+//       2 - shr#(acc)
+//       3 - shl#(acc)
+//       4 - nth#(acc)
+//       5 - nthcdr#(acc)
+//       6 - slot-get   :  acc = slot[acc+#];
+//       7 = 111 - slot-set vv:  slot[ptr+#] = acc;
+//           pointer arith: ACC = vv + ii * sizeof(*vvv);
+//
+//   ( \   - TODO: \ambda / closures )
 //
 
 //  i   - inc byte var, leave val in ACC "ivv" (char ++)
@@ -1864,15 +1874,6 @@ ZL(op_colon,':') {
 
     }
     goto pnext;
-
-//   001 - add#(acc)
-//   010 - shr#(acc)
-//   011 - shl#(acc)
-//
-//   100 - nth#(acc)
-//   101 - nthcdr#(acc)
-//   110 - slot-get   :  acc = slot[acc+#];
-//   111 - slot-set vv:  slot[ptr+#] = acc;
 
   case  1: zp.acc  += disp ? disp : -1; goto pnext; // add#
   case  2: zp.acc >>= disp;             goto pnext; // shr#
