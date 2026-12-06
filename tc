@@ -1,0 +1,32 @@
+# Usage: ./tc [test-char] [-c] [-O0]  # defaults to test(.p); -c: don't run it,
+#                                      -O0: no optimizations (else -O)
+
+if [ -z "$1" ]; then
+    name="test"
+else
+    name="$1"
+    case "${name##*/}" in ?*.*) name="${name%.*}";; esac  # PROG, PROG.c, PROG.ivm all ok
+fi
+
+rm $name.ivm 2>/dev/null
+
+
+. ./deps   # stale: rebuild only when a source changed
+if stale parse.x $PARSE_SRC pc; then
+  clang -DSYMS -DRUN -DVERBOSE -DIVM_OPS -O3 parse.c -o parse.x || exit 1
+fi
+
+shift 2>/dev/null   # the rest: parse.x options, e.g. -c: don't run it
+
+# -O0: no optimizations (the baseline: no -O, so no partial evaluation,
+# no frame packing ...); else -O
+opt=-O
+for a in "$@"; do
+  shift
+  if [ "$a" = -O0 ]; then opt=; else set -- "$@" "$a"; fi
+done
+time ./parse.x $opt -v "$@" tpi.bnf $name.p
+
+echo
+ls -ugGlf $name.p $name.ivm 2>/dev/null
+echo

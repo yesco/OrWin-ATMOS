@@ -2,7 +2,12 @@
 # ptest - compile a test-NAME.c with ./pc, run it on every backend, compare
 # the output to test-NAME.out (if any), report cycles and sizes.
 #
-#   ./ptest              all test-*.c, test-*-asm.asm, raxiss's samples
+#   ./ptest              all test-*.c, .l, .p (each its own section: a
+#                        test-NAME.l (Lisp: ./lc) and test-NAME.p (Pascal:
+#                        ./tc) get their own .ivm, all compared with the
+#                        one test-NAME.out; no cc65/oscar/clang for them),
+#                        test-*-asm.asm, raxiss's samples
+#   ./ptest sieve.l      only the .l of test-sieve (sieve: .c .l .p all)
 #   ./ptest empty        test-empty.c        (test-empty.c, test-empty ok too)
 #   ./ptest 'dispatch*'  test-dispatch*.c    (quote it, or the shell globs)
 #   ./ptest sieve        no test-sieve.c: the literal sieve.c
@@ -146,12 +151,40 @@ def step(t, what):
     """-v: one progress line on stderr, overwritten each time"""
     if verbose == 1:
         k, n = step_n
-        sys.stderr.write("\r[%d/%d] %s: %s\x1b[K" % (k, n, base(t), what))
+        sys.stderr.write("\r[%d/%d] %s: %s\x1b[K" % (k, n, shown(t), what))
         sys.stderr.flush()
 
 
 def base(t):
     return os.path.basename(t)
+
+
+# the languages of a test-NAME.EXT: ext -> (compile script, name suffix of
+# its TMP copy). C keeps the plain test-NAME; the others get test-NAME-l
+# (-p) so each has its own .ivm and sections (the scripts strip the ext).
+LANGS = {"c": ("pc", ""), "l": ("lc", "-l"), "p": ("tc", "-p")}
+LANG = {}                      # TMP stem -> its language ext (default c)
+
+
+def lang(t):
+    return LANG.get(t, "c")
+
+
+def csrc(t):
+    """the source of test t: TMP/test-NAME.c, -l.l, -p.p"""
+    return "%s.%s" % (t, lang(t))
+
+
+def shown(t):
+    """the test's name in results: its source file, test-NAME.c / .l / .p"""
+    n = base(t)
+    if t in LANG and LANGS[LANG[t]][1] and n.endswith(LANGS[LANG[t]][1]):
+        n = n[:-2]
+    return n + "." + LANG[t] if t in LANG else n
+
+
+def pretty(t):
+    return re.sub(r"^test-", "", shown(t))
 
 
 def run(cmd, log):
@@ -282,7 +315,7 @@ def needs_putn(t):
     """True if the test's .c contains 'putn' or 'putz': putn.c has both
     (cc65 oscar64 have no putz; -Dputz=puts would add a newline)"""
     try:
-        with open(t + ".c", encoding="latin-1") as f:
+        with open(csrc(t), encoding="latin-1") as f:
             s = f.read()
             return "putn" in s or "putz" in s
     except OSError:
@@ -294,8 +327,8 @@ def repro(name, t):
     putn = " putn.c" if needs_putn(t) else " -Dputz=puts"
     
     return {
-        "pc":    "./pc {t}",
-        "pc-O0": "./pc {t} -O0",
+        "pc":    "./%s {t}" % LANGS[lang(t)][0],
+        "pc-O0": "./%s {t} -O0" % LANGS[lang(t)][0],
         "ivm":   "./ivm {t}",
         "asm":   "./ivm-asm {t}",
         "fix":   "./ivm-fix {t}",
@@ -342,6 +375,9 @@ def to_tmp(src):
     #pragma TIMED lines are stripped so oscar64 does not choke on them."""
     name, ext = src.rsplit(".", 1)
     t = os.path.join(TMP, base(name))
+    if ext in LANGS:                         # l, p: its own stem: own .ivm
+        t += LANGS[ext][1]
+        LANG[t] = ext
     dest = t + "." + ext
     if ext == "c":
         with open(src, encoding="latin-1") as f:
@@ -351,7 +387,7 @@ def to_tmp(src):
             f.write(text)
     else:
         shutil.copyfile(src, dest)
-    rm(t + ".out")
+    rm(t + ".out")      # the common test-NAME.out, one copy per language
     if os.path.exists(name + ".out"):
         shutil.copyfile(name + ".out", t + ".out")
     return t
@@ -413,6 +449,7 @@ def rax_test(d):
     body = [re.sub(r'^(\s*#\s*include\s*)<(conio|types)\.h>', r'\1"\2.h"', l)
             for l in body]
     rax_io()
+    LANG[t] = "c"
     open(t + ".c", "w").write("\n".join(head + body) + "\n")
 
     # the reference: their gcc command (tools/test-samples.sh) on the original
@@ -440,7 +477,7 @@ def test(t):
     res = []  # (name, cycles, bytes, file, output-lines, log)
 
     say("#" * 60)
-    say("=== ./ptest %s" % re.sub(r"^test-", "", base(t)))
+    say("=== ./ptest %s" % pretty(t))
     say("#" * 60)
 
     # test-NAME-asm.asm: the lib's routines in asm, no compiler
@@ -459,7 +496,7 @@ def test(t):
     if not big:
         step(t, "pc-O0")
         rm(t + ".ivm")
-        s = run(["bash", "./pc", t, "-O0"], t + ".pc-O0.log")
+        s = run(["bash", "./" + LANGS[lang(t)][0], t, "-O0"], t + ".pc-O0.log")
         o = None
         if os.path.exists(t + ".ivm"):
             os.replace(t + ".ivm", t + ".O0.ivm")
@@ -473,10 +510,11 @@ def test(t):
 
     step(t, "pc")
     rm(t + ".ivm")
-    run(["bash", "./pc", t] + (["-c"] if big else []), t + ".pc.log")
+    run(["bash", "./" + LANGS[lang(t)][0], t] + (["-c"] if big else []),
+        t + ".pc.log")
     have_ivm = os.path.exists(t + ".ivm")
     if not have_ivm:
-        say("%%   Error: ./pc %s: no %s.ivm" % (t, t))
+        say("%%   Error: ./%s %s: no %s.ivm" % (LANGS[lang(t)][0], t, t))
         show_log(t + ".pc.log")
 
     if big:
@@ -563,6 +601,9 @@ def test(t):
 
     # only pull putn.c if the test actually uses it
     putn = ["putn.c"] if needs_putn(t) else ["-Dputz=puts"]
+
+    if lang(t) != "c":                 # cc65 oscar clang: C compilers only
+        return results(t, res, have_ivm)
 
     if host:
         native(t, res, io, have_ivm)
@@ -711,7 +752,7 @@ def test_lib(t):
 
 def results(t, res, have_ivm):
     """compare each variant's output, print the results"""
-    n = base(t)
+    n = shown(t)
     # expected output: .out (its RUN IVM .. END part if it has one), else
     # the majority. Saved as t.expect, each variant's as t.NAME.got: diff them
     # a run killed by the timeout: FAILED, its output no vote (a big test
@@ -724,7 +765,7 @@ def results(t, res, have_ivm):
     if os.path.exists(t + ".out"):
         e = open(t + ".out", encoding="latin-1").read()
         ref = norm(ivm_out(e) or e.splitlines())
-        refname = n + ".out"
+        refname = re.sub(r"(-[lp])?$", ".out", base(t))
     else:  # no .out: what most backends print (ties: the first, ivm)
         outs = [tuple(norm(r[4])) for r in res if r[4] is not None]
         if outs:
@@ -762,7 +803,7 @@ def results(t, res, have_ivm):
         with open(got, "w") as gf:
             gf.write("".join(l + "\n" for l in o))
         if ref is None:
-            say("(no %s.out)" % n)
+            say("(no %s.out)" % re.sub(r"(-[lp])?$", "", base(t)))
         elif o == ref:
             say("matches" if refname != "majority" else "same as majority")
         else:
@@ -852,7 +893,7 @@ def rel_table(allres, names, baseline, idx, label):
                 cells.append("-")
             else:
                 cells.append(ratio(r[idx], bv))
-        rows.append((base(t), cells))
+        rows.append((shown(t), cells))
     tw = max([len(n) for n, _ in rows] + [len("test")])
     w = [max(len(n), max(len(c[i]) for _, c in rows)) for i, n in enumerate(names)]
     say("=")
@@ -882,7 +923,7 @@ def size_table(allres, names):
                 cells.append("-")
             else:
                 cells.append("{:,}".format(r[2]))
-        rows.append((base(t), cells))
+        rows.append((shown(t), cells))
     tw = max([len(n) for n, _ in rows] + [len("test")])
     w = [max(6, len(n)) for n in names]
     say("=")
@@ -912,21 +953,27 @@ def main():
     # the tests: ours (in the repo dir), raxiss's samples (dirs in RAX)
     srcs, raxs = [], []
     if not specs:
-        srcs = sorted(glob.glob("test-*.c") + glob.glob("test-*-asm.asm"))
+        srcs = sorted(glob.glob("test-*.c") + glob.glob("test-*.l") +
+                      glob.glob("test-*.p") + glob.glob("test-*-asm.asm"),
+                      key=lambda f: (f.rsplit(".", 1)[0], f))
         raxs = rax_samples()
     for s in specs:
+        exts = LANGS.keys()                # foo.l: only the Lisp one
+        m = re.search(r"([^/])\.([clp])$", s)
+        if m: exts = [m.group(2)]
         s = re.sub(r"([^/])\.[^./]*$", r"\1", s)   # foo.c foo.ivm -> foo
         s = re.sub(r"^test-", "", s)
         if re.match(r"^([0-9]|\?\?-|\[)", s) and rax_samples(s):   # 06-sieve '1?-*'
             raxs += [d for d in rax_samples(s) if d not in raxs]
             continue
         # test-NAME.c, else the literal NAME.c (./ptest sieve)
-        got = (sorted(glob.glob("test-%s.c" % s) + glob.glob("test-%s.asm" % s))
-               or sorted(glob.glob(s + ".c")))
-        if not got: print("%%Error: no test-%s.c or %s.c" % (s, s))
+        got = (sorted(g for e in exts for g in glob.glob("test-%s.%s" % (s, e)))
+               + sorted(glob.glob("test-%s.asm" % s))
+               or sorted(g for e in exts for g in glob.glob("%s.%s" % (s, e))))
+        if not got: print("%%Error: no test-%s.c/.l/.p or %s.c/.l/.p" % (s, s))
         srcs += [g for g in got if g not in srcs]
 
-    spec = "-".join(re.sub(r"^test-|\.c$", "", s) for s in specs)
+    spec = "-".join(re.sub(r"^test-|\.[clp]$", "", s) for s in specs)
     spec = spec.replace("*", "ALL").replace("?", "_").replace("/", "_")
     if raxs and not srcs:                      # only raxiss's: ptest-rax
         spec = "rax" if spec == "__-ALL" else "rax-" + spec
@@ -985,7 +1032,7 @@ def main():
                              "norun " if st == "norun" else
                              "{:,}".format(r[1])
                              + ("*" if st else " ")))
-            say("= %-28s" % base(t) + "".join(cells))
+            say("= %-28s" % shown(t) + "".join(cells))
         say("= (* output differs, FAIL: failed, -: not run, TODO: arm codegen"
             " lacks an op; see each test's results above)")
         if ARM:
