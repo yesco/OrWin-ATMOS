@@ -119,6 +119,8 @@ HOSTRUN = ("pc-O0", "ivm", "zsim", "arm-Or", "Csyntax")
 NORUN = ("ztap", "Csyntax")   # built (checked), not run: its size only
 verbose = 0      # -v: progress, -v -v: everything
 steps = []       # this test's steps: (what, start time), for its # time line
+took = {}        # this test's build times, us: backend -> us (end of its = line)
+ran_us = None    # run()'s last: us from its start to its mark line (or its end)
 step_n = (0, 0)  # [k/n] for the progress line
 
 
@@ -197,10 +199,14 @@ def pretty(t):
     return re.sub(r"^test-", "", shown(t))
 
 
-def run(cmd, log):
+def run(cmd, log, mark=None):
     """Run cmd (list), stream its output as '  | ' lines (never ^=), save
     stdout+stderr to log, return the text. A pty keeps the tools (sim65,
-    printf) line buffered, so the output moves while it runs."""
+    printf) line buffered, so the output moves while it runs. ran_us: its
+    wall time, us, to the first line matching mark (a compiler that runs
+    it too: its compile only), else to its end"""
+    global ran_us
+    t0, at = time.time(), None
     if verbose >= 2:
         sys.stderr.write("\n$ %s    > %s\n" % (" ".join(cmd), log))
         sys.stderr.flush()
@@ -218,7 +224,10 @@ def run(cmd, log):
         f.write("$ " + " ".join(cmd) + "\n")
 
         def line(l):
+            nonlocal at
             l = l.decode("latin-1").rstrip("\r")
+            if at is None and mark and re.search(mark, l):
+                at = time.time()
             lines.append(l)
             f.write(l + "\n")
             say("  | " + l)
@@ -236,6 +245,7 @@ def run(cmd, log):
         if buf: line(buf)
         os.close(master)
         p.wait()
+        ran_us = int(((at or time.time()) - t0) * 1e6)
         if not timer.is_alive():
             line(b"%%Error: TIMEOUT after %d s" % TIMEOUT)
         timer.cancel()
@@ -487,6 +497,7 @@ def test(t):
     """Run all variants of test t (TMP/test-empty). Returns result list."""
     res = []  # (name, cycles, bytes, file, output-lines, log)
     steps.clear()
+    took.clear()
 
     say("#" * 60)
     say("=== ./ptest %s" % pretty(t))
@@ -508,7 +519,9 @@ def test(t):
     if not big:
         step(t, "pc-O0")
         rm(t + ".ivm")
-        s = run(["bash", "./" + LANGS[lang(t)][0], t, "-O0"], t + ".pc-O0.log")
+        s = run(["bash", "./" + LANGS[lang(t)][0], t, "-O0"], t + ".pc-O0.log",
+                r"^--- RUN ---")
+        took["pc-O0"] = ran_us
         o = None
         if os.path.exists(t + ".ivm"):
             os.replace(t + ".ivm", t + ".O0.ivm")
@@ -523,7 +536,8 @@ def test(t):
     step(t, "pc")
     rm(t + ".ivm")
     run(["bash", "./" + LANGS[lang(t)][0], t] + (["-c"] if big else []),
-        t + ".pc.log")
+        t + ".pc.log", r"^--- RUN ---")
+    took["ivm"] = ran_us                        # pc's: the .ivm ivm runs
     have_ivm = os.path.exists(t + ".ivm")
     if not have_ivm:
         say("%%   Error: ./%s %s: no %s.ivm" % (LANGS[lang(t)][0], t, t))
@@ -563,6 +577,7 @@ def test(t):
         rm(t + ".jit.sim")
         run(["./ivm-jit.x", "-z", "-tsim6502", "-o" + t + ".jit.sim",
              t + ".ivm"], t + ".jit-build.log")
+        took["zsim"] = ran_us
         s, o = "", None
         if os.path.exists(t + ".jit.sim"):
             s = run(["sim65", "-c", t + ".jit.sim"], t + ".zsim.log")
@@ -578,6 +593,7 @@ def test(t):
         rm(t + ".tap")
         run(["./ivm-jit.x", "-z", "-tatmos", "-o" + t + ".tap", t + ".ivm"],
             t + ".ztap.log")
+        took["ztap"] = ran_us
         tapsize = fsize(t + ".tap")
         # cycles=0 so results() does not treat it as FAILED; size is what matters
         res.append(("ztap", 0 if tapsize else None, tapsize, t + ".tap",
@@ -585,7 +601,8 @@ def test(t):
 
         # jit: the same JIT run in cpu6502.c on the host
         step(t, "jit")
-        s = run(["./ivm-jit.x", t + ".ivm"], t + ".jit.log")
+        s = run(["./ivm-jit.x", t + ".ivm"], t + ".jit.log", r"^--- SIM: ")
+        took["jit"] = ran_us
         m = re.search(r"code \$\w+-\$\w+ \((\d+) B\)", s)
         res.append(("jit", last_int(r"^--- SIM: (\d+) cycles", s),
                     int(m.group(1)) if m else None, "code",
@@ -594,7 +611,8 @@ def test(t):
 
         # zit: the same, mem[] in zero page (-z)
         step(t, "zit")
-        s = run(["./ivm-jit.x", "-z", t + ".ivm"], t + ".zit.log")
+        s = run(["./ivm-jit.x", "-z", t + ".ivm"], t + ".zit.log", r"^--- SIM: ")
+        took["zit"] = ran_us
         m = re.search(r"code \$\w+-\$\w+ \((\d+) B\)", s)
         res.append(("zit", last_int(r"^--- SIM: (\d+) cycles", s),
                     int(m.group(1)) if m else None, "code",
@@ -637,6 +655,7 @@ def cc65(t, res, io, putn):
     s = run(["cl65", f"-I{inc}", "-Dxputz=puts", "-t", "sim6502", "-Cl", "-Oirs",
              "-o", t + ".sim", t + ".c"] + putn + io,
             t + ".cc65-build.log")
+    took["cc65"] = ran_us
     if os.path.exists(t + ".sim"):
         s = run(["sim65", "-c", t + ".sim"], t + ".cc65.log")
         res.append(("cc65", last_int(r"^(\d+) cycles$", s),
@@ -652,7 +671,9 @@ def oscar(t, res, io, putn):
     step(t, "oscar")
     rm(t + ".prg")
     s = run([OSCAR64, "-DOSCAR64", f"-i={inc}"] + putn + ["-Dxputz=puts", "-Os", "-ep"] +
-            [t + ".c", "-o=" + t + ".prg"] + io, t + ".oscar.log")
+            [t + ".c", "-o=" + t + ".prg"] + io, t + ".oscar.log",
+            r"^Running emulation")
+    took["oscar"] = ran_us
     if os.path.exists(t + ".asm"):              # its listing (not ours)
         os.replace(t + ".asm", t + ".oscar.s")
     res.append(("oscar", last_int(r"^Total Cycles (\d+)", s),
@@ -730,6 +751,7 @@ def native(t, res, io, have_ivm):
         rm(x)
         run(["./jit-arm.x", "-tarm"] + opt + ["-o" + x, t + ".ivm"],
             "%s.%s-build.log" % (t, name))
+        took[name] = ran_us
         s, o = "", None
         if os.path.exists(x):
             s = run(["bash", "-c", '"$0"; c=$?; echo; echo "--- ARM: exit $c"',
@@ -761,6 +783,7 @@ def native(t, res, io, have_ivm):
             cc += ["putn.c", "-Dputz(s)=fputs(s,stdout)"]
         run(cc + [f for f in io if not f.endswith("_puts.c")] + lib,
             "%s.%s-build.log" % (t, name))
+        took[name] = ran_us
         s, o, us = "", None, None
         if os.path.exists(x):
             s = run(["bash", "-c", '"$0"; c=$?; echo; echo "--- CLANG: exit $c"',
@@ -889,6 +912,8 @@ def results(t, res, have_ivm):
             if name in ("ivm", "pc-O0") else None
         if k:
             tail = "  %d BC" % k + tail
+        if took.get(name) is not None:
+            tail = "%-13s [%4d ms]" % (tail, round(took[name] / 1000))
         say("= %s %-3s %s - %-7s - %s%s" %
             (num.rjust(w), unit, sz, name, n, tail))
 
