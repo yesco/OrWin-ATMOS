@@ -34,7 +34,8 @@ The first `./ptest` asks where `TMP/` goes (a symlink to the system's tmp).
 ## The loop
 
 1. Edit.
-2. `./ptest-host`: the fast one, about a minute, no cc65 needed.
+2. `./ptest-host`: the sanity check: pc-O0, ivm, zsim, arm-Or (one
+   run's us: +-200% allowed), Csyntax (clang -fsyntax-only).
 3. `./ptest-analyze ptest-host.out`: what got worse (and better) than
    `ptest-host.result`.
 4. Worse? Fix it, or say why it is OK.
@@ -72,10 +73,10 @@ git commit -m "ptest.result: after the pull" ptest.result
 | ivm   | the C VM: cc65-built in sim65 (ptest), host build | yes       | yes        | cycles; ptest-host: ops |
 | asm   | the asm VM, in sim65                              | yes       | -          | cycles                  |
 | fix   | the asm VM, mem[] at a fixed place, in sim65      | yes       | -          | cycles                  |
-| zsim  | the JIT's sim65 image, mem[] in zero page         | yes       | size only  | cycles                  |
-| ztap  | the JIT's Atmos .tap                              | size only | size only  | -                       |
-| jit   | the same JIT on the host's 6502 sim (cpu6502.c)   | yes       | yes        | cycles                  |
-| zit   | the same, mem[] in zero page (-z)                 | yes       | yes        | cycles                  |
+| zsim  | the JIT's sim65 image, mem[] in zero page         | yes       | yes        | cycles                  |
+| ztap  | the JIT's Atmos .tap                              | size only | -          | -                       |
+| jit   | the same JIT on the host's 6502 sim (cpu6502.c)   | yes       | -          | cycles                  |
+| zit   | the same, mem[] in zero page (-z)                 | yes       | -          | cycles                  |
 | cc65  | cc65's own build of the test (cl65 -Os)           | yes       | -          | cycles                  |
 | oscar | oscar64's build (-Os)                             | yes       | -          | cycles                  |
 | lib   | a test-NAME-asm.asm: ivm-lib's routines alone     | yes       | -          | cycles                  |

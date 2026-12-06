@@ -4,7 +4,8 @@
 # 1. a staged ptest.result / ptest-host.result must be from the staged
 #    code: its "= src HASH" line is ./ptest-stamp --index
 # 2. the code changed (its stamp is not HEAD's), and no fresh
-#    ptest-host.result staged: ./ptest-host runs (~1 min), ./ptest-analyze
+#    ptest-host.result staged: ./ptest-host runs (the sanity check:
+#    pc-O0 ivm zsim arm-Or Csyntax), ./ptest-analyze
 #    compares it with the staged ptest-host.result. A regression (a new
 #    break or diff, bigger, slower) refuses the commit. Take the new
 #    numbers: cp ptest-host.out ptest-host.result; git add ptest-host.result

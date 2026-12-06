@@ -1,14 +1,19 @@
 #!/bin/bash
-# ptest-host - ./ptest -host: the fast one, no cc65 / sim65 / oscar64.
-# ptest's backends that run on the host alone, ptest's names, own units:
+# ptest-host - ./ptest -host: the sanity check before a commit
+# (githooks/pre-commit runs it). One run of each way to build a test,
+# ptest's names, own units:
 #
-#   ivm    ./pc's run on the host VM (parse.x)    ops, .ivm B, BC
-#   zsim   the JIT's sim65 image, not run         norun, .jit.sim B
-#   jit    the JIT on the host 6502 sim           cycles, code B
-#   zit    the same, mem[] in zero page (-z)      cycles, code B
-#   ztap   the JIT's Atmos .tap, not run          norun, .tap B
-#   arm    the JIT's aarch64 ELF, run natively    native, ELF B
-#          (an aarch64 host only; TODO: ops the arm codegen lacks)
+#   pc-O0    ./pc -O0's run on the host VM        ops, .ivm B, BC
+#   ivm      ./pc's run (-O) on the host VM       ops, .ivm B, BC
+#   zsim     the JIT's sim65 image, run in sim65  cycles, .jit.sim B
+#   arm-Or   the JIT's aarch64 ELF (-Or), 1 run   us, ELF B
+#            (an aarch64 host only; TODO: ops the arm codegen lacks)
+#   Csyntax  clang -fsyntax-only (a .c only)      norun, .c B
+#
+# One run's us is noisy (~2x): ptest-analyze allows +-200% (-n).
+# No cc65 oscar asm fix ztap jit zit arm clang clang.s: those are
+# ./ptest's (oscar64, a clang build: ~1 s a test).
+# Each test's "# time" line: the seconds of each step.
 #
 #   ./ptest-host              all: ptest-host.out
 #   ./ptest-host 'loop-*'     some: ptest-host-loop-ALL.out

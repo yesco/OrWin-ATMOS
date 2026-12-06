@@ -30,6 +30,8 @@
 # Options:
 #
 #   -s PCT   slower: more than PCT % more cycles / ops (default 1)
+#   -n PCT   the same for us (native: arm clang ..., default 200: one
+#            run, ./ptest-host's, is noisy, ~2x)
 #   -b N     bigger: more than N bytes more (default 0)
 #   -q       only the regressions, not what got better
 #   -x LIST  skip backends, comma separated (-x cc65,oscar)
@@ -60,7 +62,7 @@ signal.signal(signal.SIGPIPE, signal.SIG_DFL)
 # =   1,549 us  ( 1025 B) - arm-Or - test-addr   7.71 B/ivm  DIFFERS 1/6
 # =       - FAILED        - asm    - test-addr
 RES = re.compile(r"^= +(?:(?P<cyc>[\d,]+|norun|-)"
-                 r"(?: +(?:cycles|cyc|ops|native|us))? +"
+                 r"(?: +(?P<unit>cycles|cyc|ops|native|us))? +"
                  r"\( *(?P<size>\d+|\?) (?:bytes|B)[^)]*\)"
                  r"|- FAILED) +- (?P<be>[\w.-]+) +- (?P<test>\S+)"
                  r"(?:.*?  DIFFERS (?P<da>\d+)/(?P<db>\d+))?")
@@ -212,9 +214,10 @@ def judge(o, n, known):
     # Speed
     if o["cyc"] and n["cyc"] is not None:
         p = 100.0 * (n["cyc"] - o["cyc"]) / o["cyc"]
-        if p > slower:
+        lim = native if n["unit"] == "us" else slower
+        if p > lim:
             out.append(("BAD", "slower", "SLOWER %+.1f%%" % p))
-        elif p < -slower:
+        elif p < -lim:
             out.append(("GOOD", "faster", "FASTER %+.1f%%" % p))
 #        elif p:
 #            out.append(("INFO", "cycles", "cycles %+.2f%%" % p))
@@ -314,12 +317,13 @@ def summary(seen, total_old, newt):
 # Main
 
 def main():
-    global slower, bigger, quiet, skip, color
-    slower, bigger, quiet, skip = 1.0, 0, False, set()
+    global slower, native, bigger, quiet, skip, color
+    slower, native, bigger, quiet, skip = 1.0, 200.0, 0, False, set()
     args, a = [], sys.argv[1:]
     while a:
         x = a.pop(0)
         if x == "-s": slower = float(a.pop(0))
+        elif x == "-n": native = float(a.pop(0))
         elif x == "-b": bigger = int(a.pop(0))
         elif x == "-q": quiet = True
         elif x == "-x": skip = set(a.pop(0).split(","))

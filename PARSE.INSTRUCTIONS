@@ -241,9 +241,9 @@ TESTS
   While working on a change (Claude: always):
     - first the tests the change is about: ./ptest NAME (a few, a glob),
       to find problems in what we're implementing
-    - often: ./ptest-host (~10 min with arm's timings), as many times
-      as useful. NOT a check of the VMs' speed: its ivm counts ops, it
-      has no asm / fix / zsim cycles, no cc65 oscar
+    - often: ./ptest-host (the sanity check, under 1 s a test), as many
+      times as useful. NOT a check of the VMs' speed: its ivm counts
+      ops, arm-Or one run, no asm / fix / jit / zit / cc65 / oscar
     - a full ./ptest only when the change is done and discussed: it
       checks we didn't break anything else. Never start one in the
       middle of a discussion, and never wait on one to go on: it takes
@@ -276,8 +276,9 @@ TESTS
       ./ptest-analyze -1 -30 (HEAD vs that); 0 is the file on disk
     - -s PCT -b N thresholds, -x cc65,oscar skips backends
     - exit 1 on any regression; every one needs my OK
-  ./ptest-host: ./ptest -host, the fast one (~1 min, no cc65 sim65
-  oscar64): ivm on the host VM (ops), jit, zsim ztap (sizes);
+  ./ptest-host: ./ptest -host, the sanity check (under 1 s a test):
+  pc-O0 and ivm on the host VM (ops), zsim (sim65), arm-Or (one run's
+  us, analyze allows +-200%), Csyntax (clang -fsyntax-only, .c only);
   ptest-host.out, checked in as ptest-host.result. git commit runs it
   (githooks/pre-commit) when the code changed. See HACKING.md
   raxiss's samples (../oricCompilerBenchmark/playground/samples):

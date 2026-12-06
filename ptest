@@ -14,9 +14,11 @@
 #   ./ptest 06-sieve     raxiss's sample 06-sieve ('1?-*': a glob of them)
 #   ./ptest 'big-*'      test-big-*.c: long native benchmarks (pc -c, arm
 #                        arm-Or clang clang.s only: too big for the 6502)
-#   ./ptest -host ...    only what runs without cc65 / sim65 / oscar64
-#                        (./ptest-host): ivm on the host VM (ops), jit, zit,
-#                        zsim ztap (their size), arm (aarch64 host)
+#   ./ptest -host ...    the sanity check before a commit (./ptest-host):
+#                        pc-O0 and ivm (./pc's runs on the host VM, ops),
+#                        zsim (sim65), arm-Or (aarch64 host: one run's
+#                        us), Csyntax (a .c: clang -fsyntax-only). No
+#                        cc65 oscar asm fix ztap jit zit arm clang
 #
 # What it prints:
 #
@@ -65,8 +67,9 @@
 #          run natively; on an aarch64 host only.  size: the ELF
 #          TODO: ops the arm codegen doesn't do yet (not a FAILED)
 #   cc65   cl65 -Dputz=puts -Iptest-include -Cl -Os [putn.c]  size: .sim
-# -host: ivm is ./pc's own run (parse.x's VM on the host, ops), zsim
-#   norun (no sim65), no asm fix cc65 oscar
+# -host: ivm is ./pc's own run (parse.x's VM on the host, ops); arm-Or:
+#   one run's us, not a bench (ptest-analyze -n: +-200%)
+#   Csyntax  clang -fsyntax-only: the test is C (a .c only), not run
 #   oscar  oscar64 -Iptest-include -Os -ep [putn.c] ...       size: .prg
 #
 # A test-NAME-asm.asm (6502 asm, ivm-lib's routines on their own, no
@@ -87,6 +90,9 @@ import collections, difflib, glob, os, platform, pty, re, shlex, shutil
 import resource, signal, subprocess, sys, threading, time
 
 inc = os.path.abspath("ptest-include")
+CSYNTAX = ["clang", "-fsyntax-only", "-w",          # clang's own flags
+           "-Wno-error=implicit-function-declaration",
+           "-Dputz(s)=fputs(s,stdout)"]
 # then
 # cl65 -I{inc} ...
 
@@ -101,16 +107,18 @@ W = 11           # the count column (wider when one is: 6,900,000,000)
 
 out = None       # the whole run's log (TMP)
 res_out = None   # the = lines (ptest.out)
-host = False     # -host: only what runs without cc65 / sim65 / oscar64
+host = False     # -host: the sanity check (HOSTRUN)
 NATIVE = ("arm", "arm-Or", "clang", "clang.s")   # run here (aarch64): us, not cycles
 
 # the summary tables' columns, in this order (as our focus changes):
 # -host shows the ones it runs (HOSTRUN), NATIVE only on aarch64
 ORDER = ["pc-O0", "asm", "zit", "zsim", "ztap", "cc65", "oscar",
-         "arm-Or", "clang.s", "clang", "arm", "ivm", "fix", "jit", "lib"]
-HOSTRUN = ("pc-O0", "ivm", "zsim", "ztap", "jit", "zit") + NATIVE
-NORUN = ("ztap",)  # built, not run: its size only (-host: zsim too)
+         "arm-Or", "clang.s", "clang", "arm", "ivm", "fix", "jit", "lib",
+         "Csyntax"]
+HOSTRUN = ("pc-O0", "ivm", "zsim", "arm-Or", "Csyntax")
+NORUN = ("ztap", "Csyntax")   # built (checked), not run: its size only
 verbose = 0      # -v: progress, -v -v: everything
+steps = []       # this test's steps: (what, start time), for its # time line
 step_n = (0, 0)  # [k/n] for the progress line
 
 
@@ -148,7 +156,9 @@ def show_log(log, limit=24):
 
 
 def step(t, what):
-    """-v: one progress line on stderr, overwritten each time"""
+    """-v: one progress line on stderr, overwritten each time. Its
+    start time: the test's # time line"""
+    steps.append((what, time.time()))
     if verbose == 1:
         k, n = step_n
         sys.stderr.write("\r[%d/%d] %s: %s\x1b[K" % (k, n, shown(t), what))
@@ -343,6 +353,7 @@ def repro(name, t):
         "cc65":  "cl65 -Dxputz=puts -Iptest-include -t sim6502 -Cl -Os -o {t}.sim {t}.c" + putn + " && sim65 -c {t}.sim",
         "oscar": "./oscar -O3 -Dxputz=puts -Os -ep" + putn + " {t}.c",
         "lib":   "cl65 -t sim6502 -o {t}.sim {t}.asm ivm-lib.asm && sim65 -c {t}.sim",
+        "Csyntax": shlex.join(CSYNTAX) + " {t}.c",
     }[name].format(t=t)
 
 
@@ -475,6 +486,7 @@ def rax_test(d):
 def test(t):
     """Run all variants of test t (TMP/test-empty). Returns result list."""
     res = []  # (name, cycles, bytes, file, output-lines, log)
+    steps.clear()
 
     say("#" * 60)
     say("=== ./ptest %s" % pretty(t))
@@ -529,15 +541,6 @@ def test(t):
         res.append(("ivm", last_int(r"--- END acc=\d+ ops=(\d+)", s),
                     fsize(t + ".ivm"), t + ".ivm", o, t + ".pc.log"))
 
-        # zsim: only built (no sim65)
-        step(t, "zsim")
-        rm(t + ".jit.sim")
-        run(["./ivm-jit.x", "-z", "-tsim6502", "-o" + t + ".jit.sim",
-             t + ".ivm"], t + ".jit-build.log")
-        size = fsize(t + ".jit.sim")
-        res.append(("zsim", 0 if size else None, size, t + ".jit.sim",
-                    [] if size else None, t + ".jit-build.log"))
-
     if have_ivm and not host:
         step(t, "ivm")
         s = run(["bash", "./ivm", t], t + ".ivm.log")
@@ -554,6 +557,7 @@ def test(t):
         res.append(("fix", last_int(r"^(\d+) cycles$", s),
                     fsize(t + ".ivm"), t + ".ivm", ivm_out(s), t + ".fix.log"))
 
+    if have_ivm:
         # zsim: the host compiler writes the image, sim65 runs it
         step(t, "zsim")
         rm(t + ".jit.sim")
@@ -566,7 +570,7 @@ def test(t):
         res.append(("zsim", last_int(r"^(\d+) cycles$", s),
                     fsize(t + ".jit.sim"), t + ".jit.sim", o, t + ".zsim.log"))
 
-    if have_ivm:
+    if have_ivm and not host:
         # ztap: Atmos TAP generated by the same JIT
         step(t, "ztap")
         rm(t + ".tap")
@@ -606,9 +610,28 @@ def test(t):
         return results(t, res, have_ivm)
 
     if host:
-        native(t, res, io, have_ivm)
-        return results(t, res, have_ivm)
+        csyntax(t, res)
+    else:
+        cc65(t, res, io, putn)
+        oscar(t, res, io, putn)
+    native(t, res, io, have_ivm)
+    return results(t, res, have_ivm)
 
+
+def csyntax(t, res):
+    """-host: is the test C? clang -fsyntax-only, no build, no run (an
+    oscar or clang build: ~1 s a test). Its size: the .c"""
+    step(t, "Csyntax")
+    s = run(["bash", "-c", '"$0" "$@"; echo "--- CSYNTAX: exit $?"']
+            + CSYNTAX + [t + ".c"], t + ".Csyntax.log")
+    ok = last_int(r"^--- CSYNTAX: exit (\d+)", s) == 0
+    res.append(("Csyntax", 0 if ok else None,
+                fsize(t + ".c") if ok else None, t + ".c",
+                [] if ok else None, t + ".Csyntax.log"))
+
+
+def cc65(t, res, io, putn):
+    """cc65's own build of the C (cl65 -Os), run in sim65"""
     step(t, "cc65")
     rm(t + ".sim")
     s = run(["cl65", f"-I{inc}", "-Dxputz=puts", "-t", "sim6502", "-Cl", "-Oirs",
@@ -623,6 +646,9 @@ def test(t):
         res.append(("cc65", None, None, t + ".sim", None,
                     t + ".cc65-build.log"))
 
+
+def oscar(t, res, io, putn):
+    """oscar64's build of the C (-Os), run in its own emulator"""
     step(t, "oscar")
     rm(t + ".prg")
     s = run([OSCAR64, "-DOSCAR64", f"-i={inc}"] + putn + ["-Dxputz=puts", "-Os", "-ep"] +
@@ -633,9 +659,6 @@ def test(t):
                 fsize(t + ".prg"), t + ".prg",
                 between(s, r"Running emulation", r"Emulation result"),
                 t + ".oscar.log"))
-
-    native(t, res, io, have_ivm)
-    return results(t, res, have_ivm)
 
 
 def fast_cpus():
@@ -653,13 +676,13 @@ def fast_cpus():
     return {c for c, v in f.items() if v == top}
 
 
-def bench(exe):
+def bench(exe, most=100000):
     """exe's time per run, us: run back to back until 1 s of user + sys
     (the kernel's children total: one run is too noisy to time alone),
     output to /dev/null. On the fastest cpus only (big.LITTLE: a run on
     a little one is ~1.5x, the spread was ~15%; pinned ~1-3%). Startup
     counts: the exec, and for clang's its dynamic loader. A run slower
-    than 1 s: just once."""
+    than 1 s: just once. most: at most that many runs"""
     def cpu():
         ru = resource.getrusage(resource.RUSAGE_CHILDREN)
         return ru.ru_utime + ru.ru_stime
@@ -668,7 +691,7 @@ def bench(exe):
         old = os.sched_getaffinity(0)
         os.sched_setaffinity(0, fast)
     t0, n = cpu(), 0
-    while cpu() - t0 < 1.0 and n < 100000:
+    while cpu() - t0 < 1.0 and n < most:
         subprocess.run([exe], stdin=subprocess.DEVNULL,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         n += 1
@@ -680,14 +703,22 @@ def bench(exe):
     return us
 
 
+def timed(exe):
+    """exe's time, us: bench, -host: one run (noisy, ~2x)"""
+    return bench(exe, 1 if host else 100000)
+
+
 def native(t, res, io, have_ivm):
     """the native ones (here, aarch64): arm (our JIT's ELF) and clang
-    (-O2 -s, the C: size and time to compare). Their time: bench, us"""
+    (-O2 -s, the C: size and time to compare). Their time: bench, us.
+    -host: only arm-Or, one run (timed)"""
     if not ARM:
         return
     # arm: the JIT's aarch64 ELF, run here. arm-Or: the hottest slots in
     # registers (-Or), what they win
     for name, opt in (("arm", []), ("arm-Or", ["-Or"])) if have_ivm else ():
+        if host and name not in HOSTRUN:
+            continue
         step(t, name)
         x = "%s.%s.x" % (t, name)
         rm(x)
@@ -700,7 +731,7 @@ def native(t, res, io, have_ivm):
             code = last_int(r"^--- ARM: exit (\d+)", s)
             if code is not None and code < 128:     # else a signal
                 o = between("--- RUN\n" + s, r"--- RUN", r"--- ARM: exit")
-        res.append((name, bench(x) if o is not None else None, fsize(x),
+        res.append((name, timed(x) if o is not None else None, fsize(x),
                     x, o, "%s.%s.log" % (t, name)))
 
     # clang: as the old host ref (gcc): putn.c when it uses putn / putz.
@@ -712,6 +743,8 @@ def native(t, res, io, have_ivm):
              "-Wl,--build-id=none", "-Wl,-z,norelro"]
     for name, opt, lib in (("clang", [], []),
                            ("clang.s", small, ["clang-mini.c"])):
+        if host and name not in HOSTRUN:
+            continue
         step(t, name)
         x = "%s.%s.x" % (t, name)
         rm(x)
@@ -727,7 +760,7 @@ def native(t, res, io, have_ivm):
             code = last_int(r"^--- CLANG: exit (\d+)", s)
             if code is not None and code < 128:
                 o = between("--- RUN\n" + s, r"--- RUN", r"--- CLANG: exit")
-                us = bench(x)
+                us = timed(x)
         res.append((name, us, fsize(x), x, o, "%s.%s.log" % (t, name)))
 
 
@@ -781,7 +814,7 @@ def results(t, res, have_ivm):
         say()
         say("-- %s --" % name.upper())
         o = norm(o)
-        if name in NORUN or (host and name == "zsim"):
+        if name in NORUN:
             if size is None:
                 status[name] = "FAILED"
             else:
@@ -870,7 +903,24 @@ def results(t, res, have_ivm):
             if st and st != "TODO":
                 say("= %s %s" % (" " * w, repro(name, t)))
     say()
+    step_times()
     return res, status
+
+
+def step_times():
+    """the test's # time line: each step's seconds (its build, run,
+    bench), the terminal and the log, not the .out"""
+    end = time.time()
+    if not steps:
+        return
+    ts = [(w, (steps[i + 1][1] if i + 1 < len(steps) else end) - s)
+          for i, (w, s) in enumerate(steps)]
+    s = "#   time %5.2f s:%s" % (end - steps[0][1],
+                                "".join("  %s %.2f" % x for x in ts))
+    out.write(s + "\n")
+    if verbose == 1:
+        sys.stderr.write("\r\x1b[K")
+    print(s, flush=True)
 
 
 def rel_table(allres, names, baseline, idx, label):
@@ -1035,7 +1085,9 @@ def main():
             say("= %-28s" % shown(t) + "".join(cells))
         say("= (* output differs, FAIL: failed, -: not run, TODO: arm codegen"
             " lacks an op; see each test's results above)")
-        if ARM:
+        if ARM and host:
+            say("= (arm-Or: us of one run, user + sys: noisy, ~2x; Csyntax: clang -fsyntax-only)")
+        elif ARM:
             say("= (arm arm-Or clang clang.s: us per run, user + sys, of runs back to back for 1 s; arm-Or: arm -Or, slots in registers; clang.s: static, clang-mini.c)")
         say()
 
