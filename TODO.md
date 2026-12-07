@@ -159,14 +159,64 @@ The -C (Check) Flag Cluster
     -Cs: Stack overflow checking (crucial when the 6502 hardware stack is 256 bytes or cc65's software stack is tight)
     -Co: Overflow checking (integer wrap-around)
     -Cn: Null pointer dereference checking
+         The cheap form first (2026-12-07): at exit, check that $00-$03
+         (NULL, lisp's nil: car and cdr) are still all 0. If not,
+         print a warning ("%Warning: NIL / NULL ($00-$03) overwritten: a write
+         through NULL, or setcar / setcdr on nil"). Catches it late but
+         costs nothing on the way: ~20 B in the exit part (lda $00, ora
+         $01 / $02 / $03, beq ok, the message), only in a -C image. The
+         JIT / lib's job (the exit startup part), so the JIT needs the
+         flag too: its own -C, or a bit in the .ivm header.
     -Cp: Pointer alignment / valid RAM range checking (e.g., catching accidental writes to ROM or zero-page)
     -Ci: Initialized variable checking (compile-time warning/error)
     -Ca: All checks enabled (equivalent to -Cbsonpi, --pascal alias!)
+    -C:  the same as -Ca ("Pascal mode": safe, checked)
+
+    Not -p / -P: by convention -p is profiling (cc, prof) and -P is the
+    preprocessor's "no #line markers" (cpp, gcc -E -P). -C is Free
+    Pascal's family (-Cr range, -Co overflow, -Ct stack, -Ci I/O). Free
+    here: parse.x has -v -O -S -i -B -c, ivm-jit.x -z -a -o -t (-C vs
+    -c: say "checks" in the help).
 
     can be combined -Cbsonpi
 
 
 # MeteoriC-65 (parse.c c.bnf): next, after the manual (MeteoriC-man.md)
+
+## Lib units: packing ivm-lib into images (2026-12-07)
+
+Done: a host -o image has the startup, then only the lib units its code
+calls (and what they need), packed and relocated. mklib finds the units
+(listing) and the relocations (an o65 link); ivm-image.c packs.
+
+TODO:
+- Done (2026-12-07, on by default; -DLIB_NOPAGEPAD: off): hot lib
+  loops across a page, +1 c a turn. mklib writes the loops (each
+  .assert >* = >@l) to the .bin; ivm-image.c pads in front of a unit
+  whose loop would cross, says so (%Info: lib: PAD ...) and shows it in
+  MEMMAP.
+  Measured over ptest-host (2026-12-07): without it 22 tests 1-5%
+  slower on zsim (_opputnum's digit loop across a page); with it 10 B
+  an image and the cycles are back (addr 17,941 -> 17,061, incdec
+  60,482 -> 57,757, string 29,622 -> 28,642). The table: ivm-image.c
+  hl_layout. Jonas: on, as long as each pad is shown. Printing's own
+  cost is bigger still, see the next item.
+- Better: native printing, straight to screen memory (Atmos), not a
+  ROM call / putchar a char.
+- The 6502 build's own images (ivm.c) and the arm lib: still cuts.
+- Arm lib units: the same packing for ivm-lib-arm.asm (the relocations
+  from its ELF link). Then routines like cons can live in the lib: as a
+  cut it would have gone into every malloc image (+96 B on 26 tests), so
+  the arm JIT emits its cons routine itself (arm_cons[], 2026-12-08).
+- The NOP padding before _opputnum (0 B now): only for cut images.
+- Lisp safety: cons never fails (no memory: a dummy cell $0103, see
+  _opcons). But setcar / setcdr on nil would write $00-$03 and break
+  NIL and NULL for everything after. Make them check (nil: do nothing),
+  and keep internal code from bypassing that.
+- JIT code placement: a program's cycles move ~1-2% with where its
+  code lands (test-byte-sieve-prime: code at $0413 13.05 M, at $0463
+  13.35 M). Branches across a page in the JIT's own loops.
+
 
 Your swap method, in the JIT
 

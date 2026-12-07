@@ -39,6 +39,9 @@
   - [Calls](#calls)
   - [Recursion (op `R`)](#recursion-op-r)
   - [Tail calls](#tail-calls)
+- [Binary size: the runtime library](#binary-size-the-runtime-library)
+  - [What a feature costs](#what-a-feature-costs)
+  - [Tips](#tips)
 - [Optimizations](#optimizations)
   - [Unused functions optimizations (`gen_drop_unused`, under `-O`)](#unused-functions-optimizations-gen_drop_unused-under--o)
 - [Not supported: a summary](#not-supported-a-summary)
@@ -1124,6 +1127,70 @@ param) vs [`test-fun-tail-loop-norec.c`](test-fun-tail-loop-norec.c)
   recursion, no TCO, 65535 native frames blow the stack.
 
 ---
+
+
+## Binary size: the runtime library
+
+A compiled program (`-o`: a `.sim` / `.tap` image) is the JIT's 6502
+code, its data, and the parts of the runtime library (`ivm-lib.asm`) it
+uses. Not the whole library: only what the code calls, and what those
+need.
+
+How (host compiler, `./mklib`, `ivm-image.c`):
+
+- The library is cut into units: a routine, plus what it falls into or
+  branches into (those must stay together). Its variables are units of
+  their own.
+- An image gets the startup it needs, then only the units its code
+  calls (and what they call or read), packed one after another and
+  relocated.
+- `./jit` (MEMMAP) shows the library part of an image: each routine,
+  its address, its bytes.
+
+Where it applies:
+
+- 6502 images made by the host compiler: `-tsim6502`, `-tatmos`.
+- Not yet: `-tarm` (its library is still taken up to a "cut", a tier),
+  and images the 6502 build of the compiler writes itself (`ivm.c`:
+  cuts too).
+
+
+### What a feature costs
+
+Bytes on sim65 (the Atmos where it differs). What you use, what it
+brings into the image:
+
+| you use                       |   bytes | what comes with it                                                                                         |
+| ----------------------------- | ------: | ---------------------------------------------------------------------------------------------------------- |
+| nothing (the startup)         |      18 | Atmos 14; + 12 `-z` mem image, + 13 its zeroing, + 9 static arrays (and memset)                            |
+| `putchar`, `getchar`          | 44 / 66 | putchar 24, its write frame 20 (getchar 22 more); Atmos: ROM, putchar 31, getchar 19                       |
+| `puts`, a string literal      |     108 | the string write 60, puts / `"` 48 (share their return); no putchar. Atmos 85: putchar 31, puts 34, `"` 20 |
+| printing a number             |     171 | putnum 63 + the string write and puts (its return). Atmos 116: putnum 51, puts 34, putchar 31              |
+| `*` (not a power of 2)        |      44 | mul                                                                                                        |
+| `/` or `%` (not a power of 2) |      70 | div and mod: always both (mod falls into div)                                                              |
+| `malloc`                      |      95 | malloc 74, memset 17, the heap's 4                                                                         |
+| `free`                        |       1 | (it does nothing: the heap only grows)                                                                     |
+| `strlen`                      |      34 | strlen 28, the argument block 6                                                                            |
+| `strcmp`, `strncmp`, `memcmp` |     127 | all three (one falls into the next), the argument code 64                                                  |
+| `strcpy`, `strncpy`           |     135 | both, the argument code 65                                                                                 |
+| `strchr`, `memchr`            |     115 | both, the argument code 64                                                                                 |
+| `memmove`                     |     151 | move 97, the argument code 54                                                                              |
+| a lisp cons (`.l`)            |         | the JIT's own routine + malloc                                                                             |
+
+
+### Tips
+
+- `*` `/` `%` by a power of 2 are shifts / ANDs: no library (see
+  Efficiency). Any other: 44 (`*`) or 70 (`/` `%`) bytes, once.
+- Printing a number brings the string printing too: they share code.
+- A static array brings memset (17 bytes) and its zeroing at the start.
+- The library's loops would land across a page boundary (+1 cycle a
+  turn): the compiler pads in front of them, a few bytes. It says so:
+  `%Info: lib: PAD 9 bytes before _opputnum ...`, and a `(PAD ...)`
+  line in MEMMAP. Built with `-DLIB_NOPAGEPAD`: no pads (TODO.md "Lib
+  units" has the numbers).
+- Where the JIT's own code lands moves a program's cycles by 1-2% (its
+  loops' branches across a page).
 
 
 ## Optimizations

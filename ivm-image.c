@@ -7,8 +7,11 @@
 //   [hdr][ivm-lib: a startup part .. a cut][mem[]][strings][0 gap][JIT code]
 //   -z: [hdr][ivm-lib][strings][0 gap][JIT code][mem[] image: zp copy source]
 //
-// The lib isn't relocatable: its bytes go where mklib linked them, the
-// rest right after. Its patched operands and vars are set in a copy of it.
+// The lib: its startup where mklib linked it, then only the units the
+// code needs (and what they need), packed one after another and
+// relocated (the .bin's units and relocations, mklib). No units (the arm
+// lib): from the startup up to a cut. Its patched operands and vars are
+// set in a copy of it.
 // Included by ivm.c (HOSTSIM, after jit_targets[]).
 
 // the .bin: "IVML" 1 target\0 org.w len.w nsym.w { addr.w name\0 }* bytes
@@ -17,6 +20,23 @@ static word   hl_org, hl_len;   // address of hl_lib[0], its length
 static uchar *hl_syms;          // the symbol table in it
 static word   hl_nsym;
 // hl_lib (ivm-jit.c): its bytes, NULL while running in cpu6502.c
+
+// the units (the .bin's tail, mklib): bytes that stay together. Unit 0
+// is the startup, it doesn't move; the others an image packs after it,
+// only those its code needs (and what they need)
+#define HL_NU 96
+static word   hl_nu, hl_ub[HL_NU], hl_ue[HL_NU];   // lib offsets: beg end
+static uchar  hl_und[HL_NU], *hl_udep[HL_NU];      // what each needs
+static uchar  hl_use[HL_NU];    // the code called into it
+static uchar  hl_inc[HL_NU];    // in the image
+static word   hl_unew[HL_NU];   // its address there
+static word   hl_nrel;          // relocations: off.w kind.b target.w
+static uchar *hl_rel;
+#ifndef LIB_NOPAGEPAD
+static word   hl_nloop;         // loops kept in one page: beg.w end.w
+static uchar *hl_loop;
+static word   hl_upad[HL_NU];   // the gap before it (hl_layout)
+#endif
 
 // address of lib symbol name ("_opmul"), 0 if none
 static word hl_sym(const char *name) {
@@ -36,10 +56,167 @@ static word hl_sym(const char *name) {
 int arm_host_image(uchar *blob, const char *outfile);
     // the lib byte at address a
 
+// the unit lib address a is in, 0xff if none
+static uchar hl_unit(word a) {
+  word o = (word)(a - hl_org);
+  uchar k;
+
+  if (a < hl_org) return 0xff;
+  for (k = 0; k < hl_nu; k++)
+    if (o >= hl_ub[k] && o < hl_ue[k]) return k;
+  return 0xff;
+}
+
+// lib address a in the image (packed); not in it yet: as it is
+static word hl_map(word a) {
+  uchar k = hl_unit(a);
+
+  if (k == 0xff || !k || !hl_inc[k]) return a;
+  return (word)(hl_unew[k] + (word)(a - hl_org - hl_ub[k]));
+}
+
+// the code uses lib address a: its unit is needed. Its address in the image
+static word hl_at(word a) {
+  uchar k = hl_unit(a);
+
+  if (k != 0xff) hl_use[k] = 1;
+  return hl_map(a);
+}
+
+// the code uses lib symbol name: its address in the image
+static word hl_ref(const char *name) { return hl_at(hl_sym(name)); }
+
 // word i of the lib's table name (_ivmlib_libv: x / y's routines)
 static word hl_vec(const char *name, uchar i) {
   uchar *p = HL(hl_sym(name) + 2 * i);
-  return (word)(p[0] | p[1] << 8);
+  return hl_at((word)(p[0] | p[1] << 8));
+}
+
+// what the code used, and what those need, into the image.
+// 1: more than it had (lay out and compile again)
+static uchar hl_more(void) {
+  uchar k, j, more = 0, again = 1;
+
+  for (k = 1; k < hl_nu; k++)
+    if (hl_use[k] && !hl_inc[k]) hl_inc[k] = more = 1;
+  while (again)
+    for (again = 0, k = 1; k < hl_nu; k++)
+      if (hl_inc[k])
+        for (j = 0; j < hl_und[k]; j++)
+          if (!hl_inc[hl_udep[k][j]]) hl_inc[hl_udep[k][j]] = more = again = 1;
+  return more;
+}
+
+// the units in the image, one after another after the startup (unit 0).
+// A loop may cross a page there (+1 c a turn): TODO.md "Lib units".
+//
+// Pads (on; -DLIB_NOPAGEPAD: off). A unit whose loop would cross a
+// page moves up to the next page instead. The gap is never run (a unit
+// ends in a jump / rts). Each pad is shown: an %Info line when it pads,
+// and its own line in MEMMAP.
+//
+// Measured (2026-12-07, zsim, ptest-host.result = the cut images):
+// without it 22 tests were 1-5% slower, almost all _opputnum's digit
+// loop (16 turns a digit) across a page. With it, 10 B more an image:
+//
+//   test         result      without     with pads   bytes
+//   addr         17,061       17,941        17,061   1097 1087 1097
+//   ternary      10,206       10,665        10,206   1043 1033 1043
+//   incdec       57,851       60,482        57,757   2309 2197 2207
+//   string       28,650       29,622        28,642   2144 1862 1872
+//   opts      1,365,348    1,406,298     1,405,502   1368 1256 1266
+//
+// arrayinit pluseq swap cse peekpoke loops: back to the result or
+// faster too. opts stays +3%: where its JIT code lands, not the lib.
+// Every image still as small as with the cuts, or smaller.
+//
+// Returns: the lib's end
+static word hl_layout(void) {
+  word at = (word)(hl_org + hl_ue[0]);
+  uchar k;
+#ifndef LIB_NOPAGEPAD
+  word i, b, e;
+  uchar *l;
+#endif
+
+  for (k = 1; k < hl_nu; k++)
+    if (hl_inc[k]) {
+    #ifndef LIB_NOPAGEPAD
+      hl_upad[k] = 0;
+      for (i = 0, l = hl_loop; i < hl_nloop; i++, l += 4) {
+        b = (word)(l[0] | l[1] << 8);
+        e = (word)(l[2] | l[3] << 8);
+        if (b < hl_ub[k] || b >= hl_ue[k]) continue;
+        b = (word)(at + b - hl_ub[k]);
+        e = (word)(at + e - 1 - hl_ub[k]);
+        if (b >> 8 == e >> 8) continue;
+        hl_upad[k] = (word)(hl_upad[k] + 0x100 - (b & 0xFF));
+        at = (word)(at + 0x100 - (b & 0xFF));
+      }
+    #endif
+      hl_unew[k] = at;
+      at = (word)(at + hl_ue[k] - hl_ub[k]);
+    }
+  return at;
+}
+
+// unit k's name: its first symbol ("?" if none)
+static const char *hl_uname(uchar k) {
+  const uchar *p = hl_syms;
+  const char *n = "?";
+  word i, a, best = 0xffff;
+
+  for (i = 0; i < hl_nsym; i++) {
+    a = (word)((p[0] | p[1] << 8) - hl_org);
+    if (a >= hl_ub[k] && a < hl_ue[k] && a < best &&
+        strncmp((const char *)p + 2, "_ivmlib_cut", 11)) {
+      best = a;
+      n = (const char *)p + 2;
+    }
+    p += 2 + strlen((const char *)p + 2) + 1;
+  }
+  return n;
+}
+
+#ifndef LIB_NOPAGEPAD
+// each pad the final layout has: one line (the user sees what it costs)
+static void hl_padinfo(void) {
+  uchar k;
+
+  for (k = 1; k < hl_nu; k++)
+    if (hl_inc[k] && hl_upad[k])
+      printf("%%Info: lib: PAD %u bytes before %s at $%04X: its loop in "
+             "one page\n", hl_upad[k], hl_uname(k), hl_unew[k]);
+}
+#endif
+
+// the image's lib, libbeg .. libend, into dst: the startup from libbeg,
+// the units, then every address in them relocated
+static void hl_pack(uchar *dst, word libbeg, word libend) {
+  word i, loc, v, o = (word)(hl_org + hl_ue[0]);
+  uchar k, *r, *d;
+
+  memset(dst, 0, (word)(libend - libbeg));
+  memcpy(dst, HL(libbeg), (word)(o - libbeg));
+  for (k = 1; k < hl_nu; k++)
+    if (hl_inc[k])
+      memcpy(dst + (word)(hl_unew[k] - libbeg), hl_lib + hl_ub[k],
+             (word)(hl_ue[k] - hl_ub[k]));
+
+  for (i = 0, r = hl_rel; i < hl_nrel; i++, r += 5) {
+    loc = (word)(hl_org + (r[0] | r[1] << 8));
+    k = hl_unit(loc);
+    if (k == 0xff || (k ? !hl_inc[k] : loc < libbeg)) continue;
+    v = (word)(hl_org + (r[3] | r[4] << 8));
+    if (hl_unit(v) && !hl_inc[hl_unit(v)])
+      printf("%%JIT: lib $%04X: needs $%04X, not in the image\n", loc, v);
+    v = hl_map(v);
+    d = dst + (word)(hl_map(loc) - libbeg);
+    if (d >= dst + (word)(libend - libbeg)) continue;
+    if (r[2] == 'W') { d[0] = (uchar)v; d[1] = (uchar)(v >> 8); }
+    else if (r[2] == 'L') d[0] = (uchar)v;
+    else d[0] = (uchar)(v >> 8);
+  }
 }
 static void hl_b(const char *s, uchar v) { *HL(hl_sym(s)) = v; }
 static void hl_w(const char *s, word v) {
@@ -82,6 +259,35 @@ static int hl_load(const char *target) {
   for (i = 0; i < hl_nsym && p < end; i++) p += 2 + strlen((const char *)p + 2) + 1;
   if (p + hl_len > end) { printf("%%JIT: %s: cut short\n", f); return 0; }
   hl_lib = p;
+
+  // units and relocations (mklib), if there: only the needed units go in
+  // an image. None (the arm lib): the cuts
+  p += hl_len;
+  hl_nu = hl_nrel = 0;
+  if (p + 2 <= end) {
+    hl_nu = (word)(p[0] | p[1] << 8);
+    if (hl_nu > HL_NU) { printf("%%JIT: %s: %u units\n", f, hl_nu); return 0; }
+    p += 2;
+    for (i = 0; i < hl_nu && p + 5 <= end; i++) {
+      hl_ub[i] = (word)(p[0] | p[1] << 8);
+      hl_ue[i] = (word)(p[2] | p[3] << 8);
+      hl_und[i] = p[4];
+      hl_udep[i] = p + 5;
+      p += 5 + p[4];
+    }
+    hl_nrel = (word)(p[0] | p[1] << 8);
+    hl_rel = p + 2;
+  #ifndef LIB_NOPAGEPAD
+    p = hl_rel + 5 * hl_nrel;
+    hl_nloop = p + 2 <= end ? (word)(p[0] | p[1] << 8) : 0;
+    hl_loop = p + 2;
+    if (hl_loop + 4 * hl_nloop > end) hl_nloop = 0;
+  #endif
+    if (i < hl_nu || hl_rel + 5 * hl_nrel > end) {
+      printf("%%JIT: %s: units cut short\n", f);
+      return 0;
+    }
+  }
   return 1;
 }
 
@@ -132,12 +338,28 @@ static void hl_mm_lib(word beg, word end) {
   for (i = 0; i < hl_nsym; i++) {
     w = (word)(p[0] | p[1] << 8);
     s = (const char *)p + 2;
+    if (hl_nu) {                        // units: where the image has it
+      k = hl_unit(w);
+      if (k == 0xff || (k && !hl_inc[k]) || !strncmp(s, "_ivmlib_cut", 11)) {
+        p += 2 + strlen(s) + 1;
+        continue;
+      }
+      w = hl_map(w);
+    }
     if (w >= beg && (w < end || (w == end && !strncmp(s, "_ivmlib_cut", 11))) &&
         hl_mm_shown(s) && n < HL_MMN) {
       a[n] = w; nm[n++] = s;
     }
     p += 2 + strlen(s) + 1;
   }
+#ifndef LIB_NOPAGEPAD
+  // the pads: a line each (the name's first char is skipped, as "_")
+  for (k = 1; k < hl_nu; k++)
+    if (hl_inc[k] && hl_upad[k] && n < HL_MMN) {
+      a[n] = (word)(hl_unew[k] - hl_upad[k]);
+      nm[n++] = "_(PAD: the next one's loop in one page)";
+    }
+#endif
 
   // by address (a cut first: it ends what was before)
   for (k = 1; k < n; k++)
@@ -182,13 +404,15 @@ static void hl_mm_head(void) {
   // zero page
   printf("$0000 --- zero page ---\n");
   if (sim) {
-    printf("  $00-$01  NULL: 00 00 (a NULL pointer reads 0)\n");
+    printf("  $00-$03  NIL: 0 (NULL, car and cdr of nil read 0)\n");
+    printf("  $04      ivm-lib: zp03+1 (the string loop's page)\n");
     printf("  $%02X-$%02X  sim65's arg pointer (CSP)\n", hl_mm.csp,
            hl_mm.csp + 1);
     printf("  $%02X-$%02X  ivm-lib: ptr1 ptr2 tmp3 tmp4\n", hl_mm.csp + 2,
            hl_mm.zplo - 1);
   } else {
-    printf("  $00-$01  NULL: 00 00 (a NULL pointer reads 0)\n");
+    printf("  $00-$03  NIL: 0 (NULL, car and cdr of nil read 0)\n");
+    printf("  $04      ivm-lib: zp03+1 (the string loop's page)\n");
     printf("  $E2-$FB  ivm-lib: cc65's zero page (ptr1 .. tmp4)\n");
   }
   if (hl_mm.zpn)
@@ -254,8 +478,13 @@ int host_image(uchar *blob, const char *target, uchar zp, uchar zp_at,
   if (!map || !out || !img) { printf("%%JIT: out of memory\n"); goto done; }
 
   // lay out, compile; again if the code calls more of the lib than the
-  // image had, or reads a const from mem[] (then they are in it)
-  libend = hl_cut(0, floor);
+  // image had, or reads a const from mem[] (then they are in it).
+  // Units: only the ones it calls (memset: for the startup's bss)
+  memset(hl_use, 0, sizeof hl_use);
+  memset(hl_inc, 0, sizeof hl_inc);
+  if (hl_nu && floor) hl_at(floor);
+  if (hl_nu) hl_more();
+  libend = hl_nu ? hl_layout() : hl_cut(0, floor);
   for (;;) {
     kcut = (uchar)(kkeep || cidx >= memsz ? 0xff : cidx);
     membytes = (word)((kcut == 0xff ? memsz : kcut) * 2);
@@ -301,10 +530,18 @@ int host_image(uchar *blob, const char *target, uchar zp, uchar zp_at,
                    mem_base, at, vec_bc, blob + hfp, ncall, (uchar)hpvec);
     if (!size) { printf("--- JIT: compilation failed ---\n"); goto done; }
     if (lc_kread && !kkeep) { kkeep = 1; continue; }
+    if (hl_nu) {
+      if (!hl_more()) break;
+      libend = hl_layout();
+      continue;
+    }
     w = hl_cut(lc_libtop, floor);
     if (w <= libend) break;
     libend = w;
   }
+#ifndef LIB_NOPAGEPAD
+  if (hl_nu) hl_padinfo();
+#endif
   if (lc_main_at) {                       // startup JMP -> main
     out[lc_jmp_at]     = (uchar)(at + lc_main_at);
     out[lc_jmp_at + 1] = (uchar)((at + lc_main_at) >> 8);
@@ -395,7 +632,14 @@ int host_image(uchar *blob, const char *target, uchar zp, uchar zp_at,
   if (!(f = fopen(outfile, "wb"))) { printf("cannot write %s\n", outfile); goto done; }
   gap = (word)(at - (imgdata + datalen));
   fwrite(h, 1, hn, f);
-  fwrite(HL(libbeg), 1, (word)(libend - libbeg), f);
+  if (hl_nu) {
+    uchar *pk = (uchar *)malloc((word)(libend - libbeg) + 1);
+    if (!pk) { printf("%%JIT: out of memory\n"); fclose(f); goto done; }
+    hl_pack(pk, libbeg, libend);
+    fwrite(pk, 1, (word)(libend - libbeg), f);
+    free(pk);
+  } else
+    fwrite(HL(libbeg), 1, (word)(libend - libbeg), f);
   if (!zp) fwrite(mb, 1, membytes, f);
   fwrite(blob + hdata, 1, datalen, f);
   while (gap--) fputc(0, f);

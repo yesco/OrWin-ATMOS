@@ -40,7 +40,13 @@
 ;;;                       Z/N from A (callers BNE on it: a char is never 0)
 ;;;   opgetchar         : AX = char, $FFFF = EOF
 ;;;   opprintstr        : JSR + inline string + 0, AX preserved
-;;;   opmalloc          : AX = bytes -> AX = zeroed ptr (0 = fail), bump heap
+;;;   opmalloc          : AX = bytes -> AX = zeroed ptr (0 = fail),
+;;;                       bumped down from the top
+;;;   oppagealloc       : A = pages -> A = the zeroed pages' first $XX
+;;;                       (0 = fail), bumped up from the bottom
+;;;   oppagenew         : the same, not zeroed
+;;;   opcons            : JT = car, AX = cdr -> AX = cell (no memory:
+;;;                       a dummy cell, never 0)
 ;;;   opfree            : AX = ptr, no-op
 ;;;   opmemset          : A = fill, X = full pages, Y = rest,
 ;;;                       _opmemset_adr = ptr + X*256 (last page);
@@ -104,35 +110,131 @@
 ;;;                 safe while the stack keeps out of its low end (deep
 ;;;                 R: TODO stack checks, -Cs)
 ;;;
-;;; MEMORY
-;;; ------
-;;;   the lib's own bytes (in an image by its cut)
-;;; 
-;;;     _ivmlib_seg dst 18  the loader's (before _ivmlib_init: not in
-;;;                         images)
-;;; 
-;;; 
-;;;    (pcy pcx pcbuf    3) in putchar's code (its LD operands, self
-;;;                         modifying); pcbuf: getchar's too
-;;; --- CUT 1 ---
-;;;     pvframe pvfd     4  sim65: the write / read frame
-;;;                         (buf: pcbuf, or a string / NUMBUF a call)
-;;;     _opmemset_adr    2  in memset's code (its STA operand)
-;;; 
-;;; --- CUT 4 ---
-;;;     _ivmlib_heap     2  malloc's next free byte
-;;;     _ivmlib_heapend  2  the heap's end
-;;; 
-;;; --- CUT 6 ---
-;;;     _ivmlib_args     6  x / y / V / $'s a0 a1 a2 (the JIT
-;;;                         stores them, sargs copies: TODO.md)
-;;;     sflag spad       2  the str / mem family's flags
-;;; 
-;;; --- CUT 7 ---
-;;;     _ivmlib_pf*      6  putf's control block (pad prec count out)
-;;;     pfw .. pfc       7  putf's state
-;;;     pfbuf            5  putf's digits (TODO: NUMBUF too?)
-;;;     pfhex           16  the hex digits
+;;; MEMORY: THE CUTS
+;;; ----------------
+;;;   The lib's own bytes. A host -o image (ivm-image.c) has the startup
+;;;   parts it needs, then only the units its code calls, packed and
+;;;   relocated (mklib: a unit is what must stay together, the * below).
+;;;   The 6502 build's own images: up to the cut after the last routine
+;;;   its code calls. Each cut: its vars, its code, the routines one a
+;;;   line:
+;;;
+;;;     name   bytes  (what it needs)
+;;;
+;;;   What it needs, from other routines (its cut's own vars not listed):
+;;;     name     a JSR / JMP / an absolute operand: it can move, relocated
+;;;     name*    a branch into it, or it falls into it: must stay next to it
+;;;     self:    absolute operands into its own bytes (self-modifying):
+;;;              moving it means relocating those too
+;;;
+;;;   sim65's sizes; the Atmos only where it differs. From the listing
+;;;   (2026-12-06), not kept up to date by anything: re-check.
+;;;
+;;; --- NOT IN IMAGES ---  36 B vars, 84 B code
+;;;     _ivmlib_load        84  (_ivmlib_start)
+;;;     _ivmlib_seg dst     18  var: the loader's segments, where to
+;;;     _ivmlib_spzp zplo    2  var: for ivm.c
+;;;     _ivmlib_libv        16  var: the x / y routines' table
+;;;
+;;; --- STARTUP ---  48 B code (Atmos 44)
+;;;     _ivmlib_init         9  (_opmemset _ivmlib_zpclr*)
+;;;     _ivmlib_zpclr       13  (_ivmlib_zpinit*)
+;;;     _ivmlib_zpinit      12  (_ivmlib_start*)
+;;;     _ivmlib_start       11  (_ivmlib_exit*)       Atmos: 9
+;;;     _ivmlib_exit         3  ()                    Atmos: 1
+;;;
+;;; --- CUT 0 ---  17 B code
+;;;     _opmemset           17  ()  self: opms_sta
+;;;       _opmemset_adr      2  var: its STA operand (malloc sets it too)
+;;;
+;;; --- CUT 1 ---  8 B vars, 144 B code (Atmos: 85 B code)
+;;;   sim65:
+;;;     _opputchar          24  (pvio)  self: pcbuf pcx pcy
+;;;       pcy pcx pcbuf      3  var: its LD operands; pcbuf: getchar's too
+;;;     pvio                16  ()
+;;;     pvframe pvfd         4  var: the write / read frame (buf: pcbuf,
+;;;                             or a string / NUMBUF a call)
+;;;     strwrite            34  (_opwritexy*)
+;;;     _opwritexy          22  ()                    writeXY
+;;;     wxframe              4  var: its write frame (buf, fd 1)
+;;;     _opprintstr         25  (strwrite retax*)
+;;;     retax                5  ()
+;;;     _opputs             18  (strwrite retax*)
+;;;   Atmos:
+;;;     _opputchar          31  ()  self: pcbuf pcx pcy
+;;;     _opprintstr         20  (_opputs_loop)
+;;;     _opputs             14  (_opputs_read*)
+;;;     _opputs_loop         5  (_opputs_read*)
+;;;     _opputs_read        15  (_opputchar _opputs_loop)   retax: its end
+;;;
+;;; --- CUT 2 ---  63 B code (Atmos: 51 B code)
+;;;   sim65:
+;;;     (padding)            0  NOPs: _opputnum's loop in one page
+;;;     _opputnum           63  (_opwritexy retax)
+;;;   Atmos:
+;;;     _opputnum           51  (_opputchar _opputs_read)
+;;;
+;;; --- CUT 3 ---  114 B code
+;;;     _opmul              44  ()
+;;;     _opmod               2  (_opdiv*)
+;;;     _opdiv              68  ()
+;;;
+;;; --- CUT 4 ---  4 B vars, 186 B code
+;;;     _opmalloc           74  (_opmemset)
+;;;     _oppagealloc        51  (_opmemset)  and _oppagenew: not zeroed
+;;;     _opcons             60  (_oppagenew)  self: consy consp
+;;;     _opfree              1  ()
+;;;       _ivmlib_heap       2  var: pagealloc's next free page (bumps up)
+;;;       _ivmlib_heapend    2  var: malloc's top (bumps down)
+;;;
+;;; --- CUT 5 ---  22 B code (Atmos: 19 B)
+;;;     _opgetchar          22  (pvio _opputchar)     Atmos: ()
+;;;
+;;; --- CUT 6 ---  8 B vars, 392 B code (Atmos: 366 B code, no write)
+;;;     sargs               33  ()
+;;;     ndec                15  ()
+;;;     nmax                 9  ()
+;;;     _opmove             97  (sargs ndec)
+;;;     _opstrlen           28  ()
+;;;     _opstrcmp            3  (nmax _opstrncmp*)
+;;;     _opstrncmp           3  (_opmemcmp*)
+;;;     _opmemcmp           57  (sargs ndec)
+;;;     _opstrchr            6  (nmax _opmemchr*)
+;;;     _opmemchr           45  (sargs ndec)
+;;;     _opstrcpy            6  (nmax _opstrncpy*)
+;;;     _opstrncpy          64  (sargs ndec)
+;;;     _opwrite            26  (_opwritexy)          sim65 only
+;;;       _ivmlib_args       6  var: x / y / V / $'s a0 a1 a2 (the JIT
+;;;                             stores them, sargs copies: TODO.md)
+;;;       sflag spad         2  var: the str / mem family's flags
+;;;
+;;; --- CUT 7 ---  34 B vars, 479 B code
+;;;     pfch                22  (_opputchar)
+;;;     _opputfd            24  (_opputfu*)
+;;;     _opputfu            41  (pfnum*)
+;;;     pfnum               91  (pfsign pfdigits pfspaces pfpad pfdone)
+;;;     _opputfX             7  (_opputfx*)
+;;;     _opputfx            50  (pfnum)
+;;;     pfsign               9  (pfch)
+;;;     pfdigits            30  (pfch)
+;;;     pfspaces             4  (pfpad*)
+;;;     pfpad               42  (pfch)
+;;;     _opputfs            41  (pfstr pfspaces pfpad pfdone*)
+;;;     pfdone              15  ()
+;;;     pfstr               19  (pfch)
+;;;     _opputfz            31  (pfch)
+;;;     _opputfuz            6  (_opputfu _opputfz)
+;;;     _opputfdz            6  (_opputfd _opputfz)
+;;;     _opputfxz            6  (_opputfx _opputfz)
+;;;     _opputfXz            6  (_opputfX _opputfz)
+;;;     _opputfsz            6  (_opputfs _opputfz)
+;;;     _opputfn             7  ()
+;;;     _opputfn0            9  ()
+;;;     _opputfout           7  ()
+;;;       _ivmlib_pf*        6  var: putf's control block (pad prec count out)
+;;;       pfw .. pfc         7  var: putf's state
+;;;       pfbuf              5  var: putf's digits (TODO: NUMBUF too?)
+;;;       pfhex             16  var: the hex digits
 
 
 .export _ivmlib_init, _ivmlib_zpclr, _ivmlib_zpinit, _ivmlib_start, _ivmlib_end
@@ -148,7 +250,8 @@
 
 .export _opmul, _opdiv, _opmod, _opputnum
 .export _opputchar, _opgetchar, _opputs, _opprintstr
-.export _opmalloc, _opfree
+.export _opmalloc, _opfree, _oppagealloc, _oppagenew, _opcons
+.export _ivmlib_consy
 .export _opmemset, _opmemset_adr
 .export _ivmlib_cut5, _ivmlib_args, _ivmlib_libv
 .export _ivmlib_cut7
@@ -635,40 +738,36 @@ strwrite:
 
 ;;; ---------------------------------------------------------------------------
 ;;; writeXY: write(1, ptr1, X:Y): Y the length's low byte, X its high
-;;; byte (strings, numbers; a C write() could use it too). fd 1,
-;;; CSP = pvframe (as pvio); then buf = pcbuf again (putchar, getchar).
+;;; byte (strings, numbers; a C write() could use it too).
 ;;;
-;;; 28 B; ~45 c + the write
+;;; Returns:
+;;;   AX  write's result: the bytes written
+;;;
+;;; Its own frame (buf, fd 1), not putchar's pvframe: an image that only
+;;; prints strings has no putchar.
+;;;
+;;; 22 B + 4 B frame; ~30 c + the write
 
 writeXY:
 _opwritexy:
-	;; TODO: why are we not writing direcctly to pvframe?
+        ;; the frame: buf = ptr1 (fd: 1, always)
         lda     ptr1
-        sta     pvframe
+        sta     wxframe
         lda     ptr1+1
-        sta     pvframe+1
+        sta     wxframe+1
 
-	;; set up frame for system write
-        lda     #1 		; stdio
-        sta     pvfd
-
-	;; TODO:: isn't this constant? Do once?
-        lda     #<pvframe
+        ;; sim65's arg pointer: the frame
+        lda     #<wxframe
         sta     CSP
-        lda     #>pvframe
+        lda     #>wxframe
         sta     CSP+1
 
-        tya			; AX = X:Y
-        jsr     _write
+        ;; AX = X:Y, the length
+        tya
+        jmp     _write
 
-        ;; buf: pcbuf again ??? what is it returning?
-	;; TODO: why isn't length in AX? LOL
-        lda     #<pcbuf
-        sta     pvframe
-        lda     #>pcbuf
-        sta     pvframe+1
-
-        rts
+wxframe: .word  0                       ;; buf
+         .word  1                       ;; fd: stdout
 
 ;;; ---------------------------------------------------------------------------
 ;;; ": print a string literal compiled inline, right after the JSR.
@@ -851,7 +950,7 @@ NUMBUFN = 6                             ;; of the stack page
 
 ;;; ===== PADDING (sim65 only): for _opputnum's digit loop ============
 ;;;
-;;; 9 B, never run (NOPs). Keeps _opputnum's division loop, @bit ..
+;;; 0 B now, never run (NOPs). Keeps _opputnum's division loop, @bit ..
 ;;; bne @bit (16 turns a digit), in one page: across $0300 its bne
 ;;; costs +1 c a turn (test-io-putn: +5.6%).
 ;;;
@@ -862,8 +961,12 @@ NUMBUFN = 6                             ;; of the stack page
 ;;; When cut 1 changes, mklib warns "_opputnum: its loop crosses a
 ;;; page": re-size this from the real link (a60fc79: 11; 2026-12-03 13:
 ;;; cut 1 -2 B, retax merged into _opprintstr's end; 2026-12-06 9:
-;;; _ivmlib_start +4 B, zeroes $00-$03)
-        .res    9, $EA
+;;; _ivmlib_start +4 B, zeroes $00-$03; 2026-12-07 0 (0..4 fit):
+;;; writeXY -6 B, its own frame).
+;;;
+;;; Only the cut images (the 6502 build's own, ivm.c) use it: a host -o
+;;; image packs units, this one isn't in it (ivm-image.c pads itself).
+        .res    0, $EA
 ;;; ===== /PADDING ======================================================
 
 
@@ -951,9 +1054,14 @@ _opputnum:
 
 	;; print string stack in reverse till 0 marker
 @out:   pla
-        beq     retax
+        beq     @done
         jsr     _opputchar
         bne     @out                   ; always; A loadedby _opputchar last: a digit, never 0
+
+        ;; jmp, not a branch to retax: puts / " stay a unit of their own
+        ;; (an image that only prints strings has no putnum)
+@done:
+        jmp     retax
 
 
 
@@ -1069,75 +1177,226 @@ _opdiv:
 _ivmlib_cut4:
 
 ;;; ===========================================================================
-;;; Heap: bump allocator, zeroed (calloc), even sizes. free is a no-op.
+;;; Heap: two bump allocators, one from each end. Zeroed (calloc).
+;;; free is a no-op.
+;;;
+;;;   _ivmlib_heap      pages bump UP from here (page aligned: lo is 0)
+;;;   _ivmlib_heapend   malloc bumps DOWN from here (its top)
+;;;
+;;; Full when they meet: no fragmentation, a block may be > 256 B.
+;;; Each clears what it hands out with memset (cut 0: always there),
+;;; so at most 127 pages (32 KB) a call.
 ;;; ===========================================================================
 
-;;; 106 B; ~120 c + 11 c per byte zeroed
+
+;;; malloc: AX bytes -> AX = a zeroed block, bumped down from the top.
+;;;
+;;;   AX  bytes, 1..$7FFE
+;;;
+;;; Returns:
+;;;   AX  the block, even
+;;;   AX  0: 0 or 32K+ bytes, or no room
+;;;
+;;; Even: the size is rounded up, and the top starts even (a page).
 _opmalloc:
-;;; 106 B
+        ;; n = (n + 1) & ~1
         clc
         adc     #1
         and     #$FE
         sta     tmp1
-        txa
-        adc     #0
-        sta     tmp2                   ; tmp2:tmp1 = (n+1) & ~1
-        bcs     @null                  ; n = $FFFF
-        ora     tmp1
-        beq     @null                  ; n = 0
-        clc
-        lda     _ivmlib_heap
-        adc     tmp1
-        sta     ptr2
-        lda     _ivmlib_heap+1
-        adc     tmp2
-        sta     ptr2+1                 ; ptr2 = new top
-        bcs     @null
+        bcc     @even
+        inx
+@even:
+        stx     tmp2
+
+        ;; 0 or 32K+ bytes: NULL
+        cpx     #$80
+        bcs     heapnull
+        ora     tmp2
+        beq     heapnull
+
+        ;; new top = top - n, not below 0
+        sec
         lda     _ivmlib_heapend
-        cmp     ptr2
-        lda     _ivmlib_heapend+1
-        sbc     ptr2+1
-        bcc     @null                  ; heapend < new top
-        lda     _ivmlib_heap
-        sta     ptr1
-        lda     _ivmlib_heap+1
-        sta     ptr1+1
-        lda     #0
+        sbc     tmp1
         tay
-        ldx     tmp2                   ; full pages
-        beq     @part
-@page:  sta     (ptr1),y
-        iny
-        bne     @page
-        inc     ptr1+1
-        dex
-        bne     @page
-@part:  ldy     tmp1                   ; rest
-        beq     @done
-@byte:  dey
-        sta     (ptr1),y
-        bne     @byte
-@done:  lda     _ivmlib_heap           ; result = old heap
-        ldx     _ivmlib_heap+1
-        pha
-        lda     ptr2
-        sta     _ivmlib_heap
-        lda     ptr2+1
-        sta     _ivmlib_heap+1
-        pla
+        lda     _ivmlib_heapend+1
+        sbc     tmp2
+        bcc     heapnull
+
+        ;; not into the pages
+        cmp     _ivmlib_heap+1
+        bcc     heapnull
+
+        ;; take it
+        sty     _ivmlib_heapend
+        sta     _ivmlib_heapend+1
+
+        ;; clear: memset's address is the block + its full pages
+        sty     _opmemset_adr
+        clc
+        adc     tmp2
+        sta     _opmemset_adr+1
+        ldx     tmp2
+        ldy     tmp1
+        lda     #0
+        jsr     _opmemset
+
+        ;; the block is the new top (memset leaves X = $FF)
+        lda     _ivmlib_heapend
+        ldx     _ivmlib_heapend+1
         rts
-@null:  lda     #0
+
+heapnull:
+        lda     #0
         tax
         rts
 
-;;; TODO: make it reuse, lol
-;;; 1 B; 12 c
-_opfree:
-;;; 5 B
+
+;;; pagealloc: A pages -> A = the first one's page, zeroed, bumped up from
+;;; the bottom.
+;;; pagenew: the same, not zeroed (cons: it writes every cell it hands out).
+;;;
+;;;   A   pages, 1..127
+;;;
+;;; Returns:
+;;;   A   the first page's number: $XX (its address $XX00)
+;;;   A   0: 0 or 128+ pages, or no room
+;;;
+;;; Y says which: 0 zeroed, 1 not (kept to the end, nothing else uses Y).
+_oppagealloc:
+        ldy     #0
+        ;; BIT abs: skips the LDY #1
+        .byte   $2C
+
+_oppagenew:
+        ldy     #1
+
+        ;; 0 or 128+ pages: none
+        tax
+        beq     pagenull
+        bmi     pagenull
+
+        ;; new bottom = bottom + pages, not past the top's page
+        clc
+        adc     _ivmlib_heap+1
+        bcs     pagenull
+        sta     _opmemset_adr+1
+        lda     _ivmlib_heapend+1
+        cmp     _opmemset_adr+1
+        bcc     pagenull
+
+        ;; take it, the old bottom is the result
+        lda     _ivmlib_heap+1
+        pha
+        lda     _opmemset_adr+1
+        sta     _ivmlib_heap+1
+
+        ;; clear X pages below the new bottom (pagealloc: Y = 0)
+        tya
+        bne     pagekeep
+        sta     _opmemset_adr
+        jsr     _opmemset
+
+pagekeep:
+        pla
         rts
 
-_ivmlib_heap:    .word 0               ; next free heap byte
-_ivmlib_heapend: .word 0               ; first byte after heap
+        ;; its own (not malloc's): an image may have one without the other
+pagenull:
+        lda     #0
+        rts
+
+
+;;; cons: a new cell (car . cdr) -> AX = its address, ends in %11.
+;;;
+;;;   JT  car
+;;;   AX  cdr
+;;;
+;;; Returns:
+;;;   AX  the cell: car at +0, cdr at +2
+;;;   AX  no memory: a dummy cell, $0103 (never 0: nobody checks a cons)
+;;;
+;;; The cells come from a page, top down: $XXFB, $XXF7 ... $XX03 (63).
+;;; A new page only when one is needed (also at the start).
+;;;
+;;; Written through (zp03),Y: $03 is always 0 (the startup's NIL), so
+;;; $04 = the page and Y the byte in it. The bytes go top down, cdr's
+;;; high first: Y ends on the cell, one dey more is the next one's
+;;; first byte. In a new page Y starts at $FE (cdr's high byte), so the
+;;; cell is $XXFB. Y < 6: the last cell ($03, written from 6) is done.
+;;;
+;;; No memory: the dummy cell is the stack page's low end, $0103 (Y from
+;;; 6): it gets overwritten (sim65: putnum's digits), but a program
+;;; going on with a cons nobody checks doesn't crash. After it Y = 2,
+;;; so the next cons tries for a page again.
+_opcons:
+        ;; cdr's low byte, written last but one
+        pha
+
+        ;; consy holds the variable (the next byte to write), self-modified
+        ;; in place: it's this LDY's operand. 0 at load: no page yet
+        ldy     #0
+consy = * - 1
+_ivmlib_consy = consy                   ;; ivm.c: 0 for a new heap
+
+        ;; page used up (or none yet): a new one, cdr's high byte kept
+        cpy     #6
+        bcs     consroom
+        txa
+        pha
+        lda     #1
+        jsr     _oppagenew
+        tay
+        pla
+        tax
+        tya
+        beq     consfull
+        ldy     #$FE
+        bne     conspage                ;; always
+
+        ;; no memory: the dummy cell, page 1 from Y = 6
+consfull:
+        lda     #1
+        ldy     #6
+
+conspage:
+        sta     consp
+
+consroom:
+        ;; consp holds the variable (the page), self-modified in place:
+        ;; it's this LDA's operand. Into $04: (zp03),Y is the byte
+        lda     #0
+consp = * - 1
+        sta     zp03+1
+
+        ;; cdr, car: high bytes first, down
+        txa
+        sta     (zp03),y
+        dey
+        pla
+        sta     (zp03),y
+        dey
+        lda     JT+1
+        sta     (zp03),y
+        dey
+        lda     JT
+        sta     (zp03),y
+
+        ;; AX = the cell; the next one below it
+        tya
+        dey
+        sty     consy
+        ldx     zp03+1
+        rts
+
+
+;;; TODO: make it reuse, lol
+_opfree:
+        rts
+
+_ivmlib_heap:    .word 0               ;; the pages' end: the next free page
+_ivmlib_heapend: .word 0               ;; malloc's top: the last block
 
 
 
@@ -1645,47 +1904,7 @@ _opputfu:
         lda     ptr1
         ora     ptr1+1
         bne     @div
-        jmp     pfnum
-
-;;; ---------------------------------------------------------------------------
-;;; X: hex, upper case. x: lower case
-
-_opputfX:
-;;; 7 B
-        pha
-        lda     #1
-        sta     pfup
-        pla
-
-_opputfx:
-;;; 47 B
-        sty     pfw
-        sta     ptr1
-        stx     ptr1+1
-        ldy     #PFEND
-
-        ;; the low 4 bits: a digit, from the end
-@nib:   lda     ptr1
-        and     #$0F
-        tax
-        lda     pfhex,x
-        ldx     pfup
-        beq     @st
-        cmp     #'a'
-        bcc     @st
-        and     #$DF                   ; upper case
-@st:    dey
-        sta     pfbuf,y
-
-        ;; ptr1 >>= 4
-        ldx     #4
-@sh:    lsr     ptr1+1
-        ror     ptr1
-        dex
-        bne     @sh
-        lda     ptr1
-        ora     ptr1+1
-        bne     @nib
+        ;; falls into pfnum (x X jump there: not in a %u / %d image)
 
 ;;; ---------------------------------------------------------------------------
 ;;; a number: its digits pfbuf+Y.., the sign pfsg, .N zeros
@@ -1738,6 +1957,47 @@ pfnum:
         jsr     pfsign
         jsr     pfdigits
         jmp     pfdone
+
+;;; ---------------------------------------------------------------------------
+;;; X: hex, upper case. x: lower case
+
+_opputfX:
+;;; 7 B
+        pha
+        lda     #1
+        sta     pfup
+        pla
+
+_opputfx:
+;;; 47 B
+        sty     pfw
+        sta     ptr1
+        stx     ptr1+1
+        ldy     #PFEND
+
+        ;; the low 4 bits: a digit, from the end
+@nib:   lda     ptr1
+        and     #$0F
+        tax
+        lda     pfhex,x
+        ldx     pfup
+        beq     @st
+        cmp     #'a'
+        bcc     @st
+        and     #$DF                   ; upper case
+@st:    dey
+        sta     pfbuf,y
+
+        ;; ptr1 >>= 4
+        ldx     #4
+@sh:    lsr     ptr1+1
+        ror     ptr1
+        dex
+        bne     @sh
+        lda     ptr1
+        ora     ptr1+1
+        bne     @nib
+        jmp     pfnum
 
 ;;; the sign, if any
 pfsign:
