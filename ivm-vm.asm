@@ -695,6 +695,7 @@ op_T:
         ldy     _ivm_pvec
         lda     (_ivm_fptab),y
         sta     tail_pfp
+t_copy:
 
         ;; tail_dst = nfp + FR_ACC+1, tail_src = pfp + FR_ACC+1
         lda     tail_nfp
@@ -793,6 +794,75 @@ t_sameframe:
 
         ldy     #0
         jmp     xnext
+
+;;; e nn pv vslot — APPLY, f nn pv vslot — tail APPLY (op_e/op_f in
+;;; ivm.c): call the vector in mem[vslot]. Shares op_T's copy loop and
+;;; tail: f is T with pv's frame as the proxy; e first links nfp
+;;; (FR_RET = ipc+3, FR_PREV = fp) and sets fp = nfp, so T's tail
+;;; sees a same-frame call and only stores ACC and enters.
+op_e:
+        lda     #0
+        .byte   $2C             ; BIT abs: skips the lda #1
+op_f:
+        lda     #1
+        sta     tail_cnt        ; 1: f (set for real only at t_copy)
+        ;; ipc -> nn pv vslot, Y = 0
+        FIXIPC
+
+        ;; tail_nn = nn
+        lda     (_ivm_ipc),y
+        sta     tail_nn
+
+        ;; tail_pfp = fptab[pv]
+        iny
+        lda     (_ivm_ipc),y
+        tay
+        lda     (_ivm_fptab),y
+        sta     tail_pfp
+
+        ;; tail_fi = mem[vslot] & $3F; tail_nfp = fptab[fi]
+        ldy     #2
+        lda     (_ivm_ipc),y
+        tay
+        lda     (_ivm_memlo),y
+        and     #$3F
+        sta     tail_fi
+        tay
+        lda     (_ivm_fptab),y
+        sta     tail_nfp
+
+        lda     tail_cnt
+        bne     a_tail
+
+        ;; mem[nfp+FR_RET] = ipc + 3
+        ldy     tail_nfp
+        lda     _ivm_ipc
+        clc
+        adc     #3
+        sta     (_ivm_memlo),y
+        lda     _ivm_ipc+1
+        adc     #0
+        sta     (_ivm_memhi),y
+
+        ;; mem[nfp+FR_PREV] = fp
+        iny
+        iny
+        lda     _ivm_fp
+        sta     (_ivm_memlo),y
+        lda     #0
+        sta     (_ivm_memhi),y
+
+        ;; fp = nfp
+        lda     tail_nfp
+        sta     _ivm_fp
+
+a_tail:
+        ;; nn < 2: only the ACC arg, nothing to copy
+        lda     tail_nn
+        cmp     #2
+        bcs     :+
+        jmp     t_nocopy
+:       jmp     t_copy
 
 ;;; R vec nn fsz — the save; R vec|0x80 — the call (see op_R in
 ;;; ivm.c for the full semantics: the save pushes vec's frame and the
@@ -2429,8 +2499,6 @@ op_W:
 
 op_bslash:
 ;;; TODO: single opcode save local
-op_e:
-op_f:
 op_h:
 
 op_k:

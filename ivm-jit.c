@@ -2617,6 +2617,14 @@ static word ivm_jit1(const uchar *code, word code_len,
       if (code[i] == ';') lc_semi = 1;             // FR_VAL read (R saves it)
       if (strchr("SIJUCMH',tu", code[i]) && i + 1 < code_len)
         wword(code[i + 1]);                        // word write (byte slots)
+      // e/f nn: its copy loop writes params 1..nn-1 of whichever
+      // function it calls: any frame's
+      if ((code[i] == 'e' || code[i] == 'f') && frame_base) {
+        word f, k;
+        for (f = 0; f < ncall; f++)
+          for (k = 1; k < code[i + 1]; k++)
+            wword((uchar)(frame_base[f] + FR_ACC + k));
+      }
       if (IS_LOOP(code[i]) && is_loop_head(i)) {
         LBL(i + 4);                                // body start
         continue;

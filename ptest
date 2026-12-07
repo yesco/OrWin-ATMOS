@@ -71,6 +71,11 @@
 #   one run's us, not a bench (ptest-analyze -n: +-200%)
 #   Csyntax  clang -fsyntax-only: the test is C (a .c only), not run
 #   oscar  oscar64 -Iptest-include -Os -ep [putn.c] ...       size: .prg
+#   sbcl   a .l on SBCL: cl-prelude.lisp + the test (NAME.cl.lisp),
+#          compile-file, save-lisp-and-die: native, on an aarch64 host
+#          only (as arm), us.  size: the executable (SBCL's whole image)
+#   ecl    the same NAME.cl.lisp on ECL (via C): c:build-program.
+#          size: the executable (libecl.so not counted)
 #
 # A test-NAME-asm.asm (6502 asm, ivm-lib's routines on their own, no
 # compiler) has one variant:
@@ -108,12 +113,13 @@ W = 11           # the count column (wider when one is: 6,900,000,000)
 out = None       # the whole run's log (TMP)
 res_out = None   # the = lines (ptest.out)
 host = False     # -host: the sanity check (HOSTRUN)
-NATIVE = ("arm", "arm-Or", "clang", "clang.s")   # run here (aarch64): us, not cycles
+NATIVE = ("arm", "arm-Or", "clang", "clang.s", "sbcl", "ecl")   # run here (aarch64): us, not cycles
 
 # the summary tables' columns, in this order (as our focus changes):
 # -host shows the ones it runs (HOSTRUN), NATIVE only on aarch64
 ORDER = ["pc-O0", "asm", "zit", "zsim", "ztap", "cc65", "oscar",
-         "arm-Or", "clang.s", "clang", "arm", "ivm", "fix", "jit", "lib",
+         "arm-Or", "clang.s", "clang", "sbcl", "ecl", "arm", "ivm", "fix",
+         "jit", "lib",
          "Csyntax"]
 HOSTRUN = ("pc-O0", "ivm", "zsim", "arm-Or", "Csyntax")
 NORUN = ("ztap", "Csyntax")   # built (checked), not run: its size only
@@ -364,6 +370,8 @@ def repro(name, t):
         "oscar": "./oscar -O3 -Dxputz=puts -Os -ep" + putn + " {t}.c",
         "lib":   "cl65 -t sim6502 -o {t}.sim {t}.asm ivm-lib.asm && sim65 -c {t}.sim",
         "Csyntax": shlex.join(CSYNTAX) + " {t}.c",
+        "sbcl":  shlex.join(cl_build("sbcl", t)) + " && {t}.sbcl.x",
+        "ecl":   shlex.join(cl_build("ecl", t)) + " && {t}.ecl",
     }[name].format(t=t)
 
 
@@ -799,6 +807,74 @@ def native(t, res, io, have_ivm):
                     built(x, "%s.%s.log" % (t, name),
                           "%s.%s-build.log" % (t, name))))
 
+    # sbcl ecl: a .l as Common Lisp (cl-prelude.lisp), when installed
+    if lang(t) != "l" or host:
+        return
+    cl_lisp(t)
+    for name, x in (("sbcl", t + ".sbcl.x"), ("ecl", t + ".ecl")):
+        if not shutil.which(name):
+            continue
+        step(t, name)
+        rm(x)
+        run(cl_build(name, t), "%s.%s-build.log" % (t, name))
+        took[name] = ran_us
+        s, o, us = "", None, None
+        if os.path.exists(x):
+            s = run(["bash", "-c", '"$0"; c=$?; echo; echo "--- CL: exit $c"',
+                     x], "%s.%s.log" % (t, name))
+            code = last_int(r"^--- CL: exit (\d+)", s)
+            if code is not None and code < 128:
+                o = between("--- RUN\n" + s, r"--- RUN", r"--- CL: exit")
+                us = timed(x)
+        res.append((name, us, fsize(x), x, o,
+                    built(x, "%s.%s.log" % (t, name),
+                          "%s.%s-build.log" % (t, name))))
+
+
+# cl-prelude.lisp's own names (ML-SYS): a test's defun can't take them
+CL_OURS = ("IF WHEN UNLESS COND AND OR NOT NULL ZEROP EQ / PRINT PRIN1 PRINC"
+           " DEFUN WHILE << >> DEFARRAY PUTCHAR GETCHAR STRLEN").split()
+
+
+def cl_lisp(t):
+    """t.cl.lisp: cl-prelude.lisp (its defpackage also shadowing the
+    test's defun names: they may be CL's, as mapcar) + the test, its 'c'
+    chars as their codes. Read :invert (N isn't n): a name as a string,
+    as that reads it"""
+    src = open(t + ".l", encoding="latin-1").read()
+    src = re.sub(r"'(.)'", lambda m: str(ord(m.group(1))), src)
+    inv = lambda n: (n.upper() if n == n.lower() else
+                     n.lower() if n == n.upper() else n)
+    names = sorted({inv(n) for n in re.findall(r"\(defun\s+([^\s()]+)", src)})
+    names = [n for n in names if n not in CL_OURS]
+    pre = open("cl-prelude.lisp").read().replace(
+        ";; ptest: the test's defun names",
+        " ".join('"%s"' % n for n in names))
+    ew = "(eval-when (:compile-toplevel :load-toplevel :execute) %s)\n"
+    with open(t + ".cl.lisp", "w") as f:
+        # back to :upcase after it: ECL reads its epilogue then
+        f.write(pre + "\n" + src + "\n\n" +
+                ew % "(setf (readtable-case *readtable*) :upcase)")
+
+
+def cl_build(name, t):
+    """the command that builds t.cl.lisp on sbcl / ecl: t.sbcl.x, t.ecl
+    (build-program drops a .x). Runs main, exits 0"""
+    a = os.path.abspath(t)
+    main = '(funcall (intern "MAIN" "ML")) (finish-output)'
+    quiet = "(handler-bind ((warning #'muffle-warning)) %s)"
+    if name == "sbcl":
+        return ["sbcl", "--non-interactive", "--no-userinit", "--no-sysinit",
+                "--eval", "(progn %s (sb-ext:save-lisp-and-die \"%s.sbcl.x\""
+                " :executable t :toplevel (lambda () %s (sb-ext:exit :code 0))))"
+                % (quiet % ('(load (compile-file "%s.cl.lisp" :output-file'
+                            ' "%s.fasl"))' % (a, a)), a, main)]
+    return ["ecl", "--norc", "--eval", "(require 'cmp)", "--eval",
+            "(progn %s (c:build-program \"%s.ecl\" :lisp-files '(\"%s.o\")"
+            " :epilogue-code '(progn %s (ext:quit 0))) (ext:quit 0))"
+            % (quiet % ('(compile-file "%s.cl.lisp" :output-file "%s.o"'
+                        ' :system-p t)' % (a, a)), a, a, main)]
+
 
 def test_lib(t):
     """a test-NAME-asm.asm: built with ivm-lib.asm, run on sim65"""
@@ -932,8 +1008,9 @@ def results(t, res, have_ivm):
         # - jit zit: B/BC, its code (only what the JIT made) / the bytecode
         # - the others: B/ivm, all of the image (the lib, the loader ...)
         #   / the .ivm file (the VM it needs is not counted either)
+        # - sbcl ecl: none (not from the .ivm)
         bbc = ""
-        if name not in ("ivm", "asm", "fix", "pc-O0") and size:
+        if name not in ("ivm", "asm", "fix", "pc-O0", "sbcl", "ecl") and size:
             hj = name in ("jit", "zit")
             k = bc_of(t + ".ivm") if hj else ivm_size
             if k:
@@ -1135,7 +1212,7 @@ def main():
         if ARM and host:
             say("= (arm-Or: us of one run, user + sys: noisy, ~2x; Csyntax: clang -fsyntax-only)")
         elif ARM:
-            say("= (arm arm-Or clang clang.s: us per run, user + sys, of runs back to back for 1 s; arm-Or: arm -Or, slots in registers; clang.s: static, clang-mini.c)")
+            say("= (arm arm-Or clang clang.s sbcl ecl: us per run, user + sys, of runs back to back for 1 s; arm-Or: arm -Or, slots in registers; clang.s: static, clang-mini.c; sbcl ecl: a .l as Common Lisp, cl-prelude.lisp)")
         say()
 
         if host:                               # ops and cycles: no ratios
