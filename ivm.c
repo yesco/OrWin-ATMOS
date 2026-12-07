@@ -299,9 +299,9 @@
 //   ivm-fixed.sim   +844  +847     the same
 //   ivm-jit.sim    +2745 +2758     the JIT's emitters (cc65 -DJIT)
 //
-// An image: the JIT's cons routine only if it conses (c): 96 B on the
-// 6502 (emit_cons_sub), 48 B on arm. Every image: 4 B more startup,
-// $00-$03 zeroed (nil's car cdr)
+// An image that conses (c): the 6502 gets ivm-lib's _opcons (60 B, with
+// pagealloc 51 and memset 17), arm the JIT's own routine (48 B). Every
+// image: 4 B more startup, $00-$03 zeroed (nil's car cdr)
 #ifndef IVM_NO_LISP
   #define IVM_LISP
 #endif
@@ -396,6 +396,7 @@ static word ivm_lib(uchar *m, uchar id, word a0, word a1, word a2) {
   extern word  ivmlib_dst;
   extern uchar ivmlib_bssp, ivmlib_bssr;   // bss: pages, rest
   extern word  ivmlib_entry, ivmlib_heap, ivmlib_heapend, ivmlib_zpsrc;
+  extern uchar ivmlib_consy;          // _opcons's next byte (0: no page yet)
   extern uchar ivmlib_zpdst, ivmlib_zplen, ivmlib_spzp;
   extern uchar ivmlib_zpclen, ivmlib_zpcn, ivmlib_zpcdst;
   extern uchar ivmlib_zplo;           // -z mem[] from here up: the lib's zp below
@@ -2757,6 +2758,7 @@ static int jit_layout(Process *proc, uchar *base, word *mem_base, word *out_org)
     if (n > 512) n -= 256;   // leave some for printf & co
     ivmlib_heap = (word)(unsigned)malloc(n);
     ivmlib_heapend = ivmlib_heap ? (word)((ivmlib_heap + n) & ~1) : 0;
+    ivmlib_consy = 0;           // a new heap: cons takes a new page
     // malloc bumps even blocks down from the end, pagealloc whole
     // pages up from here
     ivmlib_heap = (word)((ivmlib_heap + 0xFF) & ~0xFF);
@@ -2851,6 +2853,7 @@ static int jit_save(uchar *out, word size, word org) {
   ivmlib_entry   = org;
   ivmlib_heap    = (word)((end + 0xFF) & ~0xFF);   // page: no (zp),Y crossing
   ivmlib_heapend = jit_heapend;
+  ivmlib_consy = 0;
   if (ivmlib_heap >= ivmlib_heapend)
     printf("%%JIT: warning: no heap left ($%04X >= $%04X)\n",
       ivmlib_heap, ivmlib_heapend);
@@ -2919,6 +2922,7 @@ static void jit_load(uchar *out, word size, word org) {
   ivmlib_entry   = org;
   ivmlib_heap    = (word)((end + 0xFF) & ~0xFF);   // page: no (zp),Y crossing
   ivmlib_heapend = jit_heapend;
+  ivmlib_consy = 0;
   printf("--- JIT: load $%04X-$%04X, code $%04X, heap $%04X-$%04X ---\n",
     jit_imgmem, end - 1, org, ivmlib_heap, ivmlib_heapend);
   printf("\n--- RUN IVM ---\n");

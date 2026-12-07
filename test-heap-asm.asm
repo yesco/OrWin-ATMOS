@@ -11,7 +11,8 @@
 ;;; - malloc bumps down from the top, even: sizes rounded up
 ;;; - malloc of 0 or 32K+ bytes: 0
 ;;; - malloc clears its block, not the byte after
-;;; - pagealloc bumps up from the bottom: $XX00
+;;; - pagealloc bumps up from the bottom: $XX00, cleared (cons's pages:
+;;;   pagenew, not cleared)
 ;;; - pagealloc of 0 or 128+ pages: 0
 ;;; - the two ends can meet exactly, not cross
 ;;; - cons: 63 cells a page ($XXFB down to $XX03), car / cdr stored,
@@ -120,10 +121,20 @@ _main:
         PAGES   128
         SHOW
 
-;;; pagealloc(1), (2): 6000 6100
+;;; pagealloc(1), (2): 6000 6100; the first one cleared: 0 0
+        lda     #$FF
+        ldy     #0
+@dirty2:
+        sta     BOTTOM,y
+        iny
+        bne     @dirty2
         PAGES   1
         SHOW
         PAGES   2
+        SHOW
+        PEEK    BOTTOM
+        SHOW
+        PEEK    BOTTOM+$FF
         SHOW
 
 ;;; cons: 63fb, its car 1111, cdr 2222; the next: 63f7

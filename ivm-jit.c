@@ -329,6 +329,7 @@ extern void opputs(void);     // print string at AX; AX kept
 extern void opprintstr(void); // JSR + inline string + 0; AX preserved
 extern void opmalloc(void);   // AX = bytes -> AX = zeroed ptr (bump)
 extern void opfree(void);     // AX = ptr (no-op)
+extern void opcons(void);     // JT = car, AX = cdr -> AX = the cell
 extern void opmemset(void);   // A = fill, X = pages, Y = rest; see 'm'
 extern uchar opmemset_adr[];  // its STA $xxxx,Y operand (self-modified)
 // strings / memory (V $ x y): arguments in ivmlib_args (a0 a1 a2), AX out
@@ -405,6 +406,7 @@ extern void   ivm_free(ivmvar p);
     SIM_opmalloc, SIM_opfree, SIM_optimed,
     SIM_opmove, SIM_opstrlen, SIM_opstrcmp, SIM_opstrncmp, SIM_opmemcmp,
     SIM_opstrchr, SIM_opmemchr, SIM_opstrcpy, SIM_opstrncpy, SIM_opwrite,
+    SIM_opcons,
     SIM_end
   };
   #define SIM_ivmlib_args  0xFDF0        // their arguments (a0 a1 a2)
@@ -1344,8 +1346,6 @@ static word  lc_tail_sub;      // the shared tail-unstack routine; 0xffff: unuse
 static word  lc_apply_jmp;     // e f: JMP (tmp1), 0xffff: unused
 static word  lc_apply_ptab;    // ... each vector's first earlier param's address
 static word  lc_apply_vtab;    // ... each vector's entry: out[] offset (filled at the end)
-static word  lc_cons;          // c's routine, 0xffff: unused (emit_cons_sub)
-static word  lc_conscar;       // ... its car (the caller stores it)
 // main's global inits done at JIT time (init_fold): into lc_initmem,
 // the mem[] the program starts with (the -o image, the simulator's); 0: not
 static word *lc_initmem;
@@ -2357,63 +2357,12 @@ static void emit_apply_y(uchar v) {
 #define JW         2                      // the 6502's word: cdr's offset
 #define CONS_TAG   3                      // address & 3 == 3: a cons
 #define LISP_STEPS 15                     // max car / cdr steps of one op
-#define CONS_BLOCK 128                    // emit_cons_sub's block
-#define CONS_N     ((CONS_BLOCK - CONS_TAG) / (2 * JW))   // its cells: 31
 
 // AX = the word at AX + off (tmp1 / tmp2 = AX). Y lost
 static void emit_word_at(uchar off) {
   em2(STAZ, tmp1); em2(STXZ, tmp2);
   em2(LDYN, (uchar)(off + 1)); em2(LDAIY, tmp1); em(TAX);
   em(DEY); em2(LDAIY, tmp1);
-}
-
-// c's routine: AX = cdr, lc_conscar = car -> AX = the cell (...11, as
-// ivm.c ivm_cons), 0: no memory. The cells come from a block of
-// CONS_BLOCK bytes (_opmalloc: even, zeroed), up from its first ...11.
-// Emitted once, before the code (reached only by JSR): its variables
-// (car cdr next left) in the image, then the entry.
-//
-// Returns: its entry
-static word emit_cons_sub(void) {
-  word car = (word)(lc_out_org + lc_at), cdr = (word)(car + JW),
-       next = (word)(cdr + JW), left = (word)(next + JW),
-       r = rule_ref(LIB_MALLOC), at, have, out, nc;
-  uchar i;
-
-  for (i = 0; i < 3 * JW + 1; i++) em(0);
-  at = (word)(lc_out_org + lc_at);
-  ema(STA, cdr); ema(STX, (word)(cdr + 1));
-
-  // a new block when the last one is used up (AX = 0: no memory)
-  ema(LDA, left); have = emrel(BNE);
-  em2(LDAN, CONS_BLOCK); em2(LDXN, 0);
-  if (r > lc_libtop) lc_libtop = r;          // the lib the image needs
-  ema(JSR, r);
-  em2(CPXN, 0); out = emrel(BEQ);            // never on page 0
-  em2(ORAN, CONS_TAG);                       // even: + 1 or + 3
-  ema(STA, next); ema(STX, (word)(next + 1));
-  em2(LDAN, CONS_N); ema(STA, left);
-
-  // the cell: car cdr
-  empatch(have);
-  ema(DEC_, left);
-  ema(LDA, next); em2(STAZ, tmp1); ema(LDX, (word)(next + 1)); em2(STXZ, tmp2);
-  em2(LDYN, 0);
-  for (i = 0; i < 2 * JW; i++) {
-    ema(LDA, (word)((i < JW ? car : cdr) + (i & 1)));
-    em2(STAIY, tmp1);
-    if (i + 1 < 2 * JW) em(INY);
-  }
-
-  // the next one, AX = this (X: its hi already)
-  em2(LDAZ, tmp1); em(CLC); em2(ADCN, 2 * JW); ema(STA, next);
-  nc = emrel(BCC); ema(INC_, (word)(next + 1)); empatch(nc);
-  em2(LDAZ, tmp1);
-  empatch(out);
-  em(RTS);
-
-  lc_conscar = car;
-  return at;
 }
 
 // The car / cdr steps on AX: no cons test, nil's car and cdr are the
@@ -2707,19 +2656,6 @@ static word ivm_jit1(const uchar *code, word code_len,
       for (i = 0; i < ncall; i++) { em(0); em(0); }
     }
   }
-
-  // c's routine, only if used (reached only by JSR)
-  lc_cons = 0xffff;
-  #ifdef IVM_LISP
-  {
-    word si, sn;
-    for (si = 0; si < code_len; si += sn) {
-      sn = ivm_oplen(code + si);
-      if (!sn) sn = 1;
-      if (code[si] == 'c') { lc_cons = emit_cons_sub(); break; }
-    }
-  }
-  #endif
 
   p = code;
   end = code + code_len;
@@ -3725,19 +3661,20 @@ static word ivm_jit1(const uchar *code, word code_len,
     }
 
     #ifdef IVM_LISP
-    // c vv: ACC = cons(mem[vv], ACC): JSR emit_cons_sub's routine, AX =
-    // cdr, the car in lc_conscar
+    // c vv: ACC = cons(mem[vv], ACC): ivm-lib's _opcons, AX = cdr, the
+    // car in JT ($FE / $FF): through Y, AX holds the cdr
     case 'c': {
       uchar s = PAR;
-      word car = lc_conscar, r = lc_cons;
+      word r = REF(opcons);
       acc_need();
       if (is_const(s)) {
-        em2(LDYN, (uchar)const_val(s)); ema(STY, car);
-        em2(LDYN, (uchar)(const_val(s) >> 8)); ema(STY, (word)(car + 1));
+        em2(LDYN, (uchar)const_val(s)); em2(STYZ, tmp1);
+        em2(LDYN, (uchar)(const_val(s) >> 8)); em2(STYZ, (uchar)(tmp1 + 1));
       } else {
-        emop2(LDY, slotlo(s)); ema(STY, car);
-        emop2(LDY, slothi(s)); ema(STY, (word)(car + 1));
+        emop2(LDY, slotlo(s)); em2(STYZ, tmp1);
+        emop2(LDY, slothi(s)); em2(STYZ, (uchar)(tmp1 + 1));
       }
+      if (r > lc_libtop) lc_libtop = r;          // the lib the image needs
       ema(JSR, r);
       acc_ax();
       break;
@@ -4084,6 +4021,7 @@ static void mm_print(uchar n) {
 // Lib calls run in C and cost 0 cycles: cycle counts are the JIT code only.
 // ---------------------------------------------------------------------------
 static word sim_heap, sim_heapend;
+static uchar sim_consp, sim_consy;      // SIM_opcons: _opcons's consp consy
 static unsigned long sim_traps;
 static unsigned long sim_t_cyc, sim_t_xp;   // at the last #TIMED
 static word sim_t_pc;                       // code after the last #TIMED
@@ -4153,6 +4091,30 @@ static int sim_trap(Cpu6502 *c) {
     SIM_AX(c, t);
     break;
   case SIM_opfree: break;
+  // JT = car, AX = cdr -> AX = the cell, as ivm-lib.asm _opcons: 63 cells
+  // a page ($XXFB down to $XX03), a new page (from the bottom, not zeroed:
+  // _oppagenew) when Y < 6.
+  // No memory: the dummy cell $0103, Y = 2 after it (the next one tries
+  // for a page again)
+  case SIM_opcons:
+    if (sim_consy < 6) {
+      if ((sim_heap >> 8) + 1 <= (sim_heapend >> 8)) {
+        sim_consp = (uchar)(sim_heap >> 8);
+        sim_heap = (word)(sim_heap + 256);
+        sim_consy = 0xFE;
+      } else {
+        sim_consp = 1;
+        sim_consy = 6;
+      }
+    }
+    t = (word)(sim_consp << 8 | (uchar)(sim_consy - 3));
+    cpu_mem[t] = (uchar)jt;
+    cpu_mem[t + 1] = (uchar)(jt >> 8);
+    cpu_mem[t + 2] = (uchar)ax;
+    cpu_mem[t + 3] = (uchar)(ax >> 8);
+    sim_consy = (uchar)(sim_consy - 4);
+    SIM_AX(c, t);
+    break;
   // strings / memory, their arguments at SIM_ivmlib_args (the JIT put
   // them there): memmove strlen, the x / y ones (ivm.c ivm_lib) on cpu_mem
   case SIM_opmove:
@@ -4329,6 +4291,7 @@ word sim_run_blob(uchar *blob, uchar zp, uchar zp_at, word org) {
   sim_heap = (word)((org + size + 0xFF) & ~0xFF);   // page: data alignment
                                           // must not change with code size
   sim_heapend = bss;                      // static arrays above
+  sim_consp = sim_consy = 0;
   sim_traps = 0;
   sim_t_cyc = sim_t_xp = 0;
   sim_t_pc = org;

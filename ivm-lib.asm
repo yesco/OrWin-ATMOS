@@ -44,6 +44,7 @@
 ;;;                       bumped down from the top
 ;;;   oppagealloc       : A = pages -> A = the zeroed pages' first $XX
 ;;;                       (0 = fail), bumped up from the bottom
+;;;   oppagenew         : the same, not zeroed
 ;;;   opcons            : JT = car, AX = cdr -> AX = cell (no memory:
 ;;;                       a dummy cell, never 0)
 ;;;   opfree            : AX = ptr, no-op
@@ -178,10 +179,10 @@
 ;;;     _opmod               2  (_opdiv*)
 ;;;     _opdiv              68  ()
 ;;;
-;;; --- CUT 4 ---  4 B vars, 181 B code
+;;; --- CUT 4 ---  4 B vars, 186 B code
 ;;;     _opmalloc           74  (_opmemset)
-;;;     _oppagealloc        46  (_opmemset)
-;;;     _opcons             60  (_oppagealloc)  self: consy consp
+;;;     _oppagealloc        51  (_opmemset)  and _oppagenew: not zeroed
+;;;     _opcons             60  (_oppagenew)  self: consy consp
 ;;;     _opfree              1  ()
 ;;;       _ivmlib_heap       2  var: pagealloc's next free page (bumps up)
 ;;;       _ivmlib_heapend    2  var: malloc's top (bumps down)
@@ -249,7 +250,8 @@
 
 .export _opmul, _opdiv, _opmod, _opputnum
 .export _opputchar, _opgetchar, _opputs, _opprintstr
-.export _opmalloc, _opfree, _oppagealloc, _opcons
+.export _opmalloc, _opfree, _oppagealloc, _oppagenew, _opcons
+.export _ivmlib_consy
 .export _opmemset, _opmemset_adr
 .export _ivmlib_cut5, _ivmlib_args, _ivmlib_libv
 .export _ivmlib_cut7
@@ -1253,13 +1255,23 @@ heapnull:
 
 ;;; pagealloc: A pages -> A = the first one's page, zeroed, bumped up from
 ;;; the bottom.
+;;; pagenew: the same, not zeroed (cons: it writes every cell it hands out).
 ;;;
 ;;;   A   pages, 1..127
 ;;;
 ;;; Returns:
 ;;;   A   the first page's number: $XX (its address $XX00)
 ;;;   A   0: 0 or 128+ pages, or no room
+;;;
+;;; Y says which: 0 zeroed, 1 not (kept to the end, nothing else uses Y).
 _oppagealloc:
+        ldy     #0
+        ;; BIT abs: skips the LDY #1
+        .byte   $2C
+
+_oppagenew:
+        ldy     #1
+
         ;; 0 or 128+ pages: none
         tax
         beq     pagenull
@@ -1280,12 +1292,13 @@ _oppagealloc:
         lda     _opmemset_adr+1
         sta     _ivmlib_heap+1
 
-        ;; clear X pages below the new bottom
-        ldy     #0
-        sty     _opmemset_adr
+        ;; clear X pages below the new bottom (pagealloc: Y = 0)
         tya
+        bne     pagekeep
+        sta     _opmemset_adr
         jsr     _opmemset
 
+pagekeep:
         pla
         rts
 
@@ -1325,6 +1338,7 @@ _opcons:
         ;; in place: it's this LDY's operand. 0 at load: no page yet
         ldy     #0
 consy = * - 1
+_ivmlib_consy = consy                   ;; ivm.c: 0 for a new heap
 
         ;; page used up (or none yet): a new one, cdr's high byte kept
         cpy     #6
@@ -1332,7 +1346,7 @@ consy = * - 1
         txa
         pha
         lda     #1
-        jsr     _oppagealloc
+        jsr     _oppagenew
         tay
         pla
         tax
