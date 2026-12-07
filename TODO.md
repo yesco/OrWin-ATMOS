@@ -106,6 +106,10 @@ TODO:
 - Better: native printing, straight to screen memory (Atmos), not a
   ROM call / putchar a char.
 - The 6502 build's own images (ivm.c) and the arm lib: still cuts.
+- Arm lib units: the same packing for ivm-lib-arm.asm (the relocations
+  from its ELF link). Then routines like cons can live in the lib: as a
+  cut it would have gone into every malloc image (+96 B on 26 tests), so
+  the arm JIT emits its cons routine itself (arm_cons[], 2026-12-08).
 - The NOP padding before _opputnum (0 B now): only for cut images.
 - Lisp safety: cons never fails (no memory: a dummy cell $0103, see
   _opcons). But setcar / setcdr on nil would write $00-$03 and break

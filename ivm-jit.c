@@ -4360,6 +4360,7 @@ static void arm_b(uchar c) {
 // - x0  ACC
 // - x9  the operand (a slot's value), x10 .. x12 scratch
 // - x19 mem base: slot s at [x19, #s * 8]
+// - x20 the cons routine's next cell (a program that conses: 0 at _start)
 //
 // A word is 8 bytes on arm (no 2 byte type): pointers are real
 // addresses, word arrays step by 8 (H too).
@@ -4429,7 +4430,7 @@ static void arm_mov(word imm) { arm_em(AR_MOV | ((unsigned)imm << 5)); }
 // Slot numbers are already placed by the call tree (frames live at
 // the same time don't overlap), so a register per slot number is as
 // safe as the memory slot: no saving around calls. The lib uses x0-x4
-// x8-x12 only. Not mapped: a slot whose address is taken (`). R saves
+// x8-x12 only (and the cons routine x20, not in this list). Not mapped: a slot whose address is taken (`). R saves
 // its frame through these too.
 //
 // A number const: only if it is built (movz) in a loop (a score of 20
@@ -4593,7 +4594,6 @@ static word arm_scan(void) {
     if (op == 'm') need_memset = 1;
     if (op == 'M') need_malloc = 1;
     #ifdef IVM_LISP
-    if (op == 'c') need_malloc = 1;              // arm_gen's cons routine
     #endif
     if (op && strchr("KV$xy", op)) {
       v = hl_sym(arm_lib(op, aj_code[i + 1]));
@@ -5243,6 +5243,55 @@ static unsigned aj_cons;                // c's routine (after _start), 0: no c
 #define AR_STRX12  0xF9000180u            // str xs, [x12, #k*8]  (| k << 10 | s)
 #define AR_BLR11   0xD63F0160u            // blr x11
 #define AR_BR11    0xD61F0160u            // br x11
+#define AR_MOVX20  0xD2800014u            // mov x20, #0 (arm_cons: no block)
+
+// c's routine, emitted once in a program that conses: x0 = cdr, x1 = car
+// -> x0 = a new cell, its address ...11 (the cons test), car at +0, cdr at
+// +8. 0: no memory (x20 stays: the next cons tries again).
+//
+// x20 holds the state, for the whole program (the JIT leaves it alone,
+// _start sets it to 0): the next cell, its address.
+//
+// The cells come from blocks of CONS_BLOCK = 2048 bytes, aligned to their
+// size (brk), top down as in ivm.c: the first at block + $7EF (the top 16
+// bytes start at $7F0, the ...11 just below), then 16 down. x20's bits
+// 4.. are the cell's index in its block, and index 0 means "used up" by
+// itself: after the last cell ($1F) x20 is $0F; at the start x20 = 0. So
+// one TST says if a new block is needed. 126 cells a block.
+//
+// Position independent (its branches are relative): assembled once by
+// clang from this source, the words below.
+static const unsigned arm_cons[] = {
+  // the index bits: 0 = used up (or no block yet)
+  0xF27C1A9Fu,    //    tst   x20, #0x7f0
+  0x540000C0u,    //    b.eq  2f
+  // the cell: car, cdr; the next one down
+  0xF9000281u,    // 1: str   x1, [x20]
+  0xF9000680u,    //    str   x0, [x20, #8]
+  0xAA1403E0u,    //    mov   x0, x20
+  0xD1004294u,    //    sub   x20, x20, #16
+  0xD65F03C0u,    //    ret
+  // a new block, aligned: brk(0), rounded up, brk(+2048)
+  0xAA0003E2u,    // 2: mov   x2, x0
+  0xAA0103E3u,    //    mov   x3, x1
+  0xD2801AC8u,    //    mov   x8, #214     (SYS_brk)
+  0xD2800000u,    //    mov   x0, #0
+  0xD4000001u,    //    svc   #0
+  0x911FFC0Au,    //    add   x10, x0, #0x7ff
+  0x9275D14Au,    //    and   x10, x10, #~0x7ff
+  0x91200140u,    //    add   x0, x10, #0x800
+  0xAA0003EBu,    //    mov   x11, x0
+  0xD4000001u,    //    svc   #0
+  0xEB0B001Fu,    //    cmp   x0, x11      (short: out of memory)
+  0x540000A3u,    //    b.lo  3f
+  // its first cell: the top one
+  0x911FBD54u,    //    add   x20, x10, #0x7ef
+  0xAA0203E0u,    //    mov   x0, x2
+  0xAA0303E1u,    //    mov   x1, x3
+  0x17FFFFECu,    //    b     1b
+  0xD2800000u,    // 3: mov   x0, #0
+  0xD65F03C0u,    //    ret
+};
 
 static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass) {
   word i, n, v, w;
@@ -5250,11 +5299,21 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
   uchar saves = 0, dead = 0, r;
   #define LIB(s) (lib + (unsigned)(hl_sym(s) - libbeg))
 
+  // does it cons (c)? Then x20 is the cons routine's: 0 at the start
+  aj_cons = 0;
+  #ifdef IVM_LISP
+  for (i = 0; i < aj_len; i += n) {
+    if (!(n = ivm_oplen(aj_code + i))) n = 1;
+    if (aj_code[i] == 'c') { aj_cons = 1; break; }
+  }
+  #endif
+
   // _start: x19 = mem[], the registers' start values. It never
   // returns, so no save
   k = (unsigned)(((data) >> 12) - ((ARM_VADDR + arm_at) >> 12));
   arm_em(AR_ADRP | (k & 3) << 29 | ((k >> 2) & 0x7FFFF) << 5);
   arm_em(AR_ADD19 | ((data) & 0xfff) << 10);
+  if (aj_cons) arm_em(AR_MOVX20);
   for (v = 0; v < aj_memsz; v++)
     if (arm_reg[v] && aj_img[v])
       arm_em(AR_LDR | (unsigned)v << 10 | arm_reg[v]);
@@ -5280,31 +5339,13 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
           arm_noreg[aj_blob[aj_bh->fp + v] + FR_ACC + k] = 1;
   }
 
-  // c's routine (never run but by bl): x0 = cdr, x1 = car -> x0 = a new
-  // cell, 0 if none. 2 words, car cdr (at +8), its address ...11 (ivm.c
-  // ivm_cons: the cons test). No state: one _opmalloc each, the cell
-  // at +3 of its 8 aligned 24 bytes
-  aj_cons = 0;
-  #ifdef IVM_LISP
-  for (i = 0; i < aj_len; i += n) {
-    if (!(n = ivm_oplen(aj_code + i))) n = 1;
-    if (aj_code[i] == 'c') { aj_cons = arm_at; break; }
-  }
+  // c's routine, once (never run but by bl): arm_cons[]
   if (aj_cons) {
-    arm_em(0xA9BE07E0u);                  // stp x0, x1, [sp, #-32]!
-    arm_em(0xF9000BFEu);                  // str x30, [sp, #16]
-    arm_em(0xD28000A0u);                  // mov x0, #5: 20 bytes, +3 to +19
-    arm_br(AR_BL, LIB("_opmalloc"));
-    arm_em(AR_CBZ | 5u << 5);             // cbz x0, the end
-    arm_em(0xA9402BE9u);                  // ldp x9, x10, [sp]: cdr, car
-    arm_em(0xB2400400u);                  // orr x0, x0, #3
-    arm_em(0xF900000Au);                  // str x10, [x0]
-    arm_em(0xF9000409u);                  // str x9, [x0, #8]
-    arm_em(0xF9400BFEu);                  // ldr x30, [sp, #16]
-    arm_em(0x910083FFu);                  // add sp, sp, #32
-    arm_em(AR_RET);
+    aj_cons = arm_at;
+    for (i = 0; i < sizeof arm_cons / sizeof arm_cons[0]; i++)
+      arm_em(arm_cons[i]);
   }
-  #endif
+
 
   // slot s: a number const is an immediate, else from mem[]
   #define K(s)    arm_k(s)
@@ -5543,7 +5584,8 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
     }
 
     #ifdef IVM_LISP
-    // c vv: ACC = cons(mem[vv], ACC): aj_cons (x0 cdr, x1 car)
+    // c vv: ACC = cons(mem[vv], ACC): arm_cons (x0 cdr, x1 car; x20 its
+    // state)
     case 'c':
       acc_need();
       LD(1, (uchar)w);
