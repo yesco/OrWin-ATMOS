@@ -35,9 +35,12 @@
 //                  address the same way.)
 //   _opputnum    : unsigned 64-bit decimal of X0. X0 preserved.
 //
-// An -o image will later copy a slice of _ivmlib_init .. _ivmlib_end
-// (from the startup it needs up to a cut). Labels and cuts mirror the
-// 6502 library so the same plumbing in ivm-jit.c can select ranges.
+// An -o image takes the startup (_ivmlib_init .. _ivmlib_cut0), then
+// only the units its code calls (and what they need), packed and their
+// branches relocated (mklib arm, ivm-image.c). A unit starts at a named
+// label (local ones too), it grows over the next one when it falls
+// into it. So: no branches into another routine's 1: 2: labels, name
+// the target (_ret0 _ret _retcmp). The cuts: an old .bin's fallback.
 //
 // For this plumbing step the "program" prints HW via putchar, then
 // exercises opprintstr with an inline string, then exits.
@@ -395,45 +398,57 @@ _opstrlen:
 _opstrcmp:
 	mov	x2, #-1
 _opstrncmp:
-1:	cbz	x2, 8f
+1:	cbz	x2, _ret0
 	ldrb	w3, [x0], #1
 	ldrb	w4, [x1], #1
 	sub	x2, x2, #1
 	cmp	w3, w4
-	b.ne	9f
+	b.ne	_retcmp
 	cbnz	w3, 1b
-8:	mov	x0, #0
-	ret
-9:	mov	x0, #1			// the first that differs, unsigned
-	cneg	x0, x0, lo
-	ret
+	b	_ret0
 
 _opmemcmp:
-1:	cbz	x2, 8b
+1:	cbz	x2, _ret0
 	ldrb	w3, [x0], #1
 	ldrb	w4, [x1], #1
 	sub	x2, x2, #1
 	cmp	w3, w4
-	b.ne	9b
+	b.ne	_retcmp
 	b	1b
+
+// The shared returns: each its own unit (mklib), so a routine that
+// ends in one doesn't take its neighbour into the image.
+//
+//   _ret0     X0 = 0
+//   _ret      X0 as is
+//   _retcmp   X0 = the compare's -1 / 1: the first byte that differs,
+//             unsigned (the flags of its cmp)
+_ret0:
+	mov	x0, #0
+_ret:
+	ret
+
+_retcmp:
+	mov	x0, #1
+	cneg	x0, x0, lo
+	ret
 
 // _opstrchr: X0 = where the byte X1 is in X0, or 0 (the NUL is found)
 _opstrchr:
 	and	w1, w1, #0xff
 1:	ldrb	w3, [x0]
 	cmp	w3, w1
-	b.eq	2f
-	cbz	w3, 8b
+	b.eq	_ret
+	cbz	w3, _ret0
 	add	x0, x0, #1
 	b	1b
-2:	ret
 
 _opmemchr:
 	and	w1, w1, #0xff
-1:	cbz	x2, 8b
+1:	cbz	x2, _ret0
 	ldrb	w3, [x0]
 	cmp	w3, w1
-	b.eq	2b
+	b.eq	_ret
 	add	x0, x0, #1
 	sub	x2, x2, #1
 	b	1b

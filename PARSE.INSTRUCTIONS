@@ -161,9 +161,13 @@ JIT / IMAGE STATE
     writes their relocations (an o65 link). An image has the startup,
     then only the units its code calls and what they need, packed and
     relocated; re-layout while it needs more.
-  - Lib tiers (ivm-lib.asm): the 6502 build's own images (ivm.c) and the
-    arm lib still end at the cut after the highest routine the code
-    calls (lc_libtop):
+  - The arm lib (ivm-lib-arm.asm) has units too: mklib arm splits it at
+    named labels, its branches between units are the relocations
+    (ivm-image.c hl_alayout, hl_apack). No branch into another
+    routine's 1: label: name the target (_ret0 _ret _retcmp).
+  - Lib tiers (ivm-lib.asm): the 6502 build's own images (ivm.c) still
+    end at the cut after the highest routine the code calls
+    (lc_libtop):
 
       startup parts (see below)
       -- cut 0 --

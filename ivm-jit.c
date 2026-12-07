@@ -420,6 +420,7 @@ extern void   ivm_free(ivmvar p);
   static uchar *hl_lib;
   static word hl_sym(const char *name);
   static word hl_ref(const char *name);
+  static word hl_at(word a);                      // lib address a: needed
   static word hl_vec(const char *name, uchar i);   // word i of a lib table
   #define REF(f) (hl_lib ? hl_ref("_" #f) : (word)SIM_##f)
   char *disasm(char *mc, char *end, char indent);   // HOSTSIM: cpu6502.c
@@ -4867,9 +4868,12 @@ static uchar arm_acc(void) {
 static const char *const arm_libn[] = {
   "_opputchar", "_opputc", "_opputnum", "_opputs", "_opmalloc",
   "_opmemset", "_opgetchar", "_opmove", "_opstrlen" };
-// the lib cut's file offset, its first symbol (arm_gen sets them)
+// the lib's file offset, its first symbol (arm_gen sets them)
 static unsigned aj_lib;
 static word aj_libbeg;
+
+// lib routine s: its file offset in the image (its unit: needed)
+#define ARM_LIB(s) (aj_lib + (unsigned)(hl_at(hl_sym(s)) - aj_libbeg))
 #define _CSLO  _AW "\xE0\x27\x9F\x9A"           // cset x0, lo
 #define _CSEQ  _AW "\xE0\x17\x9F\x9A"           // cset x0, eq
 #define _CSHI  _AW "\xE0\x97\x9F\x9A"           // cset x0, hi
@@ -5115,10 +5119,8 @@ static void arm_tpl(const uchar *t, uchar len, const uchar *p, uchar op) {
       arm_em(w);
       if (m) arm_st(9, p[0]);
       break;
-    case AT_BL: arm_br(AR_BL, aj_lib + (unsigned)(hl_sym(arm_libn[*t++]) - aj_libbeg)); break;
-    case AT_BLX:
-      arm_br(AR_BL, aj_lib + (unsigned)(hl_sym(arm_lib(op, p[0])) - aj_libbeg));
-      break;
+    case AT_BL: arm_br(AR_BL, ARM_LIB(arm_libn[*t++])); break;
+    case AT_BLX: arm_br(AR_BL, ARM_LIB(arm_lib(op, p[0]))); break;
     case AT_MOVO: arm_em(AR_MOV | (unsigned)p[0] << 5 | 9); break;
     case AT_PS2: acc_ps(p[1]); break;
     case AT_MADD: {
@@ -5342,7 +5344,9 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
   word i, n, v, w;
   unsigned k;
   uchar saves = 0, dead = 0, r;
-  #define LIB(s) (lib + (unsigned)(hl_sym(s) - libbeg))
+  #define LIB(s) ARM_LIB(s)
+
+  aj_lib = lib; aj_libbeg = libbeg;
 
   // does it cons (c)? Then x20 is the cons routine's: 0 at the start
   aj_cons = 0;
@@ -5412,7 +5416,6 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
   lc_vec_bc = aj_vec; lc_ncall = (uchar)aj_ncall;
   lc_constidx = 255; lc_lbl = aj_lbl;
   lc_arm_rules = arm_rules;
-  aj_lib = lib; aj_libbeg = libbeg;
   acc_ax();
 
   for (i = 0, saves = dead = 0; i < aj_len; i += n) {

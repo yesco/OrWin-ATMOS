@@ -728,10 +728,76 @@ static void arm_syms(void) {
   fclose(f);
 }
 
+// arm: the units in the image, one after another after the startup
+// (unit 0). Each keeps its address mod 4; one with an aligned loop
+// (.p2align 4: the .bin's loops) mod 16, as linked, its zeros before it
+// never run. hl_a16: one is (then the lib's start is too).
+//
+// Returns: the lib's end
+static uchar hl_a16;
+static word hl_alayout(void) {
+  word at = (word)(hl_org + hl_ue[0]);
+  uchar k, a;
+#ifndef LIB_NOPAGEPAD
+  word i, b;
+#endif
+
+  hl_a16 = 0;
+  for (k = 1; k < hl_nu; k++)
+    if (hl_inc[k]) {
+      a = 4;
+    #ifndef LIB_NOPAGEPAD
+      for (i = 0; i < hl_nloop; i++) {
+        b = (word)(hl_loop[4 * i] | hl_loop[4 * i + 1] << 8);
+        if (b >= hl_ub[k] && b < hl_ue[k]) a = hl_a16 = ARM_LOOPALIGN;
+      }
+    #endif
+      at = (word)(at + ((hl_org + hl_ub[k] - at) & (a - 1)));
+      hl_unew[k] = at;
+      at = (word)(at + hl_ue[k] - hl_ub[k]);
+    }
+  return at;
+}
+
+// arm: the image's lib into dst: the startup from libbeg, the units,
+// then each branch between units patched to its new distance (mklib's
+// kinds: B imm26, C imm19, T imm14, A adr's imm21 in bytes)
+static void hl_apack(uchar *dst, word libbeg) {
+  word i, loc, v;
+  uchar k, *r, *d;
+  unsigned w, o;
+
+  memcpy(dst, HL(libbeg), (word)(hl_org + hl_ue[0] - libbeg));
+  for (k = 1; k < hl_nu; k++)
+    if (hl_inc[k])
+      memcpy(dst + (word)(hl_unew[k] - libbeg), hl_lib + hl_ub[k],
+             (word)(hl_ue[k] - hl_ub[k]));
+
+  for (i = 0, r = hl_rel; i < hl_nrel; i++, r += 5) {
+    loc = (word)(hl_org + (r[0] | r[1] << 8));
+    k = hl_unit(loc);
+    if (k == 0xff || (k && !hl_inc[k])) continue;
+    v = (word)(hl_org + (r[3] | r[4] << 8));
+    if (hl_unit(v) && !hl_inc[hl_unit(v)])
+      printf("%%JIT arm: lib $%04X: needs $%04X, not in the image\n", loc, v);
+
+    // the distance (two's complement: its low bits are the field)
+    o = (unsigned)hl_map(v) - (unsigned)hl_map(loc);
+    d = dst + (word)(hl_map(loc) - libbeg);
+    w = d[0] | d[1] << 8 | d[2] << 16 | (unsigned)d[3] << 24;
+    if (r[2] == 'B') w = (w & 0xFC000000u) | (o >> 2 & 0x3FFFFFFu);
+    else if (r[2] == 'C') w = (w & 0xFF00001Fu) | (o >> 2 & 0x7FFFFu) << 5;
+    else if (r[2] == 'T') w = (w & 0xFFF8001Fu) | (o >> 2 & 0x3FFFu) << 5;
+    else w = (w & 0x9F00001Fu) | (o & 3) << 29 | (o >> 2 & 0x7FFFFu) << 5;
+    arm_le(d, w, 4);
+  }
+}
+
 /*
- * ARM image = ELF header + generated code + cut of ivm-lib-arm.bin
- * (IVML, same as .tap/.sim). No assembler or linker: the code is
- * emitted as words, and the lib cut is position independent (adr/bl).
+ * ARM image = ELF header + generated code + ivm-lib-arm.bin's units
+ * the code calls (IVML, same as .tap/.sim; an old .bin: a cut). No
+ * assembler or linker: the code is emitted as words, the lib is pc
+ * relative, its branches between units patched (hl_apack).
  *
  * Three passes, the same sizes in the last two: the first counts and
  * scores the slots (then the registers), the second places the _bc_N
@@ -830,20 +896,21 @@ int arm_host_image(uchar *blob, const char *outfile) {
   if (!(top = arm_scan())) goto done;
   floor = hl_sym("_ivmlib_exit");
   libbeg = hl_sym("_ivmlib_init");
-  libend = hl_cut(top, floor);
 
-  printf("--- JIT arm: lib $%04X-$%04X (%u B cut), main @%u, %u vecs ---\n",
-         libbeg, libend, (unsigned)(libend - libbeg),
-         (unsigned)main_bc, (unsigned)ncall);
+  // units: what arm_gen calls (ARM_LIB marks it), laid out after each
+  // pass. A cut: past the highest routine arm_scan saw
+  memset(hl_use, 0, sizeof hl_use);
+  memset(hl_inc, 0, sizeof hl_inc);
+  libend = hl_nu ? hl_alayout() : hl_cut(top, floor);
 
   // the passes (the codegen: arm_gen): 0 counts and scores the slots,
   // 1 places the labels and the lib (the registers picked), 2 emits
   for (pass = 0; pass < 3; pass++) {
     // the lib: at its own alignment mod 16 (as linked), so its .p2align
-    // 4 loops stay aligned (zeros between: never run). Only if the cut
-    // has one (memset is the first)
+    // 4 loops stay aligned (zeros between: never run). Only if it has
+    // one (the cut: memset is the first)
     if (pass) lib = arm_at;
-    if (pass && libend > hl_sym("_opmemset"))
+    if (pass && (hl_nu ? hl_a16 : libend > hl_sym("_opmemset")))
       lib += (libbeg - arm_at) & (ARM_LOOPALIGN - 1);
 
     if (pass == 1) arm_pick();
@@ -862,10 +929,24 @@ int arm_host_image(uchar *blob, const char *outfile) {
     arm_at = hdr;
 
     arm_gen(lib, libbeg, ARM_DATA + d, pass);
+
+    // the units it called, what they need: placed. Pass 2 must not
+    // find more (its bl's went to the layout pass 1 made)
+    if (hl_nu && hl_more()) {
+      if (pass == 2) {
+        printf("%%JIT arm: the last pass called more of the lib\n");
+        goto done;
+      }
+      libend = hl_alayout();
+    }
   }
 
-  // lib cut
-  memcpy(file + lib, HL(libbeg), (size_t)(libend - libbeg));
+  // the lib: the startup, the units (the cut: as is)
+  if (hl_nu) hl_apack(file + lib, libbeg);
+  else memcpy(file + lib, HL(libbeg), (size_t)(libend - libbeg));
+  printf("--- JIT arm: lib $%04X-$%04X (%u B), main @%u, %u vecs ---\n",
+         libbeg, libend, (unsigned)(libend - libbeg),
+         (unsigned)main_bc, (unsigned)ncall);
 
   // RW: mem[] (the consts), data, the word arrays widened
   for (v = cidx; v < memsz; v++) arm_le(file + d + 8u * v, img[v], 8);
@@ -888,7 +969,7 @@ int arm_host_image(uchar *blob, const char *outfile) {
   chmod(outfile, 0755);
 
   if (aj_bad) printf("%%JIT arm: some ops not done, it won't run right\n");
-  printf("--- JIT: wrote %s (arm) %u B: lib %u B cut + code %u B ---\n",
+  printf("--- JIT: wrote %s (arm) %u B: lib %u B + code %u B ---\n",
          outfile, size, (unsigned)(libend - libbeg), lib - hdr);
   printf("--- JIT arm: rw: mem %u B, data %u B, words %u B, bss %u B ---\n",
          ms, (unsigned)data_n, wide - dw, dmem - wide);

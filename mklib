@@ -9,7 +9,7 @@
 #   "IVML" 1 target\0 org.w len.w nsym.w { addr.w name\0 }* bytes[len]
 # org: the address of bytes[0]. Symbols: the lib's _ivmlib_* and _op*.
 #
-# Then (6502 targets; see lib_units, o65_relocs):
+# Then (6502 targets: lib_units, o65_relocs; arm: arm_units):
 #   nunit.w { beg.w end.w ndep.b dep.b* }       units (lib offsets)
 #   nrel.w  { off.w kind.b target.w }           relocations
 #   nloop.w { beg.w end.w }                     loops that shouldn't cross
@@ -18,9 +18,8 @@
 # The host compiler packs only the units an image needs (ivm-image.c).
 #
 # arm: linked at ARM_ORG so 16-bit IVML addresses work (lib must be < 64K).
-# Internal bl/b are PC-relative, so the slice still runs when the ELF
-# loader places it at a different VA; only the symbol table is in
-# "template addresses" for the host to compute cuts and bl offsets.
+# All its code is pc relative: the symbols are "template addresses" for
+# the host to place the units and patch the branches between them.
 
 import os, re, struct, subprocess, sys, tempfile
 
@@ -315,6 +314,93 @@ def mklib_6502(name):
     write_units(name, units, loops, rel)
 
 
+# ---- arm units: the same, from the linked lib's words ----
+#
+# A unit starts at a named label (llvm-nm: local ones too), it grows over
+# the next one when it falls into it. Its trailing nops (padding) are
+# not in it. Branches need no joining: every one is pc relative, so one
+# into another unit is a relocation (offset, kind, target):
+#   B  imm26          b bl
+#   C  imm19          b.cond cbz cbnz ldr-literal
+#   T  imm14          tbz tbnz
+#   A  imm21 (bytes)  adr
+# The loops: each .p2align 4's place (mklib marks them, AL_MARK). A
+# unit with one keeps its address mod 16 in an image.
+
+ARM_NOP, ARM_RET = 0xD503201F, 0xD65F03C0
+AL_MARK = "__ivmlib_al"
+
+
+def arm_branch(w, at):
+    """(kind, target) of the pc relative instruction w at address at"""
+    def sx(v, n):
+        return v - (1 << n) if v >> (n - 1) & 1 else v
+    if w & 0x7C000000 == 0x14000000:
+        return "B", at + 4 * sx(w & 0x3FFFFFF, 26)
+    if w & 0xFF000010 == 0x54000000 or w & 0x7E000000 == 0x34000000 \
+            or w & 0x3B000000 == 0x18000000:
+        return "C", at + 4 * sx(w >> 5 & 0x7FFFF, 19)
+    if w & 0x7E000000 == 0x36000000:
+        return "T", at + 4 * sx(w >> 5 & 0x3FFF, 14)
+    if w & 0x9F000000 == 0x10000000:
+        return "A", at + sx((w >> 5 & 0x7FFFF) << 2 | w >> 29 & 3, 21)
+    return None, None
+
+
+def arm_stop(w):
+    """w never falls through: ret, b, br (data: a 0 word)"""
+    return w in (ARM_RET, 0) or w & 0xFC000000 == 0x14000000 \
+        or w & 0xFFFFFC1F == 0xD61F0000
+
+
+def arm_units(data, names):
+    """from the lib's bytes and its labels {name: offset}, lib offsets:
+    [(beg, end)] the units: unit 0 the startup
+    [(off, kind, target)] the relocations
+    [(beg, end)] the aligned loops (their first word)"""
+    word = lambda o: struct.unpack_from("<I", data, o)[0]
+    init, cut0 = names["_ivmlib_init"], names["_ivmlib_cut0"]
+    end = names["_ivmlib_end"]
+    loops = sorted((o, o + 4) for n, o in names.items()
+                   if n.startswith(AL_MARK))
+
+    # chunks: from each label to the next, trailing nops cut off
+    starts = sorted({o for n, o in names.items() if cut0 < o < end and
+                     not n.startswith(AL_MARK)})
+    chunks = [[init, cut0]]
+    for a, b in zip([cut0] + starts, starts + [end]):
+        while b > a and word(b - 4) == ARM_NOP:
+            b -= 4
+        if a < b:
+            chunks.append([a, b])
+
+    # merged when one falls into the next
+    units = [chunks[0]]
+    for k in range(1, len(chunks)):
+        p = units[-1]
+        if len(units) > 1 and p[1] == chunks[k][0] and not arm_stop(word(p[1] - 4)):
+            p[1] = chunks[k][1]
+        else:
+            units.append(list(chunks[k]))
+
+    # relocations: a branch into another unit
+    def unit(o):
+        for k, (a, b) in enumerate(units):
+            if a <= o < b:
+                return k
+        return None
+    rel = []
+    for a, b in units:
+        for o in range(a, b, 4):
+            k, tg = arm_branch(word(o), o)
+            if k and 0 <= tg < end and unit(tg) != unit(o):
+                if unit(tg) is None:
+                    sys.exit("%%Error: mklib arm: +$%04X %s to +$%04X: in no "
+                             "unit" % (o, k, tg))
+                rel.append((o, k, tg))
+    return [tuple(u) for u in units], rel, loops
+
+
 def mklib_arm():
     """Assemble ivm-lib-arm.asm with clang, link at ARM_ORG, pack IVML."""
     if not os.path.isfile("ivm-lib-arm.asm"):
@@ -323,8 +409,17 @@ def mklib_arm():
     obj = os.path.join(d, "lib.o")
     elf = os.path.join(d, "lib.elf")
     raw = os.path.join(d, "lib.bin")
+
+    # the source, each .p2align 4 marked (a label after it: the loops)
+    src, n = os.path.join(d, "lib.asm"), [0]
+    def mark(m):
+        n[0] += 1
+        return "%s\n%s%d:" % (m.group(0), AL_MARK, n[0])
+    open(src, "w").write(re.sub(r"(?m)^\s*\.p2align\s+4\b.*$", mark,
+                                open("ivm-lib-arm.asm").read()))
+
     # object
-    run(["clang", "-target", "aarch64-linux-gnu", "-c", "-o", obj, "ivm-lib-arm.asm"])
+    run(["clang", "-target", "aarch64-linux-gnu", "-c", "-o", obj, src])
     # link at fixed VMA (script)
     lds = os.path.join(d, "lib.ld")
     open(lds, "w").write("""
@@ -397,6 +492,12 @@ SECTIONS {
         sys.exit("%%Error: mklib arm: no _ivmlib_init in symbols: %s"
                  % sorted(syms)[:20])
     write_ivml("arm", ARM_ORG, data, out_syms)
+
+    # units: every named label (not $x $d, the mapping symbols)
+    names = {s: a - ARM_ORG for s, a in syms.items()
+             if re.match(r"[A-Za-z_]\w*$", s) and s.startswith("_")}
+    units, rel, loops = arm_units(data, names)
+    write_units("arm", units, loops, rel)
 
 
 TARGETS = list(TARGETS_6502) + ["arm"]
