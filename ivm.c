@@ -123,7 +123,7 @@
 //
 //0-31: global memory read value
 // ' '- nop
-//  ! - store at global address ACC
+//  ! - ! vv = store at global address ACC
 //  " - inline print string end with \0
 //  # - lisp number: ACC &= ~1 (#TIMED: "x 0 name")
 //  $ - strlen "$vv": ACC = strlen(vv)
@@ -145,7 +145,7 @@
 //  ; - return (ACC=returnvalue, for pascal), see X and Q, too.
 //  <=> - cmp - lt eq gt => 0 or 1
 //  ? - NOT acc (C: !)
-//  @ - read from global address ACC
+//  @ - @ vv = read from global address
 //  A - array swap "Abbiijj": swap ((word*)b)[i] and [j], ACC = the old [i]
 //  B - back jump "B03" = back 3 bytes
 //  C - copy ... cons(acc, $) - a variant of alloc cell and
@@ -552,6 +552,13 @@ void REPORT_COUNTS() {
       if (LISP_BAD(a_, n)) { ivm_bad_addr = a_; ivm_bad_n = (n); goto badptr; } \
     } while (0)
 
+  // ... and car / cdr of c: c is nil or a cons (...11). Fails as len 0
+  #define LISP_NOTCONS(c_) ((c_) && ((c_) & 3) != 3)
+  #define CHKCONS(c) do { \
+      unsigned long c_ = (unsigned long)(c); \
+      if (LISP_NOTCONS(c_)) { ivm_bad_addr = c_; ivm_bad_n = 0; goto badptr; } \
+    } while (0)
+
 ivmvar ivm_zalloc(word n) {
   // keep word access aligned
   n = (n + sizeof(ivmvar) - 1) & ~(sizeof(ivmvar) - 1); 
@@ -590,6 +597,7 @@ void ivm_free(ivmvar p) {
   #define IVM_MEM       ((uchar *)0)
   #define CHKP(a, n)    ((void)0)
   #define CHKPL(a, n)   ((void)0)
+  #define CHKCONS(c)    ((void)0)
 
 ivmvar ivm_zalloc(word n) {
   return (ivmvar)(unsigned)calloc(n, 1);
@@ -637,7 +645,7 @@ ivmvar ivm_cons(ivmvar a, ivmvar d) {
 // A lisp pointer's word, nil's too: car and cdr of nil (0) are the 0s at
 // 0..3 (the 6502's zero page $00-$03, the host's soft_heap below
 // SOFT_BASE). So no cons test: (car nil) (cdr nil) are nil, an atom's
-// are whatever is there.
+// are whatever is there. The host (SOFT_HEAP) does test: CHKCONS.
 #define LISP_PTR(a) ((ivmvar *)(IVM_MEM + (unsigned)(a)))
 
 // Host range check in a function (CHKPL is run_ivm's: goto badptr): on
@@ -649,8 +657,14 @@ ivmvar ivm_cons(ivmvar a, ivmvar d) {
       if (LISP_BAD(a_, n)) { \
         ivm_bad_addr = a_; ivm_bad_n = (n); ivm_bad = 1; return 0; } \
     } while (0)
+  #define CHKLCONS(c) do { \
+      unsigned long c_ = (unsigned long)(c); \
+      if (LISP_NOTCONS(c_)) { \
+        ivm_bad_addr = c_; ivm_bad_n = 0; ivm_bad = 1; return 0; } \
+    } while (0)
 #else
   #define CHKL(a, n) ((void)0)
+  #define CHKLCONS(c) ((void)0)
 #endif
 
 // ivm_colon: the ": nn" ops, see LISP OPS in run_ivm.
@@ -671,6 +685,7 @@ ivmvar ivm_colon(word bits, ivmvar acc, ivmvar p) {
 
     // a step left while the sentinel isn't at the top: 0 car, 1 cdr
     while (bits & 0x7f) {
+      CHKLCONS(acc);
       if (bits & 0x80) acc += sizeof(ivmvar);
       bits = (uchar)(bits << 1);
 
@@ -721,6 +736,7 @@ ivmvar ivm_colon(word bits, ivmvar acc, ivmvar p) {
 
     // cdr down n times (past the end: nil)
     while (n--) {
+      CHKLCONS(acc);
       CHKL(acc + sizeof(ivmvar), sizeof(ivmvar));
       acc = *LISP_PTR(acc + sizeof(ivmvar));
     }
@@ -728,6 +744,7 @@ ivmvar ivm_colon(word bits, ivmvar acc, ivmvar p) {
     if (bits >> 4 == 5) return acc;
 
     // nth: its car
+    CHKLCONS(acc);
     CHKL(acc, sizeof(ivmvar));
     return *LISP_PTR(acc);
 
@@ -1903,9 +1920,11 @@ ZL(op_bang,'!')  CHKP(PAR, sizeof(ivmvar)); *IVM_PTR(PAR) = zp.acc; goto pnext;
 
 // D vv : acc = CDR(vv)
 // d    : acc = CDR(acc)
-ZL(op_D,   'D')  CHKPL(PAR + sizeof(ivmvar), sizeof(ivmvar));
+ZL(op_D,   'D')  CHKCONS(PAR);
+                 CHKPL(PAR + sizeof(ivmvar), sizeof(ivmvar));
                  zp.acc = *LISP_PTR(PAR + sizeof(ivmvar));    goto pnext;
-ZL(op_d,   'd')  CHKPL(zp.acc + sizeof(ivmvar), sizeof(ivmvar));
+ZL(op_d,   'd')  CHKCONS(zp.acc);
+                 CHKPL(zp.acc + sizeof(ivmvar), sizeof(ivmvar));
                  zp.acc = *LISP_PTR(zp.acc + sizeof(ivmvar)); goto xnext;
 
 // LISP OPS
@@ -2479,8 +2498,9 @@ L(op_hibit)
     char why[80];
 
     // zp.ipc is one past the opcode here (operands not consumed yet)
-    snprintf(why, sizeof(why), "op '%c' at blob offset %u: bad soft-heap access",
-             isprint(op) ? op : '?', (unsigned)(zp.ipc - 1 - g_loaded));
+    snprintf(why, sizeof(why), "op '%c' at blob offset %u: %s",
+             isprint(op) ? op : '?', (unsigned)(zp.ipc - 1 - g_loaded),
+             ivm_bad_n ? "bad soft-heap access" : "car / cdr of a non-cons");
     ivm_panic(p, why, zp.ipc - 1);
   }
   // after the debugger: end the run (fall into done)

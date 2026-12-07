@@ -954,31 +954,24 @@ op_c:   sty     savey               ; Y at operand; pnext skips it
         jmp     pnext
 
 ;;; D vv: ACC = cdr(mem[vv])   d: ACC = cdr(ACC). No cons check
-op_D:   sty     savey
-        lda     (_ivm_ipc),y
+;;; D: ACC = mem[vv], Y past vv, into d (ACC the pointer)
+op_D:   lda     (_ivm_ipc),y
         tax
-        lda     MEM_HI_BASE,x
-        sta     tmp_hi
+        iny
         lda     MEM_LO_BASE,x
-        jsr     cdrat
-        jmp     pnext
+        sta     _ivm_acc
+        lda     MEM_HI_BASE,x
+        sta     _ivm_acc+1
 
 op_d:   sty     savey               ; Y at the next op
-        lda     _ivm_acc+1
-        sta     tmp_hi
-        lda     _ivm_acc
-        jsr     cdrat
-        jmp     ynext
-
-;;; ACC = the word at tmp_hi:A + IVMVAR
-cdrat:  sta     tmp_lo
         ldy     #IVMVAR
-        lda     (tmp_lo),y
-        sta     _ivm_acc
+        lda     (_ivm_acc),y
+        tax
         iny
-        lda     (tmp_lo),y
+        lda     (_ivm_acc),y
         sta     _ivm_acc+1
-        rts
+        stx     _ivm_acc
+        jmp     ynext
 
 ;;; g oo: jump forward oo if ACC isn't a cons (...11)
 op_g:   lda     _ivm_acc

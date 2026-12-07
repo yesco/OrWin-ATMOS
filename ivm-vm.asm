@@ -2303,26 +2303,26 @@ op_c:   PARAX
         jmp     pnext
 
 ;;; D vv: ACC = cdr(mem[vv])   d: ACC = cdr(ACC). No cons check
-op_D:   PARAX
-        jsr     cdrax
-        jmp     pnext
+;;; D: ACC = mem[vv], savey past vv, into d (ACC the pointer)
+op_D:   lda     (_ivm_ipc),y            ; vv
+        iny
+        sty     savey
+        tay
+        lda     (_ivm_memlo),y
+        sta     _ivm_acc
+        lda     (_ivm_memhi),y
+        sta     _ivm_acc+1
+        jmp     cdracc
 
 op_d:   USEY
-        lda     _ivm_acc
-        ldx     _ivm_acc+1
-        jsr     cdrax
-        jmp     ynext
-
-;;; ACC = the word at AX + IVMVAR
-cdrax:  sta     tmp_lo
-        stx     tmp_hi
-        ldy     #IVMVAR
-        lda     (tmp_lo),y
-        sta     _ivm_acc
+cdracc: ldy     #IVMVAR
+        lda     (_ivm_acc),y
+        tax
         iny
-        lda     (tmp_lo),y
+        lda     (_ivm_acc),y
         sta     _ivm_acc+1
-        rts
+        stx     _ivm_acc
+        jmp     ynext
 
 ;;; g oo: jump forward oo if ACC isn't a cons (...11)
 op_g:   lda     _ivm_acc
