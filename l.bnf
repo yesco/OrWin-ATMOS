@@ -6,8 +6,10 @@
 # (store a call argument unless it is the last).
 #
 # Values are 16 bit words, unsigned. nil = 0, t = 1, anything != 0 is true.
-# A cons cell is 2 words: car, cdr. No tags: no atom / consp / numberp,
-# no GC. Names: letters, digits, _ (no - or ?). Define before use,
+# A cons cell is 2 words: car, cdr, made by op c (ivm.c IVM_LISP): its
+# address is ...11. Numbers aren't tagged, so no atom / consp / numberp
+# (a number ...11 would look like a cons). car cdr c..r of nil: nil.
+# No GC. Names: letters, digits, _ (no - or ?). Define before use,
 # (defun main () ...) is the program.
 #
 # Top:    (defun f (a :char c :char* s :word* v) body...)
@@ -105,7 +107,7 @@ L=\h\i$Z[\v]
 |let\{($v)$b\}[]
 |while [\(\m]$E[?G\x]$b[\-B\z\y\)0]
 |dotimes (\{\'w\+$E[S\t])[\(Z\1\mu\1\3\x]$b[\-n\z\y\)0]\}
-|dolist (\{\'w\+$E[S\t])\#0000\#0001[\(\mL\3?G\x(\3\4S\1]$b[\-(\3\5S\3B\z\y\)0]\}
+|dolist (\{\'w\+$E[S\t])\#0000[\(\mL\3?G\x(\3\4S\1]$b[\-D\3S\3B\z\y\)0]\}
 |and $E$n[]
 |or $E$q[]
 |$M[]
@@ -129,8 +131,8 @@ M=setq \a\i\?c$E)[s\1l\1]
 |decf \a\i)[J\1]
 |incf \a\i$E)[+\1S\1]
 |decf \a\i$E[S\t])[L\1-\3S\1]
-|push $E[S\t]\a\i)\#0004\#0000\#0001[L\4M\tL\2)\7\5L\3)\7\6L\7S\3]
-|pop \a\i)\#0000\#0001[(\1\2S\t(\1\3S\1L\4]
+|push $E[S\t]\a\i)[L\3c\2S\3]
+|pop \a\i)[L\1:\#a0S\tD\1S\1L\2]
 |$O[]
 
 # setf places
@@ -164,12 +166,13 @@ O=+$E$a
 |zerop $E)[?]
 |not $E)[?]
 |null $E)[?]
-|cons $E[S\t]$E[S\t])\#0004\#0000\#0001[L\5M\tL\2)\8\6L\4)\8\7L\8]
-|caar $E[S\j])[@\2S\t@\3]
-|cadr $E)\#0002[+\2S\t@\3S\t@\4]
-|cddr $E)\#0002[+\2S\t@\3+\2S\t@\4]
-|car $E[S\j])[@\2]
-|cdr $E)\#0002[+\2S\t@\3]
+# car cdr: op : C..R (steps from the top bit: 0 car, 1 cdr), d
+|cons $E[S\t]$E)[c\2]
+|caar $E)[:\#90]
+|cadr $E)[:\#d0]
+|cddr $E)[:\#f0]
+|car $E)[:\#a0]
+|cdr $E)[d]
 |list $l
 |rplaca $E[S\t]$E)\#0000[)\2\4L\2]
 |rplacd $E[S\t]$E)\#0001[)\2\4L\2]
@@ -193,8 +196,8 @@ Y=aref \a\i\?\C$E[S\j])[\[\1\3]
 |print "["]\u)[N]
 |print $E)[.N]
 
-# (list 1 2 3): the rest first, then cons.  as cons above
-l=)[0]|$E[S\t]$l[S\t]\#0004\#0000\#0001[L\5M\tL\2)\8\6L\4)\8\7L\8]
+# (list 1 2 3): the rest first, then cons
+l=)[0]|$E[S\t]$l[c\2]
 
 # - Binary operators. The first operand is in ACC. A simple second one (S)
 # is used where it is, else the first goes to a temp

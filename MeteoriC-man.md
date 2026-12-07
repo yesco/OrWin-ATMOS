@@ -674,6 +674,11 @@ error, until it is scaled.*
 **NOTE:** `&` works only on arrays and static structs (where it is the
 name itself): `&x` of a variable is an error. `*(p + i)`: write `p[i]`.
 
+**NOTE:** a NULL pointer reads 0: the image's startup writes 0s to
+`$00`-`$03` (sim65 loads with `$FF` everywhere). The lisp ops use it:
+car and cdr of nil (0) read nil, no test. A write through NULL breaks
+that.
+
 Examples: [`man-pointer.c`](Tests/Compiler/man-pointer.c), errors: [`man-decl-err.c`](Tests/Compiler/man-decl-err.c).
 
 ---

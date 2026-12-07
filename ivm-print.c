@@ -50,7 +50,7 @@ static void ivm_print_one(FILE *fp, const uchar *code, unsigned len, unsigned *p
 
   c = code[i];
 
-  if (c == '"' || c == '#') {             // " string, # #TIMED name
+  if (c == '"') {                         // " string
     fputc('\n', fp);
     ivm_print_str(fp, code, len, pi);
     return;
@@ -120,7 +120,7 @@ unsigned ivm_print_code_range(
     if (wrap && bol) fprintf(fp, "%04x  ", i);
     bol = 0;
 
-    if (wrap && (ch == '"' || ch == '#')) {
+    if (wrap && ch == '"') {
       ivm_print_str(fp, code, end, &i);
       bol = 1;
       continue;

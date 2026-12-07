@@ -19,7 +19,7 @@ import os, re, struct, subprocess, sys, tempfile
 ARM_ORG = 0x1000
 
 TARGETS_6502 = {
-    "sim6502": ("sim6502", "sim6502.lib", 0x0200, 0x03, 0xFD),
+    "sim6502": ("sim6502", "sim6502.lib", 0x0200, 0x05, 0xFB),
     "atmos":   ("atmos",   "atmos.lib",   0x0500, 0xE2, 0x1A),
 }
 

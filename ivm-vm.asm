@@ -40,6 +40,16 @@ ALTCODE=1
 ;.import         _malloc, _free
 .import         _ivm_zalloc, _ivm_free
 
+;;; IVM_LISP: the lisp ops c d g D : # (as ivm.c, on by default;
+;;; --asm-define IVM_NO_LISP together with ivm.c's -DIVM_NO_LISP)
+.ifndef IVM_NO_LISP
+IVM_LISP = 1
+.endif
+IVMVAR  = 2                             ; sizeof(ivmvar)
+.ifdef IVM_LISP
+.import         _ivm_cons, _ivm_colon
+.endif
+
 
 FR_RET  = 0
 FR_VAL  = 1
@@ -468,6 +478,15 @@ subvec:
 .endmacro
 
 ;;; AX= *ipc is slot → AX A=lo X=hi
+;;; AX = mem[the slot operand at Y]
+.macro  LOAD_SLOT_AX
+        lda     (_ivm_ipc),y
+        tay
+        lda     (_ivm_memhi),y
+        tax
+        lda     (_ivm_memlo),y
+.endmacro
+
 .macro  PARAX
         USEY
         ;; 21c  10 B
@@ -1851,7 +1870,12 @@ op_y:   FIXIPC                          ; ipc -> id a b
         bne     xycall                  ; (always)
 op_x:   FIXIPC                          ; ipc -> id a
         sty     savey
-        iny                             ; a
+        ;; x 0 name: #TIMED, nothing here (ACC kept)
+        lda     (_ivm_ipc),y
+        bne     :+
+        lda     #2
+        jmp     anext
+:       iny                             ; a
         lda     #2
 xycall: sta     tmp_hi                  ; (operand bytes)
         jsr     slotax                  ; the last slot argument
@@ -2189,20 +2213,81 @@ strlp:
 	jmp     pnext
 .endif	
 
-;;; #name\0  #TIMED / #pragma TIMED: the host simulator times it, here
-;;; just skip the inline name (else its letters run as ops: "%b")
+.ifdef IVM_LISP
+;;; # lisp number: ACC &= ~1 (#TIMED is x 0 name, see op_x)
 op_hash:
-	FIXIPC			; Y = 0, ipc at the name
-:	lda     (_ivm_ipc),y
-	beq     :+
-	iny
-	bne     :-		; names < 255
-:	iny			; past the 0
+        lda     _ivm_acc
+        and     #$FE
+        sta     _ivm_acc
+        jmp     xnext
+
 .if ALTCODE
-	jmp     pfixnext	; N from INY: Y >= 128 folds into ipc
-.else
-	tya
-	jmp     anext		; ipc += Y
+;;; c vv: ACC = cons(mem[vv], ACC)
+op_c:   PARAX
+        jsr     pushax                  ; car
+        lda     _ivm_acc                ; cdr
+        ldx     _ivm_acc+1
+        jsr     _ivm_cons
+        sta     _ivm_acc
+        stx     _ivm_acc+1
+        jmp     pnext
+
+;;; D vv: ACC = cdr(mem[vv])   d: ACC = cdr(ACC). No cons check
+op_D:   PARAX
+        jsr     cdrax
+        jmp     pnext
+
+op_d:   USEY
+        lda     _ivm_acc
+        ldx     _ivm_acc+1
+        jsr     cdrax
+        jmp     ynext
+
+;;; ACC = the word at AX + IVMVAR
+cdrax:  sta     tmp_lo
+        stx     tmp_hi
+        ldy     #IVMVAR
+        lda     (tmp_lo),y
+        sta     _ivm_acc
+        iny
+        lda     (tmp_lo),y
+        sta     _ivm_acc+1
+        rts
+
+;;; g oo: jump forward oo if ACC isn't a cons (...11)
+op_g:   lda     _ivm_acc
+        and     #3
+        cmp     #3
+        beq     :+
+        jmp     gyes
+:       iny                             ; a cons: past oo
+        jmp     xnext
+
+;;; : nn / : 7# vv: ACC = ivm_colon(nn, ACC, mem[vv]) (ivm.c)
+op_colon:
+        USEY
+        lda     (_ivm_ipc),y            ; nn
+        ldx     #0
+        jsr     pushax
+        lda     _ivm_acc
+        ldx     _ivm_acc+1
+        jsr     pushax
+        ldy     savey
+        lda     (_ivm_ipc),y
+        and     #$F0
+        cmp     #$70                    ; slot-set: vv
+        bne     @nop
+        inc     savey                   ; pnext: past vv too
+        iny
+        LOAD_SLOT_AX
+        jmp     @call
+@nop:   lda     #0
+        tax
+@call:  jsr     _ivm_colon
+        sta     _ivm_acc
+        stx     _ivm_acc+1
+        jmp     pnext
+.endif
 .endif
 
 ;;; ~ bitwise not
@@ -2299,15 +2384,40 @@ shrm_st:
 .endif
 
 
+;;; ` vv: &x. Here mem[] is two byte planes (slice_lo, slice_hi: the fast
+;;; way, but a slot has no word address): a runtime error, stops
+op_tick:
+        lda     #0
+        sta     tmp_lo
+@msg:   ldy     tmp_lo
+        lda     tick_msg,y
+        beq     done
+        jsr     _putchar
+        inc     tmp_lo
+        bne     @msg
+tick_msg:
+        .byte   10, "%Error: ivm-asm: no & of a variable (` op): mem[] is byte planes", 10, 0
+
 ;;; unknown: print % + op + NL, halt
 ;;; op is in X from dispatch (do not use _ivm_op)
 ;;; undefined opcodes — named aliases of op_bad
 .if ALTCODE=0
 op_dollar:                              ;; (not done: ALTCODE=1 only)
 .endif
+.ifndef IVM_LISP
 op_colon:
-
 op_D:
+op_hash:
+op_c:
+op_d:
+op_g:
+.elseif ALTCODE=0
+op_colon:
+op_D:
+op_c:
+op_d:
+op_g:
+.endif
 
                                         ;; op_R, op_T: real impl above, by op_Z
 
@@ -2319,11 +2429,8 @@ op_W:
 
 op_bslash:
 ;;; TODO: single opcode save local
-op_c:
-op_d:
 op_e:
 op_f:
-op_g:
 op_h:
 
 op_k:
@@ -2340,20 +2447,6 @@ op_x:                                   ;; (not done: ALTCODE=1 only)
 op_y:
 .endif
 op_z:
-
-;;; ` vv: &x. Here mem[] is two byte planes (slice_lo, slice_hi: the fast
-;;; way, but a slot has no word address): a runtime error, stops
-op_tick:
-        lda     #0
-        sta     tmp_lo
-@msg:   ldy     tmp_lo
-        lda     tick_msg,y
-        beq     done
-        jsr     _putchar
-        inc     tmp_lo
-        bne     @msg
-tick_msg:
-        .byte   10, "%Error: ivm-asm: no & of a variable (` op): mem[] is byte planes", 10, 0
 
 op_bad:
 	stx     tmp_lo      	; save op code

@@ -5,7 +5,7 @@
 // #included in run_ivm() with -DUSE_BTABLE.
 // 
 // Works on any compiler (no labels as values, no switch):
-//   87 op ranges, 6-7 compares for any op.
+//   89 op ranges, 6-7 compares for any op.
 //
 // GENERATED from ivm-jtable.c:
 // 
@@ -14,140 +14,142 @@
 
   if (op & 0x80) goto op_hibit;
 
-  if (op < 'Q') {
-    if (op < ';') {
-      if (op < '*') {
+  if (op < 'R') {
+    if (op < '<') {
+      if (op < '+') {
         if (op < '%') {
           if (op < '"') {
             if (op < '!') goto op_sp;
             goto op_bang;
           }
           if (op < '#') goto op_str;
-          if (op < '$') goto op_time;
+          if (op < '$') goto op_fix;
           goto op_dollar;
         }
-        if (op < '\'') {
+        if (op < '(') {
           if (op < '&') goto op_mod;
-          goto op_and;
+          if (op < '\'') goto op_and;
+          goto op_ri;
         }
-        if (op < '(') goto op_ri;
         if (op < ')') goto op_idxl;
-        goto op_idxs;
+        if (op < '*') goto op_idxs;
+        goto op_mul;
       }
-      if (op < '/') {
-        if (op < ',') {
-          if (op < '+') goto op_mul;
-          goto op_add;
+      if (op < '0') {
+        if (op < '-') {
+          if (op < ',') goto op_add;
+          goto op_wi;
         }
-        if (op < '-') goto op_wi;
         if (op < '.') goto op_sub;
-        goto op_dot;
+        if (op < '/') goto op_dot;
+        goto op_div;
       }
-      if (op < '8') {
-        if (op < '0') goto op_div;
+      if (op < '9') {
         if (op < '1') goto op_0;
-        goto op_17;
+        if (op < '8') goto op_17;
+        goto op_8;
       }
-      if (op < '9') goto op_8;
       if (op < ':') goto op_9;
-      goto op_colon;
+      if (op < ';') goto op_colon;
+      goto op_semi;
     }
-    if (op < 'F') {
-      if (op < '@') {
-        if (op < '=') {
-          if (op < '<') goto op_semi;
-          goto op_lt;
+    if (op < 'G') {
+      if (op < 'A') {
+        if (op < '>') {
+          if (op < '=') goto op_lt;
+          goto op_eq;
         }
-        if (op < '>') goto op_eq;
         if (op < '?') goto op_gt;
-        goto op_not;
+        if (op < '@') goto op_not;
+        goto op_at;
       }
-      if (op < 'C') {
-        if (op < 'A') goto op_at;
+      if (op < 'D') {
         if (op < 'B') goto op_A;
-        goto op_B;
+        if (op < 'C') goto op_B;
+        goto op_C;
       }
-      if (op < 'D') goto op_C;
       if (op < 'E') goto op_D;
-      goto op_E;
+      if (op < 'F') goto op_E;
+      goto op_F;
     }
-    if (op < 'K') {
-      if (op < 'H') {
-        if (op < 'G') goto op_F;
-        goto op_G;
+    if (op < 'L') {
+      if (op < 'I') {
+        if (op < 'H') goto op_G;
+        goto op_H;
       }
-      if (op < 'I') goto op_H;
       if (op < 'J') goto op_I;
-      goto op_J;
+      if (op < 'K') goto op_J;
+      goto op_K;
     }
-    if (op < 'N') {
-      if (op < 'L') goto op_K;
+    if (op < 'O') {
       if (op < 'M') goto op_L;
-      goto op_M;
+      if (op < 'N') goto op_M;
+      goto op_N;
     }
-    if (op < 'O') goto op_N;
     if (op < 'P') goto op_O;
-    goto op_P;
+    if (op < 'Q') goto op_P;
+    goto op_Q;
   }
-  if (op < 'i') {
-    if (op < 0x5C) {
-      if (op < 'V') {
-        if (op < 'S') {
-          if (op < 'R') goto op_Q;
-          goto op_R;
+  if (op < 'h') {
+    if (op < ']') {
+      if (op < 'W') {
+        if (op < 'T') {
+          if (op < 'S') goto op_R;
+          goto op_S;
         }
-        if (op < 'T') goto op_S;
         if (op < 'U') goto op_T;
-        goto op_U;
+        if (op < 'V') goto op_U;
+        goto op_V;
       }
-      if (op < 'Y') {
-        if (op < 'W') goto op_V;
+      if (op < 'Z') {
         if (op < 'X') goto op_W;
-        goto op_X;
+        if (op < 'Y') goto op_X;
+        goto op_Y;
       }
-      if (op < 'Z') goto op_Y;
       if (op < '[') goto op_Z;
-      goto op_bidxl;
+      if (op < 0x5C) goto op_bidxl;
+      goto op_unk;
     }
-    if (op < 'a') {
-      if (op < '^') {
-        if (op < ']') goto op_unk;
-        goto op_bidxs;
+    if (op < 'b') {
+      if (op < '_') {
+        if (op < '^') goto op_bidxs;
+        goto op_xor;
       }
-      if (op < '_') goto op_xor;
       if (op < '`') goto op__;
-      goto op_addr;
+      if (op < 'a') goto op_addr;
+      goto op_sidxl;
     }
     if (op < 'e') {
-      if (op < 'b') goto op_sidxl;
       if (op < 'c') goto op_sidxs;
-      goto op_unk;
+      if (op < 'd') goto op_c;
+      goto op_d;
     }
     if (op < 'f') goto op_e;
     if (op < 'g') goto op_f;
-    goto op_unk;
+    goto op_g;
   }
-  if (op < 'u') {
-    if (op < 'n') {
-      if (op < 'k') {
-        if (op < 'j') goto op_bi;
-        goto op_bj;
+  if (op < 't') {
+    if (op < 'm') {
+      if (op < 'j') {
+        if (op < 'i') goto op_unk;
+        goto op_bi;
       }
+      if (op < 'k') goto op_bj;
       if (op < 'l') goto op_k;
-      if (op < 'm') goto op_l;
-      goto op_m;
+      goto op_l;
     }
-    if (op < 'r') {
+    if (op < 'q') {
+      if (op < 'n') goto op_m;
       if (op < 'o') goto op_n;
-      if (op < 'q') goto op_unk;
-      goto op_q;
+      goto op_unk;
     }
+    if (op < 'r') goto op_q;
     if (op < 's') goto op_r;
-    if (op < 't') goto op_s;
-    goto op_t;
+    goto op_s;
   }
   if (op < 'z') {
     if (op < 'w') {
+      if (op < 'u') goto op_t;
       if (op < 'v') goto op_u;
       goto op_v;
     }

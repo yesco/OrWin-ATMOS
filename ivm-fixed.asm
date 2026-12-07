@@ -30,6 +30,16 @@ TRACE=0
 .import         _putchar, _getchar
 .import         _ivm_zalloc, _ivm_free
 
+;;; IVM_LISP: the lisp ops c d g D : # (as ivm.c, on by default;
+;;; --asm-define IVM_NO_LISP together with ivm.c's -DIVM_NO_LISP)
+.ifndef IVM_NO_LISP
+IVM_LISP = 1
+.endif
+IVMVAR  = 2                             ; sizeof(ivmvar)
+.ifdef IVM_LISP
+.import         _ivm_cons, _ivm_colon
+.endif
+
 FR_RET  = 0
 FR_VAL  = 1
 FR_PREV = 2
@@ -918,16 +928,103 @@ op_F:
         sta     MEM_HI_BASE,x
         jmp     pnext
 
-;;; # name\0  skip zero-terminated string
-;;; # name\0  skip zero-terminated string
+.ifdef IVM_LISP
+;;; # lisp number: ACC &= ~1 (#TIMED is x 0 name, see op_x)
 op_hash:
-        FIXIPC
-:       lda     (_ivm_ipc),y
-        beq     :+
+        lda     _ivm_acc
+        and     #$FE
+        sta     _ivm_acc
+        NEXT
+
+;;; c vv: ACC = cons(mem[vv], ACC)
+op_c:   sty     savey               ; Y at operand; pnext skips it
+        lda     (_ivm_ipc),y
+        tax
+        lda     MEM_LO_BASE,x
+        pha
+        lda     MEM_HI_BASE,x
+        tax
+        pla
+        jsr     pushax              ; car
+        lda     _ivm_acc            ; cdr
+        ldx     _ivm_acc+1
+        jsr     _ivm_cons
+        sta     _ivm_acc
+        stx     _ivm_acc+1
+        jmp     pnext
+
+;;; D vv: ACC = cdr(mem[vv])   d: ACC = cdr(ACC). No cons check
+op_D:   sty     savey
+        lda     (_ivm_ipc),y
+        tax
+        lda     MEM_HI_BASE,x
+        sta     tmp_hi
+        lda     MEM_LO_BASE,x
+        jsr     cdrat
+        jmp     pnext
+
+op_d:   sty     savey               ; Y at the next op
+        lda     _ivm_acc+1
+        sta     tmp_hi
+        lda     _ivm_acc
+        jsr     cdrat
+        jmp     ynext
+
+;;; ACC = the word at tmp_hi:A + IVMVAR
+cdrat:  sta     tmp_lo
+        ldy     #IVMVAR
+        lda     (tmp_lo),y
+        sta     _ivm_acc
         iny
-        bne     :-
-:       iny
-        FIXIPC                      ; Y may be large: re-base
+        lda     (tmp_lo),y
+        sta     _ivm_acc+1
+        rts
+
+;;; g oo: jump forward oo if ACC isn't a cons (...11)
+op_g:   lda     _ivm_acc
+        and     #3
+        cmp     #3
+        beq     :+
+        jmp     op__
+:       iny                         ; a cons: past oo
+        NEXT
+
+;;; : nn / : 7# vv: ACC = ivm_colon(nn, ACC, mem[vv]) (ivm.c)
+op_colon:
+        sty     savey
+        lda     (_ivm_ipc),y        ; nn
+        ldx     #0
+        jsr     pushax
+        lda     _ivm_acc
+        ldx     _ivm_acc+1
+        jsr     pushax
+        ldy     savey
+        lda     (_ivm_ipc),y
+        and     #$F0
+        cmp     #$70                ; slot-set: vv
+        bne     @nop
+        inc     savey               ; pnext: past vv too
+        iny
+        lda     (_ivm_ipc),y
+        tay
+        lda     MEM_LO_BASE,y
+        ldx     MEM_HI_BASE,y
+        jmp     @call
+@nop:   lda     #0
+        tax
+@call:  jsr     _ivm_colon
+        sta     _ivm_acc
+        stx     _ivm_acc+1
+        jmp     pnext
+.endif
+
+;;; x 0 name: #TIMED, nothing here (ACC kept). Other x: not ported
+op_x:
+        lda     (_ivm_ipc),y
+        beq     :+
+        jmp     op_bad
+:       iny                         ; past 0 and the name's slot
+        iny
         NEXT
 
 ;;; "  print string at ipc until 0
@@ -1388,18 +1485,20 @@ op_m_page:
 ;;; Not yet ported (code exists in ivm-vm.asm; needs param rewrite)
 ;;; ------------------------------------------------------------
 op_V:           ; memmove
-op_x:           ; call with 1 arg
 op_y:           ; call with 2 args
+.ifndef IVM_LISP
+op_hash:
 op_colon:
 op_D:
+op_c:
+op_d:
+op_g:
+.endif
                 ; op_R, op_T: real impl below, before op_del
 op_W:
 op_bslash:
-op_c:
-op_d:
 op_e:
 op_f:
-op_g:
 op_h:
 op_k:
 op_o:

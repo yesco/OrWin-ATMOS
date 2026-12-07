@@ -223,14 +223,19 @@ JIT / IMAGE STATE
     sim65 file (memory starts zeroed; also no bss zeroing then).
   - Zero page:
       sim65:
-        $00-$01   NULL: 00 00 (_ivmlib_start; also ivm.c's main)
-        $02-$03   CSP: cc65's sp, sim65's arg pointer (header byte 7);
-                  zp from $02 in mklib and sim6502.cfg
-        $04-$09   ivm-lib: ptr1 ptr2 tmp3 tmp4 (tmp1/2 sreg: aliases)
-        $0A-$F9   -z mem[] (from _ivmlib_zplo, below zptop $FA)
+        $00-$03   NULL, nil's car cdr: 0s (_ivmlib_start; also
+                  ivm.c's main). Lisp: (car nil) (cdr nil) read nil,
+                  no test
+        $04       ivm-lib's zp03 hack: (zp03),Y with $03 = 0, $04 the
+                  page (the print loop)
+        $05-$06   CSP: cc65's sp, sim65's arg pointer (header byte 7);
+                  zp from $05 in mklib and sim6502.cfg
+        $07-$0C   ivm-lib: ptr1 ptr2 tmp3 tmp4 (tmp1/2 sreg: aliases)
+        $0D-$F9   -z mem[] (from _ivmlib_zplo, below zptop $FA)
         $FC-$FF   JIT: array element pointer, scratch (tmp1 tmp2)
       Atmos:
-        $00-$01   NULL: 00 00 (the ROM / BASIC don't use $00-$0B)
+        $00-$03   NULL, nil's car cdr: 0s (the ROM / BASIC don't use
+                  $00-$0B); $04: the zp03 hack's page
         $E2-$FB   ivm-lib: cc65's zero page (zeropage.inc)
         $FC-$FF   JIT, as sim65
     pvio: a static arg frame, no C stack.

@@ -53,19 +53,20 @@
 ;;;
 ;;;   sim65: never returns to the C program (in place: ivmlib_load
 ;;;     jumps; -o image: exit), so all zp is ours:
-;;;       $00-$01  NULL: 00 00 (_ivmlib_start). A NULL pointer read
-;;;                gives 0, as lisp's (cdr nil) is nil
-;;;       $02      1  zp01's high byte: see zp01 below
-;;;       CSP      2  sim65's arg pointer (header byte 7, $03: zp from
+;;;       $00-$03  NULL, nil's car and cdr: 00 00 00 00 (_ivmlib_start:
+;;;                sim65 loads with $FF everywhere). A NULL pointer read
+;;;                gives 0, (car nil) (cdr nil) nil
+;;;       $04      1  zp03's high byte: see zp03 below
+;;;       CSP      2  sim65's arg pointer (header byte 7, $05: zp from
 ;;;                   mklib and sim6502.cfg, moved up to make room for
-;;;                   $02 above): set to pvframe before each call, no
+;;;                   $00-$04 above): set to pvframe before each call, no
 ;;;                   C stack kept
 ;;;       ZP_LIB   6  ptr1 ptr2 tmp3/tmp4 (tmp1/tmp2, sreg: aliases)
 ;;;     -z mem[] must stay above (ivm.c checks _ivmlib_zplo).
 ;;;   atmos: the in-process run returns to C, and the ROM owns low zp:
 ;;;     cc65's own scratch (zeropage.inc), the one place known free.
-;;;     $00-$01: NULL, 00 00 as on sim65 (the ROM / BASIC don't use
-;;;     $00-$0B); $02 is free there too, nothing claims it.
+;;;     $00-$03: NULL and nil, 00s as on sim65 (the ROM / BASIC don't
+;;;     use $00-$0B); $04 is free there too, nothing claims it.
 
 
 ;;; MEMORY MAP
@@ -78,17 +79,18 @@
 ;;; ZERO PAGE
 ;;; ---------
 ;;;   zero page (sim65; the Atmos: cc65's zeropage.inc names, ROM-free)
-;;;     $00-$01  2  NULL: 00 00 (_ivmlib_start); zp01's low byte
-;;;     $02      1  zp01+1: the generic string loop's page (not PV_WRITE)
+;;;     $00-$03  4  NULL, nil's car cdr: 00s (_ivmlib_start); $03 is
+;;;                 zp03's low byte
+;;;     $04      1  zp03+1: the generic string loop's page (not PV_WRITE)
 ;;; 
-;;;     CSP      2  $03-$04 sim65's arg pointer: = pvframe a call
+;;;     CSP      2  $05-$06 sim65's arg pointer: = pvframe a call
 ;;; 
-;;;     ptr1     2  $05 a pointer: strings (start), putn (the number),
+;;;     ptr1     2  $07 a pointer: strings (start), putn (the number),
 ;;;                 malloc, div (remainder), x / y a0 (sargs' copy)
-;;;     ptr2     2  $07 a pointer: strwrite (the scan, the 0), mul, div
+;;;     ptr2     2  $09 a pointer: strwrite (the scan, the 0), mul, div
 ;;;                 (divisor), malloc, x / y a1
-;;;     tmp3     1  $09 AX kept (" P putn), mul result, mod flag, x y a2
-;;;     tmp4     1  $0A (tmp1 tmp2: their aliases)
+;;;     tmp3     1  $0B AX kept (" P putn), mul result, mod flag, x y a2
+;;;     tmp4     1  $0C (tmp1 tmp2: their aliases)
 ;;; 
 ;;;     JT       2  $FE-$FF the JIT's scratch: mul div mod's 1st operand
 ;;; 
@@ -161,14 +163,14 @@
 ;;; JIT scratch word (ivm-jit.c tmp1/tmp2): first operand of opmul/opdiv/opmod
 JT = $FE
 
-;;; A pointer whose low byte never needs setting: it's fixed at $01,
-;;; the second half of the NULL pair _ivmlib_start zeroes ($00/$01,
-;;; both targets) and nothing here ever writes - only (zp01),Y ever
-;;; reads it, same as a NULL C pointer would. Only zp01+1 ($02, free
+;;; A pointer whose low byte never needs setting: it's fixed at $03,
+;;; the last of the NULL / nil bytes _ivmlib_start zeroes ($00-$03,
+;;; both targets) and nothing here ever writes - only (zp03),Y ever
+;;; reads it, same as a NULL C pointer would. Only zp03+1 ($04, free
 ;;; on both targets - see CSP below for sim6502) is ours to write:
 ;;; one byte less to set per read than a pointer with both bytes of
 ;;; its own. Used by _opprintstr/_opputs's shared print loop.
-zp01 = $01
+zp03 = $03
 
 
 ;;;  TODO: the compiler, either if native or ot
@@ -198,8 +200,8 @@ zp01 = $01
         CSP = sp
 .endif
 
-        ;; lib scratch: our own, after zp01+1, CSP ($03/$04; $00/$01: NULL)
-        ZP_LIB  = $05
+        ;; lib scratch: our own, after zp03+1, CSP ($05/$06; $00-$03: NULL)
+        ZP_LIB  = $07
         ZP_LIBN = 6
         ptr1    = ZP_LIB                ;; pointer: puts, load, div, malloc
         ptr2    = ZP_LIB+2              ;; pointer: load, mul, div, malloc
@@ -210,7 +212,7 @@ zp01 = $01
         sreg    = ptr2                  ;; (unused: cc65's name)
 
         .assert CSP+2 <= ZP_LIB || CSP >= ZP_LIB+ZP_LIBN, lderror, "ivm-lib: CSP inside ZP_LIB"
-        .assert CSP > zp01+1, lderror, "ivm-lib: CSP below zp01 - mklib's zp start moved?"
+        .assert CSP > zp03+1, lderror, "ivm-lib: CSP below zp03 - mklib's zp start moved?"
 .elseif .defined(__ATMOS__)
         .include "zeropage.inc"
         ROM_PRCHR  = $0238              ;; ROM 1.1: print char in X
@@ -428,12 +430,15 @@ _ivmlib_zpdst = * - 1
 
 ;;; SIM 9 B, ATMOS 4 B
 _ivmlib_start:
-;;; SIM 11 B, ATMOS 9 B
+;;; SIM 15 B, ATMOS 13 B
 
-        ;; NULL: 00 00 ($00-$0B: not used by the ROM / BASIC)
+        ;; NULL, nil's car cdr: 0s (sim65 loads with $FF everywhere;
+        ;; $00-$0B: not used by the Atmos ROM / BASIC)
         ldx     #0
         stx     $00
         stx     $01
+        stx     $02
+        stx     $03
 
 .ifdef SIM
 
@@ -734,7 +739,7 @@ _opputs:
 ;;; so nothing here adds it by hand.
 ;;;
 ;;; The loop stops at the terminator without printing it, leaving its
-;;; address in Y/zp01+1. Pushing that pair and falling into RTS resumes
+;;; address in Y/zp03+1. Pushing that pair and falling into RTS resumes
 ;;; one byte further - right after the terminator - using RTS's own +1
 ;;; instead of an explicit add.
 ;;;
@@ -749,13 +754,13 @@ _opprintstr:
         pla
         tay
         pla
-        sta     zp01+1
+        sta     zp03+1
 
         ;; print up to, not including, the 0
         jsr     _opputs_loop
 
         ;; push the 0's address; RTS below resumes right after it
-        lda     zp01+1
+        lda     zp03+1
         pha
         tya
         pha
@@ -780,10 +785,10 @@ _opputs:
         sta     tmp3
         stx     tmp4
         tay
-        stx     zp01+1
+        stx     zp03+1
 
         ;; NULL: nothing to print
-        ora     zp01+1
+        ora     zp03+1
         beq     retax
 
         ;; AX itself, not one byte early (unlike _opprintstr above)
@@ -800,11 +805,11 @@ _opputs_loop:
 ;;; 15 B
         iny
         bne     _opputs_read
-        inc     zp01+1
+        inc     zp03+1
 _opputs_read:
-        ;; zp01's low byte needs no setting, ever: see its docs above
+        ;; zp03's low byte needs no setting, ever: see its docs above
         ;; (where ZP_LIB is defined) for why it's always 0 already.
-        lda     (zp01),y
+        lda     (zp03),y
         beq     retax                   ;; stop before printing the 0
         jsr     _opputchar
         jmp     _opputs_loop
@@ -846,7 +851,7 @@ NUMBUFN = 6                             ;; of the stack page
 
 ;;; ===== PADDING (sim65 only): for _opputnum's digit loop ============
 ;;;
-;;; 13 B, never run (NOPs). Keeps _opputnum's division loop, @bit ..
+;;; 9 B, never run (NOPs). Keeps _opputnum's division loop, @bit ..
 ;;; bne @bit (16 turns a digit), in one page: across $0300 its bne
 ;;; costs +1 c a turn (test-io-putn: +5.6%).
 ;;;
@@ -856,8 +861,9 @@ NUMBUFN = 6                             ;; of the stack page
 ;;;
 ;;; When cut 1 changes, mklib warns "_opputnum: its loop crosses a
 ;;; page": re-size this from the real link (a60fc79: 11; 2026-12-03 13:
-;;; cut 1 -2 B, retax merged into _opprintstr's end)
-        .res    13, $EA
+;;; cut 1 -2 B, retax merged into _opprintstr's end; 2026-12-06 9:
+;;; _ivmlib_start +4 B, zeroes $00-$03)
+        .res    9, $EA
 ;;; ===== /PADDING ======================================================
 
 

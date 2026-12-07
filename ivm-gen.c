@@ -1291,13 +1291,13 @@ static void gen_fixipc(void) {
     op = *a;
     n = ivm_oplen(a);
     if (!n) n = 1;
-    k = (op == '"' || op == '#') ? 1 : n;   // re-base on their 1st byte
+    k = op == '"' ? 1 : n;                 // re-base on its 1st byte
     if (c + k > FIX_RUN) {
       fix_ins[fix_n++] = pc;
       c = 0;
     }
     c += k;
-    if (op == '"' || op == '#' || op >= 0xc0 || op == OP_DEL) c = 1;
+    if (op == '"' || op >= 0xc0 || op == OP_DEL) c = 1;
   }
   if (!fix_n) return;
   if (bin_ptr + fix_n > MAX_BIN_LEN)

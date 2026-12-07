@@ -22,6 +22,7 @@
 //
 // Every relative jump: target = (offset of the rel byte) + 1 +- rel
 //   G  rel           if ACC > 0 forward
+//   g  rel           if ACC isn't a cons forward
 //   _  rel           forward, always (ACC kept)
 //   B  rel           back
 //   t  slot lim rel  FOR (<=): past body when done (forward)
@@ -43,7 +44,8 @@
 //   NEW   new value           UNDEF don't rely on it (impls differ)
 //
 //   in  out    ops
-//   -   KEEP   ' ' DEL B O N W Y Z # (#TIMED: JIT on the host sim only)
+//   -   KEEP   ' ' DEL B O N W Y Z
+//   in  NEW    # (ACC & ~1)
 //   -   KEEP   R vec nn fsz (the save)
 //   in  KEEP   S(+SLOT) ! , w s ) ] b m . P E zjp X(returns it)
 //   -   SLOT   L <32 C(dst) U(1st) I J i j H
@@ -83,7 +85,7 @@
 
 static const uchar ivm_optab[96] = {
   // ' '   !    "    #    $    %    &    '
-  _A0, _S1, _SP, _SP, _S1, _S1, _S1, _S1,
+  _A0, _S1, _SP, _A0, _S1, _S1, _S1, _S1,
   //  (    )    *    +    ,    -    .    /
   _S2, _S2, _S1, _S1, _S1, _S1, _A0, _S1,
   //  0    1    2    3    4    5    6    7
@@ -91,7 +93,7 @@ static const uchar ivm_optab[96] = {
   //  8    9    :    ;    <    =    >    ?
   _A0, _A0, _SP, _A0, _S1, _S1, _S1, _A0,
   //  @    A    B    C    D    E    F    G
-  _S1, _S3, _BK, _S2, _SP, _A0, _S1, _FW,
+  _S1, _S3, _BK, _S2, _S1, _A0, _S1, _FW,
   //  H    I    J    K    L    M    N    O
   _S1, _S1, _S1, _A0, _S1, _S1, _A0, _D1,
   //  P    Q    R    S    T    U    V    W
@@ -99,7 +101,7 @@ static const uchar ivm_optab[96] = {
   //  X    Y    Z    [   bsl   ]    ^    _
   _A0, _S1, _S1, _S2, _SP, _S2, _S1, _FW,
   //  `    a    b    c    d    e    f    g
-  _S1, _S2, _S2, _SP, _SP, _A3, _A3, _SP,
+  _S1, _S2, _S2, _S1, _A0, _A3, _A3, _FW,
   //  h    i    j    k    l    m    n    o
   _SP, _S1, _S1, _SP, _S1, _S2, _BK, _SP,
   //  p    q    r    s    t    u    v    w
@@ -122,9 +124,13 @@ static word ivm_oplen(const uchar *p) {
 
   // R vec nn fsz: save vec's frame;  R vec|0x80 (|0xC0): the call
   if (*p == 'R') return p[1] & 0x80 ? 2 : 4;
-  if (*p != '"' && *p != '#') return 0;
 
-  // inline string: " bytes... 0   (# name... 0: #TIMED)
+  // : nn (C...R and the rest), : 7# vv (slot-set)
+  // TODO: vv isn't in the slot mask: a remap misses it
+  if (*p == ':') return (p[1] & 0xf0) == 0x70 ? 3 : 2;
+  if (*p != '"') return 0;
+
+  // inline string: " bytes... 0
   for (n = 1; p[n]; n++)
     ;
   return n + 1;

@@ -686,6 +686,7 @@ static word  lc_tdest;
 #define _SEC    "\x38"
 #define _LDX    "\xAE"
 #define _LDXN   "\xA2"
+#define _ANDN   "\x29"
 #define _LDYN   "\xA0"
 #define _ORAZ   "\x05"
 #define _PHA    "\x48"
@@ -1338,6 +1339,11 @@ static word  lc_libtop;        // the highest lib routine a JSR went to
 #ifdef JIT_TAIL_PHA
 static word  lc_tail_sub;      // the shared tail-unstack routine; 0xffff: unused
 #endif
+static word  lc_apply_jmp;     // e f: JMP (tmp1), 0xffff: unused
+static word  lc_apply_ptab;    // ... each vector's first earlier param's address
+static word  lc_apply_vtab;    // ... each vector's entry: out[] offset (filled at the end)
+static word  lc_cons;          // c's routine, 0xffff: unused (emit_cons_sub)
+static word  lc_conscar;       // ... its car (the caller stores it)
 // main's global inits done at JIT time (init_fold): into lc_initmem,
 // the mem[] the program starts with (the -o image, the simulator's); 0: not
 static word *lc_initmem;
@@ -1506,6 +1512,9 @@ static int r_live(word from, uchar s, uchar pfp) {
     if (op == ';') { if (s == (uchar)(lc_cur_frame + FR_VAL)) return 1; continue; }
     if ((op == 'T' || (op == 'R' && (lc_code[pc + 1] & 0x80))) &&
         s > pfp + FR_ACC && s <= pfp + FR_ACC + 8) return 1;
+    if ((op == 'e' || op == 'f') && lc_fbase &&
+        s > lc_fbase[lc_code[pc + 2]] + FR_ACC &&
+        s <= lc_fbase[lc_code[pc + 2]] + FR_ACC + 8) return 1;
     w = (uchar)(strchr("SZYsC", op) != 0);          // its first: written
     IVM_EACH_SLOT(lc_code + pc, q,
       if (w) w = 0; else if (*q == s) return 1);
@@ -1929,12 +1938,10 @@ static const JitRule jit_rules[] = {
     R_LD1 _JSR L_MULDIV),
   // " text 0: print it (JSR + the string inline; A X kept)
   RULE('"', 0, 0, _JSR L_PRINTSTR R_STR),
-  // # name 0: #TIMED. Host sim: JSR to a trap that prints the cycles
-  // since the last one (A X Y kept), else nothing at all
-#ifdef HOSTSIM
-  RULE('#', G_SIM, 0, _JSR L_TIMED R_STR),
+#ifdef IVM_LISP
+  // #: a lisp number, ACC & ~1 (#TIMED is x 0 name: case 'x')
+  RULE('#', 0, R_NEED | R_AX, _ANDN "\xFE"),
 #endif
-  RULE('#', 0, 0, ""),
   // m ptr val: memset(mem[ptr], val, ACC). A pending count stays pending.
   // 1..256: inline (LDY #n: 256 is 0, DEY wraps); else opmemset: its STA
   // operand = ptr + X * 256 (the last page), Y = count lo, X = count hi
@@ -2336,6 +2343,161 @@ static void emit_tpl(const uchar *t, uchar len, const uchar *p, uchar op) {
 }
 static int jit_rule(uchar op, const uchar *p) { return jit_rule_k(op, op, p); }
 
+// e f: Y = 2 * the vector in mem[v] (its index in the word tables)
+static void emit_apply_y(uchar v) {
+  if (is_const(v)) { em2(LDYN, (uchar)((const_val(v) & 0x3f) << 1)); return; }
+  emop2(LDA, slotlo(v)); em2(ANDN, 0x3f); em(ASLA); em(TAY);
+}
+
+#ifdef IVM_LISP
+// ---- lisp ops (ivm.c IVM_LISP) -----------------------------------------
+// A cons: 2 words, car cdr, its address ...11 (ivm.c ivm_cons)
+#define JW         2                      // the 6502's word: cdr's offset
+#define CONS_TAG   3                      // address & 3 == 3: a cons
+#define LISP_STEPS 15                     // max car / cdr steps of one op
+#define CONS_BLOCK 128                    // emit_cons_sub's block
+#define CONS_N     ((CONS_BLOCK - CONS_TAG) / (2 * JW))   // its cells: 31
+
+// AX = the word at AX + off (tmp1 / tmp2 = AX). Y lost
+static void emit_word_at(uchar off) {
+  em2(STAZ, tmp1); em2(STXZ, tmp2);
+  em2(LDYN, (uchar)(off + 1)); em2(LDAIY, tmp1); em(TAX);
+  em(DEY); em2(LDAIY, tmp1);
+}
+
+// c's routine: AX = cdr, lc_conscar = car -> AX = the cell (...11, as
+// ivm.c ivm_cons), 0: no memory. The cells come from a block of
+// CONS_BLOCK bytes (_opmalloc: even, zeroed), up from its first ...11.
+// Emitted once, before the code (reached only by JSR): its variables
+// (car cdr next left) in the image, then the entry.
+//
+// Returns: its entry
+static word emit_cons_sub(void) {
+  word car = (word)(lc_out_org + lc_at), cdr = (word)(car + JW),
+       next = (word)(cdr + JW), left = (word)(next + JW),
+       r = rule_ref(LIB_MALLOC), at, have, out, nc;
+  uchar i;
+
+  for (i = 0; i < 3 * JW + 1; i++) em(0);
+  at = (word)(lc_out_org + lc_at);
+  ema(STA, cdr); ema(STX, (word)(cdr + 1));
+
+  // a new block when the last one is used up (AX = 0: no memory)
+  ema(LDA, left); have = emrel(BNE);
+  em2(LDAN, CONS_BLOCK); em2(LDXN, 0);
+  if (r > lc_libtop) lc_libtop = r;          // the lib the image needs
+  ema(JSR, r);
+  em2(CPXN, 0); out = emrel(BEQ);            // never on page 0
+  em2(ORAN, CONS_TAG);                       // even: + 1 or + 3
+  ema(STA, next); ema(STX, (word)(next + 1));
+  em2(LDAN, CONS_N); ema(STA, left);
+
+  // the cell: car cdr
+  empatch(have);
+  ema(DEC_, left);
+  ema(LDA, next); em2(STAZ, tmp1); ema(LDX, (word)(next + 1)); em2(STXZ, tmp2);
+  em2(LDYN, 0);
+  for (i = 0; i < 2 * JW; i++) {
+    ema(LDA, (word)((i < JW ? car : cdr) + (i & 1)));
+    em2(STAIY, tmp1);
+    if (i + 1 < 2 * JW) em(INY);
+  }
+
+  // the next one, AX = this (X: its hi already)
+  em2(LDAZ, tmp1); em(CLC); em2(ADCN, 2 * JW); ema(STA, next);
+  nc = emrel(BCC); ema(INC_, (word)(next + 1)); empatch(nc);
+  em2(LDAZ, tmp1);
+  empatch(out);
+  em(RTS);
+
+  lc_conscar = car;
+  return at;
+}
+
+// The car / cdr steps on AX: no cons test, nil's car and cdr are the
+// 0s at $00-$03 (ivm-lib.asm _ivmlib_start).
+//   cdr   n steps: 0 car, 1 cdr
+//   n     how many
+static void emit_lisp_steps(const uchar *cdr, uchar n) {
+  uchar i;
+
+  for (i = 0; i < n; i++) emit_word_at((uchar)(cdr[i] ? JW : 0));
+}
+
+// : nn (: 7# vv), as ivm.c ivm_colon. p: at nn
+static void emit_colon(const uchar *p) {
+  uchar b = p[0], n = b & 0xf, cdr[LISP_STEPS], k = 0, i;
+
+  // C....R: the steps from the top bit down, to the sentinel
+  if (b & 0x80) {
+    for (b = (uchar)(b << 1); b & 0x7f; b = (uchar)(b << 1))
+      cdr[k++] = (uchar)(b >> 7);
+    acc_need();
+    emit_lisp_steps(cdr, k);
+    acc_ax();
+    return;
+  }
+
+  switch (b >> 4) {
+
+  // add#: + n, 0: - 1
+  case 1:
+    acc_need();
+    if (n) { em(CLC); em2(ADCN, n); em2(BCC, 1); em(INX); }
+    else { em(SEC); em2(SBCN, 1); em2(BCS, 1); em(DEX); }
+    acc_ax();
+    return;
+
+  // shr# shl#: hi in tmp2
+  case 2: case 3:
+    acc_need();
+    if (n) {
+      em2(STXZ, tmp2);
+      for (i = 0; i < n; i++)
+        if (b >> 4 == 2) { em2(LSRZ, tmp2); em(RORA); }
+        else { em(ASLA); em2(ROLZ, tmp2); }
+      em2(LDXZ, tmp2);
+    }
+    acc_ax();
+    return;
+
+  // nth#: n cdrs then car; nthcdr#: n cdrs (past the end: nil)
+  case 4: case 5:
+    for (i = 0; i < n; i++) cdr[i] = 1;
+    cdr[n] = 0;
+    acc_need();
+    emit_lisp_steps(cdr, (uchar)(b >> 4 == 4 ? n + 1 : n));
+    acc_ax();
+    return;
+
+  // slot-get#: the word n
+  case 6:
+    acc_need();
+    emit_word_at((uchar)(n * JW));
+    acc_ax();
+    return;
+
+  // slot-set# vv: the word n of mem[vv] = ACC (kept)
+  case 7:
+    acc_need();
+    if (is_const(p[1])) {
+      em2(LDYN, (uchar)const_val(p[1])); em2(STYZ, tmp1);
+      em2(LDYN, (uchar)(const_val(p[1]) >> 8)); em2(STYZ, tmp2);
+    } else {
+      emop2(LDY, slotlo(p[1])); em2(STYZ, tmp1);
+      emop2(LDY, slothi(p[1])); em2(STYZ, tmp2);
+    }
+    em2(LDYN, (uchar)(n * JW)); em2(STAIY, tmp1);
+    em(INY); em(PHA); em(TXA); em2(STAIY, tmp1); em(PLA);
+    acc_keep();
+    return;
+  }
+
+  // 0#: nothing yet (as the VM)
+  acc_keep();
+}
+#endif
+
 // main's vector, if main runs once: _start's call (the first call op from
 // lc_main_bc) is the only call of it, and no jump goes to its start. 0xff:
 // not so
@@ -2517,6 +2679,46 @@ static word ivm_jit1(const uchar *code, word code_len,
   }
   #endif
 
+  // APPLY (e f), only if used, reached only by JSR / LDA abs,Y:
+  //   JMP (tmp1)    e's call to the vector's entry (from the table above)
+  //   a word each   the vector's first earlier param (frame + FR_ACC + 1)
+  {
+    word si, sn;
+    uchar apply_used = 0;
+    for (si = 0; si < code_len; si += sn) {
+      sn = ivm_oplen(code + si);
+      if (!sn) sn = 1;
+      if (code[si] == 'e' || code[si] == 'f') { apply_used = 1; break; }
+    }
+    lc_apply_jmp = lc_apply_ptab = lc_apply_vtab = 0xffff;
+    if (apply_used) {
+      lc_apply_jmp = (word)(lc_out_org + lc_at);
+      em(JMPI); em(tmp1); em(0);
+      lc_apply_ptab = (word)(lc_out_org + lc_at);
+      for (i = 0; i < ncall; i++) {
+        word a = frame_base ? slotlo((uchar)(frame_base[i] + FR_ACC + 1)) : 0;
+        em((uchar)a); em((uchar)(a >> 8));
+      }
+      // the entries: a copy of the vector table (its word 0 becomes the
+      // startup JMP's operand: main, not vector 0)
+      lc_apply_vtab = lc_at;
+      for (i = 0; i < ncall; i++) { em(0); em(0); }
+    }
+  }
+
+  // c's routine, only if used (reached only by JSR)
+  lc_cons = 0xffff;
+  #ifdef IVM_LISP
+  {
+    word si, sn;
+    for (si = 0; si < code_len; si += sn) {
+      sn = ivm_oplen(code + si);
+      if (!sn) sn = 1;
+      if (code[si] == 'c') { lc_cons = emit_cons_sub(); break; }
+    }
+  }
+  #endif
+
   p = code;
   end = code + code_len;
 
@@ -2588,14 +2790,14 @@ static word ivm_jit1(const uchar *code, word code_len,
 
     // element cache: drop it at joins, calls ($C0+), jumps (n B k),
     // sys calls (x y z), returns (q X ; Q), tail calls (T), loop heads
-    if (is_label(bc_pc) || op >= 0xC0 || strchr("nBkxyzqXTR;Q", op) ||
+    if (is_label(bc_pc) || op >= 0xC0 || strchr("nBkxyzqXTR;Qef", op) ||
         (IS_LOOP(op) && is_loop_head(bc_pc)))
       ai_drop();
 
     // a write of slot w: drops the cache if w is its base or idx, the
     // a[j+c] relation if w is t or src
     // & of a variable: a store through a pointer may write any slot
-    else if (lc_alias && op >= 32 && strchr("!,w)]mAVxy", op)) {
+    else if (lc_alias && op >= 32 && strchr("!,w)]mAVxy:", op)) {
       ai_drop();
       if (op == 'm' || op == 'A') acc_s = 0xff;
     }
@@ -3136,6 +3338,22 @@ static word ivm_jit1(const uchar *code, word code_len,
       uchar ns = op == 'V' ? 3 : op == 'y' ? 2 : 1;      // slot operands
       const uchar *sl = xy ? p + 1 : p;
 
+      // x 0 name: #TIMED. Host sim: JSR to a trap that prints the cycles
+      // since the last one, the name's address after the JSR (0: none;
+      // A X Y kept). Else nothing at all
+      if (op == 'x' && !p[0]) {
+      #ifdef HOSTSIM
+        if (!hl_lib) {
+          word nm = is_const(p[1]) ? const_val(p[1]) : 0;
+          ema(JSR, rule_ref(LIB_TIMED));
+          em((uchar)nm);
+          em((uchar)(nm >> 8));
+        }
+      #endif
+        p += 2;
+        break;
+      }
+
       // write (x 23), its count unread, a lib with writeXY (sim65):
       // buf -> ptr1, the length (ACC) -> Y X, jsr writeXY. No args
       // buffer: the image needs cut 1 only
@@ -3471,6 +3689,92 @@ static word ivm_jit1(const uchar *code, word code_len,
       break;
     }
 
+    // e nn pv v: APPLY (ivm.c op_e), a call of the function whose vector
+    // is in mem[v]. Its earlier nn - 1 args: copied from pv's frame into
+    // its params (lc_apply_ptab: their address), the last in AX (its
+    // entry stores it). Then JSR JMP (tmp1), tmp1 = its entry (the
+    // vector table). f: the same, a tail call: JMP (tmp1), it returns
+    // to our caller
+    case 'e': case 'f': {
+      uchar nn = PAR, pv = PAR, v = PAR;
+      word src = frame_base ? slotlo((uchar)(frame_base[pv] + FR_ACC + 1)) : 0;
+      word vtab = (word)(lc_out_org + lc_apply_vtab);
+
+      acc_need();
+      em(PHA); em(TXA); em(PHA);
+
+      // the earlier args: LDA src,Y; STA (tmp1),Y; DEY; BPL (-8)
+      if (nn > 1) {
+        emit_apply_y(v);
+        ema(LDAY, lc_apply_ptab); em2(STAZ, tmp1);
+        ema(LDAY, (word)(lc_apply_ptab + 1)); em2(STAZ, tmp2);
+        em2(LDYN, (uchar)(2 * (nn - 1) - 1));
+        ema(LDAY, src); em2(STAIY, tmp1); em(DEY); em2(BPL, (uchar)-8);
+      }
+
+      // its entry, AX back, the call
+      emit_apply_y(v);
+      ema(LDAY, vtab); em2(STAZ, tmp1);
+      ema(LDAY, (word)(vtab + 1)); em2(STAZ, tmp2);
+      em(PLA); em(TAX); em(PLA);
+      if (op == 'e') { ema(JSR, lc_apply_jmp); acc_ax(); }
+      else { em(JMPI); em(tmp1); em(0); acc_lost(); }
+      break;
+    }
+
+    #ifdef IVM_LISP
+    // c vv: ACC = cons(mem[vv], ACC): JSR emit_cons_sub's routine, AX =
+    // cdr, the car in lc_conscar
+    case 'c': {
+      uchar s = PAR;
+      word car = lc_conscar, r = lc_cons;
+      acc_need();
+      if (is_const(s)) {
+        em2(LDYN, (uchar)const_val(s)); ema(STY, car);
+        em2(LDYN, (uchar)(const_val(s) >> 8)); ema(STY, (word)(car + 1));
+      } else {
+        emop2(LDY, slotlo(s)); ema(STY, car);
+        emop2(LDY, slothi(s)); ema(STY, (word)(car + 1));
+      }
+      ema(JSR, r);
+      acc_ax();
+      break;
+    }
+
+    // d: ACC = cdr(ACC)   D vv: ACC = cdr(mem[vv]). No cons check
+    case 'd':
+      acc_need();
+      emit_word_at(JW);
+      acc_ax();
+      break;
+    case 'D': {
+      uchar s = PAR;
+      acc_drop();
+      emit_load_slot(s);
+      emit_word_at(JW);
+      acc_ax();
+      break;
+    }
+
+    // g oo: jump if ACC isn't a cons. AND #3; CMP #3: C = 1 only if
+    // a cons (ACC kept in AX, Y lost)
+    case 'g': {
+      word rel = PAR;
+      word dest = (word)((p - code) + rel);
+      acc_need();
+      em(TAY); em2(ANDN, CONS_TAG); em2(CMPN, CONS_TAG); em(TYA);
+      emjump(BCC, dest);
+      acc_keep();
+      break;
+    }
+
+    // : nn (: 7# vv)
+    case ':':
+      emit_colon(p);
+      p += (*p & 0xf0) == 0x70 ? 2 : 1;
+      break;
+    #endif
+
     // m: memset bytes. ACC = count, ptr slot, val slot (lo byte = fill).
     //   const 1..256: inline  LDY #n; LDA #v; l: DEY; STA (zp),Y; BNE l
     //   else: X = pages, Y = rest, the routine's STA $xxxx,Y operand =
@@ -3511,6 +3815,10 @@ static word ivm_jit1(const uchar *code, word code_len,
     printf("%%JIT: short branch out of range\n");
     return 0;
   }
+
+  // e f's entry table: the vector table, all entries known now
+  if (lc_apply_vtab != 0xffff && lc_apply_vtab + 2 * lc_ncall <= lc_max)
+    memcpy(lc_out + lc_apply_vtab, lc_out + lc_vecmark, 2 * (size_t)lc_ncall);
 
   // patch forward jumps (G/i and any unmapped target). Calls need no fixups.
   for (i = 0; i < lc_nfix; i++) {
@@ -3860,21 +4168,24 @@ static int sim_trap(Cpu6502 *c) {
                 (word)SIM_W(SIM_ivmlib_args + 4));
     SIM_AX(c, t);
     break;
-  case SIM_optimed: {                                 // JSR + name + 0
+  case SIM_optimed: {                                 // JSR + name's address
     // since the last #TIMED (or the start): cycles without this JSR's 6,
     // code bytes from the end of the last one to this JSR
     //   =======      4711c    32B - name   (+ page-crossing cycles if any)
     // no name (bare #TIMED): print nothing, just start counting here
     unsigned long now = c->cycles - 6;
+    word nm;
     t = cpu_mem[0x101 + c->s];
     t |= (word)(cpu_mem[0x102 + c->s] << 8);
-    if (cpu_mem[t + 1]) {
+    nm = (word)(cpu_mem[t + 1] | cpu_mem[t + 2] << 8);
+    if (nm) {
       printf("\n\n======= %9luc %5uB - ", now - sim_t_cyc,
         (unsigned)(word)(t - 2 - sim_t_pc));
-      while (cpu_mem[++t]) putchar(cpu_mem[t]);
+      while (cpu_mem[nm]) putchar(cpu_mem[nm++]);
       if (c->xpage - sim_t_xp) printf("  +%luc page", c->xpage - sim_t_xp);
       putchar('\n');
-    } else t++;
+    }
+    t += 2;                                           // past the address
     sim_t_pc = (word)(t + 1);
     cpu_mem[0x101 + c->s] = (uchar)t;                 // RTS: t + 1
     cpu_mem[0x102 + c->s] = (uchar)(t >> 8);
@@ -4248,6 +4559,7 @@ static word aj_len, aj_main, aj_ncall, aj_vec[64], aj_cidx, aj_memsz;
 // arm_scan's analysis: labels (file offsets), function entries (| 2:
 // it calls), jump targets, loop depth, function weights
 static unsigned *aj_lab;
+static unsigned *aj_flab;     // a function's entry (its prologue): calls
 static uchar *aj_fn, *aj_tgt, *aj_dep, *aj_lbl, aj_bad;
 static double *aj_fw, *aj_nfw, aj_pw[8];
 static uchar aj_fp;                    // the frame base of the function
@@ -4257,9 +4569,9 @@ static unsigned aj_rsa, aj_rbase;      // R's save area (bytes), its offset on s
 static word  aj_ent;                   // the function's entry (its weight)
 
 static void arm_free(void) {
-  free(aj_lab); free(aj_fn); free(aj_tgt); free(aj_dep); free(aj_fw); free(aj_nfw);
+  free(aj_lab); free(aj_flab); free(aj_fn); free(aj_tgt); free(aj_dep); free(aj_fw); free(aj_nfw);
   free(aj_lbl);
-  aj_lab = NULL; aj_fn = aj_tgt = aj_dep = aj_lbl = NULL; aj_fw = aj_nfw = NULL;
+  aj_lab = aj_flab = NULL; aj_fn = aj_tgt = aj_dep = aj_lbl = NULL; aj_fw = aj_nfw = NULL;
 }
 
 // The prescan: functions, jump targets, loop depth, weights, and what
@@ -4277,13 +4589,14 @@ static word arm_scan(void) {
 
   // functions: fn[entry] = 1, | 2 when it calls (then it saves x30)
   aj_lab = calloc((size_t)aj_len + 1, sizeof *aj_lab);
+  aj_flab = calloc((size_t)aj_len + 1, sizeof *aj_flab);
   aj_fn = calloc((size_t)aj_len + 1, 1);
   aj_tgt = calloc((size_t)aj_len + 5, 1);
   aj_dep = calloc((size_t)aj_len + 1, 1);
   aj_fw = calloc((size_t)aj_len + 1, sizeof *aj_fw);
   aj_nfw = calloc((size_t)aj_len + 1, sizeof *aj_nfw);
   aj_lbl = calloc((size_t)(aj_len >> 3) + 1, 1);
-  if (!aj_lab || !aj_fn || !aj_tgt || !aj_dep || !aj_fw || !aj_nfw || !aj_lbl)
+  if (!aj_lab || !aj_flab || !aj_fn || !aj_tgt || !aj_dep || !aj_fw || !aj_nfw || !aj_lbl)
     return 0;
   aj_fn[aj_main] = 1;
   for (v = 0; v < aj_ncall; v++)
@@ -4312,11 +4625,14 @@ static word arm_scan(void) {
     if (op == '.' || op == 'W') need_putnum = 1;
     if (op == 'm') need_memset = 1;
     if (op == 'M') need_malloc = 1;
+    #ifdef IVM_LISP
+    if (op == 'c') need_malloc = 1;              // arm_gen's cons routine
+    #endif
     if (op && strchr("KV$xy", op)) {
       v = hl_sym(arm_lib(op, aj_code[i + 1]));
       if (v > need_lib) need_lib = v;
     }
-    if ((op && strchr("\"PNEO.WMmRKV$xy", op)) || op >= 0xC0)
+    if ((op && strchr("\"PNEO.WMmRKV$xyce", op)) || op >= 0xC0)
       aj_fn[w] |= 2;
   }
   // labels (is_label): jump targets, function entries. lc_alias: & of
@@ -4922,6 +5238,45 @@ static void arm_rsave(const uchar *rl, uchar n, unsigned at, uchar ld) {
   }
 }
 
+#ifdef IVM_LISP
+// lisp ops (ivm.c IVM_LISP). A cons: car at +0, cdr at +AW, its address
+// ...11 (unaligned loads: fine on aarch64 Linux)
+#define AW        8                       // arm's word: cdr's offset
+#define AR_LDRX0  0xF9400000u             // ldr x0, [x0, #imm*8]  (| imm << 10)
+#define AR_STRX09 0xF9000120u             // str x0, [x9, #imm*8]  (| imm << 10)
+#define AR_AND3   0x92400409u             // and x9, xn, #3        (| n << 5)
+#define AR_CMP93  0xF1000D3Fu             // cmp x9, #3
+#define AR_ANDN1  0x927FF800u             // and x0, x0, #~1
+#define AR_LSRI   0xD340FC00u             // lsr x0, x0, #k        (| k << 16)
+#define AR_LSLI   0xD3400000u             // lsl x0, x0, #k: ubfm (64-k)&63, 63-k
+
+// the car / cdr steps on x0. No cons test, but nil's: address 0 isn't
+// mapped here (the 6502 reads 0s there), so cbz to the end: nil.
+// cdr: 0 car 1 cdr each
+static void arm_lisp_steps(const uchar *cdr, uchar n) {
+  unsigned end = arm_at + n * 8u;
+  uchar i;
+
+  for (i = 0; i < n; i++) {
+    arm_em(AR_CBZ | ((((end - arm_at) >> 2) & 0x7FFFF) << 5));
+    arm_em(AR_LDRX0 | (cdr[i] ? AW / 8u : 0u) << 10);
+  }
+}
+#endif
+
+// APPLY (e f): the callee's vector at run time. A table after _start
+// (only if used): each vector's entry (from the table), then its frame's
+// FR_ACC offset in mem[], int32 each
+static unsigned aj_apply_tab;           // 0: no e f
+static unsigned aj_cons;                // c's routine (after _start), 0: no c
+#define AR_ADR10   0x1000000Au            // adr x10, rel  (| lo << 29, hi << 5)
+#define AR_AND93F  0x92401529u            // and x9, x9, #0x3f
+#define AR_LDRSW   0xB8A97800u            // ldrsw xd, [xn, x9, lsl #2]  (| n << 5 | d)
+#define AR_ADDR    0x8B000000u            // add xd, xn, xm  (| m << 16 | n << 5 | d)
+#define AR_STRX12  0xF9000180u            // str xs, [x12, #k*8]  (| k << 10 | s)
+#define AR_BLR11   0xD63F0160u            // blr x11
+#define AR_BR11    0xD61F0160u            // br x11
+
 static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass) {
   word i, n, v, w;
   unsigned k;
@@ -4936,8 +5291,53 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
   for (v = 0; v < aj_memsz; v++)
     if (arm_reg[v] && aj_img[v])
       arm_em(AR_LDR | (unsigned)v << 10 | arm_reg[v]);
-  arm_br(AR_BL, aj_lab[aj_main]);
+  arm_br(AR_BL, aj_flab[aj_main]);
   arm_br(AR_B, LIB("_ivmlib_exit"));
+
+  // e f's table (never run): entries (from it), FR_ACC offsets
+  aj_apply_tab = 0;
+  for (i = 0; i < aj_len; i += n) {
+    if (!(n = ivm_oplen(aj_code + i))) n = 1;
+    if (aj_code[i] == 'e' || aj_code[i] == 'f') { aj_apply_tab = arm_at; break; }
+  }
+  if (aj_apply_tab) {
+    for (v = 0; v < aj_ncall; v++)                 // (no code: the proxy)
+      arm_em(aj_vec[v] < aj_len ? (unsigned)(aj_flab[aj_vec[v]] - aj_apply_tab) : 0);
+    for (v = 0; v < aj_ncall; v++)
+      arm_em((unsigned)(aj_blob[aj_bh->fp + v] + FR_ACC) * 8u);
+
+    // the callee isn't known: every frame's params in mem[]
+    for (v = 0; v < aj_ncall; v++)
+      for (k = 0; k <= 8; k++)
+        if (aj_blob[aj_bh->fp + v] + FR_ACC + k < 256)
+          arm_noreg[aj_blob[aj_bh->fp + v] + FR_ACC + k] = 1;
+  }
+
+  // c's routine (never run but by bl): x0 = cdr, x1 = car -> x0 = a new
+  // cell, 0 if none. 2 words, car cdr (at +8), its address ...11 (ivm.c
+  // ivm_cons: the cons test). No state: one _opmalloc each, the cell
+  // at +3 of its 8 aligned 24 bytes
+  aj_cons = 0;
+  #ifdef IVM_LISP
+  for (i = 0; i < aj_len; i += n) {
+    if (!(n = ivm_oplen(aj_code + i))) n = 1;
+    if (aj_code[i] == 'c') { aj_cons = arm_at; break; }
+  }
+  if (aj_cons) {
+    arm_em(0xA9BE07E0u);                  // stp x0, x1, [sp, #-32]!
+    arm_em(0xF9000BFEu);                  // str x30, [sp, #16]
+    arm_em(0xD28000A0u);                  // mov x0, #5: 20 bytes, +3 to +19
+    arm_br(AR_BL, LIB("_opmalloc"));
+    arm_em(AR_CBZ | 5u << 5);             // cbz x0, the end
+    arm_em(0xA9402BE9u);                  // ldp x9, x10, [sp]: cdr, car
+    arm_em(0xB2400400u);                  // orr x0, x0, #3
+    arm_em(0xF900000Au);                  // str x10, [x0]
+    arm_em(0xF9000409u);                  // str x9, [x0, #8]
+    arm_em(0xF9400BFEu);                  // ldr x30, [sp, #16]
+    arm_em(0x910083FFu);                  // add sp, sp, #32
+    arm_em(AR_RET);
+  }
+  #endif
 
   // slot s: a number const is an immediate, else from mem[]
   #define K(s)    arm_k(s)
@@ -4984,15 +5384,17 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
     if ((aj_tgt[i] & 2) && !dead && arm_nregs)
       while (arm_at & (ARM_LOOPALIGN - 1)) arm_em(AR_NOP);
 
-    aj_lab[i] = arm_at;
+    aj_lab[i] = aj_flab[i] = arm_at;
 
     // function entry: a leaf saves nothing. fp: its frame base. ACC:
-    // the arg in x0 (the caller stored it to FR_ACC too; not main's)
+    // the arg in x0 (the caller stored it to FR_ACC too; not main's).
+    // Calls go to the push (aj_flab), jumps here (a loop at bc 0) after it
     if (aj_fn[i]) {
       aj_ent = i; aj_nrs = 0;
       saves = (uchar)(aj_fn[i] & 2); dead = 0;
       aj_rsa = saves ? arm_rarea(i) : 0;
       if (saves) arm_push();
+      aj_lab[i] = arm_at;
       for (v = 0; v < aj_ncall; v++)
         if (aj_vec[v] == i) aj_fp = aj_blob[aj_bh->fp + v];
       if (i == aj_main) acc_ax(); else acc_ax_slot((uchar)(aj_fp + FR_ACC));
@@ -5037,7 +5439,7 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
       acc_need();
       if (v < aj_ncall) {
         arm_st(0, (uchar)(aj_blob[aj_bh->fp + v] + FR_ACC));
-        arm_br(AR_BL, aj_lab[aj_vec[v]]);
+        arm_br(AR_BL, aj_flab[aj_vec[v]]);
       }
       acc_ax();
       continue;
@@ -5048,7 +5450,10 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
 
     // a write through a pointer, & of a variable in the code: any
     // (address taken) slot may change, x0 is no slot's copy then
-    if (lc_alias && strchr("!,w)]mAVxy", op) && acc_at == ACC_AX) acc_s = 0xff;
+    if (lc_alias && strchr("!,w)]mAVxy:", op) && acc_at == ACC_AX) acc_s = 0xff;
+
+    // x 0 name: #TIMED, nothing here (ACC kept)
+    if (op == 'x' && !w) continue;
 
     // the rules (arm_rules) for the ops they have
     if ((op == 'x' || op == 'y') && (w < 16 || w >= 16 + IVM_NLIB)) { aj_bad = 1; continue; }
@@ -5139,6 +5544,100 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
       acc_keep();
       arm_br(AR_B, aj_lab[v]); dead = 1;
       break;
+    // e nn pv v: APPLY (ivm.c op_e), the function whose vector is in
+    // mem[v]: x11 its entry, x12 its frame (FR_ACC) from the table. ACC
+    // there, the earlier nn - 1 args from pv's frame, blr x11. f: the
+    // same, a tail call: br x11 (it returns to our caller)
+    case 'e': case 'f': {
+      uchar nn = (uchar)w, pfp = aj_blob[aj_bh->fp + aj_code[i + 2]];
+      unsigned rel;
+      if (!aj_apply_tab) { aj_bad = 1; break; }
+      acc_need();
+      LD(9, aj_code[i + 3]);
+      arm_em(AR_AND93F);
+      rel = aj_apply_tab - arm_at;
+      arm_em(AR_ADR10 | (rel & 3) << 29 | ((rel >> 2) & 0x7FFFF) << 5);
+      arm_em(AR_LDRSW | 10u << 5 | 11);
+      arm_em(AR_ADDR | 11u << 16 | 10u << 5 | 11);
+      arm_em(AR_ADDI | (unsigned)(4 * aj_ncall) << 10 | 10u << 5 | 10);
+      arm_em(AR_LDRSW | 10u << 5 | 12);
+      arm_em(AR_ADDR | 12u << 16 | 19u << 5 | 12);
+      arm_em(AR_STRX12);
+      for (v = 0; v + 1 < nn; v++) {
+        r = (uchar)(pfp + FR_ACC + 1 + v);
+        arm_em(AR_STRX12 | (unsigned)(v + 1) << 10 |
+               (REG(r) ? (arm_score[r] += arm_curw, arm_reg[r]) : (arm_ld(10, r), 10)));
+      }
+      if (op == 'e') { arm_em(AR_BLR11); acc_ax(); break; }
+      if (saves) arm_pop();
+      arm_em(AR_BR11);
+      dead = 1;
+      break;
+    }
+
+    #ifdef IVM_LISP
+    // c vv: ACC = cons(mem[vv], ACC): aj_cons (x0 cdr, x1 car)
+    case 'c':
+      acc_need();
+      LD(1, (uchar)w);
+      arm_br(AR_BL, aj_cons);
+      acc_ax();
+      break;
+
+    // d: ACC = cdr(ACC)   D vv: ACC = cdr(mem[vv]). nil: nil
+    case 'd': case 'D':
+      if (op == 'd') acc_need(); else { acc_drop(); LD(0, (uchar)w); }
+      arm_lisp_steps((const uchar *)"\1", 1);
+      acc_ax();
+      break;
+
+    // g oo: jump if ACC isn't a cons
+    case 'g':
+      v = ivm_jump(aj_code + i, i);
+      arm_to(v);
+      arm_em(RN(AR_AND3, arm_acc()));
+      arm_em(AR_CMP93);
+      arm_bc(AR_BC | C_NE, aj_lab[v]);
+      break;
+
+    // #: ACC & ~1
+    case '#':
+      acc_need();
+      arm_em(AR_ANDN1);
+      acc_ax();
+      break;
+
+    // : nn (: 7# vv), as ivm.c ivm_colon
+    case ':': {
+      uchar b = (uchar)w, m = b & 0xf, cdr[16], q = 0;
+
+      acc_need();
+      if (b & 0x80) {                                  // C....R
+        for (b = (uchar)(b << 1); b & 0x7f; b = (uchar)(b << 1))
+          cdr[q++] = (uchar)(b >> 7);
+        arm_lisp_steps(cdr, q);
+      }
+      else switch (b >> 4) {
+      case 1: arm_em(m ? AR_ADDI | (unsigned)m << 10 : AR_SUBI | 1u << 10); break;
+      case 2: if (m) arm_em(AR_LSRI | (unsigned)m << 16); break;
+      case 3: if (m) arm_em(AR_LSLI | (unsigned)((64 - m) & 63) << 16 |
+                            (unsigned)(63 - m) << 10); break;
+      case 4: case 5:                                  // nth# nthcdr#
+        for (q = 0; q < m; q++) cdr[q] = 1;
+        cdr[m] = 0;
+        arm_lisp_steps(cdr, (uchar)(b >> 4 == 4 ? m + 1 : m));
+        break;
+      case 6: arm_em(AR_LDRX0 | (unsigned)m << 10); break;    // slot-get#
+      case 7:                                          // slot-set# vv
+        LD(9, aj_code[i + 2]);
+        arm_em(AR_STRX09 | (unsigned)m << 10);
+        break;
+      }
+      acc_ax();
+      break;
+    }
+    #endif
+
     case 'G':
       v = ivm_jump(aj_code + i, i);
       arm_to(v);
@@ -5250,17 +5749,17 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
       }
       if (op == 'T') {
         if (saves) arm_pop();
-        arm_br(AR_B, aj_lab[aj_vec[f]]);
+        arm_br(AR_B, aj_flab[aj_vec[f]]);
         dead = 1;
         break;
       }
-      arm_br(AR_BL, aj_lab[aj_vec[f]]);
+      arm_br(AR_BL, aj_flab[aj_vec[f]]);
       arm_rsave(rl, nk, at, 1);
       acc_ax();
       break;
     }
 
-    case ' ': case 0x7f: case '#': acc_keep(); break;
+    case ' ': case 0x7f: acc_keep(); break;
     default:
       if (op < 32) { acc_ps(op); break; }
       if (!pass) printf("%%JIT arm: op '%c' ($%02X) @%u not done\n",

@@ -257,15 +257,16 @@ K=$Y
 # - benchmarking dispatch
 |nop;[ ]
 |pon;[]
-# #TIMED "name": op '#' + name; the JIT on the host simulator prints the
-#   cycles since the previous #TIMED, everything else skips it
-# #TIMED (no name): '#' + 0, only restarts the counting there
-|#timed "[#]\u\*\n
-|#timed[#\#00]\*\n
+# #TIMED "name": x 0 name (a string in data); the JIT on the host
+#   simulator prints the cycles since the previous #TIMED, everything
+#   else skips it. ACC kept
+# #TIMED (no name): x 0 0, only restarts the counting there
+|#timed \s[x\#00\1]\*\n
+|#timed\#0000[x\#00\1]\*\n
 # #pragma TIMED "name" / #pragma TIMED: the same, but plain C: other
 #   compilers ignore unknown pragmas (some warn). Other pragmas: skipped
-|#pragma timed "[#]\u\*\n
-|#pragma timed[#\#00]\*\n
+|#pragma timed \s[x\#00\1]\*\n
+|#pragma timed\#0000[x\#00\1]\*\n
 |#pragma\*\n
 
 # - Memory

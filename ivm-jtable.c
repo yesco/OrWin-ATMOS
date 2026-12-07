@@ -38,6 +38,7 @@
       t['m'] = &&op_m;
       t['@'] = &&op_at;   t['!'] = &&op_bang;
       t['D'] = &&op_D;    t[':'] = &&op_colon;
+      t['c'] = &&op_c;    t['d'] = &&op_d;   t['g'] = &&op_g;
       t['r'] = &&op_r;    t['w'] = &&op_w;
       t['\'']= &&op_ri;   t[','] = &&op_wi;
       t['('] = &&op_idxl; t[')'] = &&op_idxs;
@@ -57,7 +58,7 @@
 
       t['K'] = &&op_K;    t['E'] = &&op_E;   t['N'] = &&op_N;
       t['P'] = &&op_P;    t['O'] = &&op_O;   t['W'] = &&op_W;
-      t['.'] = &&op_dot;  t['"'] = &&op_str;   t['#'] = &&op_time;
+      t['.'] = &&op_dot;  t['"'] = &&op_str;   t['#'] = &&op_fix;
 
       t['G'] = &&op_G;    t['B'] = &&op_B;  t['_'] = &&op__;
 
