@@ -26,6 +26,7 @@
 # - operators: left to right, a tighter one after a looser one does not
 #   parse (rule O): a + b * c needs parentheses
 # - printf very limited; putchar putz puts putn putnl nl
+# - exit(n): the program ends, n its exit code (a return from main too)
 
 
 # =============================================
@@ -235,6 +236,7 @@ K=$Y
 |putnl($E);[.N]
 |putn($E);[.O ]
 |nl();[N]
+|exit($E);[q]
 
 # - TODO: vararg printf?
 #|printf(JW);

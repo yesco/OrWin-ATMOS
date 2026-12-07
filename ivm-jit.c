@@ -472,6 +472,7 @@ static uchar *lc_long;        // ops whose forward branches must be long
 // jump vector table at start of code (word per vector)
 static word  lc_vecmark;      // offset in out[] of vector table
 static word  lc_main_at;      // output offset where main trampoline landed
+static word  lc_exit_at;      // the exit stub (a q below main), 0xffff: none
 static word  lc_main_bc;      // bytecode offset of main (set by caller)
 static word  lc_jmp_at;       // output offset of the startup JMP operand
 static word  lc_out_org;      // absolute base of out[]
@@ -2518,6 +2519,7 @@ static word ivm_jit1(const uchar *code, word code_len,
   zpmap_init();
 
   lc_out = out; lc_at = 0; lc_max = out_max; lc_code = code; lc_len = code_len;
+  lc_exit_at = 0xffff;
   lc_map = map; lc_mapn = map_n; lc_mem = mem_base;
   lc_nfix = 0;
   lc_nloop = 0;
@@ -2692,6 +2694,14 @@ static word ivm_jit1(const uchar *code, word code_len,
     if (bc_pc <  lc_mapn)    lc_map[bc_pc] = lc_at;
     if (bc_pc == lc_main_bc) lc_main_at = lc_at;
 
+    // _start: S into the exit stub's LDX # (the trampoline comes after
+    // the functions, so a q below main has made the stub by now)
+    if (bc_pc == lc_main_bc && lc_exit_at != 0xffff) {
+      em(TSX);
+      ema(STX, (word)(lc_out_org + lc_exit_at + 3));
+      acc_lost();
+    }
+
     // function entry: patch vector word, set frame, store AX to ACC home
     if (vec_bc && frame_base) {
       for (i = 0; i < ncall; i++) {
@@ -2860,6 +2870,20 @@ static word ivm_jit1(const uchar *code, word code_len,
 
     switch (op) {
     // control: q / X return ACC, Q returns 0, ; the return value cell
+
+    // q: exit with ACC. The trampoline's (after main's call): RTS. Below
+    // main: S back to _start's (the stub, the first q makes it), RTS
+    //   stub: STX tmp2; LDX #S; TXS; LDX tmp2; RTS   (S: _start's TSX)
+    case 'q':
+      acc_need();
+      if (bc_pc > lc_main_bc) em(RTS);
+      else if (lc_exit_at != 0xffff) ema(JMP, (word)(lc_out_org + lc_exit_at));
+      else {
+        lc_exit_at = lc_at;
+        em2(STXZ, tmp2); em2(LDXN, 0); em(TXS); em2(LDXZ, tmp2); em(RTS);
+      }
+      acc_ax();
+      break;
 
     // constants: loaded only if an op needs them in AX
     case '0': acc_pk(0); break;
@@ -5531,8 +5555,14 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
     // return, quit: with ACC. Q: 0, ;: the frame's VAL
     case 'Q': arm_mov(0); acc_ax(); RETURN(); break;
     case ';': LD(0, aj_fp + FR_VAL); acc_ax(); RETURN(); break;
-    case 'q':
     case 'X': acc_need(); RETURN(); break;
+
+    // q: exit with ACC from any depth (_start's own: B exit too)
+    case 'q':
+      acc_need();
+      arm_br(AR_B, LIB("_ivmlib_exit"));
+      acc_ax(); dead = 1;
+      break;
 
     // loads: pending (no code until an op wants it). The other ops:
     // arm_rules (ARM_RULED)

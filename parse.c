@@ -62,6 +62,7 @@
 //   \i         ident in scope (must be declared by \+)
 //   \+         ident declare (match + add to current scope)
 //   \f         declare function: name = ret-value cell of a new frame + vector
+//   \fNAME     the same, only if the name is NAME (else fail: "\fmain")
 //   \p         declare parameter (frame cell base+4+n); \r ends the list
 //   \r         end of param list OR flag REGISTER after literal "register"
 //   \m         member: .f or ->f of the struct of the last \i: const k
@@ -2294,10 +2295,12 @@ static uchar init_end(void) {
 
 
 // \f — declare function: new frame + vector (func_begin in ivm-gen.c)
-static uchar match_ident_func_decl(void) {
+//   name  the name it must be ("\fmain"), n its length; 0: any
+static uchar match_ident_func_decl(const uchar *name, uchar n) {
   uchar vec;
 
   if (!read_ident()) return 0;
+  if (n && (id_buf[n] || strncmp(id_buf, (const char *)name, n))) return 0;
   vec = func_begin(id_buf);
   if (vec == 0xff) return 0;   // declared twice
   syms[nsym - 1].ret_slot = (uchar)last_sym;   // struct pt *f(): its struct
@@ -3011,7 +3014,12 @@ int run() {
     if (ok) call_save(a);
   }
   else if (c == HIBIT('+')) ok = match_ident_decl();
-  else if (c == HIDIR('f')) ok = match_ident_func_decl();
+  else if (c == HIDIR('f')) {
+    uchar n = 0;
+    while (isalnum(a[1 + n]) || a[1 + n] == '_') n++;
+    ok = match_ident_func_decl(a + 1, n);
+    adv = 1 + n;
+  }
   else if (c == HIDIR('p')) ok = match_param_decl();
   else if (c == HIDIR('q')) struct_end();
   else if (c == HIDIR('m')) ok = match_member(0);

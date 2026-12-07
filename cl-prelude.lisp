@@ -7,7 +7,7 @@
 ;;; - 0 is false: if when unless cond and or while not null (and nil
 ;;;   prints as 0, t as 1)
 ;;; - (f x) with f a variable calls it (as funcall): defun walks its body
-;;; - / is integer, << >>, strlen putchar getchar, defarray
+;;; - / is integer, << >>, strlen putchar getchar exit, defarray
 ;;; - :char :word on a param or let binding: declared (ub8, ub16)
 ;;;   :char* :word*: none. defarray: its type declaimed, a global (SBCL)
 ;;;
@@ -19,7 +19,7 @@
            #:eq #:/ #:print #:prin1 #:princ #:defun)
   (:export #:if #:when #:unless #:cond #:and #:or #:not #:null #:zerop
            #:eq #:/ #:print #:prin1 #:princ #:defun
-           #:while #:<< #:>> #:defarray #:putchar #:getchar #:strlen))
+           #:while #:<< #:>> #:defarray #:putchar #:getchar #:strlen #:exit))
 (in-package :ml-sys)
 
 (declaim (optimize (speed 3) (safety 0) (debug 0)))
@@ -88,6 +88,9 @@
 (cl:defun putchar (c) (write-char (code-char c)) c)
 (cl:defun getchar () (let ((c (read-char *standard-input* nil))) (cl:if c (char-code c) 65535)))
 (cl:defun strlen (a) (cl:or (position 0 a) (length a)))
+(cl:defun exit (&optional (n 0))
+  (finish-output)
+  #+sbcl (sb-ext:exit :code n :abort t) #-sbcl (ext:quit n))
 
 ;; defun: (v args) with v a variable is a funcall. A :word :char on a
 ;; param or a let binding: declared (our words are unsigned 16 bit;

@@ -10,7 +10,7 @@
 # address is ...11. Numbers aren't tagged, so no atom / consp / numberp
 # (a number ...11 would look like a cons). car cdr c..r of nil: nil.
 # No GC. Names: letters, digits, _ (no - or ?). Define before use,
-# (defun main () ...) is the program.
+# (defun main () ...) is the program: it exits 0, (exit n) for n.
 #
 # Top:    (defun f (a :char c :char* s :word* v) body...)
 #         (defvar x 5) (defvar s "str") (defconstant N 10)
@@ -22,6 +22,7 @@
 # Lists:  cons car cdr c[ad]{2,4}r (caar .. cddddr) list rplaca rplacd
 # Memory: aref (setf (aref ..)) peek poke deek doke strlen
 # I/O:    print prin1 princ terpri putchar getchar
+# Exit:   (exit n) (exit): the program ends, n (0) its exit code
 #
 # Functions as values: #'name is its vector (a const). (f args) with f a
 # variable, and (funcall f args), are APPLY: ops e / f (ivm.c), the
@@ -44,7 +45,10 @@
 #= ;
 
 # - Top level
-P=(defun \o\f\{($A)\r$B\}\z[X]\o\<
+# main: its body for the value (not in tail position), then Q: exit 0
+# (as sbcl / ecl; (exit n) for another code)
+P=(defun \fmain\o\{($A)\r$b\}\z[Q]\o\<
+|(defun \o\f\{($A)\r$B\}\z[X]\o\<
 |(defvar $G)\o\<
 |(defparameter $G)\o\<
 |(defconstant \'w\+$y)\c[\g]\o\<
@@ -215,6 +219,8 @@ Y=aref \a\i\?\C$E[S\j])[\[\1\3]
 |getchar )[K]
 |putchar $E)[E]
 |terpri )[N0]
+|exit $E)[q]
+|exit )[0q]
 |princ "["]\u)
 |princ \a\i\?\C)[L\1P]
 |princ $E)[.]
