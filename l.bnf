@@ -19,7 +19,7 @@
 #         setq setf incf decf push pop
 # Ops:    + - * / mod = /= eq < > <= >= 1+ 1- zerop not null
 #         logand logior logxor << >>
-# Lists:  cons car cdr caar cadr cddr list rplaca rplacd
+# Lists:  cons car cdr c[ad]{2,4}r (caar .. cddddr) list rplaca rplacd
 # Memory: aref (setf (aref ..)) peek poke deek doke strlen
 # I/O:    print prin1 princ terpri putchar getchar
 #
@@ -166,10 +166,36 @@ O=+$E$a
 |zerop $E)[?]
 |not $E)[?]
 |null $E)[?]
-# car cdr: op : C..R (steps from the top bit: 0 car, 1 cdr), d
+# car cdr c[ad]{2,4}r: op : C..R (steps from the top bit: 0 car, 1 cdr,
+# the rightmost letter first, then a 1), cdr: d
 |cons $E[S\t]$E)[c\2]
+|caaaar $E)[:\#84]
+|caaadr $E)[:\#c4]
+|caadar $E)[:\#a4]
+|caaddr $E)[:\#e4]
+|cadaar $E)[:\#94]
+|cadadr $E)[:\#d4]
+|caddar $E)[:\#b4]
+|cadddr $E)[:\#f4]
+|cdaaar $E)[:\#8c]
+|cdaadr $E)[:\#cc]
+|cdadar $E)[:\#ac]
+|cdaddr $E)[:\#ec]
+|cddaar $E)[:\#9c]
+|cddadr $E)[:\#dc]
+|cdddar $E)[:\#bc]
+|cddddr $E)[:\#fc]
+|caaar $E)[:\#88]
+|caadr $E)[:\#c8]
+|cadar $E)[:\#a8]
+|caddr $E)[:\#e8]
+|cdaar $E)[:\#98]
+|cdadr $E)[:\#d8]
+|cddar $E)[:\#b8]
+|cdddr $E)[:\#f8]
 |caar $E)[:\#90]
 |cadr $E)[:\#d0]
+|cdar $E)[:\#b0]
 |cddr $E)[:\#f0]
 |car $E)[:\#a0]
 |cdr $E)[d]

@@ -2333,10 +2333,46 @@ op_g:   lda     _ivm_acc
 :       iny                             ; a cons: past oo
         jmp     xnext
 
-;;; : nn / : 7# vv: ACC = ivm_colon(nn, ACC, mem[vv]) (ivm.c)
+;;; : nn: ACC = C..R of ACC inline (nn bit 7: its steps from bit 6, 0 car
+;;; 1 cdr, then a 1), the other : nn / : 7# vv: ivm_colon(nn, ACC,
+;;; mem[vv]) (ivm.c). nil's car / cdr: $00-$03 are 0s
 op_colon:
         USEY
         lda     (_ivm_ipc),y            ; nn
+        bpl     colon_c
+
+        ;; swpi = the steps (bit 7 next), tmp = ACC
+        asl     a
+        sta     swpi
+        lda     _ivm_acc
+        sta     tmp_lo
+        lda     _ivm_acc+1
+        sta     tmp_hi
+
+        ;; a step: C = car 0 / cdr 1, none left but the 1: done
+cxr_step:
+        asl     swpi
+        beq     cxr_done
+        ldy     #0
+        bcc     :+
+        ldy     #IVMVAR
+:       lda     (tmp_lo),y
+        tax
+        iny
+        lda     (tmp_lo),y
+        sta     tmp_hi
+        stx     tmp_lo
+        jmp     cxr_step
+
+cxr_done:
+        lda     tmp_lo
+        sta     _ivm_acc
+        lda     tmp_hi
+        sta     _ivm_acc+1
+        jmp     pnext
+
+        ;; the rest: the C helper
+colon_c:
         ldx     #0
         jsr     pushax
         lda     _ivm_acc
