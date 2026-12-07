@@ -256,15 +256,29 @@ _ivmlib_heapend:
 
 // =====================================================================
 // Memset: X10 = dst, W11 = byte, X0 = count (ACC, kept)
+//
+// 32 bytes a store (stp q0, q0: the byte in all 16 lanes of v0), then
+// the rest (< 32) a byte at a time. No mops (SETP): not on these cores.
 // =====================================================================
 _opmemset:
 _opmemset_adr:
-	mov	x12, x0
-	cbz	x12, 2f
-1:	strb	w11, [x10], #1
+	dup	v0.16b, w11
+	subs	x12, x0, #32
+	b.lo	3f
+
+	// 32 B blocks
+	.p2align 4
+1:	stp	q0, q0, [x10], #32
+	subs	x12, x12, #32
+	b.hs	1b
+
+	// the rest, bytes
+3:	adds	x12, x12, #32
+	b.eq	9f
+2:	strb	w11, [x10], #1
 	subs	x12, x12, #1
-	b.ne	1b
-2:	ret
+	b.ne	2b
+9:	ret
 
 // _opmalloc: X0 = size in bytes, X0 = zeroed block (0 if none)
 //
@@ -320,25 +334,57 @@ _ivmlib_args:				// 6502 only: here in X0 X1 X2
 
 // _opmove: memmove(X0 dst, X1 src, X2 n), X0 = dst. Overlap: the
 // copy goes backwards when dst is above src
+//
+// 32 bytes a step (ldp / stp q0, q1), then the rest (< 32) bytes.
+// A block is all loaded before it is stored: the store only reaches
+// source bytes already read, either way.
 _opmove:
 	mov	x3, x0
 	cmp	x0, x1
-	b.hi	2f
-1:	cbz	x2, 3f
-	ldrb	w4, [x1], #1
+	b.hi	5f
+
+	// forward: 32 B blocks
+	subs	x2, x2, #32
+	b.lo	2f
+	.p2align 4
+1:	ldp	q0, q1, [x1], #32
+	stp	q0, q1, [x3], #32
+	subs	x2, x2, #32
+	b.hs	1b
+
+	// the rest, bytes
+2:	adds	x2, x2, #32
+	b.eq	9f
+3:	ldrb	w4, [x1], #1
 	strb	w4, [x3], #1
-	sub	x2, x2, #1
-	b	1b
-2:	cbz	x2, 3f
-	sub	x2, x2, #1
-	ldrb	w4, [x1, x2]
-	strb	w4, [x0, x2]
-	b	2b
-3:	ret
+	subs	x2, x2, #1
+	b.ne	3b
+9:	ret
+
+	// backward (dst above src): from the end, 32 B blocks
+5:	add	x1, x1, x2
+	add	x3, x0, x2
+	subs	x2, x2, #32
+	b.lo	7f
+	.p2align 4
+6:	ldp	q0, q1, [x1, #-32]!
+	stp	q0, q1, [x3, #-32]!
+	subs	x2, x2, #32
+	b.hs	6b
+
+	// the rest, bytes
+7:	adds	x2, x2, #32
+	b.eq	9b
+8:	ldrb	w4, [x1, #-1]!
+	strb	w4, [x3, #-1]!
+	subs	x2, x2, #1
+	b.ne	8b
+	ret
 
 // _opstrlen: X0 = strlen(X0)
 _opstrlen:
 	mov	x1, x0
+	.p2align 4
 1:	ldrb	w2, [x1], #1
 	cbnz	w2, 1b
 	sub	x0, x1, x0

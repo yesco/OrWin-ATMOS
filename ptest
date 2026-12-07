@@ -14,6 +14,10 @@
 #   ./ptest 06-sieve     raxiss's sample 06-sieve ('1?-*': a glob of them)
 #   ./ptest 'big-*'      test-big-*.c: long native benchmarks (pc -c, arm
 #                        arm-Or clang clang.s only: too big for the 6502)
+#   ./ptest -T NAME      exact native times (arm arm-Or clang ...): each
+#                        run alone, a T line per run (mean +- sd), until
+#                        the mean has 3 good digits (95%), at most 120 s
+#                        a binary (-T=S: S s). Named tests only
 #   ./ptest -host ...    the sanity check before a commit (./ptest-host):
 #                        pc-O0 and ivm (./pc's runs on the host VM, ops),
 #                        zsim (sim65), arm-Or (aarch64 host: one run's
@@ -114,6 +118,9 @@ W = 11           # the count column (wider when one is: 6,900,000,000)
 out = None       # the whole run's log (TMP)
 res_out = None   # the = lines (ptest.out)
 host = False     # -host: the sanity check (HOSTRUN)
+exact_s = 0      # -T[=S]: native times to 3 digits, at most S s a binary
+EXACT_S = 120    # -T's default S
+EXACT_MIN = 5    # -T: at least that many runs (a std dev of 2 means little)
 NATIVE = ("arm", "arm-Or", "clang", "clang.s", "sbcl", "ecl")   # run here (aarch64): us, not cycles
 
 # the summary tables' columns, in this order (as our focus changes):
@@ -739,8 +746,62 @@ def built(f, log, build_log):
     return log if os.path.exists(f) else build_log
 
 
+def exact_bench(exe):
+    """-T: exe's time, us, to 3 digits: one run at a time, until the mean
+    is good to half a unit of its 3rd digit (95%: 2 x the std error), or
+    exact_s seconds of runs (then it says so). The first run is a warmup,
+    not counted. On the fastest cpus (as bench).
+
+    A line per run on the terminal:
+      T   n  run  mean +- sd  +-95%  (target)"""
+    def cpu():
+        ru = resource.getrusage(resource.RUSAGE_CHILDREN)
+        return ru.ru_utime + ru.ru_stime
+
+    def runit():
+        c = cpu()
+        subprocess.run([exe], stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return (cpu() - c) * 1e6
+
+    fast, old = fast_cpus(), None
+    if fast:
+        old = os.sched_getaffinity(0)
+        os.sched_setaffinity(0, fast)
+
+    # the warmup: the exec, page cache
+    runit()
+
+    # runs, until the mean has 3 good digits
+    ts, t0, ok = [], time.time(), False
+    while time.time() - t0 < exact_s:
+        ts.append(runit())
+        n = len(ts)
+        mean = sum(ts) / n
+        sd = (sum((x - mean) ** 2 for x in ts) / (n - 1)) ** 0.5 if n > 1 else 0
+        ci = 2 * sd / n ** 0.5
+        unit = 10 ** (len(str(int(mean))) - 3) if mean >= 100 else 1
+        ok = n >= EXACT_MIN and ci < unit / 2
+        print("T %-22s %5d %11s us  %11s +- %5.2f%%  +-%.3f%%  (%.3f%%)%s" %
+              (os.path.basename(exe), n, "{:,.0f}".format(ts[-1]),
+               "{:,.1f}".format(mean), 100 * sd / mean, 100 * ci / mean,
+               50 * unit / mean, "  ok" if ok else ""), flush=True)
+        if ok:
+            break
+    if old:
+        os.sched_setaffinity(0, old)
+    if not ok:
+        print("T %-22s not stable after %d s: %d runs" %
+              (os.path.basename(exe), exact_s, len(ts)), flush=True)
+    out.write("--- EXACT: %s: %.1f us +-%.3f%% (%d runs, %s)\n" %
+              (exe, mean, 100 * ci / mean, len(ts), "ok" if ok else "not stable"))
+    return int(round(mean))
+
+
 def timed(exe):
-    """exe's time, us: bench, -host: one run (noisy, ~2x)"""
+    """exe's time, us: bench, -host: one run (noisy, ~2x), -T: exact_bench"""
+    if exact_s:
+        return exact_bench(exe)
     return bench(exe, 1 if host else 100000)
 
 
@@ -1117,15 +1178,22 @@ def size_table(allres, names):
 # ---- main ---------------------------------------------------------------------
 
 def main():
-    global out, res_out, verbose, step_n, host
+    global out, res_out, verbose, step_n, host, exact_s
     args = sys.argv[1:]
     host = "-host" in args
     args = [a for a in args if a != "-host"]
+    for a in args:
+        m = re.match(r"^-T(?:=(\d+))?$", a)
+        if m: exact_s = int(m.group(1) or EXACT_S)
+    args = [a for a in args if not re.match(r"^-T(=\d+)?$", a)]
     verbose = sum(a.count("v") for a in args if re.match(r"^-v+$", a))
     rel_m = [re.match(r"^-rel=(\w+)$", a) for a in args]
     rel_base = next((m.group(1) for m in rel_m if m), "cc65")
     specs = [a for a in args if not re.match(r"^-v+$", a)
              and not re.match(r"^-rel=\w+$", a)]
+    if exact_s and not specs:
+        print("%Error: -T times one test (or a few), name them: ./ptest -T big-byte-sieve")
+        sys.exit(1)
     tmp_dir()
 
     # the tests: ours (in the repo dir), raxiss's samples (dirs in RAX)

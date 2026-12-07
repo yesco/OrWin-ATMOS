@@ -839,7 +839,12 @@ int arm_host_image(uchar *blob, const char *outfile) {
   // the passes (the codegen: arm_gen): 0 counts and scores the slots,
   // 1 places the labels and the lib (the registers picked), 2 emits
   for (pass = 0; pass < 3; pass++) {
+    // the lib: at its own alignment mod 16 (as linked), so its .p2align
+    // 4 loops stay aligned (zeros between: never run). Only if the cut
+    // has one (memset is the first)
     if (pass) lib = arm_at;
+    if (pass && libend > hl_sym("_opmemset"))
+      lib += (libbeg - arm_at) & (ARM_LOOPALIGN - 1);
 
     if (pass == 1) arm_pick();
 

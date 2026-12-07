@@ -204,10 +204,50 @@ TODO:
 - Better: native printing, straight to screen memory (Atmos), not a
   ROM call / putchar a char.
 - The 6502 build's own images (ivm.c) and the arm lib: still cuts.
-- Arm lib units: the same packing for ivm-lib-arm.asm (the relocations
-  from its ELF link). Then routines like cons can live in the lib: as a
-  cut it would have gone into every malloc image (+96 B on 26 tests), so
-  the arm JIT emits its cons routine itself (arm_cons[], 2026-12-08).
+- NEXT: Arm lib units: the same packing for ivm-lib-arm.asm. Then
+  routines like cons can live in the lib: as a cut it would have gone
+  into every malloc image (+96 B on 26 tests), so the arm JIT emits its
+  cons routine itself (arm_cons[], 2026-12-08).
+
+  What it wins (2026-12-08, test-big-byte-sieve arm-Or, 1033 B):
+  - its cut is _ivmlib_init .. cut5, 468 B
+  - not called: _opputs 20, heap words 16, _opmalloc 60, _opfree 4,
+    _opputchar's own entry 12: about 112 B, 11% of the file
+  - worse where one late routine is needed: strlen (after the 140 B
+    _opmove) takes everything before it
+
+  Today: mklib arm writes only symbols, no units / relocations.
+  ivm-image.c copies the cut as is (memcpy at lib), arm_gen's LIB(s)
+  is lib + hl_sym(s) - libbeg. The 6502 side already has the rest:
+  hl_inc, hl_udep, hl_unew, hl_map, hl_pack, write_units.
+
+  The plan:
+  1. ivm-lib-arm.asm: no jumps into another routine's local labels.
+     _opmemcmp _opstrchr _opmemchr do cbz ..., 8b into _opstrcmp's
+     8: / 9: (return 0 / 1). Name them (e.g. _ret0 _ret1): their own
+     tiny unit.
+  2. mklib (mklib_arm): units, split at named labels as lib_units
+     (symbols from llvm-nm, not a ca65 listing). Unit 0: the startup
+     (_ivmlib_init .. _ivmlib_cut0), it doesn't move.
+  3. mklib: the references. Arm code has no absolute addresses, all
+     pc relative, already resolved by the assembler. Disassemble the
+     linked lib: each b bl b.cond cbz cbnz tbz adr ldr-literal whose
+     target is in another unit is a relocation: off, kind, target.
+     Kinds: imm26 (b bl), imm19 (b.cond cbz cbnz ldr-literal), imm14
+     (tbz), imm21 (adr). write_units then gives the dependencies.
+  4. ivm-image.c, the arm path: mark the units the code calls (arm_scan's
+     need_*, the x / y lib calls by id), close over the dependencies,
+     lay them out keeping each unit's address mod 16 (its .p2align 4
+     loops stay aligned: replaces the lib start padding), copy, then
+     patch each relocation's immediate to the new distance (new: about
+     20 lines, the encodings above).
+  5. arm_gen's LIB(s): lib + hl_map(hl_sym(s)) - libbeg.
+  6. Test: the memset / memmove harness way (call the packed routines,
+     compare with libc), then ./ptest NAME, ./ptest-host, ./ptest.
+     Check: big-byte-sieve arm-Or about 920 B, same output; strlen
+     no longer pays for _opmove.
+
+  Size: about 40-60 lines of Python, 50-70 of C, the asm label rename.
 - The NOP padding before _opputnum (0 B now): only for cut images.
 - Lisp safety: cons never fails (no memory: a dummy cell $0103, see
   _opcons). But setcar / setcdr on nil would write $00-$03 and break

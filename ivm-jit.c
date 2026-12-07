@@ -1405,11 +1405,24 @@ static void ksa_check(word bc_target) {
            (unsigned)bc_target, q->slot);
 }
 
-// next op (at bc) does not read ACC and is not a label: ACC is dead, so
-// a KEEP op needn't save it (ivm-walk.c contract: "- SLOT/NEW/UNDEF")
+// ACC is not read from bc on: an op that sets it comes first (ivm-walk.c
+// contract: "- SLOT/NEW/UNDEF"), a KEEP op needn't save a dead ACC.
+//
+// Ops that neither read nor set it are walked over, _ and B followed
+// (the exit of a loop: "primes: ", the jump over an else). W is not one:
+// the JITs print it from ACC's register.
 static int acc_unread(word bc) {
-  uchar op = lc_code[bc];
-  return op < 32 || strchr("09Q12345678@r'l([aKLCUIJijH;tuvnV$", op);
+  uchar op, k;
+  word n;
+
+  for (k = 0; k < 64 && bc < lc_len; k++) {      // (B loops: give up)
+    op = lc_code[bc];
+    if (op < 32 || strchr("09Q12345678@r'l([aKLCUIJijH;tuvnV$", op)) return 1;
+    if (op == '_' || op == 'B') { bc = ivm_jump(lc_code + bc, bc); continue; }
+    if (!strchr(" \x7fNOYZ\"", op) || !(n = ivm_oplen(lc_code + bc))) return 0;
+    bc += n;
+  }
+  return 0;
 }
 static int acc_dead(word bc) {
   return bc < lc_len && !is_label(bc) && acc_unread(bc);
