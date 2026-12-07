@@ -82,6 +82,10 @@
 #   ecl    the same NAME.cl.lisp on ECL (via C): c:build-program.
 #          size: the executable (libecl.so not counted)
 #
+# Native times (arm clang sbcl ...): runs back to back for 0.1 s
+# (BENCH_S). clang clang.s sbcl ecl: cached while their inputs are the
+# same (TMP/*.ref, ref_key): not built, run or timed again.
+#
 # A test-NAME-asm.asm (6502 asm, ivm-lib's routines on their own, no
 # compiler) has one variant:
 #   lib    cl65 -t sim6502 NAME.asm ivm-lib.asm, sim65  size: .sim
@@ -96,7 +100,8 @@
 # (TMP/rax-io.c). The .out is what their own gcc command prints
 # (tools/test-samples.sh).
 
-import collections, difflib, glob, os, platform, pty, re, shlex, shutil
+import collections, difflib, glob, hashlib, json, os, platform, pty, re
+import shlex, shutil
 import resource, signal, subprocess, sys, threading, time
 
 inc = os.path.abspath("ptest-include")
@@ -713,13 +718,21 @@ def fast_cpus():
     return {c for c, v in f.items() if v == top}
 
 
+# bench's budget: user + sys seconds of runs a binary.
+#
+# Was 1 s (2026-12-08): 457 benches a full run, each ~2 s of wall time
+# (starting a process costs the parent as much again), ~15 of its 22
+# minutes. -T is for exact times.
+BENCH_S = 0.1
+
+
 def bench(exe, most=100000):
-    """exe's time per run, us: run back to back until 1 s of user + sys
-    (the kernel's children total: one run is too noisy to time alone),
-    output to /dev/null. On the fastest cpus only (big.LITTLE: a run on
-    a little one is ~1.5x, the spread was ~15%; pinned ~1-3%). Startup
-    counts: the exec, and for clang's its dynamic loader. A run slower
-    than 1 s: just once. most: at most that many runs"""
+    """exe's time per run, us: run back to back until BENCH_S of user +
+    sys (the kernel's children total: one run is too noisy to time
+    alone), output to /dev/null. On the fastest cpus only (big.LITTLE: a
+    run on a little one is ~1.5x, the spread was ~15%; pinned ~1-3%).
+    Startup counts: the exec, and for clang's its dynamic loader. A run
+    slower than BENCH_S: just once. most: at most that many runs"""
     def cpu():
         ru = resource.getrusage(resource.RUSAGE_CHILDREN)
         return ru.ru_utime + ru.ru_stime
@@ -728,7 +741,7 @@ def bench(exe, most=100000):
         old = os.sched_getaffinity(0)
         os.sched_setaffinity(0, fast)
     t0, n = cpu(), 0
-    while cpu() - t0 < 1.0 and n < most:
+    while cpu() - t0 < BENCH_S and n < most:
         subprocess.run([exe], stdin=subprocess.DEVNULL,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         n += 1
@@ -805,6 +818,65 @@ def timed(exe):
     return bench(exe, 1 if host else 100000)
 
 
+# ---- the reference compilers' cache ----------------------------------------
+#
+# clang clang.s sbcl ecl: the same inputs give the same binary, so it's
+# built, run and timed only when they changed. x.ref next to the binary:
+#   key    the command, its input files' bytes, the compiler (its path,
+#          size, mtime)
+#   us     its time (bench)
+#   took   its build time, us
+#   out    its output
+# Then the line is the same as the last run's: its us doesn't wobble.
+# -T times it again. Not arm: that's our own code.
+#
+# Built again: rm TMP/*.ref
+
+def ref_key(cmd, files):
+    """the cache key of a reference build: cmd, its input files"""
+    h = hashlib.sha1("\0".join(cmd).encode())
+    for f in files:
+        with open(f, "rb") as fp:
+            h.update(fp.read())
+    cc = os.path.realpath(shutil.which(cmd[0]) or cmd[0])
+    if os.path.exists(cc):
+        st = os.stat(cc)
+        h.update(("%s %d %d" % (cc, st.st_size, st.st_mtime)).encode())
+    return h.hexdigest()
+
+
+def ref_get(x, key):
+    """x's cached result (us, took, out), x still built from key; else
+    None"""
+    try:
+        with open(x + ".ref") as f:
+            r = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if r.get("key") != key or not os.path.exists(x):
+        return None
+    return r["us"], r["took"], r["out"]
+
+
+def ref_put(x, key, us, took, o):
+    with open(x + ".ref", "w") as f:
+        json.dump({"key": key, "us": us, "took": took, "out": o}, f)
+
+
+def ref_cached(t, name, x, key, res, log):
+    """the cached result of x into res (-T: timed again). False: none"""
+    r = ref_get(x, key)
+    if not r:
+        rm(x + ".ref")
+        return False
+    us, took[name], o = r
+    if exact_s and o is not None:
+        us = timed(x)
+    out.write("--- REF: %s: cached (rm %s.ref: build it again)\n" % (x, x))
+    res.append((name, us, fsize(x), x, o, log))
+    return True
+
+
 def native(t, res, io, have_ivm):
     """the native ones (here, aarch64): arm (our JIT's ELF) and clang
     (-O2 -s, the C: size and time to compare). Their time: bench, us.
@@ -847,12 +919,15 @@ def native(t, res, io, have_ivm):
             continue
         step(t, name)
         x = "%s.%s.x" % (t, name)
-        rm(x)
         cc = ccs + opt + ["-o", x, t + ".c"]
         if needs_putn(t) or "putz" in open(t + ".c", encoding="latin-1").read():
             cc += ["putn.c", "-Dputz(s)=fputs(s,stdout)"]
-        run(cc + [f for f in io if not f.endswith("_puts.c")] + lib,
-            "%s.%s-build.log" % (t, name))
+        cc += [f for f in io if not f.endswith("_puts.c")] + lib
+        key = ref_key(cc, [f for f in cc if f.endswith(".c")])
+        if ref_cached(t, name, x, key, res, "%s.%s.log" % (t, name)):
+            continue
+        rm(x)
+        run(cc, "%s.%s-build.log" % (t, name))
         took[name] = ran_us
         # clang.s: no section headers, as our arm image (~300 B of them)
         if name == "clang.s" and os.path.exists(x):
@@ -865,6 +940,7 @@ def native(t, res, io, have_ivm):
             if code is not None and code < 128:
                 o = between("--- RUN\n" + s, r"--- RUN", r"--- CLANG: exit")
                 us = timed(x)
+            ref_put(x, key, us, took[name], o)
         res.append((name, us, fsize(x), x, o,
                     built(x, "%s.%s.log" % (t, name),
                           "%s.%s-build.log" % (t, name))))
@@ -877,6 +953,12 @@ def native(t, res, io, have_ivm):
         if not shutil.which(name):
             continue
         step(t, name)
+        size = t + ".fasl" if name == "sbcl" else x
+        key = ref_key(cl_build(name, t), [t + ".cl.lisp"])
+        if os.path.exists(size) and \
+                ref_cached(t, name, x, key, res, "%s.%s.log" % (t, name)):
+            res[-1] = res[-1][:2] + (fsize(size),) + res[-1][3:]
+            continue
         rm(x)
         run(cl_build(name, t), "%s.%s-build.log" % (t, name))
         took[name] = ran_us
@@ -888,9 +970,10 @@ def native(t, res, io, have_ivm):
             if code is not None and code < 128:
                 o = between("--- RUN\n" + s, r"--- RUN", r"--- CL: exit")
                 us = timed(x)
+            ref_put(x, key, us, took[name], o)
         # sbcl: its .fasl (the prelude and the test), not the image it
         # was saved in (37 MB: all of SBCL, as libecl.so for ecl)
-        size = fsize(t + ".fasl" if name == "sbcl" else x)
+        size = fsize(size)
         res.append((name, us, size, x, o,
                     built(x, "%s.%s.log" % (t, name),
                           "%s.%s-build.log" % (t, name))))
@@ -1284,7 +1367,7 @@ def main():
         if ARM and host:
             say("= (arm-Or: us of one run, user + sys: noisy, ~2x; Csyntax: clang -fsyntax-only)")
         elif ARM:
-            say("= (arm arm-Or clang clang.s sbcl ecl: us per run, user + sys, of runs back to back for 1 s; arm-Or: arm -Or, slots in registers; clang.s: static, clang-mini.c; sbcl ecl: a .l as Common Lisp, cl-prelude.lisp)")
+            say("= (arm arm-Or clang clang.s sbcl ecl: us per run, user + sys, of runs back to back for " + str(BENCH_S) + " s (clang clang.s sbcl ecl: cached, TMP/*.ref); arm-Or: arm -Or, slots in registers; clang.s: static, clang-mini.c; sbcl ecl: a .l as Common Lisp, cl-prelude.lisp)")
         say()
 
         if host:                               # ops and cycles: no ratios
