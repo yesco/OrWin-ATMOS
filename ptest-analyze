@@ -88,6 +88,9 @@ def parse(line):
         return None
     r = m.groupdict()
     r["be"] = RENAMED.get(r["be"], r["be"])
+    # test-42.c is the old test-42 (a .l keeps its .l)
+    if r["test"].endswith(".c"):
+        r["test"] = r["test"][:-2]
     r["line"] = line.rstrip("\n")
     r["failed"] = r["cyc"] is None
     r["cyc"] = (int(r["cyc"].replace(",", ""))

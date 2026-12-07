@@ -4,6 +4,15 @@
    Also, claude seems to cheat when checking in!!!
    (new tests would trigger force run ptest-host)
    
+-- clang clang.s DIFFER on test-array test-arrayinit:
+   sizeof of an int array assumes a 16-bit int, clang's
+   is 32-bit (in ptest.result too, not a regression):
+   - test-array:      sizeof(int w[10]) 20, clang 40
+   - test-arrayinit:  sizeof(w) / 2 3, clang 6;
+                      int z[4] sizeof 8, clang 16
+   Portable: sizeof(w) / sizeof(w[0])? Or keep them,
+   they check our 16-bit sizeof.
+
 -- TODO: ` nn ii should be our operator that does CELLS!
    for pointer arith: p - x + 1;  === p += (0 - x + 1)<<n
    where n == 1 or 6502 or n == 3 for 64 bit etc. 
