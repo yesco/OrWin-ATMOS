@@ -156,8 +156,14 @@ C FRONT END STATE (c.bnf)
     (data). Unused plain consts are dropped from the .ivm.
 
 JIT / IMAGE STATE
-  - Lib tiers (ivm-lib.asm). An image ends at the cut after the highest
-    routine its code calls (lc_libtop; re-layout if it needs more):
+  - Lib units (host -o images: ivm-image.c). mklib cuts the lib into
+    units (what must stay together: falls into, branches into) and
+    writes their relocations (an o65 link). An image has the startup,
+    then only the units its code calls and what they need, packed and
+    relocated; re-layout while it needs more.
+  - Lib tiers (ivm-lib.asm): the 6502 build's own images (ivm.c) and the
+    arm lib still end at the cut after the highest routine the code
+    calls (lc_libtop):
 
       startup parts (see below)
       -- cut 0 --
@@ -173,7 +179,9 @@ JIT / IMAGE STATE
       mod
       div
       -- cut 4 --
-      malloc
+      malloc          (bumps down from the top)
+      pagealloc       (bumps up from the bottom)
+      cons            (63 cells a page, a new page lazily)
       free
       -- cut 5 --
       getchar

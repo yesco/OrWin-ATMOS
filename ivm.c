@@ -603,8 +603,9 @@ void ivm_free(ivmvar p) {
 
 #ifdef IVM_LISP
 
-// a block: 128 bytes on 6502, 31 conses
-#define CONSBLOCKSIZE (64*sizeof(ivmvar))
+// a block: 64 cells of 2 words (one lost to the ..11 alignment): 256 bytes
+// on 6502, 63 conses
+#define CONSBLOCKSIZE (64*2*sizeof(ivmvar))
 #define BLOCKNCONS    ((CONSBLOCKSIZE / (2*sizeof(ivmvar))) - 1)
 
 ivmvar lastcons = 0;
@@ -2628,7 +2629,9 @@ static const JitTarget jit_targets[4] = {
 //   -z: [hdr][ivm-lib][strings][0 gap][JIT code][mem[] image: zp copy source]
 // Entry is jit_libbeg: the startup parts it needs (bss zeroed, -z copy of
 // mem[] to zp), JSR the JIT code (ivmlib_entry), exit (sim65) / RTS (atmos).
-// Heap (opmalloc) bumps from the end of the image up to the target's heapend.
+// Heap: from the end of the image (page aligned) to the target's heapend.
+// - pagealloc bumps up from the bottom
+// - malloc bumps down from heapend
 
 static const JitTarget *jit_tg;
 
@@ -2753,7 +2756,10 @@ static int jit_layout(Process *proc, uchar *base, word *mem_base, word *out_org)
     n = (word)_heapmaxavail();
     if (n > 512) n -= 256;   // leave some for printf & co
     ivmlib_heap = (word)(unsigned)malloc(n);
-    ivmlib_heapend = ivmlib_heap ? (word)(ivmlib_heap + n) : 0;
+    ivmlib_heapend = ivmlib_heap ? (word)((ivmlib_heap + n) & ~1) : 0;
+    // malloc bumps even blocks down from the end, pagealloc whole
+    // pages up from here
+    ivmlib_heap = (word)((ivmlib_heap + 0xFF) & ~0xFF);
     if (jit_force_zp)
       memcpy((void *)(unsigned)jit_zp, proc->h.mem, jit_membytes);
     else

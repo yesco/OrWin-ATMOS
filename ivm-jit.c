@@ -412,12 +412,14 @@ extern void   ivm_free(ivmvar p);
   // $FE00, below the traps. Same bytes as _opmemset in ivm-lib.asm.
   #define SIM_opmemset     0xFE00
   #define SIM_opmemset_adr 0xFE06
-  // writing an image (ivm-image.c, -o): the lib's real addresses, from
-  // ivm-lib-TARGET.bin; else the traps
+  // writing an image (ivm-image.c, -o): the lib's addresses in the
+  // image, from ivm-lib-TARGET.bin (hl_ref: also notes it's needed); else
+  // the traps
   static uchar *hl_lib;
   static word hl_sym(const char *name);
+  static word hl_ref(const char *name);
   static word hl_vec(const char *name, uchar i);   // word i of a lib table
-  #define REF(f) (hl_lib ? hl_sym("_" #f) : (word)SIM_##f)
+  #define REF(f) (hl_lib ? hl_ref("_" #f) : (word)SIM_##f)
   char *disasm(char *mc, char *end, char indent);   // HOSTSIM: cpu6502.c
 #else
   #define REF(f) ((word)(unsigned long)(void *)(f))
@@ -3360,7 +3362,7 @@ static word ivm_jit1(const uchar *code, word code_len,
     #ifdef HOSTSIM
       if (op == 'x' && p[0] == 23 && hl_lib && hl_sym("_opwritexy") &&
           acc_unread((word)(lc_bc + 3))) {
-        word wxy = hl_sym("_opwritexy"), z = hl_sym("_ivmlib_ptr1");
+        word wxy = hl_ref("_opwritexy"), z = hl_sym("_ivmlib_ptr1");
         acc_need();
         em(TAY);
         emop2(LDA, slotlo(p[1])); emop2(STA, z);
@@ -4137,14 +4139,16 @@ static int sim_trap(Cpu6502 *c) {
   case SIM_opmul: SIM_AX(c, (word)(jt * ax)); break;
   case SIM_opdiv: SIM_AX(c, ax ? (word)(jt / ax) : jt); break;
   case SIM_opmod: SIM_AX(c, ax ? (word)(jt % ax) : jt); break;
-  case SIM_opmalloc:                                  // AX = bytes -> ptr
-    t = (word)(c->a | (c->x << 8));
-    if (sim_heap + (unsigned)t > sim_heapend) t = 0;
+  // AX = bytes -> ptr, bumped down from the top (as ivm-lib.asm)
+  // - even: the size rounded up
+  // - 0, 32K+ or no room: 0
+  case SIM_opmalloc:
+    t = (word)((c->a | (c->x << 8)) + 1) & ~1;
+    if (!t || t >= 0x8000 || (unsigned)sim_heap + t > sim_heapend) t = 0;
     else {
-      memset(cpu_mem + sim_heap, 0, t);
-      ch = sim_heap;
-      sim_heap = (word)((sim_heap + t + 1) & ~1);
-      t = (word)ch;
+      sim_heapend = (word)(sim_heapend - t);
+      memset(cpu_mem + sim_heapend, 0, t);
+      t = sim_heapend;
     }
     SIM_AX(c, t);
     break;
