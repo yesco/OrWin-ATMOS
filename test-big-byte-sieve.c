@@ -1,4 +1,4 @@
-// test-big-byte-sieve.c - test-byte-sieve-array, 1000 rounds (native only)
+// test-big-byte-sieve.c - test-byte-sieve-array, 10000 rounds (native only)
 //
 // A test-big-*: long enough to time: ptest runs it on the native
 // backends only. The same sieve as test-big-byte-sieve.l, to compare
@@ -16,7 +16,7 @@ unsigned char flags[SIZEPL];
 int main() {
   unsigned int i, prime, k, count, iter;
 
-  for (iter = 1; iter <= 1000; iter++) {
+  for (iter = 1; iter <= 10000; iter++) {
     count = 0;
     for (i = 0; i < SIZEPL; i++)
       flags[i] = 1;

@@ -1,9 +1,107 @@
 # OrWIN-ATMOS
 
+-- To chain car and cdr traversals on the 6502 without temporary zero-page variables or stack spills, load the low byte into X (or Y), overwrite zp_ptr+1 directly from the high byte, and transfer X into zp_ptr.
+Because your cons cells are stored directly at the ...11 address (car at offsets 0, 1 and cdr at offsets 2, 3), each link in a chain takes just 5 instructions (15–16 cycles) once Y is set.
+
+1. Inline CAR and CDR Chaining Primitive
+
+ca65
+; Input:  zp_ptr points to cons cell (...11)
+; Output: zp_ptr updated to (car zp_ptr) or (cdr zp_ptr)
+; Clobbers: A, X, Y
+
+; --- CAR (offsets 0, 1) ---
+        LDY #$00
+        LDA (zp_ptr),Y      ; A = low byte of car
+        TAX                 ; stash low byte in X
+        INY                 ; Y = 1
+        LDA (zp_ptr),Y      ; A = high byte of car
+        STA zp_ptr+1        ; overwrite high byte FIRST (safe: won't read zp_ptr again)
+        STX zp_ptr          ; overwrite low byte
+
+; --- CDR (offsets 2, 3) ---
+        LDY #$02
+        LDA (zp_ptr),Y      ; A = low byte of cdr
+        TAX                 ; stash low byte in X
+        INY                 ; Y = 3
+        LDA (zp_ptr),Y      ; A = high byte of cdr
+        STA zp_ptr+1        ; overwrite high byte first
+        STX zp_ptr          ; overwrite low byte
+Use code with caution.
+Why the order matters: Writing STA zp_ptr+1 before STX zp_ptr avoids clobbering the pointer while you are still reading from it, eliminating any need for a second zero-page scratch pointer.
+
+2. Multi-Step Chains (cadr, cddr, caddr)
+
+When chaining car after cdr (or multiple cdrs in a list walk), you can fuse Y updates instead of reloading LDY #$00 every step:
+ca65
+; Example: (caddr x) -> cdr, then cdr, then car
+        LDY #$02            ; step 1: cdr
+        LDA (zp_ptr),Y
+        TAX
+        INY                 ; Y = 3
+        LDA (zp_ptr),Y
+        STA zp_ptr+1
+        STX zp_ptr
+
+        DEY                 ; Y = 2 (1 byte, 2 cycles vs LDY #$02's 2 bytes)
+        LDA (zp_ptr),Y      ; step 2: cdr
+        TAX
+        INY                 ; Y = 3
+        LDA (zp_ptr),Y
+        STA zp_ptr+1
+        STX zp_ptr
+
+        LDY #$00            ; step 3: car
+        LDA (zp_ptr),Y
+        TAX
+        INY                 ; Y = 1
+        LDA (zp_ptr),Y
+        STA zp_ptr+1
+        STX zp_ptr
+Use code with caution.
+
+3. Tightest nthcdr / List-Walk Loop (18 cycles per hop)
+
+If you are walking down a list of unknown length (nth, member, length, assoc), keep Y toggling between 2 and 3 without ever calling LDY #$02 inside the loop:
+ca65
+; Walk X steps down CDR chain (assumes X > 0)
+        LDY #$02            ; initialize Y = 2 once before loop
+walk_loop:
+        LDA (zp_ptr),Y      ; Y = 2: fetch cdr low byte
+        PHA                 ; stash low byte on hardware stack (frees X for counter!)
+        INY                 ; Y = 3
+        LDA (zp_ptr),Y      ; Y = 3: fetch cdr high byte
+        STA zp_ptr+1        ; update high byte
+        PLA
+        STA zp_ptr          ; update low byte
+        DEY                 ; reset Y = 2 for next iteration
+        DEX
+        BNE walk_loop
+Use code with caution.
+• Zero extra ZP variables: Uses only zp_ptr (2 bytes) and 1 byte of hardware stack depth.
+• No page-crossing cycle penalty: Because every cons cell starts at ...11 ($xx03, $xx07, ..., $xxFB, $xxFF), wait—check $xxFF!
+
+4. Subtle Edge Case: Cons Cell at $xxFF
+
+Because cons cells live at ...11 (3 mod 4), one out of every 64 cells lands at $xxFF:
+• Byte 0 (car lo) is at $xxFF
+• Byte 1 (car hi) is at $(xx+1)00
+• Byte 2 (cdr lo) is at $(xx+1)01
+• Byte 3 (cdr hi) is at $(xx+1)02
+The 6502's (zp_ptr),Y handles the page wrap automatically (just costing +1 cycle on Y = 1, 2, 3 when zp_ptr == $xxFF), except if a cons cell ever starts at $FFFF (which wraps to $0000 in zero page)—something your allocator naturally avoids as long as heap stays below $FFFB.
+If you want to optimize the 6502 VM further, we can look at:
+Fast cons allocation on 6502 maintaining the ...11 stride6502 tag-check dispatch (number vs cons vs symbol) in minimal cycles
+
+
 -- ptest-host takes forever, I thought you fixed it.
    Also, claude seems to cheat when checking in!!!
    (new tests would trigger force run ptest-host)
    
+-- l.bnf: no memset rule. (dotimes (i N) (setf (aref a i) v))
+   is a plain loop, c.bnf turns its for (i = 0; i < n; i++)
+   a[i] = v into op m (c.bnf: memset). test-big-byte-sieve.l
+   fills its flags this way every round.
+
 -- clang clang.s DIFFER on test-array test-arrayinit:
    sizeof of an int array assumes a 16-bit int, clang's
    is 32-bit (in ptest.result too, not a regression):

@@ -8,7 +8,8 @@
 ;;;   prints as 0, t as 1)
 ;;; - (f x) with f a variable calls it (as funcall): defun walks its body
 ;;; - / is integer, << >>, strlen putchar getchar, defarray
-;;; - :char :word types in a defun's params: dropped
+;;; - :char :word on a param or let binding: declared (ub8, ub16)
+;;;   :char* :word*: none. defarray: its type declaimed, a global (SBCL)
 ;;;
 ;;; Numbers are CL's (not 16 bit: (- 0 8) prints -8, not 65528).
 
@@ -56,17 +57,21 @@
 (defmacro / (a &rest bs)
   (cl:if (cl:null bs) a `(/ (truncate ,a ,(car bs)) ,@(cdr bs))))
 
-;; (defarray a N) (defarray :char buf N) (defarray v '(1 2 3))
+;; (defarray a N) (defarray :char buf N) (defarray v '(1 2 3)): its
+;; type declaimed (an aref on it inline, not a generic call), on SBCL a
+;; defglobal (not special: no thread-local lookup on each use)
 (defmacro defarray (&rest xs)
   (let* ((ch (cl:eq (car xs) :char))
          (xs (cl:if (keywordp (car xs)) (cdr xs) xs))
          (name (car xs)) (n (cadr xs))
          (ty (cl:if ch '(unsigned-byte 8) t)))
-    `(defparameter ,name
+    `(progn
+      (declaim (type (simple-array ,ty (*)) ,name))
+      (#+sbcl sb-ext:defglobal #-sbcl defparameter ,name
        ,(cl:if (cl:and (consp n) (cl:eq (car n) 'quote))
                `(make-array ,(length (cadr n)) :element-type ',ty
                             :initial-contents ',(cadr n))
-               `(make-array ,n :element-type ',ty :initial-element 0)))))
+               `(make-array ,n :element-type ',ty :initial-element 0))))))
 
 ;; output: nil 0, t 1, a string, a :char array up to its 0
 (cl:defun out (x)
@@ -84,19 +89,39 @@
 (cl:defun getchar () (let ((c (read-char *standard-input* nil))) (cl:if c (char-code c) 65535)))
 (cl:defun strlen (a) (cl:or (position 0 a) (length a)))
 
-;; defun: params without their types, (v args) with v a variable is a
-;; funcall
+;; defun: (v args) with v a variable is a funcall. A :word :char on a
+;; param or a let binding: declared (our words are unsigned 16 bit;
+;; :char* :word*: none)
 (eval-when (:compile-toplevel :load-toplevel :execute)
+(cl:defun cl-type (k)
+  (cl:cond ((cl:eq k :word) '(unsigned-byte 16))
+           ((cl:eq k :char) '(unsigned-byte 8))))
+(cl:defun typed (xs)
+  "(:word a b :char c) -> (a b c) ((declare (type (unsigned-byte 16) a) ...))"
+  (let ((names '()) (decls '()) (ty nil))
+    (dolist (x xs)
+      (cl:if (keywordp x)
+             (setq ty (cl-type x))
+             (progn (push x names)
+                    (cl:when ty (push `(type ,ty ,x) decls))
+                    (setq ty nil))))
+    (values (reverse names)
+            (cl:when decls `((declare ,@(reverse decls)))))))
 (cl:defun walk (x env)
   (cl:cond ((atom x) x)
            ((member (car x) '(quote function)) x)
            ((member (car x) '(let let*))
-            (let ((env2 env))
+            (let ((env2 env) (decls '()))
               `(,(car x)
                 ,(mapcar (lambda (b)
-                           (prog1 (cl:if (consp b) (list (car b) (walk (cadr b) (cl:if (cl:eq (car x) 'let*) env2 env))) b)
-                             (push (cl:if (consp b) (car b) b) env2)))
+                           (let* ((ty (cl:and (consp b) (keywordp (car b))
+                                              (cl-type (car b))))
+                                  (b (cl:if (cl:and (consp b) (keywordp (car b))) (cdr b) b)))
+                             (cl:when ty (push `(type ,ty ,(car b)) decls))
+                             (prog1 (cl:if (consp b) (list (car b) (walk (cadr b) (cl:if (cl:eq (car x) 'let*) env2 env))) b)
+                               (push (cl:if (consp b) (car b) b) env2))))
                          (cadr x))
+                ,@(cl:when decls `((declare ,@decls)))
                 ,@(walk-list (cddr x) env2))))
            ((member (car x) '(dotimes dolist))
             `(,(car x) (,(car (cadr x)) ,(walk (cadr (cadr x)) env))
@@ -109,8 +134,8 @@
 (cl:defun walk-list (xs env) (mapcar (lambda (x) (walk x env)) xs)))
 
 (defmacro defun (name params &body body)
-  (let ((ps (remove-if #'keywordp params)))
-    `(cl:defun ,name ,ps ,@(walk-list body ps))))
+  (multiple-value-bind (ps decls) (typed params)
+    `(cl:defun ,name ,ps ,@decls ,@(walk-list body ps))))
 
 ;; the test's package: CL, with ours over it. Its defun names its own
 ;; (they may be CL's, as mapcar)

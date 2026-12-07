@@ -73,7 +73,8 @@
 #   oscar  oscar64 -Iptest-include -Os -ep [putn.c] ...       size: .prg
 #   sbcl   a .l on SBCL: cl-prelude.lisp + the test (NAME.cl.lisp),
 #          compile-file, save-lisp-and-die: native, on an aarch64 host
-#          only (as arm), us.  size: the executable (SBCL's whole image)
+#          only (as arm), us.  size: the .fasl (prelude + test; the
+#          executable is all of SBCL: 37 MB)
 #   ecl    the same NAME.cl.lisp on ECL (via C): c:build-program.
 #          size: the executable (libecl.so not counted)
 #
@@ -826,7 +827,10 @@ def native(t, res, io, have_ivm):
             if code is not None and code < 128:
                 o = between("--- RUN\n" + s, r"--- RUN", r"--- CL: exit")
                 us = timed(x)
-        res.append((name, us, fsize(x), x, o,
+        # sbcl: its .fasl (the prelude and the test), not the image it
+        # was saved in (37 MB: all of SBCL, as libecl.so for ecl)
+        size = fsize(t + ".fasl" if name == "sbcl" else x)
+        res.append((name, us, size, x, o,
                     built(x, "%s.%s.log" % (t, name),
                           "%s.%s-build.log" % (t, name))))
 

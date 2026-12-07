@@ -1,4 +1,4 @@
-;; test-big-byte-sieve.l - test-byte-sieve-array.l, 1000 rounds (native only)
+;; test-big-byte-sieve.l - test-byte-sieve-array.l, 10000 rounds (native only)
 ;;
 ;; A test-big-*: long enough to time: ptest runs it on the native
 ;; backends only. The same sieve as test-big-byte-sieve.c, to compare
@@ -10,7 +10,7 @@
 (defarray :char flags SIZEPL)
 
 (defun sieve () (let ((i 0) (prime 0) (k 0) (count 0) (iter 0))
-  (dotimes (iter 1000)
+  (dotimes (iter 10000)
     (setf count 0)
     (dotimes (i SIZEPL) (setf (aref flags i) 1))
     (dotimes (i SIZEPL)
