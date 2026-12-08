@@ -15,7 +15,7 @@
   (dotimes (iter 10) 
     (setf count 0)
 
-    ;; TODO: recognized as memset! save bytes and time!
+    ;; a memset (l.bnf: dotimes setf aref)
     (dotimes (i SIZEPL) (setf (aref flags i) 1))
     
     (dotimes (i SIZEPL) (progn

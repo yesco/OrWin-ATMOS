@@ -110,10 +110,43 @@ Fast cons allocation on 6502 maintaining the ...11 stride6502 tag-check dispatch
    : 0# / g): BIT on a constant 1 / 2 / 3 byte, no AND #n; CMP #n.
 
 
--- l.bnf: no memset rule. (dotimes (i N) (setf (aref a i) v))
-   is a plain loop, c.bnf turns its for (i = 0; i < n; i++)
-   a[i] = v into op m (c.bnf: memset). test-big-byte-sieve.l
-   fills its flags this way every round.
+-- optimize tail calls!
+   test-byte-sieve-tail.l: test-byte-sieve-array.l with each
+   loop a self tail call (T: a jump, no stack). Structural
+   calls like these should be much cheaper. Or is it just
+   the win of our looping operators (u n B)? Still nice.
+
+   Both use the memset (l.bnf dotimes setf aref):
+
+   | backend | array       | tail        | cost |
+   |---------|------------:|------------:|-----:|
+   | ivm     | 380,617,940 | 598,843,205 | +57% |
+   | asm     | 131,007,579 | 184,245,295 | +41% |
+   | fix     | 104,769,865 | 157,052,526 | +50% |
+   | zsim    |  14,819,622 |  20,157,340 | +36% |
+   | jit     |  16,932,047 |  23,884,993 | +41% |
+   | zit     |  14,652,793 |  20,072,003 | +37% |
+   | arm     |    1,992 us |    2,186 us | +10% |
+   | arm-Or  |    1,067 us |    1,301 us | +22% |
+   | sbcl    |   16,928 us |   21,046 us | +24% |
+
+   | bytes | array | tail |
+   |-------|------:|-----:|
+   | ivm   |   170 |  195 |
+   | zsim  |   612 |  739 |
+   | jit   |   379 |  547 |
+
+   Where it goes, strike's inner loop:
+     while:  <06> +05 S06 B10
+     tail:   <04> +03 S04 <03> T0100
+   k is staged on the proxy, prime reloaded, and T copies both
+   params every round, though prime never changes.
+
+   Ideas:
+   - T: skip a param passed as itself (strike's prime)
+   - a self T whose args only step params: plain S into the
+     params (no proxy) when no later arg reads an earlier one
+   - then the JIT sees a loop like while's
 
 -- clang clang.s DIFFER on test-array test-arrayinit:
    sizeof of an int array assumes a 16-bit int, clang's
