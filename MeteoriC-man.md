@@ -1952,7 +1952,9 @@ Each variant is the sieve on SBCL. Its user s are a median of 3, and
 | a sieve written for SBCL, all local              | 0.60 |   -34% | the reference    |
 
 Why a local array matters, though it's all compiled: in C a global
-array's address is a constant. A Lisp global is a variable that holds
+array's address is fixed at link time. Two instructions (`adrp` +
+`add`, any size of array) build it once, before the loop; clang also
+makes the init loop a `memset` (our `fill`). A Lisp global is a variable that holds
 a pointer to the array, and it may be set to another one. SBCL doesn't
 move loads out of loops (and can't tell that `(setf (aref flags k) 0)`
 doesn't overwrite the variable), so each `aref` loads it again, two
