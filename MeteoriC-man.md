@@ -417,21 +417,50 @@ The levels, tightest first:
 | 6     | `&`                                                                          |
 | 7     | `^`                                                                          |
 | 8     | `\|`                                                                         |
+| 9     | `&&`                                                                         |
+| 10    | `^^` (not C: logical xor, 0 / 1)                                             |
+| 11    | `\|\|`                                                                       |
+| 12    | `c ? a : b`                                                                  |
 
 Level 0 always binds tightest: `!a + 1` is `(!a) + 1`, `*p * 2` is
 `(*p) * 2`. `++` and `--` are not operators here but statements ([Assignment forms](#assignment-forms)).
 
-So C's precedence holds wherever the expression parses:
+Levels 9 to 12 are as in C. Each side of `&&` `||` is a whole expression of
+levels 1 to 8, and `&&` binds before `||`:
 
-| expression     |                                                       |
-| -------------- | ----------------------------------------------------- |
-| `a * b + c`    | ok: `+` is looser than `*`                            |
-| `a - b - c`    | ok: same level, left to right                         |
-| `a + 1 < b`    | ok                                                    |
-| `(a & b) == c` | ok                                                    |
-| `a + b * c`    | **error**: `*` after `+`                              |
-| `a < b + 1`    | **error**: `+` after `<`                              |
-| `a & b == c`   | **error** (in C this is `a & (b == c)`, rarely meant) |
+- `a < b + 1 && c > 0 || d` is `((a < b + 1) && (c > 0)) || d`
+- `a || b && c` is `a || (b && c)`
+- `a + 1 < b ? x : y` tests the whole compare
+
+So C's precedence holds wherever the expression parses.
+
+#### The exception: arithmetic right of a compare
+
+After a compare (`< <= > >=`) or `==` `!=`, the right side may be an
+arithmetic chain (levels 1 to 3: `* / % + - << >>`). This is so common
+(`i < n - 1`, `x + w > y + h`) that it is allowed: it's what C means.
+
+The chain on the right follows the same rule itself: left to right, the
+same or a looser level. It stops at the next compare or `==` `!=`, which
+then applies to the whole compare:
+
+| expression          |                                                            |
+| ------------------- | ---------------------------------------------------------- |
+| `a * b + c`         | ok: `+` is looser than `*`                                 |
+| `a - b - c`         | ok: same level, left to right                              |
+| `a + 1 < b`         | ok                                                         |
+| `a < b + 1`         | ok: arithmetic right of a compare                          |
+| `a + 3 < b * 2 - 1` | ok: `(a + 3) < ((b * 2) - 1)`                              |
+| `a == f(b) << 1`    | ok                                                         |
+| `a < b + 1 == c`    | ok: `(a < (b + 1)) == c`                                   |
+| `(a & b) == c`      | ok                                                         |
+| `a + b * c`         | **error**: `*` after `+`                                   |
+| `a < b + c * 2`     | **error**: `*` after `+` (on the right too)                |
+| `a == b + 1 < c`    | **error**: `<` after `+` (the right side: arithmetic only) |
+| `a == b < c`        | **error**: `<` after `==`                                  |
+| `a & b + 1`         | **error**: `+` after `&` (no exception for `& ^ \|`)       |
+| `a & b == c`        | **error** (in C this is `a & (b == c)`, rarely meant)      |
+| `a & 3 == 0`        | **error**: the classic C trap, it's `a & (3 == 0)`: 0      |
 
 Rewrite with parentheses, or reorder so the tighter part comes first:
 
@@ -439,10 +468,15 @@ Rewrite with parentheses, or reorder so the tighter part comes first:
 x = 35 + 7 * 4;          /* error */
 x = 35 + (7 * 4);        /* 63 */
 x = 7 * 4 + 35;          /* 63, the same code */
-if (a < b + 1) ...       /* error */
-if (a + 1 <= b) ...      /* rewrite: the arithmetic first */
-if (a <= b) ...          /* or simpler */
+if (a < b + c * 2) ...   /* error */
+if (a < b + (c * 2)) ... /* ok */
+if ((a & 3) == 0) ...    /* not a & 3 == 0 */
 ```
+
+Cost: the left side is kept while the right side is computed. A plain
+variable needs no temp: `a < b + 1` is as small as `b + 1 > a`. Anything
+else on the left goes into a temp first: `a + 3 < b + 2` is a few bytes
+more, still less than a rewrite by hand.
 
 Parentheses make it correct, and we can sometimes reorder calculations
 to avoid using extra temps: `35 + (d * a)`, `(d * a) + 35` and `d * a
@@ -1354,7 +1388,7 @@ image in full.
 | `long` `float` `typedef` `enum` `union`                                |                              |
 | unary `-` on variables, `~`                                            | `0 - x`, `x ^ 0xffff`        |
 | signed compares (but `x OP 0` is signed: a warning) / printing         | test `x & 0x8000`            |
-| `a + b * c` (tighter after looser)                                     | `a + (b * c)` or `b * c + a` |
+| `a + b * c` (tighter after looser; `a < b + 1` is fine)                | `a + (b * c)` or `b * c + a` |
 | assignment inside expressions                                          | separate statements          |
 | `a[i]++` `a[i] += n` (`op=` on an element)                             | `a[i] = a[i] + n;`           |
 | OUTDATED: I think works: `*(p + i)` -- TODO: maybe supported?          | `p[i]`                       |

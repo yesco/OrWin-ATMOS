@@ -1,6 +1,7 @@
 // man-expr.c - MeteoriC-man.md 5: expressions, the precedence rule and how
 // to rewrite: left to right, after an operator only one of the same or a
-// looser level (see the table there). Parentheses cost nothing
+// looser level (see the table there). Parentheses cost nothing. The one
+// exception: the right side of a compare / == != may be arithmetic
 //
 // Each case: its name and the values C gives, then (indented) what we got.
 // gcc on the same file is the reference.
@@ -52,6 +53,15 @@ int main(void) {
   x = 6 ^ b; printf("%d ", x);
   x = b << 2; printf("%d ", x);
   x = b >> 2; printf("%d\n", x);
+
+  // a compare / == != may have arithmetic on its right side; && is
+  // tighter than ||
+  printf("cmp arith:\t1 1 0 1 1\n\t\t");
+  x = a < b + 1; printf("%d ", x);
+  x = a + 3 < b * 2; printf("%d ", x);
+  x = a * c == b + 4; printf("%d ", x);
+  x = a < b + 1 && c > b * 1; printf("%d ", x);
+  x = 1 || 0 && 0; printf("%d\n", x);
 
   // calls anywhere in an expression, casts
   printf("calls casts:\t10 44 45\n\t\t");
