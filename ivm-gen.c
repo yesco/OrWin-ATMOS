@@ -318,7 +318,8 @@ uchar bss_end_slot = 0;          // the end marker's const slot, 0 none
 
 // Type tags for captures / symbols (high byte of word results)
 // Low 8 bits of a capture = slot or IMM; high 8 = type char.
-//   'c' char   'w' word   'C' char*   'W' word*
+//   'c' char   'w' word   'C' char*   'W' word*   'P' struct*
+//   (P: no pointer arithmetic, see c.bnf rule b)
 // Pointer is uppercase (bit 5 of the type char clear).
 #define TY_WORD   ((word)(('w') << 8))   // 0x7700
 #define TY_CHAR   ((word)(('c') << 8))   // 0x6300

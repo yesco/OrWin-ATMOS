@@ -122,7 +122,8 @@ y=[\m]$E\=!
 U=,$M|;
 
 # - TODO: why I^* - pascal artifact?
-T=struct\'W \i *|$I *\'^|$I^*\'^|$I
+# struct T *: type P, no arithmetic on it (rule b: an error)
+T=struct\'P \i *|$I *\'^|$I^*\'^|$I
 # (the stdint names first: "int" would match int8_t's start, and a rule
 #   that returned isn't tried again; the same for the longer unsigned ...
 #   and short int before unsigned, short)
@@ -529,6 +530,8 @@ H=\i=\i\?\W\[\i\]; \2\[\3\]=\2\[\i\]; \2\[\7\]=\1;[A\2\3\7S\1]
 |\i\?c=0;[Z\1]
 |\i\?c=1;[Y\1]
 |\i\?c=$E;[s\1]
+# struct* (type P): no arithmetic, an error (rule b)
+|$b
 # int* (word pointer): ++ -- move one element = 2 bytes
 #   captures: 1=p   (+=: 1=p 2=n)
 |\i\?\W++;[H\1]
@@ -737,6 +740,9 @@ R=getchar()[K]
 #   for 1-byte elements. Before &\i below: a static array's &\i\$\=1
 #   alt would otherwise match just "&cb", leaving "[2]" dangling.
 #   captures: 1=p 2=E raw (unused) 3=const 1 / 4=temp (p-E only)
+|\i\?\P +\"E:struct pointer arithmetic (an index a[i].f, or an array of pointers)"$E
+|\i\?\P -\;>\"E:struct pointer arithmetic (an index a[i].f, or an array of pointers)"$E
+|\i\?\P\[\"E:struct pointer index (an array of structs a[i].f, or of pointers ps[i])"$E\]
 |&\i\?\C\[$E\][+\1]
 |&\i\?\W\[$E\]\#0001[\{\3+\1]
 |\i\?\W +$E\#0001[\{\3+\1]
@@ -901,6 +907,12 @@ w=
 |<<$S[\{\a1]\<
 |>>$S[\}\a1]\<
 |
+
+# - struct* (type P) arithmetic: an error. p++ would step 2 bytes, not
+#   the struct (C: sizeof). Its fields p->f, an array of them ps[i] only
+b=\i\?\P++\"E:struct pointer arithmetic (an index a[i].f, or an array of pointers)";|++\i\?\P\"E:struct pointer arithmetic (an index a[i].f, or an array of pointers)";|\i\?\P--\"E:struct pointer arithmetic (an index a[i].f, or an array of pointers)";|--\i\?\P\"E:struct pointer arithmetic (an index a[i].f, or an array of pointers)";
+|\i\?\P+=\"E:struct pointer arithmetic (an index a[i].f, or an array of pointers)"$E;|\i\?\P-=\"E:struct pointer arithmetic (an index a[i].f, or an array of pointers)"$E;
+|\i=\i\?\P+\"E:struct pointer arithmetic (an index a[i].f, or an array of pointers)"$E;|\i=\i\?\P-\;>\"E:struct pointer arithmetic (an index a[i].f, or an array of pointers)"$E;
 .
 
 

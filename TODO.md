@@ -4,6 +4,74 @@ NEXT? ---- char* array ---
     FIX: char* a[]= {"ab","cd"} is now a compile error.
     (see further down!)
 
+NEXT ---- Lisp: static lexical functions (2026-12-08) ---
+    A defun inside a defun (flet / labels, then lambda): static, no
+    closures at first. Its free variables are the outer function's
+    slots (a fixed frame, so they are just slots), its name only seen
+    inside. Then lambda: an anonymous one, #'(lambda ..) a const
+    vector as #'name is.
+    - a leaf one needs no frame of its own (shared bottom cells, see
+      the manual's Leaf functions)
+    - the manual: MeteoriC-man.md Lisp, Functions (no nested
+      functions, no lambda: TODO there)
+
+---- Lisp: APPLY (e f) needs what R does for direct calls ---
+    A direct call saves what a nested call would overwrite (R, the
+    save at "f("); an apply doesn't yet:
+    - an apply in another apply's arguments: both stage on the same
+      proxy, (f 10 (f 1 2)) is 4, not 13 (test-lisp-apply-nested.l)
+    - an applied function that is running: e enters its static frame
+      again, its return link is overwritten, it hangs. The callee is
+      only known at run time: e checks if its frame is live, saves it
+      as R does. Its test, test-lisp-apply-reenter.l (not in ptest
+      yet: it hangs, a 30 s TIMEOUT a variant), when fixed:
+
+        ; test-lisp-apply-reenter.l - an APPLY of a function that is running
+        ;
+        ; fr applies itself through app: e enters fr's static frame
+        ; while fr is live.
+        ;
+        ; Expected output at each line.
+
+        (defun app (g n) (g n))
+
+        (defun fr (n)
+          (if (= n 0) 0 (+ 1 (app #'fr (1- n)))))
+
+        (defun main ()
+          (print (fr 3)))                        ; 3
+    Done (2026-12-08): (funcall #'f ..) of a defun is a direct call
+    (l.bnf), so R / T inside f itself (test-lisp-funcall-self.l).
+
+---- Lisp: a :char let binding or parameter keeps the word ---
+    (let ((:char c 300)) c) is 300, a :char parameter given 300 too;
+    setq cuts it (1 for 513). Should be 44 (test-lisp-char.l).
+
+---- C: struct pointer arithmetic ---
+    Done (2026-12-08): it was silent, p++ p + n on a struct pt * stepped
+    2 bytes, not the struct. Now struct pointers have their own type P
+    (c.bnf T, an array of them stays W: ps[i]) and p++ p + n p -= n
+    p[i] on one are errors (c.bnf rule b, man-struct-err.c,
+    test-struct-err.c).
+    TODO: do it right instead: a step of fields * a cell, the cell
+    sizeof(ivmvar) (H's step), never a constant 2: 8 bytes on arm64. The
+    same for sizeof(struct ..) and the other \#0002 in c.bnf: the
+    6502's cell, wrong on arm64.
+
+---- C: struct assignment a = b: a memcpy (op V) ---
+    Now an error (a struct variable is its address). Make it a copy:
+    V a b size (as memcpy(&a, &b, sizeof(a))), the size in bytes from
+    the struct's fields (a cell each). Also *p = *q, p->f chains stay
+    as they are.
+
+---- Pascal (tpi.bnf) needs to be updated ---
+    It's broken: written before a rule's use was $E, it still writes
+    DB, E[..], so nothing parses (not even "program t; begin end.").
+    test.p test-pointers.p don't compile. Then catch up with c.bnf and
+    l.bnf (ops, loops, the lib, -O, error recovery), test-*.p with a
+    .out on all backends in ptest. The checklist: MeteoriC-man.md,
+    Pascal (tpi.bnf).
+
 
 -- To chain car and cdr traversals on the 6502 without temporary zero-page variables or stack spills, load the low byte into X (or Y), overwrite zp_ptr+1 directly from the high byte, and transfer X into zp_ptr.
 Because your cons cells are stored directly at the ...11 address (car at offsets 0, 1 and cdr at offsets 2, 3), each link in a chain takes just 5 instructions (15–16 cycles) once Y is set.
