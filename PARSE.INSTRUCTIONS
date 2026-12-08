@@ -354,6 +354,12 @@ BUGS AND CHANGES (Claude: always)
       every backend, the VMs too), then what got better, then the
       evidence: per test the expected output and every backend's
       ptest line, HEAD and new, each row naming its test
+    - comparisons as a table, not prose: a row per test and backend
+      (or per variant tried), columns HEAD | new | change (+-%,
+      better / worse / same), the units in the header. Aligned plain
+      text, columns padded, in a ``` block: dashes under the header or
+      line drawing, both fine. Never a markdown | table | (it doesn't
+      render in the terminal)
     - a claim without its ptest line is not a claim. A known
       regression: not ready, say so
     - one fix per change: if part of it alone fixes the bug, say so

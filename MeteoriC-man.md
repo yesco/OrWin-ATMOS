@@ -62,6 +62,7 @@
   - [Memory, input, output](#memory-input-output)
   - [Silent differences to Common Lisp](#silent-differences-to-common-lisp)
   - [Errors](#errors-2)
+  - [Performance: MeteoriC vs SBCL and ECL](#performance-meteoric-vs-sbcl-and-ecl)
   - [All forms, A to Z](#all-forms-a-to-z)
 - [Optimizations](#optimizations)
   - [ARM register allocation (`-Or`, ptest's `arm-Or`)](#arm-register-allocation--or-ptests-arm-or)
@@ -1888,6 +1889,82 @@ statement). The message is usually:
 
 The name is the form whose arguments did not match: here `print`, as
 `lambda` is not known. The caret is the furthest point it got to.
+
+
+### Performance: MeteoriC vs SBCL and ECL
+
+The byte sieve, 10000 rounds of 8191 flags
+([`test-big-byte-sieve.l`](test-big-byte-sieve.l), and
+[`test-big-byte-sieve-typed.l`](test-big-byte-sieve-typed.l): the same,
+its variables `:word`). aarch64 (Termux), us per run, `./ptest`:
+
+| backend                | untyped .l |  typed .l |                                                  |
+| ---------------------- | ---------: | --------: | ------------------------------------------------ |
+| ours, `arm-Or` (JIT)   |    523,369 |   525,910 | slots in registers                               |
+| ours, `arm` (JIT)      |  1,400,186 | 1,398,703 | slots in memory                                  |
+| SBCL 2.6.11            |    886,013 |   661,365 | `(speed 3) (safety 0) (debug 0)`                 |
+| ECL                    |  6,449,507 | 1,551,252 | the same declaims, through C                     |
+| clang -O (the C sieve) |            |   678,331 | [`test-big-byte-sieve.c`](test-big-byte-sieve.c) |
+
+We're fastest, but it isn't quite a fair fight: our Lisp is a C with
+Lisp syntax. A word is a word: no type tags, no generic arithmetic,
+no bounds or argument count checks, no dispatch on a value's type.
+`(+ a b)` is an add, 16 bit, wrapping. Errors are caught by the host
+VM at best ([Silent differences](#silent-differences-to-common-lisp)).
+That's what compiling optimally means here; a Common Lisp has to keep
+its promises.
+
+To be fair, [`cl-prelude.lisp`](cl-prelude.lisp) gives SBCL and ECL
+everything they can use:
+
+- `(speed 3) (safety 0) (debug 0)`: SBCL's switch for "no checks".
+  Declarations are trusted, not checked; no bounds checks. `(safety 1)`
+  costs +20% (0.65 -> 0.78 s, `(safety 3)` the same)
+- `:word` `:char` on a let or param: `(unsigned-byte 16)` / `8`
+  declared, fixnum arithmetic, not generic: untyped 886 -> typed 661 ms
+  on SBCL, 6.4 -> 1.6 s on ECL. Our compiler doesn't care (a variable
+  is a word anyway)
+- `defarray`: its type declaimed, on SBCL a `defglobal` (no thread
+  local lookup); each `defun` that uses it binds a local to it
+- `(dotimes (i n) (setf (aref a i) c))`: becomes `(fill a c :end n)`
+
+What remains: SBCL's fixnums are tagged (an index is shifted on each
+`aref`), and an untyped variable is generic arithmetic.
+
+#### Knobs, one at a time
+
+Each variant is the sieve on SBCL. Its user s are a median of 3, and
+"change" is against the prelude before these knobs (0.91 s):
+
+| variant                                          |    s | change |                  |
+| ------------------------------------------------ | ---: | -----: | ---------------- |
+| the prelude before (global array, dotimes init)  | 0.91 |        |                  |
+| + the size in the array type, `(8191)`           | 0.91 |     0% | same             |
+| + `(integer 0 32768)`, not `(unsigned-byte 16)`  | 0.91 |     0% | same             |
+| + `(= x 1)`, not our truth test                  | 0.89 |    -2% | same (noise)     |
+| + `do` with its own `k`, not a `setf` of a let's | 0.88 |    -3% | same (noise)     |
+| + the array in a local                           | 0.77 |   -15% | better           |
+| + `fill` for the init loop                       | 0.76 |   -16% | better           |
+| + both                                           | 0.66 |   -27% | better           |
+| + both, as the prelude does it now               | 0.65 |   -29% | better (in use)  |
+| + `(compile-file ... :block-compile t)`          | 0.66 |   -27% | same as without  |
+| + `(safety 1)` (or 3), all knobs on              | 0.78 |   -14% | the checks: +20% |
+| a sieve written for SBCL, all local              | 0.60 |   -34% | the reference    |
+
+Why a local array matters, though it's all compiled: in C a global
+array's address is a constant. A Lisp global is a variable that holds
+a pointer to the array, and it may be set to another one. SBCL doesn't
+move loads out of loops (and can't tell that `(setf (aref flags k) 0)`
+doesn't overwrite the variable), so each `aref` loads it again, two
+loads in a row. A local sits in a register:
+
+    global flags                       local flags
+    L0: LDR R0, ='FLAGS  ; symbol          LDR R1, ='FLAGS  ; once
+        LDR R0, [R0,#1]  ; its value       LDR R1, [R1,#1]
+        ADD TMP, R0, k                 L0: ADD TMP, R1, k
+        STRB WZR, [TMP]  ; a[k] = 0        STRB WZR, [TMP]
+        ADD k, k, p                        ADD k, k, p
+        CMP / BLE L0                       CMP / BLE L0
 
 
 ### All forms, A to Z

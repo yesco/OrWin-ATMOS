@@ -60,14 +60,41 @@
 ;; (defarray a N) (defarray :char buf N) (defarray v '(1 2 3)): its
 ;; type declaimed (an aref on it inline, not a generic call), on SBCL a
 ;; defglobal (not special: no thread-local lookup on each use)
+;;
+;; The global is %a, a is a symbol macro for it: a defun that uses a
+;; binds a local a to it (defun below), as a let can shadow a symbol
+;; macro (not a defglobal). An array name is never setf'd in our Lisp.
+;;
+;; Knobs, test-big-byte-sieve-typed.l on SBCL (aarch64, 3 runs each,
+;; was 0.91 s, its arrays as above but global):
+;;
+;; - local array: 0.91 -> 0.77 s (-15%): a global is loaded from its
+;;   symbol on each aref, a local sits in a register
+;; - fill (walk below): 0.91 -> 0.76 s (-16%)
+;; - both: 0.65 s (-29%; a sieve written for SBCL, all local: 0.60 s)
+;; - no gain: its size in the type ((8191) not (*)), (integer 0 32768)
+;;   not (unsigned-byte 16), (= x 1) not our tru, (space 0), a do
+;;   with its own k (not a setf of the let's), :block-compile t
+;; - (safety 1) or 3 instead of 0: 0.65 -> 0.78 s (+20%, the checks)
+;;
+;; MeteoriC-man.md, Performance: MeteoriC vs SBCL and ECL
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defvar *arrays* '()))                        ; ((a . its type) ...)
+
 (defmacro defarray (&rest xs)
   (let* ((ch (cl:eq (car xs) :char))
          (xs (cl:if (keywordp (car xs)) (cdr xs) xs))
          (name (car xs)) (n (cadr xs))
+         (g (intern (concatenate 'string "%" (symbol-name name))
+                    (symbol-package name)))
          (ty (cl:if ch '(unsigned-byte 8) t)))
     `(progn
-      (declaim (type (simple-array ,ty (*)) ,name))
-      (#+sbcl sb-ext:defglobal #-sbcl defparameter ,name
+      (eval-when (:compile-toplevel :load-toplevel :execute)
+        (setf *arrays* (cons '(,name ,g (simple-array ,ty (*)))
+                             (remove ',name *arrays* :key #'car))))
+      (declaim (type (simple-array ,ty (*)) ,g))
+      (define-symbol-macro ,name ,g)
+      (#+sbcl sb-ext:defglobal #-sbcl defparameter ,g
        ,(cl:if (cl:and (consp n) (cl:eq (car n) 'quote))
                `(make-array ,(length (cadr n)) :element-type ',ty
                             :initial-contents ',(cadr n))
@@ -126,6 +153,18 @@
                          (cadr x))
                 ,@(cl:when decls `((declare ,@decls)))
                 ,@(walk-list (cddr x) env2))))
+           ;; (dotimes (i n) (setf (aref a i) c)): (fill a c :end n),
+           ;; SBCL's is a word at a time (-16%, defarray above)
+           ((cl:and (cl:eq (car x) 'dotimes) (cl:= (length x) 3)
+                    (let ((i (car (cadr x))) (s (caddr x)))
+                      (cl:and (consp s) (cl:eq (car s) 'setf) (cl:= (length s) 3)
+                              (consp (cadr s)) (cl:eq (car (cadr s)) 'aref)
+                              (cl:= (length (cadr s)) 3) (cl:eq (caddr (cadr s)) i)
+                              (symbolp (cadr (cadr s)))
+                              (atom (caddr s)) (cl:not (cl:eq (caddr s) i)))))
+            (let ((s (caddr x)))
+              `(progn (fill ,(cadr (cadr s)) ,(caddr s) :end ,(walk (cadr (cadr x)) env))
+                      nil)))
            ((member (car x) '(dotimes dolist))
             `(,(car x) (,(car (cadr x)) ,(walk (cadr (cadr x)) env))
               ,@(walk-list (cddr x) (cons (car (cadr x)) env))))
@@ -134,11 +173,20 @@
            ((cl:and (symbolp (car x)) (member (car x) env))
             `(funcall ,(car x) ,@(walk-list (cdr x) env)))
            (t (walk-list x env))))
-(cl:defun walk-list (xs env) (mapcar (lambda (x) (walk x env)) xs)))
+(cl:defun walk-list (xs env) (mapcar (lambda (x) (walk x env)) xs))
+(cl:defun mentions (s x)
+  (cl:if (consp x) (cl:or (mentions s (car x)) (mentions s (cdr x))) (cl:eq s x))))
 
+;; its body in a let of each defarray it uses: a local (-15%, defarray)
 (defmacro defun (name params &body body)
   (multiple-value-bind (ps decls) (typed params)
-    `(cl:defun ,name ,ps ,@decls ,@(walk-list body ps))))
+    (let ((as (remove-if-not (lambda (a) (cl:and (mentions (car a) body)
+                                                  (cl:not (member (car a) ps))))
+                             *arrays*)))
+      `(cl:defun ,name ,ps ,@decls
+         (let ,(mapcar (lambda (a) (list (car a) (cadr a))) as)
+           (declare ,@(mapcar (lambda (a) `(type ,(caddr a) ,(car a))) as))
+           ,@(walk-list body ps))))))
 
 ;; the test's package: CL, with ours over it. Its defun names its own
 ;; (they may be CL's, as mapcar)
