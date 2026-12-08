@@ -2,5 +2,6 @@
 # Usage: ./bcpl NAME[.b] [-c] [-O0] [parse.x options]    (run from the repo directory)
 #
 # ./mc NAME.b: b-pre.awk into NAME.pp, b.bnf, NAME.ivm
+if [ -z "$1" ]; then echo "Usage: ./bcpl NAME[.b] [-c] [-O0] [parse.x options]"; exit 1; fi
 name="${1%.b}"; shift
 exec ./mc "$name.b" "$@"

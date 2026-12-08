@@ -1,0 +1,13 @@
+// panda.bnf's stages: generators (to), store (=>), discard (;), math [ ],
+// filters, tuples (,), functions (sqr), union (or).
+
+// pairs
+1 to 10 => a ;
+a to 10 => b ;
+[a * a + b * b] < 14,
+a, b
+or
+1 to 10 sqr < 45
+or
+7 to 42
+

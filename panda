@@ -1,1 +1,6 @@
-./parse.x -O panda.bnf test.panda
+#!/bin/sh
+# Usage: ./panda [NAME[.panda]] [-c] [-O0] [parse.x options]   # defaults to test-panda(.panda)
+#
+# ./mc NAME.panda: panda.bnf, NAME.ivm
+name="${1:-test-panda}"; [ $# -gt 0 ] && shift
+exec ./mc "${name%.panda}.panda" "$@"

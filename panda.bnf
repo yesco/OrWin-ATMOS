@@ -1,6 +1,7 @@
 # -- BNF for Panda -> IVM bytecode (parse.c, as c.bnf / l.bnf)
 #
-#   ./parse.x -O panda.bnf test.panda
+#   ./panda test-panda       (./mc test-panda.panda)
+#   ./parse.x -O panda.bnf test-panda.panda
 #
 # A query is a pipeline, compiled as nested loops / skips:
 #   - the streaming value is in ACC
