@@ -118,12 +118,20 @@
 ;;;
 ;;; MEMORY: THE CUTS
 ;;; ----------------
-;;;   The lib's own bytes. A host -o image (ivm-image.c) has the startup
-;;;   parts it needs, then only the units its code calls, packed and
-;;;   relocated (mklib: a unit is what must stay together, the * below).
-;;;   The 6502 build's own images: up to the cut after the last routine
-;;;   its code calls. Each cut: its vars, its code, the routines one a
-;;;   line:
+;;;   The lib's own bytes. What an image takes of them depends on who
+;;;   writes it:
+;;;   - the host compiler (ivm-jit.x -o, ivm-image.c; ptest's zsim ztap):
+;;;     the startup parts it needs, then ONLY the units its code calls,
+;;;     packed and relocated (mklib: a unit is what must stay together,
+;;;     the * below). Where a routine sits here doesn't matter
+;;;   - the 6502's own JIT (the cc65 build, ivm.c jit_cut): it can't
+;;;     relocate, so everything up to the cut after the highest routine
+;;;     called. Only here the cuts and their order count: a C program
+;;;     with malloc (cut 4) carries cons and the lisp lib too
+;;;   - ptest's "lib" rows (an .asm test linked with all of ivm-lib.asm):
+;;;     the whole lib, its total size
+;;;
+;;;   Each cut: its vars, its code, the routines one a line:
 ;;;
 ;;;     name   bytes  (what it needs)
 ;;;

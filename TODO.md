@@ -98,6 +98,18 @@ If you want to optimize the 6502 VM further, we can look at:
 Fast cons allocation on 6502 maintaining the ...11 stride6502 tag-check dispatch (number vs cons vs symbol) in minimal cycles
 
 
+-- 6502 JIT cdr in 10 B, as car (emit_car_ax): a zp pair P = {$02,
+   page}, $02 written once at startup. Then cdr of AX:
+     tay; stx P+1; iny; lda (P),y; tax; dey; lda (P),y
+   (car: the same through ($03),y, $03 always 0, $04 the page.)
+   Costs 2 zp bytes (Atmos: tight). Now 12 B / 22c a cdr step.
+
+   The byte holding 2 is a mask too: BIT P (Z = !(A & 2)) tests a
+   pointer's bit 1, xxxx1x: a cons (...11) or another tag. Look at
+   the variants when adding the type tests (consp atom numberp ...,
+   : 0# / g): BIT on a constant 1 / 2 / 3 byte, no AND #n; CMP #n.
+
+
 -- l.bnf: no memset rule. (dotimes (i N) (setf (aref a i) v))
    is a plain loop, c.bnf turns its for (i = 0; i < n; i++)
    a[i] = v into op m (c.bnf: memset). test-big-byte-sieve.l

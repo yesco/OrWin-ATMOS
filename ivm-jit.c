@@ -2386,6 +2386,23 @@ static void emit_word_at(uchar off) {
   em(DEY); em2(LDAIY, tmp1);
 }
 
+// $03 is always 0 (nil's cdr's high byte, ivm-lib.asm _ivmlib_start),
+// $04 free: ($03),Y with $04 = the page, Y = the low byte is AX itself
+#define ZP03 0x03
+
+// AX = car(AX): 10 B, not 12 (emit_word_at). Only on a cons: its cell
+// never crosses a page ($XX03..$XXFB), so the iny can't wrap. Y lost
+static void emit_car_ax(void) {
+  em(TAY); em2(STXZ, ZP03 + 1);
+  em(INY); em2(LDAIY, ZP03); em(TAX);
+  em(DEY); em2(LDAIY, ZP03);
+}
+
+// a car / cdr step on AX
+static void emit_lisp_step(uchar cdr) {
+  if (cdr) emit_word_at(JW); else emit_car_ax();
+}
+
 // AX = the word at mem[s] + off, through slot s itself: -z, its slot in
 // zero page is a pointer already. 7 B, no copy into tmp1 / tmp2.
 //
@@ -2403,16 +2420,17 @@ static uchar emit_word_at_zp(uchar s, uchar off) {
   return 1;
 }
 
-// ACC's first car / cdr step (off: 0 car, JW cdr). ACC a pending load of
-// a zero page slot: through it (emit_word_at_zp), else ACC into AX first
+// ACC's first car / cdr step (off: 0 car, JW cdr). ACC a zero page slot
+// (a pending load of it, or AX == it: stored there just now): through it
+// (emit_word_at_zp), else ACC into AX first
 static void emit_acc_word_at(uchar off) {
-  if (acc_at == ACC_PEND && !acc_hk && !yah_is(acc_s) &&
-      emit_word_at_zp(acc_s, off)) {
+  if (((acc_at == ACC_PEND && !yah_is(acc_s)) || acc_at == ACC_AX) &&
+      !acc_hk && emit_word_at_zp(acc_s, off)) {
     lc_acc_said++;
     return;
   }
   acc_need();
-  emit_word_at(off);
+  emit_lisp_step(off);
 }
 
 // The car / cdr steps on AX: no cons test, nil's car and cdr are the
@@ -2427,7 +2445,7 @@ static void emit_lisp_steps(const uchar *cdr, uchar n) {
 
   if (!n) { acc_need(); return; }
   emit_acc_word_at((uchar)(cdr[0] ? JW : 0));
-  for (i = 1; i < n; i++) emit_word_at((uchar)(cdr[i] ? JW : 0));
+  for (i = 1; i < n; i++) emit_lisp_step(cdr[i]);
 }
 
 // ACC = r(mem[s], ACC): JT ($FE / $FF) = mem[s] through Y, AX holds
@@ -5502,7 +5520,7 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
   for (i = 0; i < aj_len; i += n) {
     if (!(n = ivm_oplen(aj_code + i))) n = 1;
     if (aj_code[i] == 'c') aj_cons = 1;
-    if (strchr("cdD:g#", aj_code[i])) aj_lisp = 1;
+    if (aj_code[i] && strchr("cdD:g#", aj_code[i])) aj_lisp = 1;   // (strchr finds the 0)
   }
   #endif
 
