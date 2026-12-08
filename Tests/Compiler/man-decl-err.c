@@ -9,7 +9,8 @@ const int two = 2;
 
 typedef int T;                       // ERR no typedef
 enum e { A, B };                     // ERR no enum
-int g = 2 + 3;                       // ERR global initializer: a constant only
+int gv = 1;
+int g = gv + 1;                      // ERR global initializer: a constant only
 long l;                              // ERR no long
 float fl;                            // ERR no float
 int m[3][3];                         // ERR no 2D arrays

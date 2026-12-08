@@ -26,6 +26,9 @@ int main(void) {
   s = 0; for (i = 1; i <= 5; i++) s += i; printf("%d ", s);
   n = 4; s = 0; for (i = 0; i < n; i++) s += i; printf("%d\n", s);
 
+  printf("for int:\t10\n\t\t");
+  s = 0; for (int j = 0; j < 5; j++) s += j; printf("%d\n", s);
+
   printf("for down:\t15 15 10\n\t\t");
   s = 0; for (i = 5; i; i--) s += i; printf("%d ", s);
   s = 0; for (i = 5; i > 0; i--) s += i; printf("%d ", s);

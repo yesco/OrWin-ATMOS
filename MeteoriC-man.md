@@ -299,18 +299,24 @@ pt)`, `sizeof(p)` of a struct variable and `sizeof(a)` of an array of
 structs (plain or `__striped`) are their size in bytes: 2 per field.
 
 **NOTE (silent):** `int` is 16 bits and unsigned. Compares are unsigned,
-`%d` prints unsigned, and there are no negative literals:
+`%d` prints unsigned, and a negative literal is all its bits.
+
+The one exception: a compare with a literal `0` on the right (`x < 0`
+`x <= 0` `x > 0` `x >= 0`) is signed, with a warning `using SIGNED
+compare`:
 
 ```c
 int x;
 
 x = -1;                  /* all bits: 65535 */
-if (x < 0) ...           /* never true: x is 65535 */
+if (x < 0) ...           /* true: signed (a warning) */
+if (x < 1) ...           /* never true: unsigned, x is 65535 */
 printf("%d\n", x);       /* prints 65535 */
 x = 300 * 300;           /* 24464 (90000 & 0xffff) */
 ```
 
-Test the top bit when you need a sign: `if (x & 0x8000)`.
+Test the top bit when you need a sign against anything else: `if (x &
+0x8000)`.
 
 `short` is an `int`, `signed` and `unsigned` alone are `int` too (all
 the same 16 bits, unsigned).
@@ -342,14 +348,19 @@ static int s;             /* accepted */
 - Locals: an initializer may be any expression: `int x = f(2) + 1;`.
 - Declarations may come after statements in a block.
 
-**NOTE:** a global initializer must be a constant (a number, a string,
-a `#define` / `const`, another global's name):
+**NOTE:** a global initializer must be known when compiling: a
+constant expression (numbers, strings, `#define` / `const`, casts, even
+a call the compiler can run), another global's name (its value at the
+start), an array's name. Not a computation on a variable, not input:
 
 ```c
-int g = 5;                /* ok */
-int h = 2 + 3;            /* error: global initializer: a constant only */
-char *code = (char *)0x500; /* error too: the cast is an expression */
-char *code = 0x500;         /* ok (gcc wants the cast here) */
+int g = 5;                    /* ok */
+int h = 2 + 3;                /* ok: 5 */
+int k = two * 4 + 1;          /* ok: a const */
+char *code = (char *)0x500;   /* ok */
+int *q = w;                   /* ok: the array's address */
+int m = g + 1;                /* error: global / static initializer: a constant only */
+int c = getchar();            /* error: the same */
 ```
 
 **NOTE:** writing to a constant (variable) is an error, also the name
@@ -527,12 +538,13 @@ Examples: [`man-expr.c`](Tests/Compiler/man-expr.c), errors: [`man-expr-err.c`](
 | `return E;` `return;`                                                    |                                 |
 
 **NOTE:** not supported: `do ... while`, `switch`, `goto` and labels,
-`for (int i = 0; ...)`, a step that is not `i++` `++i` `i--` `--i` `i +=
-n` `i -= n`.
+a step that is not `i++` `++i` `i--` `--i` `i += n` `i -= n`.
+`for (int i = 0; ...)` works.
 
-**NOTE (silent):** compares are unsigned, so a loop counting down past 0
-does not stop: `for (i = 20; i > 0; i -= 3)` goes 2, then 65535. Step to
-exactly 0, or test before the step.
+**NOTE (silent):** compares are unsigned, so a loop counting down past
+its bound does not stop: `for (i = 20; i > 1; i -= 3)` goes 2, then
+65535. Against 0 it's fine (`i > 0` is a signed compare, a warning).
+Step to exactly the bound, or test before the step.
 
 ```c
 for (i = 0; i < n; i++) if (a[i] == x) break;     /* ok */
@@ -696,18 +708,13 @@ memset(buf, 0, 80);
 if (p == 0) ...
 ```
 
-**NOTE (silent):** pointer arithmetic in an *expression* is not scaled:
-`w + 1` is one **byte** after `w`, also for an `int *`. Only the
-statements `p++` `p--` `p += n` `p = p + 1` scale:
+Pointer arithmetic counts elements, as in C: `w + 1` is `&w[1]` for an
+`int` array too, the same for `p - n`, `p++` `p--` `p += n`:
 
 ```c
-sw(w, w + 1);       /* passes &w[0] + 1 byte: wrong for int */
-q = w; q++;         /* ok: q is &w[1] */
-sw(w, q);
+sw(w, w + 1);       /* swaps w[0] w[1] */
+q = w + n;          /* &w[n] */
 ```
-
-*TODO: report `ptr + n` on an `int *` (or a word struct pointer) as an
-error, until it is scaled.*
 
 **NOTE:** `&` works only on arrays and static structs (where it is the
 name itself): `&x` of a variable is an error. `*(p + i)`: write `p[i]`.
@@ -885,7 +892,7 @@ Examples: [`man-io.c`](Tests/Compiler/man-io.c). The silent cases of this manual
   rule; check it against the tables above.
 - `const modified`: a write to a `#define`, `const`, an array's or
   static struct's name (4).
-- `global initializer: a constant only` (4).
+- `global / static initializer: a constant only` (4).
 
 ---
 
@@ -1381,23 +1388,21 @@ image in full.
 
 ## Not supported: a summary
 
-|                                                                        | instead                      |
-| ---------------------------------------------------------------------- | ---------------------------- |
-| nested calls needing two frames saved: `foo(x, bar(y, g(z)))`          | `t = g(z);` first (error)    |
-| prototypes                                                             | define callee first          |
-| `long` `float` `typedef` `enum` `union`                                |                              |
-| unary `-` on variables, `~`                                            | `0 - x`, `x ^ 0xffff`        |
-| signed compares (but `x OP 0` is signed: a warning) / printing         | test `x & 0x8000`            |
-| `a + b * c` (tighter after looser; `a < b + 1` is fine)                | `a + (b * c)` or `b * c + a` |
-| assignment inside expressions                                          | separate statements          |
-| `a[i]++` `a[i] += n` (`op=` on an element)                             | `a[i] = a[i] + n;`           |
-| OUTDATED: I think works: `*(p + i)` -- TODO: maybe supported?          | `p[i]`                       |
-| OUTDATED: I think works: `ptr + n` in expressions (not scaled: silent) | `p += n;` then use `p`       |
-| `&x` of a variable (ivm and jit, but not ivm-asm                       | an array of 1                |
-| `do` `switch` `goto`                                                   | `while`, `if` ... `else if`  |
-| TODO: `for (int i ...)`  (only for "memset")                           | declare `i` before           |
-| 2D arrays / complex (pointer) types                                    | `m[r * COLS + c]`            |
-| `#define` expressions / macros                                         | `const int`, functions       |
-| TODO: ???? `#if NAME` (always true (for functions): silent)            | `#ifdef NAME`                |
-| `printf` beyond the listed forms (silent)                              | split, `putchar`             |
-| `struct s x, y;` `struct s {..} x;` struct copies, by-value            | one per line, pointers       |
+|                                                                | instead                      |
+| -------------------------------------------------------------- | ---------------------------- |
+| nested calls needing two frames saved: `foo(x, bar(y, g(z)))`  | `t = g(z);` first (error)    |
+| prototypes                                                     | define callee first          |
+| `long` `float` `typedef` `enum` `union`                        |                              |
+| unary `-` on variables, `~`                                    | `0 - x`, `x ^ 0xffff`        |
+| signed compares (but `x OP 0` is signed: a warning) / printing | test `x & 0x8000`            |
+| `a + b * c` (tighter after looser; `a < b + 1` is fine)        | `a + (b * c)` or `b * c + a` |
+| assignment inside expressions                                  | separate statements          |
+| `a[i]++` `a[i] += n` (`op=` on an element)                     | `a[i] = a[i] + n;`           |
+| `*(p + i)`                                                     | `p[i]`                       |
+| `&x` of a variable (ivm and jit, but not ivm-asm               | an array of 1                |
+| `do` `switch` `goto`                                           | `while`, `if` ... `else if`  |
+| 2D arrays / complex (pointer) types                            | `m[r * COLS + c]`            |
+| `#define` expressions / macros                                 | `const int`, functions       |
+| TODO: ???? `#if NAME` (always true (for functions): silent)    | `#ifdef NAME`                |
+| `printf` beyond the listed forms (silent)                      | split, `putchar`             |
+| `struct s x, y;` `struct s {..} x;` struct copies, by-value    | one per line, pointers       |

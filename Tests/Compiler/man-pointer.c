@@ -53,6 +53,12 @@ int main(void) {
   printf("%d ", c[0]);
   printf("%d\n", c[1]);
 
+  // ptr + n, ptr - n: n elements, as in C
+  printf("ptr + n:\t10 42 30\n\t\t");
+  p = w + 1; printf("%d ", *p);
+  n = 3; p = w + n; printf("%d ", *p);
+  p = p - 1; printf("%d\n", *p);
+
   printf("malloc:\t\t7 null\n\t\t");
   p = malloc(4);
   p[1] = 7; printf("%d ", p[1]);

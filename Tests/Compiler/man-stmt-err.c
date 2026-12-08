@@ -13,7 +13,6 @@ int main(void) {
   do { a++; } while (a < 3);                    // ERR no do
   switch (a) { case 1: a = 2; }                 // ERR no switch
   goto end;                                     // ERR no goto
-  for (int j = 0; j < 3; j++) a++;              // ERR no declaration in for
   for (i = 0; i < 9; i++) a++;
   return a;
 }
