@@ -1,6 +1,7 @@
 mv ~/storage/downloads/*.c .
 mv ~/storage/downloads/*.p .
 mv ~/storage/downloads/*.l .
+mv ~/storage/downloads/*.b .
 mv ~/storage/downloads/*.out .
 mv ~/storage/downloads/*.h .
 mv ~/storage/downloads/*.bnf .
@@ -11,6 +12,7 @@ mv ~/storage/downloads/*.md .
 mv ~/downloads/*.c .
 mv ~/downloads/*.p .
 mv ~/downloads/*.l .
+mv ~/downloads/*.b .
 mv ~/downloads/*.out .
 mv ~/downloads/*.h .
 mv ~/downloads/*.bnf .

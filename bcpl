@@ -1,0 +1,11 @@
+#!/bin/sh
+# Usage: ./bcpl NAME[.b] [parse.x options]    (run from the repo directory)
+name="${1%.b}"; shift
+awk -f bcpl-pre.awk "$name.b" > "$name.pp.b" || exit 1
+
+. ./deps   # stale: rebuild only when a source changed
+if stale parse.x $PARSE_SRC pc; then
+  clang -DSYMS -DRUN -DVERBOSE -DIVM_OPS -O3 parse.c -o parse.x || exit 1
+fi
+
+./parse.x -O "$@" b.bnf "$name.pp.b"

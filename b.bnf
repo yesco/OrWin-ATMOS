@@ -1,0 +1,157 @@
+# -- BNF for BCPL -> IVM engine (the same one as c.bnf)
+#
+#   ./bcpl byte-sieve-primes.b
+#   ./parse.x -O b.bnf prog.pp.b     (after bcpl-pre.awk)
+#
+# Values are 16 bit words, compares are UNSIGNED (real BCPL: signed).
+# Keywords match in any case. Define before use.
+#
+# Top:    GET "..."   (ignored)
+#         MANIFEST { A = 1; B = A + 1 }
+#         LET start() = VALOF stmt      LET start() BE stmt   (any order)
+#         LET f(a, b) = VALOF stmt      LET f(a) BE stmt     LET f(a) = E
+# Stmts:  { } $( $)   LET a = E   LET a, b = E, ?   LET a, b, c = E, E, E
+#         := +:= -:=   v!i := E   !p := E
+#         IF UNLESS TEST..ELSE WHILE UNTIL FOR..TO   (THEN / DO optional)
+#         BREAK LOOP RESULTIS RETURN FINISH
+# Expr:   * / REM, + -, << >>, = ~= < <= > >=, &, |   v!i  !p  -  ~
+#         Left to right: a + b * c is an ERROR, write a + (b * c)
+#         ~ is logical not (0 / 1), compares give 1, TRUE is 65535
+# Lib:    writes writen newline wrch rdch getvec freevec (no-op)
+#         writef: rewritten by bcpl-pre.awk
+# Not:    VEC, TABLE, SWITCHON, FOR..BY, GLOBAL, @, signed arithmetic
+#
+# Rules:
+#   P top  M manifest  F function  u body  A params  B block  C statements
+#   K statement  L let  H assign  t THEN/DO  d value or ?
+#   E expr  R operand with code  S simple (slot)  O operators
+#   v w: right side of a compare   Z call args   a index
+
+#= /* */
+#= //
+
+P=get "\*"\o\<
+|manifest {$M}\o\<
+|manifest \x24($M \x24)\o\<
+|$F\o\<|\!\o\<|
+
+M=;\<|\'w\+=$y\c[\g]\<|
+
+# constant expression
+y=[\m]$E\=!
+
+# - Functions
+#   The IVM entry is the function named main: bcpl-pre.awk renames start
+F=let \o\f\{($A)\r$u\}[X]\o
+# body after the params (\o above: no backtracking over the name)
+u= =valof$K|be$K|=$E[]
+A=\'w\p,$A|\'w\p|
+
+# - Blocks
+B={\{$C}\}| \x24(\{$C \x24)\}
+# (not at $) : \! would skip it as a bad statement)
+C=;\<|$K\<| \;$\!\<|
+
+# - Statements
+K=$B
+|let $L
+|if $E$t[?G\x]$K[\y]
+|unless $E$t[??G\x]$K[\y]
+|test $E$t[?G\x]$K else[_\x\w\y]$K[\y]
+|test $E$t[?G\x]$K or[_\x\w\y]$K[\y]
+|while [\(\m]$E$t[?G\x]$K[\-B\z\y\)]
+|until [\(\m]$E$t[??G\x]$K[\-B\z\y\)]
+|for \{\'w\+=$E[\(S\1] to $E[S\t]$t[\mt\1\4\x]$K[\-n\z\y\)]\}
+|break[_\/]
+|loop[_\~]
+|resultis $E[X]
+|return[Q]
+|finish[0q]
+|writes("["]\u)
+|writes($E)[P]
+|writen($E)[.]
+|newline()[N]
+|wrch($E)[E]
+|freevec($E)
+|$H
+
+t=then|do|
+
+# LET: captures 1.. are the names
+L=\'w\+,\+,\+=$d[S\1],$d[S\2],$d[S\3]
+|\'w\+,\+=$d[S\1],$d[S\2]
+|\'w\+=$d[S\1]
+d=?[]|$E[]
+
+# - Assignment (v!i: word i of v)
+H=\i:=$E[S\1]
+|\i+:=$E[+\1S\1]
+|\i-:=$E[S\tL\1-\3S\1]
+|\i!$a[S\j]:=$E[)\1\3]
+|!$a[S\j]:=$E[!\2]
+|\i($Z)[\v]
+
+a=($E)|$S[\l1]
+
+# - Expressions
+E=$R$O|$S[\l1]$O
+
+R=getvec($E)\#0001[+\2\{\2M\t]
+|rdch()[K]
+|true\#ffff[\l1]
+|false\#0000[\l1]
+|\i($Z)[\v]
+|\i!$a[S\j(\1\3]
+|!$a[S\j@\2]
+|($E)
+|~$R[?]
+|~$S[\l1?]
+|-$R[S\t]\#0000[L\3-\2]
+|-$S\#0000[L\2-\1]
+
+S=\d|\s|\i
+
+Z=$E,[S\k]\<|$E|
+
+# Left to right, only the same or a looser level may follow (as c.bnf)
+O=
+|\>* [S\j]$R[*\a1]\<
+|/ [S\j]$R[S\tL\a1/\a3]\<
+|rem [S\j]$R[S\tL\a1%\a3]\<
+|* $S[*\a1]\<
+|/ $S[/\a1]\<
+|rem $S[%\a1]\<
+|\>+ [S\j]$R[+\a1]\<
+|- [S\j]$R[S\tL\a1-\a3]\<
+|+ $S[+\a1]\<
+|- $S[-\a1]\<
+|\><<[S\j]$R[S\tL\a1\{\a3]\<
+|>>[S\j]$R[S\tL\a1\}\a3]\<
+|<<$S[\{\a1]\<
+|>>$S[\}\a1]\<
+|\><=[S\j]$v[<\a1?]\<
+|>=[S\j]$v[>\a1?]\<
+|< [S\j]$v[>\a1]\<
+|> [S\j]$v[<\a1]\<
+|~=[S\j]$v[=\a1?]\<
+|=[S\j]$v[=\a1]\<
+|\>& [S\j]$R[&\a1]\<
+|& $S[&\a1]\<
+|\>\|[S\j]$R[|\a1]\<
+|\|$S[|\a1]\<
+|
+
+v=$R$w|$S[\l1]$w
+w=
+|\>* [S\j]$R[*\a1]\<
+|/ [S\j]$R[S\tL\a1/\a3]\<
+|rem [S\j]$R[S\tL\a1%\a3]\<
+|* $S[*\a1]\<
+|/ $S[/\a1]\<
+|rem $S[%\a1]\<
+|\>+ [S\j]$R[+\a1]\<
+|- [S\j]$R[S\tL\a1-\a3]\<
+|+ $S[+\a1]\<
+|- $S[-\a1]\<
+|
+.

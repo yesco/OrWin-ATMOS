@@ -23,9 +23,9 @@ B=begin C N
 C=K\<|
 
 # -- keyword statements FIRST so IF/FOR/WRITE are not tried as \i
-# - if: [?G\x] jump over THEN when false; else: [0?G\x\w\y] jump over ELSE, patch THEN jump
+# - if: [?G\x] jump over THEN when false; else: [_\x\w\y] jump over ELSE, patch THEN jump
 # - for: ctrl and limit stored, [\m..] loop start, G exit / B back
-K=if E[?G\x] then K else[0?G\x\w\y] K[\y]|if E[?G\x] then K[\y]
+K=if E[?G\x] then K else[_\x\w\y] K[\y]|if E[?G\x] then K[\y]
 |for \i:=E[S\1] to E[S\t] do[\mL\1-\4G\x] K[I\1B\z\y]
 |writeln();[N]|writeln(JW);[N]|write();|write(JW);
 
