@@ -15,6 +15,26 @@ NEXT ---- Lisp: static lexical functions (2026-12-08) ---
     - the manual: MeteoriC-man.md Lisp, Functions (no nested
       functions, no lambda: TODO there)
 
+NEXT ---- Lisp: SAFE, tagged values (2026-12-09) ---
+    l.bnf #if SAFE (parse.x -DSAFE): numbers xxxx0 (n << 1, uint15),
+    objects xxx1, symbols xxx01, conses xxx11. t = 1, a symbol: the
+    compares' 1 is t, no code. Its car $01-$02 and cdr $03-$04 are 0s,
+    so (car t) (cdr t) are nil, as for nil. Unsafe (today's words) stays
+    the default, for speed.
+
+    - blob: a 16 bit flags slot in the image header (ivm-blob.c
+      BlobHeader). A first bit "safe lisp", so a backend can pick its
+      car / cdr guard.
+    - arm: car / cdr do cbz (nil 0 is not mapped), then the load.
+      (car t) is ldr [1]: a segfault, page 0 can't be mapped. SAFE:
+      tbz bit 0 (0 and every number: nil), then t (cmp #1). Then car /
+      cdr only work on objects: fine, a safe and an unsafe variant
+      (another name for the unsafe one, compiled as today).
+    - 6502: $00-$04 must be 0s (5 bytes: nil and t). zp03 moves up a
+      byte, CSP ($05-$06) with it (ivm-lib.asm zero page map).
+    - host ivm.c: SOFT_BASE 8. 5 bytes used (nil, t), the data at 0
+      mod 4: a static atom ('foo) is at an address xxx01.
+
 ---- Lisp: APPLY (e f) needs what R does for direct calls ---
     A direct call saves what a nested call would overwrite (R, the
     save at "f("); an apply doesn't yet:

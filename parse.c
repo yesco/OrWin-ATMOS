@@ -3673,6 +3673,14 @@ int main(int argc, char **argv) {
       default: ;// TODO: give error
       }
 
+    #ifdef BNF_TEXT
+      // -DNAME: the grammar's #if NAME lines are kept
+      if (arg[0] == '-' && arg[1] == 'D' && arg[2]) {
+        if (nbnf_defs < MAX_BNF_DEFS) bnf_defs[nbnf_defs++] = arg + 2;
+        continue;
+      }
+    #endif
+
     // Fill in args in order (default)
          if (!bnf)                   bnf = arg;
     else if (!srcpath)               srcpath = arg;
@@ -3682,7 +3690,7 @@ int main(int argc, char **argv) {
     if (bnf && bnf_out) srcpath = bnf;
   #endif
   if (!bnf || !srcpath) {
-    eprintf("usage: %s [-v ...] [-O] [-S] [-i] [-c] c.bnf src.c\n", argv[0]);
+    eprintf("usage: %s [-v ...] [-O] [-S] [-i] [-c] [-DNAME] c.bnf src.c\n", argv[0]);
     #ifdef BNF_TEXT
       eprintf("       %s -B c.bnf    (writes c.bnf.bin)\n", argv[0]);
     #endif

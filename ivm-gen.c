@@ -390,11 +390,10 @@ word data_append(const uchar *bytes, word n) {
 // Start a string in the data pool.
 // Returns offset where the string will begin.
 word data_string_start(void) {
-  // Pad so offset 0 is never a string (0 ends the reloc walk). 
-  if (data_len == 0) {
-    data_pool[0] = 0;
-    data_len = 1;
-  }
+  // Pad so offset 0 is never a string (0 ends the reloc walk).
+  // A string starts even: an odd address is a lisp object (xxx1)
+  if (data_len == 0) data_putc(0);
+  if (data_len & 1) data_putc(0);
   return data_len;
 }
 

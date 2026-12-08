@@ -339,6 +339,23 @@ static void build_one_rule(uchar r, char *rhs) {
 #define MAX_LINE 1024
 #define MAX_ACCUM 4096
 
+// #if NAME / #else / #endif: lines kept only when NAME is defined
+// (parse.x -DNAME), e.g. l.bnf's #if SAFE. They nest.
+#define MAX_BNF_DEFS 8
+static const char *bnf_defs[MAX_BNF_DEFS];
+static uchar nbnf_defs;
+
+// is NAME (up to a space or the end) defined?
+static uchar bnf_defined(const char *name) {
+  uchar i, n = 0;
+
+  while (name[n] > ' ') n++;
+  for (i = 0; i < nbnf_defs; i++)
+    if (strlen(bnf_defs[i]) == n && !strncmp(bnf_defs[i], name, n))
+      return 1;
+  return 0;
+}
+
 // a grammar's text as rule[] (each rule's alts in its blob) and the #=
 // comment styles (none: Pascal's { })
 static void load_bnf_text(const char *path) {
@@ -347,6 +364,7 @@ static void load_bnf_text(const char *path) {
   uchar cr;
   char *nl, *eq, *p, c;
   word acc_len, have_cur;
+  uchar depth = 0, skip = 0;   // #if: open ones, the one skipping (0: none)
 
   fail_file = path;
   f = fopen(path, "r");
@@ -368,6 +386,24 @@ static void load_bnf_text(const char *path) {
 
     nl = strchr(line, '\n');
     if (nl) *nl = 0;
+
+    // #if #else #endif: skip from the false one to its #else / #endif
+    if (!strncmp(line, "#if ", 4)) {
+      depth++;
+      if (!skip && !bnf_defined(line + 4)) skip = depth;
+      continue;
+    }
+    if (!strncmp(line, "#else", 5)) {
+      if (skip == depth) skip = 0;
+      else if (!skip) skip = depth;
+      continue;
+    }
+    if (!strncmp(line, "#endif", 6)) {
+      if (skip == depth) skip = 0;
+      if (depth) depth--;
+      continue;
+    }
+    if (skip) continue;
 
     // split a new line - use the rest
     c = *line;

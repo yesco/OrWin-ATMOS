@@ -541,8 +541,13 @@ void REPORT_COUNTS() {
     #define SOFT_HEAP_MAX 32768   // addresses are 16-bit ivmvar: 64K is the hard limit
   #endif
   // offsets 0..SOFT_BASE-1 are never handed out: a pointer value 0 means NULL.
-  // They stay 0s: nil's car and cdr (as $00-$03 on the 6502)
-  #define SOFT_BASE (2 * sizeof(ivmvar))
+  // They stay 0s:
+  // - nil's car and cdr: 0..3 (as $00-$03 on the 6502)
+  // - t's (lisp, t = 1): car 1..2, cdr 3..4
+  //
+  // 5 bytes used (0..4). 8: the data starts at an address 0 mod 4, so
+  // a static lisp atom can be at xxx01
+  #define SOFT_BASE 8
   uchar soft_heap[SOFT_HEAP_MAX];
   word soft_top;
   #define IVM_PTR(addr) ((addr)?((ivmvar *)(soft_heap + (unsigned)(addr))):0)
