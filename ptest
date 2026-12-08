@@ -112,7 +112,12 @@ CSYNTAX = ["clang", "-fsyntax-only", "-w",          # clang's own flags
 # cl65 -I{inc} ...
 
 TIMEOUT = 30    # a hang, not a slow test: test-dispatch-loop on ivm (cc65
-                # C VM under sim65, 6.9B cycles) genuinely takes ~48s
+                # C VM under sim65, 6.9B cycles) genuinely takes ~48s.
+                # Every command: a compiler can hang too (oscar64 has)
+RUN_TIMEOUT = 10  # -host: a test's run (pc's VM, sim65, the arm binary).
+                # The longest real one ~1.2 s (test-dispatch-loop zsim);
+                # a hang costs this a variant. parse.x is built before
+                # (the build step), so ./pc only compiles and runs
 OSCAR64 = os.environ.get("OSCAR64",
                          os.path.expanduser("~/GIT/oscar64/bin/oscar64"))
 RAX = "../oricCompilerBenchmark/playground"
@@ -218,13 +223,17 @@ def pretty(t):
     return re.sub(r"^test-", "", shown(t))
 
 
-def run(cmd, log, mark=None):
+def run(cmd, log, mark=None, limit=None):
     """Run cmd (list), stream its output as '  | ' lines (never ^=), save
     stdout+stderr to log, return the text. A pty keeps the tools (sim65,
     printf) line buffered, so the output moves while it runs. ran_us: its
     wall time, us, to the first line matching mark (a compiler that runs
-    it too: its compile only), else to its end"""
+    it too: its compile only), else to its end.
+
+      limit  seconds before it is killed (a TIMEOUT): TIMEOUT if none,
+             running() for a test's run"""
     global ran_us
+    limit = limit or TIMEOUT
     t0, at = time.time(), None
     if verbose >= 2:
         sys.stderr.write("\n$ %s    > %s\n" % (" ".join(cmd), log))
@@ -236,7 +245,7 @@ def run(cmd, log, mark=None):
     p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=slave,
                          stderr=slave, close_fds=True, start_new_session=True)
     os.close(slave)
-    timer = threading.Timer(TIMEOUT, lambda: os.killpg(p.pid, signal.SIGKILL))
+    timer = threading.Timer(limit, lambda: os.killpg(p.pid, signal.SIGKILL))
     timer.start()
     buf, lines = b"", []
     with open(log, "w") as f:
@@ -266,9 +275,15 @@ def run(cmd, log, mark=None):
         p.wait()
         ran_us = int(((at or time.time()) - t0) * 1e6)
         if not timer.is_alive():
-            line(b"%%Error: TIMEOUT after %d s" % TIMEOUT)
+            line(b"%%Error: TIMEOUT after %d s" % limit)
         timer.cancel()
     return unglue("\n".join(lines) + "\n")
+
+
+def running():
+    """the limit of a test's run: RUN_TIMEOUT on -host, else TIMEOUT
+    (cc65's C VM takes ~48 s on test-dispatch-loop)"""
+    return RUN_TIMEOUT if host else TIMEOUT
 
 
 def unglue(text):
@@ -541,7 +556,7 @@ def test(t):
         step(t, "pc-O0")
         rm(t + ".ivm")
         s = run(["bash", "./" + LANGS[lang(t)][0], t, "-O0"], t + ".pc-O0.log",
-                r"^--- RUN ---")
+                r"^--- RUN ---", running())
         took["pc-O0"] = ran_us
         o = None
         if os.path.exists(t + ".ivm"):
@@ -557,7 +572,7 @@ def test(t):
     step(t, "pc")
     rm(t + ".ivm")
     run(["bash", "./" + LANGS[lang(t)][0], t] + (["-c"] if big else []),
-        t + ".pc.log", r"^--- RUN ---")
+        t + ".pc.log", r"^--- RUN ---", running())
     took["ivm"] = ran_us                        # pc's: the .ivm ivm runs
     have_ivm = os.path.exists(t + ".ivm")
     if not have_ivm:
@@ -578,17 +593,17 @@ def test(t):
 
     if have_ivm and not host:
         step(t, "ivm")
-        s = run(["bash", "./ivm", t], t + ".ivm.log")
+        s = run(["bash", "./ivm", t], t + ".ivm.log", limit=running())
         res.append(("ivm", last_int(r"^(\d+) cycles$", s),
                     fsize(t + ".ivm"), t + ".ivm", ivm_out(s), t + ".ivm.log"))
 
         step(t, "asm")
-        s = run(["bash", "./ivm-asm", t], t + ".asm.log")
+        s = run(["bash", "./ivm-asm", t], t + ".asm.log", limit=running())
         res.append(("asm", last_int(r"^(\d+) cycles$", s),
                     fsize(t + ".ivm"), t + ".ivm", ivm_out(s), t + ".asm.log"))
 
         step(t, "fix")
-        s = run(["bash", "./ivm-fix", t], t + ".fix.log")
+        s = run(["bash", "./ivm-fix", t], t + ".fix.log", limit=running())
         res.append(("fix", last_int(r"^(\d+) cycles$", s),
                     fsize(t + ".ivm"), t + ".ivm", ivm_out(s), t + ".fix.log"))
 
@@ -601,7 +616,8 @@ def test(t):
         took["zsim"] = ran_us
         s, o = "", None
         if os.path.exists(t + ".jit.sim"):
-            s = run(["sim65", "-c", t + ".jit.sim"], t + ".zsim.log")
+            s = run(["sim65", "-c", t + ".jit.sim"], t + ".zsim.log",
+                    limit=running())
             o = sim_out(s)
         res.append(("zsim", last_int(r"^(\d+) cycles$", s),
                     fsize(t + ".jit.sim"), t + ".jit.sim", o,
@@ -622,7 +638,8 @@ def test(t):
 
         # jit: the same JIT run in cpu6502.c on the host
         step(t, "jit")
-        s = run(["./ivm-jit.x", t + ".ivm"], t + ".jit.log", r"^--- SIM: ")
+        s = run(["./ivm-jit.x", t + ".ivm"], t + ".jit.log", r"^--- SIM: ",
+                running())
         took["jit"] = ran_us
         m = re.search(r"code \$\w+-\$\w+ \((\d+) B\)", s)
         res.append(("jit", last_int(r"^--- SIM: (\d+) cycles", s),
@@ -632,7 +649,8 @@ def test(t):
 
         # zit: the same, mem[] in zero page (-z)
         step(t, "zit")
-        s = run(["./ivm-jit.x", "-z", t + ".ivm"], t + ".zit.log", r"^--- SIM: ")
+        s = run(["./ivm-jit.x", "-z", t + ".ivm"], t + ".zit.log", r"^--- SIM: ",
+                running())
         took["zit"] = ran_us
         m = re.search(r"code \$\w+-\$\w+ \((\d+) B\)", s)
         res.append(("zit", last_int(r"^--- SIM: (\d+) cycles", s),
@@ -678,7 +696,7 @@ def cc65(t, res, io, putn):
             t + ".cc65-build.log")
     took["cc65"] = ran_us
     if os.path.exists(t + ".sim"):
-        s = run(["sim65", "-c", t + ".sim"], t + ".cc65.log")
+        s = run(["sim65", "-c", t + ".sim"], t + ".cc65.log", limit=running())
         res.append(("cc65", last_int(r"^(\d+) cycles$", s),
                     fsize(t + ".sim"), t + ".sim", sim_out(s),
                     t + ".cc65.log"))
@@ -897,7 +915,7 @@ def native(t, res, io, have_ivm):
         s, o = "", None
         if os.path.exists(x):
             s = run(["bash", "-c", '"$0"; c=$?; echo; echo "--- ARM: exit $c"',
-                     x], "%s.%s.log" % (t, name))
+                     x], "%s.%s.log" % (t, name), limit=running())
             code = last_int(r"^--- ARM: exit (\d+)", s)
             if code is not None and code < 128:     # else a signal
                 o = between("--- RUN\n" + s, r"--- RUN", r"--- ARM: exit")
@@ -935,7 +953,7 @@ def native(t, res, io, have_ivm):
         s, o, us = "", None, None
         if os.path.exists(x):
             s = run(["bash", "-c", '"$0"; c=$?; echo; echo "--- CLANG: exit $c"',
-                     x], "%s.%s.log" % (t, name))
+                     x], "%s.%s.log" % (t, name), limit=running())
             code = last_int(r"^--- CLANG: exit (\d+)", s)
             if code is not None and code < 128:
                 o = between("--- RUN\n" + s, r"--- RUN", r"--- CLANG: exit")
@@ -965,7 +983,7 @@ def native(t, res, io, have_ivm):
         s, o, us = "", None, None
         if os.path.exists(x):
             s = run(["bash", "-c", '"$0"; c=$?; echo; echo "--- CL: exit $c"',
-                     x], "%s.%s.log" % (t, name))
+                     x], "%s.%s.log" % (t, name), limit=running())
             code = last_int(r"^--- CL: exit (\d+)", s)
             if code is not None and code < 128:
                 o = between("--- RUN\n" + s, r"--- RUN", r"--- CL: exit")
@@ -1036,7 +1054,7 @@ def test_lib(t):
     if not had_o: rm("ivm-lib.o")               # (cl65's, here)
     s, o = "", None
     if os.path.exists(t + ".sim"):
-        s = run(["sim65", "-c", t + ".sim"], t + ".lib.log")
+        s = run(["sim65", "-c", t + ".sim"], t + ".lib.log", limit=running())
         o = sim_out(s)
     res.append(("lib", last_int(r"^(\d+) cycles$", s), fsize(t + ".sim"),
                 t + ".sim", o, t + ".lib.log"))
@@ -1318,11 +1336,14 @@ def main():
         say("= src " + subprocess.run(["./ptest-stamp"], capture_output=True,
                                       text=True).stdout.strip())
 
-    # the host compiler and its lib (ivm-jit.x, jit-arm.x): when a source changed.
+    # the host compiler and its lib (ivm-jit.x, jit-arm.x), and parse.x
+    # (./pc's, so its step only compiles and runs): when a source changed.
     # Both targets' .bin need checking, not just sim6502's (see ./jit,
     # which has the same check): a one-target-only rebuild leaves the
     # other stale with nothing to catch it next time.
     run(["bash", "-c", ". ./deps; "
+         "if stale parse.x $PARSE_SRC pc; then "
+         "clang -DSYMS -DRUN -DVERBOSE -DIVM_OPS -O3 parse.c -o parse.x || exit 1; fi; "
          "if stale ivm-jit.x $IVM_SRC jit; then "
          "clang -DMEMMAP -DVERBOSE -DJIT -g ivm.c -o ivm-jit.x || exit 1; fi; "
          "if stale ivm-lib-sim6502.bin ivm-lib.asm mklib || "
