@@ -1,7 +1,7 @@
 # -- BNF for BCPL -> IVM engine (the same one as c.bnf)
 #
-#   ./bcpl byte-sieve-primes.b
-#   ./parse.x -O b.bnf prog.pp.b     (after bcpl-pre.awk)
+#   ./mc test-byte-sieve-prime.b     (or ./bcpl NAME)
+#   ./parse.x -O b.bnf prog.pp       (after b-pre.awk: NAME.b -> NAME.pp)
 #
 # Values are 16 bit words, compares are UNSIGNED (real BCPL: signed).
 # Keywords match in any case. Define before use.
@@ -11,14 +11,15 @@
 #         LET start() = VALOF stmt      LET start() BE stmt   (any order)
 #         LET f(a, b) = VALOF stmt      LET f(a) BE stmt     LET f(a) = E
 # Stmts:  { } $( $)   LET a = E   LET a, b = E, ?   LET a, b, c = E, E, E
-#         := +:= -:=   v!i := E   !p := E
+#         := +:= -:=   v!i := E   v%i := E   !p := E
 #         IF UNLESS TEST..ELSE WHILE UNTIL FOR..TO   (THEN / DO optional)
 #         BREAK LOOP RESULTIS RETURN FINISH
 # Expr:   * / REM, + -, << >>, = ~= < <= > >=, &, |   v!i  !p  -  ~
+#         v%i: byte i of v (getvec(n): n+1 WORDS, n/2 for n bytes)
 #         Left to right: a + b * c is an ERROR, write a + (b * c)
 #         ~ is logical not (0 / 1), compares give 1, TRUE is 65535
 # Lib:    writes writen newline wrch rdch getvec freevec (no-op)
-#         writef: rewritten by bcpl-pre.awk
+#         writef: rewritten by b-pre.awk
 # Not:    VEC, TABLE, SWITCHON, FOR..BY, GLOBAL, @, signed arithmetic
 #
 # Rules:
@@ -41,7 +42,7 @@ M=;\<|\'w\+=$y\c[\g]\<|
 y=[\m]$E\=!
 
 # - Functions
-#   The IVM entry is the function named main: bcpl-pre.awk renames start
+#   The IVM entry is the function named main: b-pre.awk renames start
 F=let \o\f\{($A)\r$u\}[X]\o
 # body after the params (\o above: no backtracking over the name)
 u= =valof$K|be$K|=$E[]
@@ -61,6 +62,13 @@ K=$B
 |test $E$t[?G\x]$K or[_\x\w\y]$K[\y]
 |while [\(\m]$E$t[?G\x]$K[\-B\z\y\)]
 |until [\(\m]$E$t[??G\x]$K[\-B\z\y\)]
+# - memset: FOR i = 0 TO n DO v%i := k   (n + 1 bytes)
+#   v!i := 0: 2 (n + 1) bytes. i is the loop's own: no end value
+#   k a constant ($y: := 1 + x fails here, a plain FOR does it)
+#   captures: 1=i 2=E 3=t 4=v 5=i 6=val 7=const 1 8=const 2
+#   E is left in ACC
+|for \{\'w\+=0 to $E$t\i%\1:=$y\#0001[+\7m\4\6]\}
+|for \{\'w\+=0 to $E$t\i!\1:=0\#0000\#0001\#0002[+\7*\8m\4\6]\}
 |for \{\'w\+=$E[\(S\1] to $E[S\t]$t[\mt\1\4\x]$K[\-n\z\y\)]\}
 |break[_\/]
 |loop[_\~]
@@ -83,11 +91,12 @@ L=\'w\+,\+,\+=$d[S\1],$d[S\2],$d[S\3]
 |\'w\+=$d[S\1]
 d=?[]|$E[]
 
-# - Assignment (v!i: word i of v)
+# - Assignment (v!i: word i of v, v%i: byte i)
 H=\i:=$E[S\1]
 |\i+:=$E[+\1S\1]
 |\i-:=$E[S\tL\1-\3S\1]
 |\i!$a[S\j]:=$E[)\1\3]
+|\i%$a[S\j]:=$E[\]\1\3]
 |!$a[S\j]:=$E[!\2]
 |\i($Z)[\v]
 
@@ -102,6 +111,7 @@ R=getvec($E)\#0001[+\2\{\2M\t]
 |false\#0000[\l1]
 |\i($Z)[\v]
 |\i!$a[S\j(\1\3]
+|\i%$a[S\j\[\1\3]
 |!$a[S\j@\2]
 |($E)
 |~$R[?]

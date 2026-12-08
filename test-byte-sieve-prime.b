@@ -14,7 +14,7 @@ LET start() = VALOF
   LET count, prime, k = 0, 0, 0
   LET flags = getvec(SIZEPL)
 
-  writef("10 iterations*n")
+  writef("10 BCPL-iters*n")
 
   FOR iter = 1 TO 10 DO
   {

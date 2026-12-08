@@ -1,4 +1,4 @@
-# bcpl-pre.awk - rewrite writef(), string escapes and start() for b.bnf
+# b-pre.awk - ./mc's pre-pass for a .b: writef(), string escapes, start()
 #   LET start()  ->  LET main()   (the IVM entry)
 #   writef("n=%n*n", x)  ->  { writes("n=") writen(x) newline() }
 # One writef per line, closing ) on the same line. Formats: %n %s %c %%

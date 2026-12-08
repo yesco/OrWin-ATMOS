@@ -2,12 +2,13 @@
 # ptest - compile a test-NAME.c with ./pc, run it on every backend, compare
 # the output to test-NAME.out (if any), report cycles and sizes.
 #
-#   ./ptest              all test-*.c, .l, .p (each its own section: a
-#                        test-NAME.l (Lisp: ./lc) and test-NAME.p (Pascal:
-#                        ./tc) get their own .ivm, all compared with the
-#                        one test-NAME.out; no cc65/oscar/clang for them),
-#                        test-*-asm.asm, raxiss's samples
-#   ./ptest sieve.l      only the .l of test-sieve (sieve: .c .l .p all)
+#   ./ptest              all test-*.c, .l, .p, .b (each its own section: a
+#                        test-NAME.l (Lisp: ./lc), test-NAME.p (Pascal:
+#                        ./tc) and test-NAME.b (BCPL: ./mc) get their own
+#                        .ivm, all compared with the one test-NAME.out; no
+#                        cc65/oscar/clang for them), test-*-asm.asm,
+#                        raxiss's samples
+#   ./ptest sieve.l      only the .l of test-sieve (sieve: .c .l .p .b all)
 #   ./ptest empty        test-empty.c        (test-empty.c, test-empty ok too)
 #   ./ptest 'dispatch*'  test-dispatch*.c    (quote it, or the shell globs)
 #   ./ptest sieve        no test-sieve.c: the literal sieve.c
@@ -198,7 +199,8 @@ def base(t):
 # the languages of a test-NAME.EXT: ext -> (compile script, name suffix of
 # its TMP copy). C keeps the plain test-NAME; the others get test-NAME-l
 # (-p) so each has its own .ivm and sections (the scripts strip the ext).
-LANGS = {"c": ("pc", ""), "l": ("lc", "-l"), "p": ("tc", "-p")}
+LANGS = {"c": ("pc", ""), "l": ("lc", "-l"), "p": ("tc", "-p"),
+         "b": ("mc", "-b")}
 LANG = {}                      # TMP stem -> its language ext (default c)
 
 
@@ -1301,12 +1303,13 @@ def main():
     srcs, raxs = [], []
     if not specs:
         srcs = sorted(glob.glob("test-*.c") + glob.glob("test-*.l") +
-                      glob.glob("test-*.p") + glob.glob("test-*-asm.asm"),
+                      glob.glob("test-*.p") + glob.glob("test-*.b") +
+                      glob.glob("test-*-asm.asm"),
                       key=lambda f: (f.rsplit(".", 1)[0], f))
         raxs = rax_samples()
     for s in specs:
         exts = LANGS.keys()                # foo.l: only the Lisp one
-        m = re.search(r"([^/])\.([clp])$", s)
+        m = re.search(r"([^/])\.([clpb])$", s)
         if m: exts = [m.group(2)]
         s = re.sub(r"([^/])\.[^./]*$", r"\1", s)   # foo.c foo.ivm -> foo
         s = re.sub(r"^test-", "", s)
@@ -1317,10 +1320,10 @@ def main():
         got = (sorted(g for e in exts for g in glob.glob("test-%s.%s" % (s, e)))
                + sorted(glob.glob("test-%s.asm" % s))
                or sorted(g for e in exts for g in glob.glob("%s.%s" % (s, e))))
-        if not got: print("%%Error: no test-%s.c/.l/.p or %s.c/.l/.p" % (s, s))
+        if not got: print("%%Error: no test-%s.c/.l/.p/.b or %s.c/.l/.p/.b" % (s, s))
         srcs += [g for g in got if g not in srcs]
 
-    spec = "-".join(re.sub(r"^test-|\.[clp]$", "", s) for s in specs)
+    spec = "-".join(re.sub(r"^test-|\.[clpb]$", "", s) for s in specs)
     spec = spec.replace("*", "ALL").replace("?", "_").replace("/", "_")
     if raxs and not srcs:                      # only raxiss's: ptest-rax
         spec = "rax" if spec == "__-ALL" else "rax-" + spec

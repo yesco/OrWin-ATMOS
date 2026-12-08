@@ -1,0 +1,74 @@
+# -- BNF for Panda -> IVM bytecode (parse.c, as c.bnf / l.bnf)
+#
+#   ./parse.x -O panda.bnf test.panda
+#
+# A query is a pipeline, compiled as nested loops / skips:
+#   - the streaming value is in ACC
+#   - every stage parses the REST of the pipeline inside itself, then
+#     closes its own loop / jump after it
+#   - the end of the pipeline is "out": print the value
+#   - a failed filter skips the rest (backtrack to the nearest loop)
+#
+# Values are unsigned 16 bit words.
+#
+#   a to b          generator, a..b inclusive
+#   sqr             function
+#   < > <= >= = !=  filter, keeps the value
+#   [ x * 2 + 1 ]   math, becomes the value
+#   => name         store, the value flows on
+#   ;               discard the value, a new one starts
+#   , value         tuple, only at the end of a query
+#   or              union: another query
+#
+# TODO: _  no  orelse  { }  each  ->  ->>  strings, data
+#
+# Rules:
+#   P program    Q query      c stages     t tuple tail
+#   S simple     E sum        T product    F factor
+#   a + -        m * /
+
+#= //
+
+P=$Q$u\o
+
+# union
+u=or $Q\<|
+
+# - A query: a first value, then the stages
+Q=$S[\l1]$c
+|\[$E\]$c
+
+# - Stages
+c=to [S\t]$S[\(\mt\1\2\x]$c[\-n\z\y\)]
+|sqr[S\t*\1]$c
+|=>\+[S\1]$c
+|<=[S\t]$S[>\2??G\xL\1]$c[\y]
+|>=[S\t]$S[<\2??G\xL\1]$c[\y]
+|!=[S\t]$S[=\2??G\xL\1]$c[\y]
+|<[S\t]$S[<\2?G\xL\1]$c[\y]
+|>[S\t]$S[>\2?G\xL\1]$c[\y]
+|=[S\t]$S[=\2?G\xL\1]$c[\y]
+|\[$E\]$c
+|;$Q
+|,[.O ]$t
+|[.N]
+
+# the rest of a tuple: nothing here can fail
+t=$S[\l1]$t
+|\[$E\]$t
+|sqr[S\t*\1]$t
+|,[.O ]$t
+|[.N]
+
+S=\d|\i
+
+# - Math, only inside [ ]
+E=$T$a[]
+a=+[S\t]$T[+\1]\<
+|-[S\t]$T[S\tL\1-\3]\<
+|[]
+T=$F$m[]
+m=*[S\t]$F[*\1]\<
+|/[S\t]$F[S\tL\1/\3]\<
+|[]
+F=($E)|$S[\l1]

@@ -1,44 +1,61 @@
 # Usage: ./mc PROG.EXT [-c] [-O0] [parse.x options]
 #
-# Compiles (and runs) PROG with the grammar its extension names:
+# Compiles (and runs) PROG with the grammar its extension names: EXT.bnf
 # - .c  c.bnf (C, as ./pc)
 # - .l  l.bnf (Lisp, as ./lc)
 # - .p  p.bnf (Pascal; tpi.bnf, the old one, until p.bnf is there)
+# - .b  b.bnf (BCPL, as ./bcpl)
+# - any .x with an x.bnf
 #
-# PROG alone: the one PROG.c / .l / .p there is (more: say which).
+# EXT-pre.awk, if there is one, rewrites the source first: into PROG.pp,
+# line for line (errors say PROG.pp:LINE). parse.x still writes PROG.ivm.
+#
+# PROG alone: the one PROG.EXT there is with an EXT.bnf (more: say which).
 # -c: don't run it, -O0: no optimizations (else -O)
 
 if [ -z "$1" ]; then
-  echo "Usage: ./mc PROG.EXT [-c] [-O0] [parse.x options]   (.c .l .p)"; exit 1
+  echo "Usage: ./mc PROG.EXT [-c] [-O0] [parse.x options]   (any EXT with an EXT.bnf)"; exit 1
 fi
+
+# the grammar of an extension (none: empty)
+grammar() {
+  if [ -f "$1.bnf" ]; then echo "$1.bnf"
+  elif [ "$1" = p ] && [ -f tpi.bnf ]; then echo tpi.bnf
+  fi
+}
 
 # name, ext: PROG.c, or PROG alone (find its one source)
 name="$1"
 case "${name##*/}" in
   ?*.*) ext="${name##*.}"; name="${name%.*}";;
   *)    ext=; n=0
-        for e in c l p; do
-          if [ -f "$name.$e" ]; then ext="$ext $e"; n=$((n + 1)); fi
+        for f in "$name".*; do
+          e="${f##*.}"
+          if [ -f "$f" ] && [ -n "`grammar $e`" ]; then
+            ext="$ext $e"; n=$((n + 1))
+          fi
         done
-        if [ $n = 0 ]; then echo "mc: no $name.c / .l / .p"; exit 1; fi
+        if [ $n = 0 ]; then echo "mc: no $name.EXT with an EXT.bnf"; exit 1; fi
         if [ $n != 1 ]; then
-          echo "mc: more than one:$ext (say which: $name.c ...)"; exit 1
+          echo "mc: more than one:$ext (say which: $name.EXT)"; exit 1
         fi
         ext=${ext# };;
 esac
 
 # the grammar
-case "$ext" in
-  c) bnf=c.bnf;;
-  l) bnf=l.bnf;;
-  p) bnf=p.bnf
-     if [ ! -f "$bnf" ]; then bnf=tpi.bnf; echo "mc: no p.bnf yet: $bnf"; fi;;
-  *) echo "mc: .$ext: no grammar (.c .l .p)"; exit 1;;
-esac
+bnf=`grammar $ext`
+if [ -z "$bnf" ]; then echo "mc: .$ext: no $ext.bnf"; exit 1; fi
+if [ "$bnf" = tpi.bnf ]; then echo "mc: no p.bnf yet: $bnf"; fi
 src="$name.$ext"
 [ -f "$src" ] || { echo "mc: no $src"; exit 1; }
 
 rm $name.ivm 2>/dev/null
+
+# the pre-pass: PROG.pp (no .EXT: not taken for a source itself)
+if [ -f "$ext-pre.awk" ]; then
+  awk -f "$ext-pre.awk" "$src" > "$name.pp" || exit 1
+  src="$name.pp"
+fi
 
 . ./deps   # stale: rebuild only when a source changed
 if stale parse.x $PARSE_SRC mc; then
