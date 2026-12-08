@@ -122,7 +122,10 @@ GRAMMAR ENCODING (parse.c, current)
   false #if branch. \j no temp after a plain load. \xHH exact byte.
   \@ \$ \: \, \. arrays (make, sizeof, init). \c const, \g init.
   \"text" prints text on its own line, once per source place (rule L:
-  the &x warning). Free directive chars: ` only.
+  the &x warning). \` dispatches on the next char (more directives):
+  \`( \`) nest / unnest function, \`m \`c \`i code mark, cut, insert
+  (l.bnf: nested functions), \` alone a raw initializer (c.bnf).
+  Free directive chars: none (add to \`'s dispatch).
 
   c.bnf's own header comment tracks which $a..$z helper letters are
   taken / free (this went stale once already - keep it current

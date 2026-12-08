@@ -73,8 +73,8 @@
 # - Top level
 # main: its body for the value (not in tail position), then Q: exit 0
 # (as sbcl / ecl; (exit n) for another code)
-P=(defun \fmain\o\{($A)\r$b\}\z[Q]\o\<
-|(defun \o\f\{($A)\r$B\}\z[X]\o\<
+P=(defun \fmain\`m\o\{($A)\r$b\}\z[Q]\`i\o\<
+|(defun \o\f\`m\{($A)\r$B\}\z[X]\`i\o\<
 |(defvar $G)\o\<
 |(defparameter $G)\o\<
 |(defconstant \'w\+$y)\c[\g]\o\<
@@ -138,10 +138,11 @@ Z=)\e|$E\l\<
 L=\h\i$Z[\v]
 |funcall #'\h\i$Z[\v]
 |funcall $S$Z[e\n\1]
-# a nested function (\`( \`)): its code goes after this one's, the form
-# is nil. flet: one function, seen in its body
-|defun \`(\f\{($A)\r$B\}\z[X]\`)[0]
-|flet\{((\`(\f\{($A)\r$B\}\z[X]\`))$b\}[]
+# a nested function: \`( \`) nest / unnest function, \`m \`c its code
+# marked, cut: it goes in before the outer one's (\`i in P). The form is
+# nil. flet: one function, seen in its body
+|defun \`(\`m\f\{($A)\r$B\}\z[X]\`c\`)[0]
+|flet\{((\`(\`m\f\{($A)\r$B\}\z[X]\`c\`))$b\}[]
 |if $E[?G\x]$E[_\x\w\y]$e[\y]
 |cond $c
 |when $E[?G\x]$b[_\x\w\y0\y]

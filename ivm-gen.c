@@ -680,6 +680,7 @@ uchar func_begin(const char *name) {
 
   frame_base[vec] = base;
   frame_nparams[vec] = 0;
+  vectors[vec] = 0xFFFF;        // no code yet (gen_func_entry)
   pending_func_entry = vec;
   if (strcmp(name, "main") == 0)
     main_vec = vec;

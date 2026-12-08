@@ -15,8 +15,9 @@ NEXT ---- Lisp: static lexical functions (2026-12-08) ---
     - the manual: MeteoriC-man.md Lisp, Functions
     Done (2026-12-09): nested defun, flet (one function): parse.c
     nest_enter nest_leave nest_flush (\`( \`)), test-lisp-nested-defun.l.
-    Next: the code moving as general directives (capture a code block,
-    insert it at a mark), then lambda, labels.
+    Done (2026-12-09): the code moving as general directives: \`m code
+    mark, \`c cut, \`i insert (parse.c code_mark code_cut code_insert).
+    Next: lambda, labels.
 
 ---- Lisp: a non-last form is parsed twice ---
     B=)[Q]|$R)|$E\w\< tries every form as the tail one ($R), and when no
@@ -24,7 +25,17 @@ NEXT ---- Lisp: static lexical functions (2026-12-08) ---
     isn't undone by backtracking is made twice (nested functions: their
     vectors, parse.c nest_retry takes them back). Knowing the form is
     the last one before parsing it (its context: the ) after it) would
-    parse each form once, and nest_retry goes.
+    parse each form once. Then these go (about 35 lines of C):
+    - code_mark's retry: a \`m again at the same source place drops
+      the blocks the first try cut there and after (keyed by the alt's
+      save_abs), and their vectors
+    - nest_enter's retry of a nested function that failed inside (the
+      nest stack's source place): its state back
+    - vec_rewind: nvector, the proxies, fexcl fn_taken fun_pure back
+    Related: code_cut moves the vectors in the cut code, but not an open
+    function's (nest_open): an outer one with no code yet has its entry
+    at the mark too (the $R try's X put it there). nvector kept at \`m
+    (a State field) would make the cut general: only vectors made since.
 
 NEXT ---- Lisp: SAFE, tagged values (2026-12-09) ---
     l.bnf #if SAFE (parse.x -DSAFE): numbers xxxx0 (n << 1, uint15),

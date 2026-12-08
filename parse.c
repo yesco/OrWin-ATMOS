@@ -2360,6 +2360,116 @@ static uchar match_param_decl(void) {
 }
 
 // ------------------------------------------------------------
+// CODE MOVING (l.bnf: nested functions)
+//
+//   \`m  code mark: here (cur.mark)
+//   \`c  cut: the code since the mark is held, in the order cut
+//   \`i  insert: all held code goes in at the mark
+//
+// Jumps are relative: a closed block (no open \x, loop) can move. A
+// vector in a held block moves with it; the code after the insert point
+// moves up (its vectors, main_offset).
+//
+// A form is parsed twice (B: $R, then $E): \`m again at the same place
+// drops what the first try cut there and after, its vectors too.
+
+#define HELD      0x8000   // vectors[v]: HELD + its offset in held[]
+#define HELD_HEAD 4        // a block: source place (2), length (2), code
+
+static uchar *held;
+static word held_len, held_cap;
+
+static word held_word(word b) {
+  return (word)(held[b] | held[b + 1] << 8);
+}
+
+// nothing known about the code before here: it moved
+static void code_forget(void) {
+  pl_end = 0xffff;
+  acc_invalidate();
+  #ifndef IVM_NO_VN
+    vn_label = bin_ptr;
+  #endif
+}
+
+static void vec_rewind(uchar k);
+static uchar nest_open(uchar v);
+
+// \`m code mark
+static void code_mark(void) {
+  word b;
+  uchar v, k = 0xff;
+
+  cur.mark = bin_ptr;
+  for (b = 0; b < held_len; b += HELD_HEAD + held_word(b + 2))
+    if (held_word(b) >= cur.save_abs) break;
+  if (b == held_len) return;
+
+  // a retry: the first try's blocks go, their vectors
+  for (v = nvector; v-- > 0; )
+    if (vectors[v] != 0xFFFF && vectors[v] >= HELD + b) k = v;
+  held_len = b;
+  if (k != 0xff) vec_rewind(k);
+}
+
+// \`c cut
+static void code_cut(void) {
+  word at = cur.mark, len = (word)(bin_ptr - at), h;
+  uchar v;
+
+  if (held_len + HELD_HEAD + len > held_cap) {
+    held_cap = held_len + HELD_HEAD + len + 256;
+    held = (uchar *)realloc(held, held_cap);
+    if (!held) FAIL("out of memory (code cut)");
+  }
+  h = held_len + HELD_HEAD;
+  held[held_len] = (uchar)cur.save_abs;
+  held[held_len + 1] = (uchar)(cur.save_abs >> 8);
+  held[held_len + 2] = (uchar)len;
+  held[held_len + 3] = (uchar)(len >> 8);
+  memcpy(held + h, bin + at, len);
+  held_len = h + len;
+
+  // its vectors (not an open function's: its entry may be at the mark)
+  for (v = 0; v < nvector; v++)
+    if (vectors[v] >= at && vectors[v] < bin_ptr && !nest_open(v))
+      vectors[v] = HELD + h + vectors[v] - at;
+  bin_ptr = at;
+  code_forget();
+}
+
+// \`i insert
+static void code_insert(void) {
+  word at = cur.mark, b, n, h, all = 0;
+  uchar v;
+
+  if (!held_len) return;
+  for (b = 0; b < held_len; b += HELD_HEAD + held_word(b + 2))
+    all += held_word(b + 2);
+  if (bin_ptr + all >= MAX_BIN_LEN - 1) FAIL("bytecode buffer overflow");
+
+  // the code after the mark moves up
+  memmove(bin + at + all, bin + at, bin_ptr - at);
+  bin_ptr += all;
+  for (v = 0; v < nvector; v++)
+    if (vectors[v] >= at && vectors[v] < HELD) vectors[v] += all;
+  if (main_offset >= at) main_offset += all;
+
+  // each block in, its vectors
+  for (b = 0; b < held_len; b += HELD_HEAD + n) {
+    n = held_word(b + 2);
+    h = HELD + b + HELD_HEAD;
+    memcpy(bin + at, held + b + HELD_HEAD, n);
+    for (v = 0; v < nvector; v++)
+      if (vectors[v] != 0xFFFF && vectors[v] >= h && vectors[v] < h + n)
+        vectors[v] = at + vectors[v] - h;
+    at += n;
+  }
+  held_len = 0;
+  code_forget();
+}
+
+// ------------------------------------------------------------
 // NESTED FUNCTIONS (l.bnf: a defun in a defun, flet)
 //
 // Static, no closures: the inner function's free names are the outer
@@ -2368,16 +2478,12 @@ static uchar match_param_decl(void) {
 //   \`(  nest function: before the inner \f, the outer's state saved
 //   \`)  unnest function: after its \z, restored
 //
-// The inner code is cut out at \`) and held; \o puts it before the
-// outer function. Every body stays in one piece (-O's passes take a
-// body to end at the next entry).
+// Its code is cut (\`c) and goes in before the outer function (\`i): a
+// callee before its caller (the 6502 JIT compiles calls in one pass).
 //
 // The inner frame sits in the middle of the outer's slots:
 // - \w frees no slot below it (nest_floor): the outer's temps
 // - -O packs both frames on their own (fexcl)
-//
-// A form is parsed twice (B: $R, then $E): the second time at the same
-// place takes back what the first made (its vectors, held code).
 
 #define MAX_NEST 4
 
@@ -2388,17 +2494,12 @@ typedef struct {
   uchar vec;         // last_func_vec
   uchar func;        // cur_func
   uchar hi;          // hi_slot
+  uchar pend;        // pending_func_entry: its entry after the inner code
 } Nest;
 
 static Nest nest[MAX_NEST];
 static uchar nest_n;
 static uchar nest_floor;
-
-// held code, in the order cut. Blocks of: vector, source place (2),
-// length (2), the code
-#define NEST_HEAD 5
-static uchar *nest_code;
-static word nest_len, nest_cap;
 
 // the outer function's state back from nest[i]
 static void nest_restore(uchar i) {
@@ -2408,44 +2509,28 @@ static void nest_restore(uchar i) {
   last_func_vec = n->vec;
   cur_func = n->func;
   hi_slot = n->hi;
+  pending_func_entry = n->pend;
   func_nest = i;
   nest_n = i;
 }
 
-// drop the held blocks of vector k and after
-static void nest_drop(uchar k) {
-  word i = 0, n, j = 0;
+// is v an outer function of the one being compiled?
+static uchar nest_open(uchar v) {
+  uchar i;
 
-  while (i < nest_len) {
-    n = (word)(NEST_HEAD + (nest_code[i + 3] | nest_code[i + 4] << 8));
-    if (nest_code[i] < k) {
-      memmove(nest_code + j, nest_code + i, n);
-      j += n;
-    }
-    i += n;
-  }
-  nest_len = j;
+  for (i = 0; i < nest_n; i++)
+    if (nest[i].vec == v) return 1;
+  return 0;
 }
 
-// a new try at place at: take back the old try's vectors (k and after)
-static void nest_retry(word at) {
-  uchar k = 0xff, i;
-  word b;
+// a retry: take back the first try's vectors, k and after
+static void vec_rewind(uchar k) {
+  uchar i;
 
-  for (b = 0; b < nest_len; b += NEST_HEAD + (nest_code[b + 3] | nest_code[b + 4] << 8))
-    if ((nest_code[b + 1] | nest_code[b + 2] << 8) == at) k = nest_code[b];
-  for (i = 0; i < nest_n; i++)
-    if (nest[i].at == at) {
-      k = nest[i].inner;
-      nest_restore(i);                 // it failed inside: unfinished
-      break;
-    }
   if (k >= nvector) return;
-
   if (nest_floor > frame_base[k]) nest_floor = frame_base[k];
   if (recurse_vec != 0xff && recurse_vec >= k) recurse_vec = 0xff;
   if (apply_vec != 0xff && apply_vec >= k) apply_vec = 0xff;
-  nest_drop(k);
   for (i = k; i < nvector; i++) {
     fexcl[i] = fn_taken[i] = 0;
     #ifdef IVM_PEVAL
@@ -2458,60 +2543,41 @@ static void nest_retry(word at) {
 // \`( nest function
 static uchar nest_enter(void) {
   Nest *n;
+  word at = abs_pos();
+  uchar i;
 
   if (last_func_vec == 0xff) return 0;           // not in a function
-  nest_retry(abs_pos());
+
+  // a retry of one that failed inside: its state back
+  for (i = 0; i < nest_n; i++)
+    if (nest[i].at == at) {
+      vec_rewind(nest[i].inner);
+      nest_restore(i);
+      break;
+    }
   if (nest_n >= MAX_NEST) FAIL("nested too deep");
 
-  // the outer one's entry (its first code may come after the inner)
-  if (pending_func_entry == last_func_vec) {
-    pending_func_entry = 0xff;
-    gen_func_entry(last_func_vec);
-  }
-
   n = nest + nest_n++;
-  n->at = abs_pos();
+  n->at = at;
   n->inner = nvector;
   n->sym = func_sym;
   n->vec = last_func_vec;
   n->func = cur_func;
   n->hi = hi_slot;
+  n->pend = pending_func_entry;
   func_nest = nest_n;
   return 1;
 }
 
 // \`) unnest function
 static void nest_leave(void) {
-  Nest *n = nest + nest_n - 1;
-  uchar v = last_func_vec;
-  word i, at = vectors[v], len = (word)(bin_ptr - at);
-
-  // hold its code
-  if (nest_len + NEST_HEAD + len > nest_cap) {
-    nest_cap = nest_len + NEST_HEAD + len + 256;
-    nest_code = (uchar *)realloc(nest_code, nest_cap);
-    if (!nest_code) FAIL("out of memory (nested function)");
-  }
-  nest_code[nest_len] = v;
-  nest_code[nest_len + 1] = (uchar)n->at;
-  nest_code[nest_len + 2] = (uchar)(n->at >> 8);
-  nest_code[nest_len + 3] = (uchar)len;
-  nest_code[nest_len + 4] = (uchar)(len >> 8);
-  memcpy(nest_code + nest_len + NEST_HEAD, bin + at, len);
-  nest_len += NEST_HEAD + len;
-  bin_ptr = at;
-
-  // nothing known about the code before: it was the inner's
-  pl_end = 0xffff;
-  acc_invalidate();
-  #ifndef IVM_NO_VN
-    vn_label = bin_ptr;
-  #endif
+  uchar v = last_func_vec, o = nest[nest_n - 1].vec;
+  word i;
 
   // its frame inside the outer's: -O packs neither
-  fexcl[v] = fexcl[n->vec] = 1;
+  fexcl[v] = fexcl[o] = 1;
   #ifdef IVM_PEVAL
-    fun_pure[v] = fun_pure[n->vec] = 2;
+    fun_pure[v] = fun_pure[o] = 2;
   #endif
 
   // its params, return value: no longer seen (scope_leave drops them)
@@ -2525,40 +2591,6 @@ static void nest_leave(void) {
   nest_restore(nest_n - 1);
   if (hi_slot < i) hi_slot = (uchar)i;
   next_slot = nest_floor = (uchar)i;
-}
-
-// \o: the held code before the outer function (its entry), in the
-// order cut: a function is done after its own nested ones and its
-// earlier siblings, so a callee comes before its caller (the 6502 JIT
-// compiles calls in one pass). The outer one is done: only its entry
-// moves (and main_offset)
-static void nest_flush(void) {
-  word b, n, all = 0, at = vectors[last_func_vec];
-
-  // room: the code of all of them
-  for (b = 0; b < nest_len; b += NEST_HEAD + n) {
-    n = (word)(nest_code[b + 3] | nest_code[b + 4] << 8);
-    all += n;
-  }
-  if (bin_ptr + all >= MAX_BIN_LEN - 1) FAIL("bytecode buffer overflow");
-  memmove(bin + at + all, bin + at, bin_ptr - at);
-  bin_ptr += all;
-
-  // each one in
-  for (b = 0; b < nest_len; b += NEST_HEAD + n) {
-    n = (word)(nest_code[b + 3] | nest_code[b + 4] << 8);
-    vectors[nest_code[b]] = at;
-    memcpy(bin + at, nest_code + b + NEST_HEAD, n);
-    at += n;
-  }
-  nest_len = 0;
-
-  if (last_func_vec == main_vec) main_offset = at;
-  vectors[last_func_vec] = at;
-  acc_invalidate();
-  #ifndef IVM_NO_VN
-    vn_label = bin_ptr;
-  #endif
 }
 
 
@@ -3129,10 +3161,7 @@ int run() {
   }
 
   // COMMIT (remove src not needed anymore)
-       if (c == HIDIR('o')) {
-         line_commit();
-         if (!nest_n && nest_len) nest_flush();
-       }
+       if (c == HIDIR('o')) line_commit();
   else if (c == HIBIT('{')) scope_enter();
   else if (c == HIBIT('}')) scope_leave();
 
@@ -3151,8 +3180,15 @@ int run() {
   else if (c == HIBIT(':')) ok = init_start();
 
   // \`( \`): nest function, unnest function (l.bnf, see nest_enter)
-  else if (c == HIBIT('`') && a[1] == '(') { ok = nest_enter(); adv = 2; }
-  else if (c == HIBIT('`') && a[1] == ')') { nest_leave(); adv = 2; }
+  // \`m \`c \`i: code mark, cut, insert (see code_mark)
+  else if (c == HIBIT('`') && a[1] && strchr("()mci", a[1])) {
+    if (a[1] == '(') ok = nest_enter();
+    else if (a[1] == ')') nest_leave();
+    else if (a[1] == 'm') code_mark();
+    else if (a[1] == 'c') code_cut();
+    else code_insert();
+    adv = 2;
+  }
 
   // \`: a number / 'c' for an initializer (\,): no const slot
   else if (c == HIBIT('`')) {
@@ -3810,7 +3846,7 @@ static void init(char *src_path) {
 
   last_func_vec = 0xff;
   nest_n = nest_floor = 0;
-  nest_len = 0;
+  held_len = 0;
   func_nest = 0;
   func_top = 0;
 
