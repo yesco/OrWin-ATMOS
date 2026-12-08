@@ -170,6 +170,20 @@ Fast cons allocation on 6502 maintaining the ...11 stride6502 tag-check dispatch
    - scan sieve aren't leaves (they call): first strike, later
      maybe loop functions calling loop functions (nested loops)
 
+   But: inlining a leaf may be a bad choice. -O frame packing puts
+   every leaf (fneed 0) at the bottom cells: all leaves share the
+   same slot numbers. arm-Or gives registers per slot number,
+   scored over the whole program, so those shared cells are the
+   most likely to get one.
+   - inlined, the loop's vars are the caller's own cells, higher
+     up, competing alone. The caller isn't a leaf: it calls others
+     and loses that place itself
+   - so the leaf call may be the faster one. Measure (arm-Or, and
+     the 6502 once it keeps slots in zp / registers) before doing it
+   - maybe: inline only into a caller that becomes a leaf by it
+     (strike into scan: scan's only call), then scan is the leaf
+   - MeteoriC-man.md "Leaf functions": the advice for users
+
 -- clang clang.s DIFFER on test-array test-arrayinit:
    sizeof of an int array assumes a 16-bit int, clang's
    is 32-bit (in ptest.result too, not a regression):

@@ -1102,6 +1102,33 @@ this form.
 
 A call is cheap in bytecode; on the VMs it costs about two loop rounds.
 
+### Leaf functions
+
+A leaf calls no function: keep the hot ones that way. A small leaf
+called from a loop is often faster than the same code written into the
+caller.
+
+- With `-O` frames are packed by the call tree: a callee's frame sits
+  below its caller's. Every leaf starts at the same bottom cells, so
+  all leaves share those slot numbers.
+- `arm-Or` gives registers per slot number, scored over the whole
+  program (see
+  [ARM register allocation](#arm-register-allocation--or-ptests-arm-or)).
+  The shared leaf cells add up every leaf's uses: they are the most
+  likely to get a register.
+- A function that calls others has its own cells, higher up. Its
+  variables compete alone.
+
+So:
+
+- Put the inner loop in a leaf: no call of your own functions inside
+  it. The library (`printf`, `putchar`, `memset` ...) is not a call
+  here: it has no frame.
+- A call added to a leaf moves its frame up: all of its variables
+  lose their place, not only the loop's.
+- Self tail calls (`T`) are jumps, not calls: a function whose only
+  calls are self tail calls is still a leaf.
+
 ### Recursion (op `R`)
 
 A recursive call, or one nested in the args of another call to the
