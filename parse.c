@@ -75,7 +75,7 @@
 //   \^         the next \i may name an array of structs alone (sizeof(a))
 //
 //   \_         a static declaration: as a global, the name local
-//   \'X        set type high-byte of result to X ('c'/'w'/'C'/'W'; \'^ = uppercase)
+//   \'X        set type high-byte of result to X ('c'/'w'/'C'/'W'/'P'; \'^ = uppercase)
 //
 //
 // NUMBERS:
@@ -2201,6 +2201,10 @@ static uchar array_sym(word cnt, uchar k) {
 #ifdef IVM_PEVAL
   shared_slot[slot >> 3] &= (uchar)~(1 << (slot & 7));  // given back
 #endif
+
+  // an array of struct pointers: a word array (ps[i] a word), its
+  // elements still 'P' (no p++ on them, see T in c.bnf)
+  if (s->vtype == 'p') s->vtype = 'w';
 
   s->nelem = cnt;
   s->is_ptr = 1;

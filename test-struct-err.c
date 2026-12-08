@@ -10,6 +10,8 @@
 //   struct too, "i.x" compiled (and crashed)
 // - an array of structs is SoA (field-major): only a[i].f has a meaning.
 //   a alone, a.f, a[i], &a[i] would silently be the first field's array
+// - struct pointer arithmetic: p++ p + n p[i] stepped 2 bytes, not the
+//   struct's size
 
 #define N 3
 const int two = 2;
@@ -41,6 +43,9 @@ int main(void) {
   i = s[1];                         // ERR a[i]: no field
   s[2] = i;                         // ERR the same
   s[i + 1] = i;                     // ERR the same
+  q++;                              // ERR struct pointer arithmetic
+  q = q + 1;                        // ERR the same
+  i = q[1].x;                       // ERR the same, an index
   s[1].y = s[2].x + 1;
   a.x = b.x + N + two;
   return a.x;

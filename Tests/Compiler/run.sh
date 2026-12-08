@@ -10,6 +10,12 @@
 # man-NAME-err.c  the lines marked ERR (in a // comment) are the errors
 #                 reported, no other, and no .ivm is written
 #
+# man-lisp-NAME.l  Lisp (l.bnf): must compile; each ";=> text" is a line
+#                  it prints, in order (";=> text ; note": the note is
+#                  not part of it)
+# man-lisp-err.l   Lisp stops at its first error: each ";;; --- name"
+#                  part is a program of its own, each must be rejected
+#
 # The compiler is built in a temp dir (clang or gcc, -DRUN: it runs the
 # program on the host VM); nothing is written here.
 
@@ -22,10 +28,50 @@ CC=clang
 command -v clang >/dev/null || CC=gcc
 $CC -DRUN -O2 -w "$ROOT/parse.c" -o "$T/parse.x" || exit 1
 
-files=${*:-man-*.c}
+# the time limit of one Lisp compile + run (#'self in self hangs)
+LIMIT=10
+
+files=${*:-man-*.c man-*.l}
 fails=0
 
 for f in $files; do
+  # Lisp: the expected lines, or the rejected parts
+  case $f in *.l)
+    b=$(basename "$f" .l)
+    case $b in *-err)
+      rm -rf "$T/$b"; mkdir "$T/$b"
+      awk -v d="$T/$b" '/^;;; --- / { n = $3 } n { print > (d "/" n ".l") }' "$f"
+      bad=
+      for p in "$T/$b"/*.l; do
+        n=$(basename "$p" .l)
+        (cd "$T/$b" && timeout $LIMIT ../parse.x "$ROOT/l.bnf" "$p" > "$n.out" 2>&1)
+        if grep -q -- "--- ACCEPT ---" "$T/$b/$n.out" || [ -f "$T/$b/$n.ivm" ]; then
+          bad="$bad $n"
+        fi
+      done
+      if [ -z "$bad" ]; then
+        echo "ok    $b (rejected: $(ls "$T/$b"/*.l | wc -l))"
+      else
+        echo "FAIL  $b: accepted:$bad"; fails=$((fails + 1))
+      fi
+      continue;;
+    esac
+    (cd "$T" && rm -f "$b.ivm" && timeout $LIMIT ./parse.x "$ROOT/l.bnf" "$HERE/$f" > "$b.out" 2>&1)
+    if ! grep -q -- "--- ACCEPT ---" "$T/$b.out"; then
+      echo "FAIL  $b: does not compile"; grep "ERROR" "$T/$b.out" | head -5
+      fails=$((fails + 1)); continue
+    fi
+    sed -n '/^--- RUN ---$/,/^--- END/p' "$T/$b.out" | sed '1d;$d;s/ *$//' > "$T/$b.got"
+    sed -n '/^ *;/!s/.*;=> //p' "$f" | sed 's/ ; .*//; s/ *$//' > "$T/$b.want"
+    if diff "$T/$b.want" "$T/$b.got" > "$T/$b.diff"; then
+      echo "ok    $b ($(wc -l < "$T/$b.want") lines)"
+    else
+      echo "FAIL  $b: want < > got"; head -10 "$T/$b.diff" | sed 's/^/        /'
+      fails=$((fails + 1))
+    fi
+    continue;;
+  esac
+
   b=$(basename "$f" .c)
   (cd "$T" && rm -f "$b.ivm" && ./parse.x "$ROOT/c.bnf" "$HERE/$f" > "$b.out" 2>&1)
 

@@ -30,8 +30,9 @@
 # variable, and (funcall f args), are APPLY: ops e / f (ivm.c), the
 # arguments staged on the proxy frame like a tail call's. Limits: the
 # callee is a plain call (not re-entrant: a recursive one is the R way),
-# a nested apply in the arguments of another apply shares the proxy, don't
-# use #'self inside itself.
+# a nested apply in the arguments of another apply shares the proxy.
+# (funcall #'f args) of a defun is no apply: a direct call, as (f args)
+# (R, T in f itself).
 #
 # Tail position (the last form of a defun, and through if cond when unless
 # progn let): rule R, it always returns; a self call there is T (a loop).
@@ -81,6 +82,7 @@ b=)[]|$E\w\<
 # - Tail position: the value is returned from here
 R=($U|$E[X]
 U=\h\i$Z[\vX]
+|funcall #'\h\i$Z[\vX]
 |funcall $S$Z[f\n\1]
 |\a\i$Z[f\n\1]
 |if $E[?G\x]$R[\y]$r
@@ -103,6 +105,7 @@ Z=)\e|$E\l\<
 
 # - Control (a user function first: its name is never taken for a form)
 L=\h\i$Z[\v]
+|funcall #'\h\i$Z[\v]
 |funcall $S$Z[e\n\1]
 |if $E[?G\x]$E[_\x\w\y]$e[\y]
 |cond $c

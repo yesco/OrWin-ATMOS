@@ -37,32 +37,55 @@
   - [Loop forms, measured (test-loop-*.c)](#loop-forms-measured-test-loop-c)
   - [memset loops](#memset-loops)
   - [Calls](#calls)
+  - [Leaf functions](#leaf-functions)
   - [Recursion (op `R`)](#recursion-op-r)
   - [Tail calls](#tail-calls)
 - [Binary size: the runtime library](#binary-size-the-runtime-library)
   - [What a feature costs](#what-a-feature-costs)
   - [Tips](#tips)
+- [Pascal (`tpi.bnf`)](#pascal-tpibnf)
+- [Lisp (`l.bnf`)](#lisp-lbnf)
+  - [A program](#a-program)
+  - [Values and types](#values-and-types)
+  - [Control](#control)
+  - [Variables, assignment](#variables-assignment)
+  - [Functions](#functions-1)
+  - [Functions as values](#functions-as-values)
+  - [Lists](#lists)
+  - [Memory, input, output](#memory-input-output)
+  - [Silent differences to Common Lisp](#silent-differences-to-common-lisp)
+  - [Errors](#errors-1)
+  - [All forms, A to Z](#all-forms-a-to-z)
 - [Optimizations](#optimizations)
   - [ARM register allocation (`-Or`, ptest's `arm-Or`)](#arm-register-allocation--or-ptests-arm-or)
   - [Unused functions optimizations (`gen_drop_unused`, under `-O`)](#unused-functions-optimizations-gen_drop_unused-under--o)
+- [Deviations from standard C](#deviations-from-standard-c)
 - [Not supported: a summary](#not-supported-a-summary)
 
 <!-- /toc -->
 
 ## Introduction
 
-MeteoriC-65 is a limited C compiler (subset) for the OrWin-ATMOS
-project.  Its used to run several cooperative programs at the same
-time using a virtual machine (VM). This is similar to the
-`UCSD-Pascal` system, however creating smaller byte-code programs, and
-with a faster virtual machine that interprets them.  It mainly
-focusses on a small virtual machhine (IVM) for the 6502 (sim65, Oric
-Atmos): a bytecode VM, a 6502 JIT, with compilers for C and Pascal.
-These are small enough to run on the 6502 itself.
+MeteoriC-65 is, at its core, a generic BNF syntax-driven interpreter:
+it interprets a BNF grammar against a source file, and the grammar's
+rules emit portable bytecode (`.ivm`) as they match. The language is
+whatever the grammar describes:
+
+- `c.bnf`: a limited, but growing, subset of C (most of this manual)
+- `l.bnf`: a small, statically typed Lisp (see [Lisp](#lisp-lbnf))
+- `tpi.bnf`: a small Pascal, outdated (see [Pascal](#pascal-tpibnf))
+
+It is part of the OrWin-ATMOS project, where it's used to run several
+cooperative programs at the same time on a virtual machine (VM). This
+is similar to the `UCSD-Pascal` system, however creating smaller
+bytecode programs, and with a faster virtual machine that interprets
+them. It mainly focusses on a small virtual machine (IVM) for the 6502
+(sim65, Oric Atmos): a bytecode VM and a 6502 JIT. The compiler and
+the VM are small enough to run on the 6502 itself.
 
 Currently, it probably generates the smallest binaries for simple
 programs, with minimal overhead. The code generated for the supported
-C-subset is more efficient than `CC65` nearing `oschar64` in
+C-subset is more efficient than `CC65` nearing `oscar64` in
 performance. It performs limited peep-hole optimizations on byte-code
 and has optimized fused operators for fast loops. The JIT outputs
 variants of that optimizes the generated 6502 code both in size and
@@ -73,12 +96,13 @@ into an `.ivm` bytecode image. The design, from the `parse.c` header:
 a tiny declarative grammar both *recognises* the source and *emits*
 the bytecode in the same rules, matched by an iterative backtracking
 engine. It's written iteratively, thus isn't a call-recursive descent
-parser implementation but its process is basiclly intepretes BNF
-rules. It coiuld be said to be "a direct descendant of META II": no
-AST, no separate IR, no register allocator, just "match this pattern,
-drop these bytes". The grammar *is* the compiler: a new idiom (a loop
-form, a fused op) is one more line in `c.bnf`. There is also a smaller
-`p.bnf` implementing a similar, but smaller pascal compiler.
+parser implementation: it interprets the BNF rules. It could be said
+to be "a direct descendant of META II": no AST, no separate IR, no
+register allocator, just "match this pattern, drop these bytes". The
+grammar *is* the compiler: a new idiom (a loop form, a fused op) is
+one more line in `c.bnf`, a new language is one more `.bnf` file. The
+bytecode does not depend on the language: a `.ivm` from C, Lisp or
+Pascal runs on the same backends.
 
 The bytecode (`ivm.c`, `ivm-vm.md` implementation notes) is for an
 ACCumulator machine with ASCII readable opcodes (`L` load, `S` store,
@@ -159,6 +183,8 @@ gives what gcc gives, what does not is a reported error.
 
 ## What MeteoriC-65 supports
 
+The C subset at a glance (the Lisp: [Lisp](#lisp-lbnf)).
+
 | area         |                                                                                                                                                                                              |
 | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | types        | `word` `unsigned int` (16 bit), `char` `unsigned char` (8 bit), `void`, pointers, `struct`, for convenience `int` `short` `unsigned` `signed` but comparisions may not agree, TODO: warnings |
@@ -187,6 +213,10 @@ On host (does "more" optimizations, and more verbose output):
                        `parse.x -O -v c.bnf prog.c`
 
     parse.x [-v ...] [-O] [-S] c.bnf prog.c
+
+    ./mc prog.c        the same, the grammar from the extension:
+                       .c c.bnf, .l l.bnf, .p p.bnf (./pc ./lc ./tc
+                       in one); prog alone: its one .c / .l / .p
 
 On simulated 6502:
 
@@ -744,13 +774,18 @@ struct pt *q;
 ```
 
 - A struct is declared at the top (not inside a function).
-- Every field takes a 16 bit cell. A `char` field is a byte as in C
+- Every field takes a cell (`sizeof(ivmvar)`: 2 bytes on the 6502, 8 on
+  arm64). A `char` field is a byte as in C
   (`v.c = 300;` reads back 44): the low byte of its cell, read and written
   with the byte ops `[ ]`, in every kind of struct (a variable, a pointer,
   an array of structs plain or `__striped`).
 - A struct variable is static (like an array): its name is its address,
   so `q = &p;` `q = p;` and `move(&p, 3)` all work.
 - Different structs may have fields with the same name.
+- **NOTE:** no struct pointer arithmetic: `p++` `p + n` `p[i]` on a
+  `struct pt *` are errors (they used to step 2 bytes, not the struct).
+  Use an array of structs `a[i].x`, or of pointers `ps[i]->x`
+  ([`man-struct-err.c`](Tests/Compiler/man-struct-err.c)).
 
 **NOTE:** not supported: `struct s x, y;` (one variable per declaration),
 `struct s { ... } x;` (declare the struct, then the variable), struct
@@ -1262,6 +1297,507 @@ brings into the image:
   loops' branches across a page).
 
 
+## Pascal (`tpi.bnf`)
+
+**NOTE: outdated, and broken today.** `tpi.bnf` was written early
+(TinyPascal, `tpi.c`'s grammar), before the engine wrote a rule's
+use as `$E` (as `c.bnf` and `l.bnf` do now). It still writes `DB`,
+`E[..]`, so even `program t; begin end.` is rejected. Its tests
+([`test.p`](test.p), [`test-pointers.p`](test-pointers.p)) don't
+compile. TODO: bring it up to date (TODO.md).
+
+    ./tc prog          builds parse.x, runs parse.x -O -v tpi.bnf prog.p
+    parse.x [-O] [-v ...] tpi.bnf prog.p
+
+What it was, from [`test.p`](test.p):
+
+```pascal
+program Showcase;
+
+function Two(a : integer; b : integer) : integer;
+begin
+   Two := a + b;                     { the result: assign the name }
+end;
+
+var
+   i : integer;
+
+begin
+   writeln("Two: ", Two(3, 4));      { strings in " " }
+   for i := 1 to 10 do
+      write(i, " ");
+   writeln();
+end.
+```
+
+The grammar's features, and what C can do that it can't (yet):
+
+Program, declarations:
+
+- [x] `program NAME;` declarations, `begin ... end.`
+- [x] `var x : integer;` (`integer` `word`: 16 bit), `^integer` pointers
+- [x] `function f(a : integer; b : integer) : integer;` its own `var`s, `f := v` the result
+- [x] comments `{ ... }`
+- [ ] `procedure` (a function call as a statement)
+- [ ] several names in one `var a, b : integer;`
+- [ ] `const`
+- [ ] `char`, `byte`, `boolean`, strings in `' '`
+- [ ] `array [a..b] of T` (C: arrays, initializers)
+- [ ] `record` (C: structs, arrays of structs)
+- [ ] `var` (by reference) parameters
+- [ ] nested functions (Pascal's own: see the Lisp TODO, static lexical functions)
+
+Statements:
+
+- [x] `x := E`, `p^ := E`, `p[i] := E`
+- [x] `if E then S` `if E then S else S`, `begin ... end` blocks
+- [x] `for i := A to B do S`
+- [x] `write(...)` `writeln(...)`: strings and numbers, comma separated
+- [x] `new` `dispose` `getmem` `freemem` `setlength`
+- [ ] `while`, `repeat ... until` (C: `while`, `for` forms)
+- [ ] `for ... downto`
+- [ ] `case` (C: none either)
+- [ ] `break` `continue` (C: yes)
+- [ ] `exit`, `halt`
+- [ ] `read` `readln` (C: `getchar`)
+
+Expressions:
+
+- [x] `+ - * /`, `&` `|` `^` (not Pascal: C's), `shl` `shr`, `not`
+- [x] `=` `<` `>`
+- [x] calls (in expressions, as arguments), `p^`, `p[i]` (a simple index), `sizeof`
+- [ ] `<>` `<=` `>=`
+- [ ] `div` `mod`, `and` `or` (C: `%`, `&&` `||`)
+- [ ] any index expression (C: yes)
+
+The compiler around it (what `c.bnf` uses):
+
+- [ ] the `$E` rule syntax: it parses at all
+- [ ] error recovery: report and go on with the next statement
+- [ ] recursion (`R`), tail calls (`T`)
+- [ ] the fused loop ops (`for` is a plain compare and jump), `memset` loops
+- [ ] `-O`: frame packing, peephole, partial evaluation (not checked)
+- [ ] the runtime library: `strlen`, `peek` `poke` ...
+- [ ] `ptest`: `test-*.p` with a `.out`, on all backends
+
+---
+
+
+## Lisp (`l.bnf`)
+
+The same engine with another grammar: `l.bnf` turns a `.l` file into
+the same `.ivm` bytecode as C, and it runs on the same backends (`ivm`,
+`ivm-asm`, the JITs). It looks like Common Lisp, but it is compiled
+like the C subset: fixed frames, unsigned 16 bit words, no run-time
+types. Think "C with Lisp syntax, and cons cells".
+
+    ./lc prog          builds parse.x, runs parse.x -O -v l.bnf prog.l
+    parse.x [-O] [-v ...] l.bnf prog.l
+
+`./ptest NAME.l` runs a `test-NAME.l` on all backends, and on SBCL /
+ECL when installed (through [`cl-prelude.lisp`](cl-prelude.lisp): what
+our Lisp means, in Common Lisp).
+
+**NOTE:** a limited, but growing, subset of Lisp. What is there is
+listed in [All forms, A to Z](#all-forms-a-to-z), with the common Lisp
+functions that are not (yet).
+
+Examples (each line's output is checked, [`./run.sh`](Tests/Compiler/run.sh) in
+[`Tests/Compiler/`](Tests/Compiler/)):
+
+- [`man-lisp-basic.l`](Tests/Compiler/man-lisp-basic.l): top level, numbers, control, strings, output
+- [`man-lisp-list.l`](Tests/Compiler/man-lisp-list.l): cons cells and lists
+- [`man-lisp-apply.l`](Tests/Compiler/man-lisp-apply.l): functions as values, `mapcar` written by hand
+- [`man-lisp-quirks.l`](Tests/Compiler/man-lisp-quirks.l): the silent differences to Common Lisp
+- [`man-lisp-err.l`](Tests/Compiler/man-lisp-err.l): what is rejected (lambda, quoted lists, symbols ...)
+
+
+### A program
+
+```lisp
+(defconstant N 10)
+(defvar total 0)
+
+(defun fac (n)
+  (if (<= n 1) 1 (* n (fac (1- n)))))
+
+(defun main ()
+  (dotimes (i N) (incf total (fac 3)))
+  (print total))                       ; 60
+```
+
+- `(defun main () ...)` is the program. It exits 0 at its end;
+  `(exit n)` ends the program from any depth, `n` the exit code.
+- Top level: `defun` `defvar` `defparameter` `defconstant` `defarray`.
+  Nothing else (no expressions at the top).
+- A function or a variable must be **defined before it is used**, as
+  in C. So no mutual recursion (`a` calls `b` calls `a`): there are no
+  prototypes / `declare`.
+- Names: letters, digits, `_`. No `-` `?` `*` in names: `my_fun`, not
+  `my-fun`.
+- Comments: `;` to the end of the line. No `#| ... |#`.
+
+
+### Values and types
+
+Every value is one 16 bit word, unsigned:
+
+- numbers: 0 .. 65535. `(- 0 1)` is 65535, `(* 300 300)` is 24464
+  (wraps). A literal over 65535 is an error. Compares are unsigned.
+- `nil` is 0 (and `'()`), `t` is 1. Anything not 0 is true.
+- characters: `'a'` (C style) is the number 97.
+- strings: `"text"` is the address of the bytes (0 terminated).
+- a cons cell: 2 words, car and cdr, its address ends in binary `11`.
+  `cons` takes them from a heap; there is no garbage collector.
+
+The types are **static**, declared, as in C, not dynamic: there is no
+type tag at run time, so nothing dispatches on the type of a value. A
+value is just a word; only the declaration (or the literal's form)
+says what it is:
+
+| declaration | the slot is                    |
+| ----------- | ------------------------------ |
+| `x` (none)  | a word: number, list, address  |
+| `:word x`   | the same                       |
+| `:char c`   | a byte (a parameter, an array) |
+| `:char* s`  | a string: `princ` prints text  |
+| `:word* v`  | a pointer to words: `aref`     |
+
+On a parameter, a `defvar`, a `let` binding, a `defarray`:
+
+```lisp
+(defvar :char* greeting "hello")      ; a string
+(defarray :char buf 4)                ; 4 bytes
+(defarray primes '(2 3 5 7 11))       ; 5 words
+
+(defun say (:char* s :char c)
+  (princ s) (putchar c) (terpri))
+
+(defun main ()
+  (princ greeting) (terpri)           ; hello
+  (say "hi" '!'))                     ; hi!
+```
+
+So `print` / `princ` can not look at a value to see what it is:
+
+```lisp
+(defvar s "hello")                    ; a word (no :char*)
+(princ s)                             ; prints the address, a number
+(print (list 1 2))                    ; prints the cell's address, not (1 2)
+(print t)                             ; 1, not T
+```
+
+To print a list, walk it (see `show` in
+[`man-lisp-list.l`](Tests/Compiler/man-lisp-list.l)).
+
+**NOTE (silent):** `car` / `cdr` of a number is not caught on the 6502:
+it reads memory at that address. The host VM (`./lc`) stops with
+`[IVM CHECK] car / cdr of a non-cons`. `car` / `cdr` of `nil` is `nil`.
+
+**TODO: safe numbers, cons ...:** tagged values (a number can never be
+taken for a cons), then the type tests `consp` `atom` `numberp`
+`listp`, `print` of a list as `(1 2)`, `car` of a number an error, and
+`setf` of `car` / `cdr` of `nil` checked (today it writes over `nil`
+itself, at address 0).
+
+**TODO: atoms:** symbols (`'foo`, `symbolp`, symbol names and
+`print`), and quoted lists as values (`'(1 2 3)`: today only as a
+`defarray`'s initializer).
+
+
+### Control
+
+All forms have a value (an `if` without else, `when` that is false:
+0):
+
+```lisp
+(if c a b)  (when c a ...)  (unless c a ...)
+(cond (c1 a ...) (c2 b ...) (t z))
+(and a b ...)  (or a b ...)  (not x)  (null x)
+(progn a b ...)
+(let ((x 1) (y (+ x 1))) ...)         ; let is let*: y sees x
+(let ((:char c 65)) ...)              ; a type on a binding
+(while c body ...)                    ; not in CL; the value 0
+(dotimes (i n) body ...)              ; the value 0
+(dolist (x list) body ...)            ; the value 0
+```
+
+- `let` and `let*` are the same: one binding after the other.
+- A binding needs a value: `(let ((x 0)) ...)`, not `(let (x) ...)`.
+- `dotimes` filling an array is a `memset` (one op):
+  `(dotimes (i n) (setf (aref buf i) 0))`, see [memset loops](#memset-loops).
+- No `loop`, `do`, `case`, `block` / `return` / `return-from`. Use
+  `while`, `cond`, a tail call.
+
+
+### Variables, assignment
+
+```lisp
+(setq x 5)               (setf x 5)
+(setf (aref a i) v)      (setf (car l) v)   (setf (cdr l) v)
+(incf x)  (incf x n)     (decf x)  (decf x n)
+(push v l)               (pop l)            ; l a variable
+```
+
+- `setq` takes one pair: `(setq a 1 b 2)` is an error.
+- `incf` `decf` `push` `pop`: on a variable only (not on `(car l)`).
+
+
+### Functions
+
+```lisp
+(defun gcd (a b)
+  (cond ((= b 0) a)
+        (t (gcd b (mod a b)))))       ; a tail call: a loop
+```
+
+- Parameters: words, or typed (`:char c`, `:char* s`, `:word* v`).
+  Fixed count: no `&optional` `&rest` `&key`.
+- The value of a function is its last form.
+- Tail position (the last form, through `if` `cond` `when` `unless`
+  `progn` `let`): a self call there is a jump (op `T`), any depth, no
+  stack. See [Tail calls](#tail-calls).
+- Other recursion works as in C ([Recursion](#recursion)): a frame
+  copied out to the heap around the call (op `R`).
+- **No nested functions, no `lambda`** (no `flet` `labels`, no
+  closures). A `defun` is only at the top. TODO: `lambda`, nested
+  `defun`s (as leaf functions they need no frame of their own).
+
+
+### Functions as values
+
+`#'name` is a `defun`'s vector (a constant). A variable holding one is
+called like a function, or by `funcall`:
+
+```lisp
+(defun sq (x) (* x x))
+(defun twice (f x) (f (f x)))
+
+(defun main ()
+  (print (funcall #'sq 4))            ; 16
+  (let ((g #'sq))
+    (print (g 5)))                    ; 25
+  (print (twice #'sq 3)))             ; 81
+```
+
+There is no built-in `mapcar`, `apply`, `reduce`: they are a few lines
+each, and fast (in [`man-lisp-apply.l`](Tests/Compiler/man-lisp-apply.l)):
+
+```lisp
+(defun mapcar (f xs)
+  (if (null xs)
+      nil
+      (cons (f (car xs)) (mapcar f (cdr xs)))))
+
+(defun fold (f acc xs)
+  (if (null xs) acc (fold f (f acc (car xs)) (cdr xs))))
+```
+
+Limits:
+
+- Only a `defun` is a function value. `car` `cdr` `+` `print` `1+` ...
+  are forms of the grammar, compiled inline to an op or two: not
+  functions, they have no vector. `#'car` is an error. Wrap one in a
+  `defun`:
+
+  ```lisp
+  (mapcar #'car l)                    ; error
+  (defun car1 (x) (car x))
+  (mapcar #'car1 l)                   ; ok
+  ```
+
+- `#'f` in a `defvar` is an error; in a `let` it's fine.
+- **NOTE (silent):** an apply (a call through a variable or `funcall`)
+  in the arguments of another apply shares its proxy frame, and gives a
+  wrong value. A direct call saves it (`R`), an apply does not (yet,
+  [`test-lisp-apply-nested.l`](test-lisp-apply-nested.l)). Use a `let`
+  first:
+
+  ```lisp
+  (let ((f #'add))
+    (print (f 10 (f 1 2))))           ; 4 (should be 13)
+  (let ((f #'add) (x 0))
+    (setq x (f 1 2))
+    (print (f 10 x)))                 ; 13
+  ```
+
+- `(funcall #'name ...)` of a `defun` is a direct call, as `(name
+  ...)`: inside `name` itself too (recursion is `R`, a self tail call
+  `T`). Only a function in a variable is an apply.
+- **NOTE (hangs):** an applied function is a plain call, not
+  re-entrant: it must not be applied (or called) again, through
+  others, while it runs. Its static frame is overwritten. TODO: a run
+  time check in `e`, save a live frame as `R` does (TODO.md):
+
+  ```lisp
+  (defun app (g n) (g n))
+  (defun fr (n)
+    (if (= n 0) 0 (+ 1 (app #'fr (1- n)))))   ; (fr 3) hangs
+  ```
+- `(f args)` with `f` a variable: a variable shadows nothing, a
+  `defun` of that name is called first.
+
+
+### Lists
+
+```lisp
+(let ((l (list 1 2 3 4)))
+  (car l)  (cdr l)  (cadr l)  (cdddr l)   ; c[ad]r, 2 to 4 letters
+  (nth 2 l)  (nthcdr 3 l)  (length l)
+  (member 3 l)  (assoc 2 al)  (equal a b)  (eq a b)
+  (cons 0 l)  (rplaca l 42)  (rplacd l nil))
+```
+
+- `car` `cdr` and `nth` `nthcdr` with a constant index 0..15 are one
+  op (`:`), inline. A variable index, `length` `member` `assoc`
+  `equal`: calls into the Lisp library.
+- `eq` compares the words: the same number, the same cell. `equal`
+  walks trees. There's no `eql` (it would be `eq`).
+- `(cons a b)` with `b` not a list is a pair: `(cdr (cons 1 2))` is 2.
+  There is no `'(1 . 2)` syntax.
+- `member` `assoc` compare with `eq`.
+
+
+### Memory, input, output
+
+| form                      |                                                              |
+| ------------------------- | ------------------------------------------------------------ |
+| `(print x)`               | the number, a newline                                        |
+| `(print "text")`          | the text, a newline                                          |
+| `(prin1 x)`               | the number                                                   |
+| `(princ x)`               | the number; text for a `:char*` / `:char` array, or `"text"` |
+| `(terpri)`                | a newline                                                    |
+| `(putchar c)` `(getchar)` | as C                                                         |
+| `(aref a i)`              | an element (`:char` arrays: a byte)                          |
+| `(strlen s)`              | as C                                                         |
+| `(peek a)` `(poke a v)`   | a byte at address `a`                                        |
+| `(deek a)` `(doke a v)`   | a word at address `a`                                        |
+| `(exit n)` `(exit)`       | the program ends, `n` (0) its code                           |
+
+`print` is not Common Lisp's: no leading newline, no quotes, no space
+after the value. `prin1` `princ`: nothing after it. No `format`.
+
+
+### Silent differences to Common Lisp
+
+Each of these compiles and runs, and gives another value than SBCL
+([`man-lisp-quirks.l`](Tests/Compiler/man-lisp-quirks.l)):
+
+| ours                      |   value |  SBCL |                                                                                |
+| ------------------------- | ------: | ----: | ------------------------------------------------------------------------------ |
+| `(- 0 1)`                 |   65535 |    -1 | unsigned 16 bit                                                                |
+| `(- 7)`                   |   65529 |    -7 |                                                                                |
+| `(* 300 300)`             |   24464 | 90000 | wraps                                                                          |
+| `(< (- 0 1) 1)`           |       0 |     T | unsigned compare                                                               |
+| `(print t)` `(print nil)` |     1 0 | T NIL |                                                                                |
+| `(print (list 1 2))`      | address | (1 2) | no types at run time                                                           |
+| `(let ((:char c 300)) c)` |     300 |       | a `:char` let or parameter is not cut ([`test-lisp-char.l`](test-lisp-char.l)) |
+| `(f 10 (f 1 2))`, `f` add |       4 |    13 | nested apply, see above                                                        |
+| `(car 5)`                 |  memory | error | the host VM catches it                                                         |
+
+
+### Errors
+
+Lisp stops at the **first** error (C goes on with the next
+statement). The message is usually:
+
+    ERROR: undefined function: print
+    REJECT:
+    prog.l:2:   (print (funcall (lambda (x) (1+ x)) 1)))
+    prog.l:2:                      ^
+
+The name is the form whose arguments did not match: here `print`, as
+`lambda` is not known. The caret is the furthest point it got to.
+
+
+### All forms, A to Z
+
+`no` marks common Lisp functions that are not here (yet). Many are a
+`defun` away: write them (as `mapcar` above).
+
+| name                           |     | notes                                                  |
+| ------------------------------ | --- | ------------------------------------------------------ |
+| `#'name`                       | yes | a `defun` only                                         |
+| `&optional` `&rest` `&key`     | no  | fixed parameter count                                  |
+| `'()`                          | yes | `nil`                                                  |
+| `'(1 2 3)`                     | no  | only in `defarray`, TODO: atoms                        |
+| `'x` (a symbol)                | no  | TODO: atoms; `'a'` is a character                      |
+| `*`                            | yes | any number of operands, wraps                          |
+| `+`                            | yes | any number of operands                                 |
+| `-`                            | yes | any number; `(- x)` is `0 - x`                         |
+| `/`                            | yes | two operands, unsigned, truncates                      |
+| `/=`                           | yes | two operands                                           |
+| `1+` `1-`                      | yes |                                                        |
+| `<` `>` `<=` `>=` `=`          | yes | two operands, unsigned                                 |
+| `<<` `>>`                      | yes | not CL (`ash`): a shift                                |
+| `abs`                          | no  | unsigned: nothing to do                                |
+| `and`                          | yes |                                                        |
+| `append`                       | no  | a `defun` (see `test-lisp.l`)                          |
+| `apply`                        | no  | `funcall`, or `(f args)`                               |
+| `aref`                         | yes | arrays, `:char*` `:word*`; `setf`                      |
+| `assoc`                        | yes | `eq`                                                   |
+| `atom` `consp` `listp`         | no  | TODO: safe numbers / cons                              |
+| `block` `return` `return-from` | no  |                                                        |
+| `car` `cdr`                    | yes | of `nil`: `nil`; not a function value                  |
+| `c[ad]{2,4}r`                  | yes | `caar` .. `cddddr`                                     |
+| `case` `typecase`              | no  | `cond`                                                 |
+| `cond`                         | yes |                                                        |
+| `cons`                         | yes | no GC                                                  |
+| `decf` `incf`                  | yes | a variable                                             |
+| `defarray`                     | yes | not CL: `(defarray [:char] a N)`, `(defarray a '(..))` |
+| `defconstant`                  | yes | an expression of constants                             |
+| `defmacro`                     | no  |                                                        |
+| `defparameter` `defvar`        | yes | a value required                                       |
+| `defstruct`                    | no  |                                                        |
+| `defun`                        | yes | top level only, define before use                      |
+| `deek` `doke` `peek` `poke`    | yes | not CL: memory                                         |
+| `do` `loop`                    | no  | `while` `dotimes` `dolist`                             |
+| `dolist` `dotimes`             | yes | the value 0                                            |
+| `eq`                           | yes | the same word                                          |
+| `eql`                          | no  | `eq`                                                   |
+| `equal`                        | yes |                                                        |
+| `evenp` `oddp`                 | no  | `(logand x 1)`                                         |
+| `exit`                         | yes | from any depth                                         |
+| `first` `second` `rest` `last` | no  | `car` `cadr` `cdr`                                     |
+| `flet` `labels` `lambda`       | no  | TODO; a top level `defun`                              |
+| `format`                       | no  | `princ` `prin1` `terpri`                               |
+| `funcall`                      | yes | a variable: apply; `#'name`: a direct call             |
+| `getchar` `putchar`            | yes | not CL                                                 |
+| `if`                           | yes |                                                        |
+| `length`                       | yes |                                                        |
+| `let` `let*`                   | yes | both are `let*`                                        |
+| `list`                         | yes |                                                        |
+| `logand` `logior` `logxor`     | yes | any number of operands                                 |
+| `lognot`                       | no  | `(logxor x 65535)`                                     |
+| `mapc` `mapcar` `reduce`       | no  | a `defun` (see above)                                  |
+| `max` `min`                    | no  | `(if (< a b) b a)`                                     |
+| `member`                       | yes | `eq`                                                   |
+| `minusp` `plusp`               | no  | unsigned                                               |
+| `mod`                          | yes | two operands                                           |
+| `not` `null`                   | yes |                                                        |
+| `nth` `nthcdr`                 | yes | a constant 0..15: one op                               |
+| `numberp` `symbolp`            | no  | TODO: safe numbers, atoms                              |
+| `or`                           | yes |                                                        |
+| `pop` `push`                   | yes | a variable                                             |
+| `prin1` `princ` `print`        | yes | numbers, strings: see the table above                  |
+| `progn`                        | yes |                                                        |
+| `quote`                        | no  | `'()` only                                             |
+| `read`                         | no  | `getchar`                                              |
+| `remove` `reverse` `nreverse`  | no  | a `defun` (`rev` in `man-lisp-list.l`)                 |
+| `rplaca` `rplacd`              | yes | its value: the cell                                    |
+| `setf`                         | yes | a variable, `aref` `car` `cdr`                         |
+| `setq`                         | yes | one pair                                               |
+| `strlen`                       | yes | not CL                                                 |
+| `t` `nil`                      | yes | 1 and 0                                                |
+| `terpri`                       | yes |                                                        |
+| `unless` `when`                | yes |                                                        |
+| `values`                       | no  |                                                        |
+| `while`                        | yes | not CL                                                 |
+| `zerop`                        | yes |                                                        |
+
+---
+
+
 ## Optimizations
 
 **Byte code generation:**
@@ -1413,23 +1949,71 @@ vectors onto the next live entry and breaks the JIT.
 Requires `-O` (`IVM_OPT`). Without `-O`, unused functions stay in the
 image in full.
 
+## Deviations from standard C
+
+What compiles, but is not what the C standard (or the usual compiler)
+does. What does not compile is in the next section. Most are the
+manual's **NOTE (silent)** cases, collected; many are checked by
+[`man-quirks.c`](Tests/Compiler/man-quirks.c).
+
+Numbers:
+
+| C                                     | MeteoriC-65                                       |
+| ------------------------------------- | ------------------------------------------------- |
+| `int` is at least 16 bit, signed      | 16 bit, **unsigned** (`short` `signed`: the same) |
+| `char` signed or not (the platform's) | unsigned: 0..255                                  |
+| signed compares                       | unsigned, except `x OP 0` (a warning)             |
+| `printf("%d", -1)` prints `-1`        | `65535`: `%d` is `%u`                             |
+| `-1` a negative number                | all its bits: 65535                               |
+| `300 * 300` overflows `int` (UB)      | wraps: 24464                                      |
+| `x / 0` is undefined                  | no trap: a value, the program goes on             |
+
+Memory, layout:
+
+| C                                                 | MeteoriC-65                                                                                                                                                  |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| a `char` field is a byte, packed next to the next | every field takes a cell (`sizeof(ivmvar)`): 2 bytes on the 6502, 8 on arm64; a `char` is its low byte                                                       |
+| `sizeof(struct { char a; char b; })` is 2         | 4 (2 per field, the 6502's cell)                                                                                                                             |
+| an array of structs: one element after the other  | SoA: all `x`, then all `y` (`&a[i]`, `a` as a pointer: errors)                                                                                               |
+| `__striped`, `-S`                                 | not C: each field's low and high bytes apart too. A `char` field: one byte op, as a `char` array (no overhead; its high plane unused)                        |
+| a local array with an initializer: set every call | an error without `static`: arrays are static, set once                                                                                                       |
+| locals are on a stack, fresh each call            | a fixed frame: a local array keeps its contents between calls                                                                                                |
+| a struct variable's name is the struct            | its address: `q = p;` works (C: an error); `p = q;` is an error (TODO: a memcpy, op `V`)                                                                     |
+| `*NULL` is undefined (a crash)                    | reads 0 (`$00`-`$03` are 0); a write there breaks `NULL` and nil                                                                                             |
+| re-entrant functions (a stack)                    | static frames; recursion is `R` (the frame copied to the heap around the call). An interrupt would call its handler the `R` way (as an apply), then it works |
+
+The language, the preprocessor:
+
+| C                                     | MeteoriC-65                                                                               |
+| ------------------------------------- | ----------------------------------------------------------------------------------------- |
+| C precedence (`a + b * c`)            | left to right, and only where that gives C's result: `a + b * c` is an error (not silent) |
+| prototypes, any order                 | define before use (prototypes: an error)                                                  |
+| `#include <stdio.h>` reads the header | skipped: a fixed library                                                                  |
+| `#if NAME`: NAME's value              | always true (silent): use `#ifdef`                                                        |
+| `printf` with any format              | a few forms; any other prints its format text, then the number                            |
+
+
+---
+
+
 ## Not supported: a summary
 
-|                                                                | instead                      |
-| -------------------------------------------------------------- | ---------------------------- |
-| nested calls needing two frames saved: `foo(x, bar(y, g(z)))`  | `t = g(z);` first (error)    |
-| prototypes                                                     | define callee first          |
-| `long` `float` `typedef` `enum` `union`                        |                              |
-| unary `-` on variables, `~`                                    | `0 - x`, `x ^ 0xffff`        |
-| signed compares (but `x OP 0` is signed: a warning) / printing | test `x & 0x8000`            |
-| `a + b * c` (tighter after looser; `a < b + 1` is fine)        | `a + (b * c)` or `b * c + a` |
-| assignment inside expressions                                  | separate statements          |
-| `a[i]++` `a[i] += n` (`op=` on an element)                     | `a[i] = a[i] + n;`           |
-| `*(p + i)`                                                     | `p[i]`                       |
-| `&x` of a variable (ivm and jit, but not ivm-asm               | an array of 1                |
-| `do` `switch` `goto`                                           | `while`, `if` ... `else if`  |
-| 2D arrays / complex (pointer) types                            | `m[r * COLS + c]`            |
-| `#define` expressions / macros                                 | `const int`, functions       |
-| TODO: ???? `#if NAME` (always true (for functions): silent)    | `#ifdef NAME`                |
-| `printf` beyond the listed forms (silent)                      | split, `putchar`             |
-| `struct s x, y;` `struct s {..} x;` struct copies, by-value    | one per line, pointers       |
+|                                                                   | instead                      |
+| ----------------------------------------------------------------- | ---------------------------- |
+| nested calls needing two frames saved: `foo(x, bar(y, g(z)))`     | `t = g(z);` first (error)    |
+| prototypes                                                        | define callee first          |
+| `long` `float` `typedef` `enum` `union`                           |                              |
+| unary `-` on variables, `~`                                       | `0 - x`, `x ^ 0xffff`        |
+| signed compares (but `x OP 0` is signed: a warning) / printing    | test `x & 0x8000`            |
+| `a + b * c` (tighter after looser; `a < b + 1` is fine)           | `a + (b * c)` or `b * c + a` |
+| assignment inside expressions                                     | separate statements          |
+| `a[i]++` `a[i] += n` (`op=` on an element)                        | `a[i] = a[i] + n;`           |
+| `*(p + i)`                                                        | `p[i]`                       |
+| `&x` of a variable (ivm and jit, but not ivm-asm                  | an array of 1                |
+| `do` `switch` `goto`                                              | `while`, `if` ... `else if`  |
+| 2D arrays / complex (pointer) types                               | `m[r * COLS + c]`            |
+| `#define` expressions / macros                                    | `const int`, functions       |
+| TODO: ???? `#if NAME` (always true (for functions): silent)       | `#ifdef NAME`                |
+| `printf` beyond the listed forms (silent)                         | split, `putchar`             |
+| `struct s x, y;` `struct s {..} x;` struct copies, by-value       | one per line, pointers       |
+| struct pointer arithmetic: `p++` `p + n` `p[i]` on a `struct T *` | `a[i].f`, `ps[i]->f`         |
