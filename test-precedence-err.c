@@ -9,6 +9,8 @@
 // instead of a wrong value (left to right would give (a + b) * c):
 //   * / %    + -    << >>    < <= > >=    == !=    &    ^    |
 // The fix in the source is parentheses: a + (b * c).
+// One exception: the right side of a compare / == != may be arithmetic
+// (a + 3 < b + 2, rules v w). a & b == c stays an error: C's trap.
 // Also: errors in nested blocks, an undefined name, junk; good lines in
 // between still parse (the error does not run on).
 
@@ -25,20 +27,25 @@ int main(void) {
   a = a + b * c;                    // ERR + then *
   a = a - b / c;                    // ERR - then /
   a = a << b + c;                   // ERR << then +
-  a = a < b << c;                   // ERR < then <<
+  a = a & b + c;                    // ERR & then +
   a = a == b < c;                   // ERR == then <
   a = a & b == c;                   // ERR & then ==
+  a = a & 3 == 0;                   // ERR & then == (C: a & (3 == 0))
+  a = a == b + c < 1;               // ERR == then + then <
   a = a ^ b & c;                    // ERR ^ then &
   a = a | b ^ c;                    // ERR | then ^
 
   // two levels apart, and with R operands
   a = a | b * c;                    // ERR | then *
   a = a + id(b) * c;                // ERR + then * (R left)
-  a = id(a) == b + c;               // ERR == then +
+  a = id(a) & b + c;                // ERR & then + (R left)
 
   // fine: the same, parenthesized or looser after tighter
   a = a + (b * c);
   a = a * b + c;
+  a = a + 3 < b + 2;                // fine: arithmetic right of a compare
+  a = id(a) == b + c;               // fine: the same with ==
+  a = a < b << c;
   a = a | b & c | 1;                // ERR | then &
 
   // in nested blocks: the block still closes
@@ -48,7 +55,7 @@ int main(void) {
   }
   while (b < 3) {
     b = b + 1;
-    c = c > b * 2;                  // ERR > then *
+    c = c ^ b * 2;                  // ERR ^ then *
   }
 
   // in a condition: the whole statement

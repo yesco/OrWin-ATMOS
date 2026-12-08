@@ -142,6 +142,9 @@ C FRONT END STATE (c.bnf)
   - Precedence: left to right, an operator may only be followed by the
     same or a looser level (\> \<): * / %, + -, << >>, < <= > >=, == !=,
     &, ^, |. a + b * c is an ERROR (needs parens). ! binds tight.
+    Exception: the right side of a compare / == != may be arithmetic
+    (rules v w): a + 3 < b + 2 parses, a & 3 == 0 stays an ERROR.
+    && is tighter than ||: a || b && c is a || (b && c).
   - Error recovery: a statement / declaration / function that fails is
     reported (file:line, caret, undefined name), skipped (to ; or over a
     {} block, with else), parsing goes on; at the end "--- N errors ---",

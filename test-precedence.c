@@ -16,6 +16,9 @@
 // - an R operand (a call, (E)): the left side is spilled; - / % << >>
 //   load it back (the R shift forms were wrong before)
 // - !: binds tight, !a + b is (!a) + b
+// - compare / == !=: the right side may be arithmetic (a + 3 < b + 2:
+//   rules v w, an R-like right side); also inside && ||
+// - && binds tighter than ||: a || b && c is a || (b && c)
 // a = 12, b = 5, c = 3: all results below 32768 (gcc int is 32 bit)
 
 #include <stdio.h>
@@ -106,6 +109,32 @@ int main(void) {
   r = !a + b; putn(r);
   r = !(a - 12) + b; putn(r);
   r = !a; putn(r);
+  putz("\n");
+
+  // --- compare / == with an arithmetic right side -------------------------
+  putz("cmp arith:\t1 0 1 1 0 0\n\t\t");
+  r = a + 3 < b + 11; putn(r);
+  r = a <= b * 2 - c; putn(r);
+  r = a > b - c - 1; putn(r);
+  r = a >= id(b) + 7; putn(r);
+  r = a - 1 < b << 1; putn(r);
+  r = a < b + 1 == 0 + 1; putn(r);
+  putz("\n");
+
+  putz("eq arith:\t1 1 0 1\n\t\t");
+  r = a == b + 7; putn(r);
+  r = a + 1 != b * c; putn(r);
+  r = a == id(b) * c; putn(r);
+  r = a * 2 == b + 19; putn(r);
+  putz("\n");
+
+  // --- && || : && is tighter -----------------------------------------------
+  putz("logic:\t\t1 0 0 1 1\n\t\t");
+  r = a < b + 8 && b < c * 2; putn(r);
+  r = 0 || a && b - 5; putn(r);
+  r = 0 && a || 0; putn(r);
+  r = a == b + 7 || 0 && c; putn(r);
+  r = 1 || 0 && 0; putn(r);
   putz("\n");
 
   return 0;

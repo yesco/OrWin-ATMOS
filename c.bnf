@@ -10,8 +10,8 @@
 # Type Uvardecl Var WprintitemJ Z H
 #
 # $A..$Z: all 26 taken (see above).
-# $a..$z taken (minor helpers): a c d e f g h j k l n o p q x y
-# $a..$z free: b i m r s t u v w z
+# $a..$z taken (minor helpers): a c d e f g h j k l n o p q v w x y
+# $a..$z free: b i m r s t u z
 # (keep this current when a letter is claimed or freed - grep:
 #  grep -oE "^[a-z]=" c.bnf | sort -u)
 
@@ -24,7 +24,8 @@
 # - actual include (ignored for now!)
 # - const arrays (initilized)
 # - operators: left to right, a tighter one after a looser one does not
-#   parse (rule O): a + b * c needs parentheses
+#   parse (rule O): a + b * c needs parentheses. Except the right side of
+#   a compare / == != (rules v w): a + 3 < b + 2 parses
 # - printf very limited; putchar putz puts putn putnl nl
 # - exit(n): the program ends, n its exit code (a return from main too)
 
@@ -825,6 +826,8 @@ Z=$E,[S\k]\<|$E|
 #   one after it does not parse: a + b * c needs a + (b * c) (a * b + c is
 #   fine). The levels, tightest first: * / %, + -, << >>, < <= > >=,
 #   == !=, &, ^, | (C's & ^ | are below ==: a & b == c does not parse)
+#   One exception: after a compare / == != an arithmetic chain (v): its
+#   own levels, in ACC like an R
 #   & \;&: not && (the logical one, rule k)
 # With an R right operand: the left one spilled (\j), R in ACC; - / % <<
 #   >>: R into a temp, the left loaded
@@ -843,33 +846,60 @@ O=
 |>>[S\j] $R[S\tL\a1\}\a3]\<
 |<<$S[\{\a1]\<
 |>>$S[\}\a1]\<
-# compare with an R: left spilled, R in ACC, compare swapped (no 2nd temp):
-#   l <= r  =  !(r < l)    l >= r  =  !(r > l)    l < r  =  r > l
-|\><=[S\j] $R[<\a1?]\<
-|>=[S\j] $R[>\a1?]\<
-|< [S\j] $R[>\a1]\<
-|> [S\j] $R[<\a1]\<
 # x OP 0, signed: one unsigned compare with a const (0\;x: not 0x..)
 #   x < 0  = x >u 7fff     x >= 0 = x <u 8000
 #   x > 0  = x-1 <u 7fff   x <= 0 = x-1 >u 7ffe   (INT_MIN too)
-|<=0\;x\#0001\#7ffe\"W:using SIGNED compare"[-\a1>\a2]\<
+|\><=0\;x\#0001\#7ffe\"W:using SIGNED compare"[-\a1>\a2]\<
 |>=0\;x\#8000\"W:using SIGNED compare"[<\a1]\<
 |< 0\;x\#7fff\"W:using SIGNED compare"[>\a1]\<
 |> 0\;x\#0001\#7fff\"W:using SIGNED compare"[-\a1<\a2]\<
-|<=$S[>\a1?]\<
-|>=$S[<\a1?]\<
-|< $S[<\a1]\<
-|> $S[>\a1]\<
-|\>!=[S\j] $R[=\a1?]\<
-|==[S\j] $R[=\a1]\<
-|!=$S[=\a1?]\<
-|==$S[=\a1]\<
+# a plain S right operand: only when nothing follows it that makes it more
+#   (\; looks ahead): no operator of w (+ - * / % << >>), no id( id[ id.
+#   (an R). Those go to the v alts below
+|<=$S \;+\;-\;*\;/\;%\;<\;>\;(\;\[\;.[>\a1?]\<
+|>=$S \;+\;-\;*\;/\;%\;<\;>\;(\;\[\;.[<\a1?]\<
+|< $S \;+\;-\;*\;/\;%\;<\;>\;(\;\[\;.[<\a1]\<
+|> $S \;+\;-\;*\;/\;%\;<\;>\;(\;\[\;.[>\a1]\<
+# compare with an R, or an arithmetic right side (v, rule w): left spilled,
+#   it in ACC, compare swapped (no 2nd temp):
+#   l <= r  =  !(r < l)    l >= r  =  !(r > l)    l < r  =  r > l
+#   a + 3 < b + 2 parses: (a + 3) < (b + 2), as in C
+|<=[S\j] $v[<\a1?]\<
+|>=[S\j] $v[>\a1?]\<
+|< [S\j] $v[>\a1]\<
+|> [S\j] $v[<\a1]\<
+# == != the same: a & 3 == 0 still does not parse (& is looser, C's trap)
+|\>!=$S \;+\;-\;*\;/\;%\;<\;>\;(\;\[\;.[=\a1?]\<
+|==$S \;+\;-\;*\;/\;%\;<\;>\;(\;\[\;.[=\a1]\<
+|!=[S\j] $v[=\a1?]\<
+|==[S\j] $v[=\a1]\<
 |\>&\;& [S\j] $R[&\a1]\<
 |&\;& $S[&\a1]\<
 |\>^ [S\j] $R[^\a1]\<
 |^ $S[^\a1]\<
 |\>\|[S\j] $R[|\a1]\<
 |\|$S[|\a1]\<
+|
+
+# - The right side of a compare / == != (O): an arithmetic chain into ACC.
+#   w: O's * / % + - << >> levels only (not compares: a < b + 2 == c is
+#   (a < (b + 2)) == c, == ends w)
+v=$R$w|$S[\l1]$w
+w=
+|\>* [S\j] $R[*\a1]\<
+|/ [S\j] $R[S\tL\a1/\a3]\<
+|% [S\j] $R[S\tL\a1%\a3]\<
+|* $S[*\a1]\<
+|/ $S[/\a1]\<
+|% $S[%\a1]\<
+|\>+ [S\j] $R[+\a1]\<
+|- [S\j] $R[S\tL\a1-\a3]\<
+|+ $S[+\a1]\<
+|- $S[-\a1]\<
+|\><<[S\j] $R[S\tL\a1\{\a3]\<
+|>>[S\j] $R[S\tL\a1\}\a3]\<
+|<<$S[\{\a1]\<
+|>>$S[\}\a1]\<
 |
 .
 
