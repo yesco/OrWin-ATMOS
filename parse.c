@@ -2818,6 +2818,18 @@ static uchar match_num(void) {
     ty = (v < 256) ? TY_CHAR : TY_WORD;
   }
 
+  #ifdef BNF_TEXT
+    // #tagged (l.bnf SAFE): a lisp number, n << 1
+    if (bnf_tagged) {
+      if (v > 0x7FFF && !neg && abs_pos() >= err_num) {
+        err_num = (word)(abs_pos() + 1);
+        err_here("number > 32767");
+      }
+      v = (word)(v << 1);
+      ty = TY_WORD;
+    }
+  #endif
+
   note_progress();
   if (ia_raw) {                         // \`: for \, only
     ia_v = v;

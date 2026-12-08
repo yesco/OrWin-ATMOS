@@ -340,10 +340,15 @@ static void build_one_rule(uchar r, char *rhs) {
 #define MAX_ACCUM 4096
 
 // #if NAME / #else / #endif: lines kept only when NAME is defined
-// (parse.x -DNAME), e.g. l.bnf's #if SAFE. They nest.
+// (parse.x -DNAME), e.g. l.bnf's #if SAFE; #if !NAME: when it is not.
+// They nest.
 #define MAX_BNF_DEFS 8
 static const char *bnf_defs[MAX_BNF_DEFS];
 static uchar nbnf_defs;
+
+// #tagged: the source's numbers are lisp tagged values (l.bnf SAFE):
+// n << 1, 0..32767 (match_num)
+static uchar bnf_tagged;
 
 // is NAME (up to a space or the end) defined?
 static uchar bnf_defined(const char *name) {
@@ -388,9 +393,11 @@ static void load_bnf_text(const char *path) {
     if (nl) *nl = 0;
 
     // #if #else #endif: skip from the false one to its #else / #endif
+    // (#if !NAME: kept when NAME is not defined)
     if (!strncmp(line, "#if ", 4)) {
+      c = line[4] == '!';
       depth++;
-      if (!skip && !bnf_defined(line + 4)) skip = depth;
+      if (!skip && bnf_defined(line + 4 + c) == c) skip = depth;
       continue;
     }
     if (!strncmp(line, "#else", 5)) {
@@ -404,6 +411,7 @@ static void load_bnf_text(const char *path) {
       continue;
     }
     if (skip) continue;
+    if (!strncmp(line, "#tagged", 7)) { bnf_tagged = 1; continue; }
 
     // split a new line - use the rest
     c = *line;

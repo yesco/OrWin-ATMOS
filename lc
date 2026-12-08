@@ -24,7 +24,9 @@ for a in "$@"; do
   shift
   if [ "$a" = -O0 ]; then opt=; else set -- "$@" "$a"; fi
 done
-time ./parse.x $opt -v "$@" l.bnf $name.l
+# ";; parse.x -DSAFE" in the source: its own parse.x options
+flags=`sed -n 's/^;; parse\.x //p' $name.l | head -1`
+time ./parse.x $opt $flags -v "$@" l.bnf $name.l
 
 #-o$name.x 
 

@@ -574,8 +574,12 @@ void REPORT_COUNTS() {
       if (LISP_BAD(a_, n)) { ivm_bad_addr = a_; ivm_bad_n = (n); goto badptr; } \
     } while (0)
 
-  // ... and car / cdr of c: c is nil or a cons (...11). Fails as len 0
-  #define LISP_NOTCONS(c_) ((c_) && ((c_) & 3) != 3)
+  // ... and car / cdr of c: c is nil or an object, xxx1:
+  // - a cons xxx11
+  // - a symbol xxx01 (car: its value, cdr: the next symbol), t = 1
+  //
+  // Fails as len 0
+  #define LISP_NOTCONS(c_) ((c_) && !((c_) & 1))
   #define CHKCONS(c) do { \
       unsigned long c_ = (unsigned long)(c); \
       if (LISP_NOTCONS(c_)) { ivm_bad_addr = c_; ivm_bad_n = 0; goto badptr; } \
@@ -2594,7 +2598,7 @@ L(op_hibit)
     // zp.ipc is one past the opcode here (operands not consumed yet)
     snprintf(why, sizeof(why), "op '%c' at blob offset %u: %s",
              isprint(op) ? op : '?', (unsigned)(zp.ipc - 1 - g_loaded),
-             ivm_bad_n ? "bad soft-heap access" : "car / cdr of a non-cons");
+             ivm_bad_n ? "bad soft-heap access" : "car / cdr of a non-object");
     ivm_panic(p, why, zp.ipc - 1);
   }
   // after the debugger: end the run (fall into done)

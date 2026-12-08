@@ -53,6 +53,23 @@
 
 #= ;
 
+# SAFE (parse.x -DSAFE): tagged values. A word is
+# - xxxx0 a number, n << 1 (0..32767): literals are tagged (#tagged)
+# - xxx01 a symbol (car: its value, cdr: the next symbol)
+# - xxx11 a cons
+# - nil 0, t 1: the compares' 0 / 1
+#
+# Most ops work on the tagged words as they are: + - mod logand logior
+# logxor, the compares, eq. The rest untag / tag around (: shr# shl#):
+# * / >>, 1+ 1-, incf decf, print, putchar getchar, aref, peek ...
+# :char variables are words (a :char array is still bytes), no memset
+# dotimes, shifts by a constant only.
+#
+# TODO: a defarray's size is tagged too: twice the room.
+#if SAFE
+#tagged
+#endif
+
 # - Top level
 # main: its body for the value (not in tail position), then Q: exit 0
 # (as sbcl / ecl; (exit n) for another code)
@@ -70,11 +87,19 @@ P=(defun \fmain\o\{($A)\r$b\}\z[Q]\o\<
 A=$T\p$A|
 
 # - Types (the default is a word)
+#if SAFE
+T=:char*\'C|:word*\'W|:char\'w|:word\'w|\'w
+#else
 T=:char*\'C|:word*\'W|:char\'c|:word\'w|\'w
+#endif
 
 # captures for \g: 1=name 2=value (so no $T here)
 G=:char*\'C\+\s[\g]
+#if SAFE
+|:char\'w\+$y[\g]
+#else
 |:char\'c\+$y[\g]
+#endif
 |\'w\+\s[\g]
 |\'w\+$y[\g]
 
@@ -128,9 +153,14 @@ L=\h\i$Z[\v]
 # memset: (dotimes (i n) (setf (aref a i) v)), ACC = n; m ptr val
 #   :char array: any v. A word array: only 0 (2n bytes, * 2)
 #   captures: 1=i 2=E 3=ptr 4=i 5=val 6=const 2
+#if SAFE
+# captures: 1=i 2=E 3=n (a temp)
+|dotimes (\{\'w\+$E[S\t])[Z\1\(\mL\1<\3?G\x]$b[\-L\1:\#12S\1B\z\y\)0]\}
+#else
 |dotimes (\{\'w\+$E)(setf (aref \a\i\?\C \1)\d))[m\3\5]\}[0]
 |dotimes (\{\'w\+$E)(setf (aref \a\i \1)0))\#0000\#0002[*\6m\3\5]\}[0]
 |dotimes (\{\'w\+$E[S\t])[\(Z\1\mu\1\3\x]$b[\-n\z\y\)0]\}
+#endif
 |dolist (\{\'w\+$E[S\t])\#0000[\(\mL\3?G\x(\3\4S\1]$b[\-D\3S\3B\z\y\)0]\}
 |and $E$n[]
 |or $E$q[]
@@ -149,10 +179,15 @@ v=($T\+$E)[S\2]\<|
 M=setq \a\i\?c$E)[s\1l\1]
 |setq \a\i$E)[S\1]
 |setf $Q
+#if SAFE
+|incf \a\i)[L\1:\#12S\1]
+|decf \a\i)[L\1:\#10:\#10S\1]
+#else
 |incf \a\i\?c)[i\1]
 |decf \a\i\?c)[j\1]
 |incf \a\i)[I\1]
 |decf \a\i)[J\1]
+#endif
 |incf \a\i$E)[+\1S\1]
 |decf \a\i$E[S\t])[L\1-\3S\1]
 |push $E[S\t]\a\i)[L\3c\2S\3]
@@ -160,8 +195,13 @@ M=setq \a\i\?c$E)[s\1l\1]
 |$O[]
 
 # setf places
+#if SAFE
+Q=(aref \a\i\?\C$E[:\#21S\j])$E)[:\#21\]\1\3:\#31]
+|(aref \a\i$E[:\#21S\j])$E)[)\1\3]
+#else
 Q=(aref \a\i\?\C$E[S\j])$E)[\]\1\3]
 |(aref \a\i$E[S\j])$E)[)\1\3]
+#endif
 |(car $E[S\t])$E)\#0000[)\2\4]
 |(cdr $E[S\t])$E)\#0001[)\2\4]
 |\a\i\?c$E)[s\1l\1]
@@ -170,8 +210,13 @@ Q=(aref \a\i\?\C$E[S\j])$E)[\]\1\3]
 # - Operators, lists
 O=+$E$a
 # 1+ 1-: op : add# (: 10 is - 1)
+#if SAFE
+|1+$E)[:\#12]
+|1-$E)[:\#10:\#10]
+#else
 |1+$E)[:\#11]
 |1-$E)[:\#10]
+#endif
 |-$E$u
 |*$E$x
 |/=$E$z[?]
@@ -230,6 +275,19 @@ O=+$E$a
 |$Y[]
 
 # - Memory, I/O
+#if SAFE
+Y=aref \a\i\?\C$E[:\#21S\j])[\[\1\3:\#31]
+|aref \a\i$E[:\#21S\j])[(\1\3]
+|peek $E[:\#21S\j])[r\2:\#31]
+|deek $E[:\#21S\j])[@\2:\#31]
+|poke $E[:\#21S\j]$E)[:\#21w\2]
+|doke $E[:\#21S\j]$E)[:\#21!\2]
+|strlen $E[S\j])[$\2:\#31]
+|getchar )[K:\#31]
+|putchar $E)[:\#21E]
+|terpri )[N0]
+|exit $E)[:\#21q]
+#else
 Y=aref \a\i\?\C$E[S\j])[\[\1\3]
 |aref \a\i$E[S\j])[(\1\3]
 |peek $E[S\j])[r\2]
@@ -241,13 +299,21 @@ Y=aref \a\i\?\C$E[S\j])[\[\1\3]
 |putchar $E)[E]
 |terpri )[N0]
 |exit $E)[q]
+#endif
 |exit )[0q]
 |princ "["]\u)
 |princ \a\i\?\C)[L\1P]
+#if SAFE
+|princ $E)[:\#21.]
+|prin1 $E)[:\#21.]
+|print "["]\u)[N]
+|print $E)[:\#21.N]
+#else
 |princ $E)[.]
 |prin1 $E)[.]
 |print "["]\u)[N]
 |print $E)[.N]
+#endif
 # nth nthcdr, a constant index 0..15: op : nth# nthcdr# (here: O is
 # full, MAX_ALTS). The two digit ones first: nth 1 would take nth 12
 |nthcdr 15 $E)[:\#5f]
@@ -283,11 +349,20 @@ Y=aref \a\i\?\C$E[S\j])[\[\1\3]
 |nth 1 $E)[:\#41]
 |nth 0 $E)[:\#40]
 # any other index: the lisp lib, x 32 (nth) x 33 (nthcdr), n in a temp
+#if SAFE
+|nthcdr $E[:\#21S\t]$E)[x\#21\2]
+|nth $E[:\#21S\t]$E)[x\#20\2]
+#else
 |nthcdr $E[S\t]$E)[x\#21\2]
 |nth $E[S\t]$E)[x\#20\2]
+#endif
 # length member assoc equal: the lisp lib, x 34 .. x 37 (length: no
 # argument, slot 0 unused)
+#if SAFE
+|length $E)[x\#22\#00:\#31]
+#else
 |length $E)[x\#22\#00]
+#endif
 |member $E[S\t]$E)[x\#23\2]
 |assoc $E[S\t]$E)[x\#24\2]
 |equal $E[S\t]$E)[x\#25\2]
@@ -299,7 +374,11 @@ l=)[0]|$E[S\t]$l[c\2]
 # is used where it is, else the first goes to a temp
 # + * & | ^: any number of operands
 a=)[]|$S[+\1]\<|[S\j]$E[+\1]\<
+#if SAFE
+x=)[]|$S[:\#21*\1]\<|[S\j]$E[:\#21*\1]\<
+#else
 x=)[]|$S[*\1]\<|[S\j]$E[*\1]\<
+#endif
 k=)[]|$S[&\1]\<|[S\j]$E[&\1]\<
 o=)[]|$S[|\1]\<|[S\j]$E[|\1]\<
 w=)[]|$S[^\1]\<|[S\j]$E[^\1]\<
@@ -307,13 +386,23 @@ w=)[]|$S[^\1]\<|[S\j]$E[^\1]\<
 u=)\#0000[S\tL\1-\2]|$m[]
 m=)[]|$S[-\1]\<|[S\t]$E[S\tL\1-\3]\<
 # two operands
+#if SAFE
+d=$S)[/\1:\#31]|[S\t]$E)[S\tL\1/\3:\#31]
+#else
 d=$S)[/\1]|[S\t]$E)[S\tL\1/\3]
+#endif
 p=$S)[%\1]|[S\t]$E)[S\tL\1%\3]
 # << >> by a constant 1..15: op : shl# shr# ("1)": 12 can't match it)
 h=1)[:\#31]|2)[:\#32]|3)[:\#33]|4)[:\#34]|5)[:\#35]|6)[:\#36]|7)[:\#37]|8)[:\#38]|9)[:\#39]|10)[:\#3a]|11)[:\#3b]|12)[:\#3c]|13)[:\#3d]|14)[:\#3e]|15)[:\#3f]
+#if !SAFE
 |$S)[\{\1]|[S\t]$E)[S\tL\1\{\3]
+#endif
+#if SAFE
+j=1)[:\#21#]|2)[:\#22#]|3)[:\#23#]|4)[:\#24#]|5)[:\#25#]|6)[:\#26#]|7)[:\#27#]|8)[:\#28#]|9)[:\#29#]|10)[:\#2a#]|11)[:\#2b#]|12)[:\#2c#]|13)[:\#2d#]|14)[:\#2e#]|15)[:\#2f#]
+#else
 j=1)[:\#21]|2)[:\#22]|3)[:\#23]|4)[:\#24]|5)[:\#25]|6)[:\#26]|7)[:\#27]|8)[:\#28]|9)[:\#29]|10)[:\#2a]|11)[:\#2b]|12)[:\#2c]|13)[:\#2d]|14)[:\#2e]|15)[:\#2f]
 |$S)[\}\1]|[S\t]$E)[S\tL\1\}\3]
+#endif
 # compares (unsigned). An expression on the right: compared swapped
 f=$S)[<\1]|[S\j]$E)[>\1]
 g=$S)[>\1]|[S\j]$E)[<\1]

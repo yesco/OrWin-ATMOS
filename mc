@@ -71,7 +71,9 @@ for a in "$@"; do
   shift
   if [ "$a" = -O0 ]; then opt=; else set -- "$@" "$a"; fi
 done
-time ./parse.x $opt -v "$@" $bnf $src
+# ";; parse.x -DSAFE" in the source: its own parse.x options
+flags=`sed -n 's/^;; parse\.x //p' $src | head -1`
+time ./parse.x $opt $flags -v "$@" $bnf $src
 
 echo
 echo "=== parse.c: `./wcode parse.c` LOC ==="
