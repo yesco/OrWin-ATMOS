@@ -12,8 +12,19 @@ NEXT ---- Lisp: static lexical functions (2026-12-08) ---
     vector as #'name is.
     - a leaf one needs no frame of its own (shared bottom cells, see
       the manual's Leaf functions)
-    - the manual: MeteoriC-man.md Lisp, Functions (no nested
-      functions, no lambda: TODO there)
+    - the manual: MeteoriC-man.md Lisp, Functions
+    Done (2026-12-09): nested defun, flet (one function): parse.c
+    nest_enter nest_leave nest_flush (\`( \`)), test-lisp-nested-defun.l.
+    Next: the code moving as general directives (capture a code block,
+    insert it at a mark), then lambda, labels.
+
+---- Lisp: a non-last form is parsed twice ---
+    B=)[Q]|$R)|$E\w\< tries every form as the tail one ($R), and when no
+    ) follows, parses it again as $E: twice the work, and anything that
+    isn't undone by backtracking is made twice (nested functions: their
+    vectors, parse.c nest_retry takes them back). Knowing the form is
+    the last one before parsing it (its context: the ) after it) would
+    parse each form once, and nest_retry goes.
 
 NEXT ---- Lisp: SAFE, tagged values (2026-12-09) ---
     l.bnf #if SAFE (parse.x -DSAFE): numbers xxxx0 (n << 1, uint15),

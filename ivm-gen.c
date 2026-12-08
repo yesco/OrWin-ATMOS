@@ -508,6 +508,11 @@ Symbol *syms;          // grows on demand
 word nsym;
 uchar scope_depth;
 word func_sym;         // FUNC symbol of the function being declared (\f)
+
+// nested functions (parse.c nest_enter): the outermost one's FUNC
+// symbol. Its names (params, locals) are seen in the nested ones
+word func_top;
+uchar func_nest;       // how deep: 0 a top level function
 static word sym_cap;
 
 Symbol *sym_add(const char *name, SymbolType type, uchar address) {
@@ -550,14 +555,15 @@ Symbol *sym_add(const char *name, SymbolType type, uchar address) {
 // innermost declaration wins. type: SYM_VAR, SYM_FUNC or SYM_ANY.
 // local=1: only names declared in the current scope. SYM_NONE if not found.
 // The params of an earlier function (kept by scope_leave): jumped over,
-// only those after func_sym (the current function's) are in scope
+// only those after func_top (the current function's, or the outermost
+// one's when nested) are in scope
 word sym_find(const char *name, uchar type, uchar local) {
   word i;
   Symbol *s;
 
   for (i = nsym; i > 0; i--) {
     s = &syms[i - 1];
-    if (s->scope > scope_depth || (s->scope && i <= func_sym)) continue;
+    if (s->scope > scope_depth || (s->scope && i <= func_top)) continue;
     if (local && s->scope != scope_depth) continue;
     if ((type == SYM_ANY || s->type == type) && strcmp(s->name, name) == 0)
       return (word)(i - 1);
@@ -663,6 +669,7 @@ uchar func_begin(const char *name) {
 
   vec = nvector++;
   func_sym = nsym;
+  if (!func_nest) func_top = func_sym;
   s = sym_add(name, SYM_FUNC, vec);
   s->ret_addr_slot = base;
   s->ret_slot = base + 1;

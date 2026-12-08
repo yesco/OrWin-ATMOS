@@ -1740,9 +1740,14 @@ All forms have a value (an `if` without else, `when` that is false:
   stack. See [Tail calls](#tail-calls).
 - Other recursion works as in C ([Recursion](#recursion)): a frame
   copied out to the heap around the call (op `R`).
-- **No nested functions, no `lambda`** (no `flet` `labels`, no
-  closures). A `defun` is only at the top. TODO: `lambda`, nested
-  `defun`s (as leaf functions they need no frame of their own).
+- Nested functions: a `defun` in a `defun` (seen in the rest of its
+  body, as Scheme's `define`), `(flet ((f (x) ..)) body..)` (one
+  function). Static, no closures: the outer function's variables are
+  its slots, read and set in place
+  ([`test-lisp-nested-defun.l`](test-lisp-nested-defun.l)). Not
+  re-entrant: the outer one may not run again while the inner one is in
+  use. Its code goes before the outer one's (a callee before its
+  caller). TODO: `lambda`, `labels`, closures.
 
 
 ### Functions as values
@@ -2018,7 +2023,8 @@ loads in a row. A local sits in a register:
 | `evenp` `oddp`                 | no  | `(logand x 1)`                                         |
 | `exit`                         | yes | from any depth                                         |
 | `first` `second` `rest` `last` | no  | `car` `cadr` `cdr`                                     |
-| `flet` `labels` `lambda`       | no  | TODO; a top level `defun`                              |
+| `flet`                         | yes | one function, static (no closures)                     |
+| `labels` `lambda`              | no  | TODO; a nested `defun`                                 |
 | `format`                       | no  | `princ` `prin1` `terpri`                               |
 | `funcall`                      | yes | a variable: apply; `#'name`: a direct call             |
 | `getchar` `putchar`            | yes | not CL                                                 |

@@ -34,6 +34,12 @@
 # (funcall #'f args) of a defun is no apply: a direct call, as (f args)
 # (R, T in f itself).
 #
+# Nested functions: a defun in a defun (seen in the rest of its body, as
+# Scheme's define), (flet ((f (x) ..)) body..) (one function). Static,
+# no closures: the outer function's variables are its slots, read and
+# set in place. Not re-entrant: the outer one may not run again while
+# the inner one is in use.
+#
 # Tail position (the last form of a defun, and through if cond when unless
 # progn let): rule R, it always returns; a self call there is T (a loop).
 #
@@ -107,6 +113,10 @@ Z=)\e|$E\l\<
 L=\h\i$Z[\v]
 |funcall #'\h\i$Z[\v]
 |funcall $S$Z[e\n\1]
+# a nested function (\`( \`)): its code goes after this one's, the form
+# is nil. flet: one function, seen in its body
+|defun \`(\f\{($A)\r$B\}\z[X]\`)[0]
+|flet\{((\`(\f\{($A)\r$B\}\z[X]\`))$b\}[]
 |if $E[?G\x]$E[_\x\w\y]$e[\y]
 |cond $c
 |when $E[?G\x]$b[_\x\w\y0\y]
