@@ -2586,6 +2586,9 @@ static void nest_leave(void) {
     syms[i].pidx = 0;
   }
 
+  // \v: it as a value (lambda)
+  cur.func_vec = v;
+
   // the outer's state, its frame covers the inner one
   i = next_slot;
   nest_restore(nest_n - 1);

@@ -17,7 +17,9 @@ NEXT ---- Lisp: static lexical functions (2026-12-08) ---
     nest_enter nest_leave nest_flush (\`( \`)), test-lisp-nested-defun.l.
     Done (2026-12-09): the code moving as general directives: \`m code
     mark, \`c cut, \`i insert (parse.c code_mark code_cut code_insert).
-    Next: lambda, labels.
+    Done (2026-12-09): lambda, #'(lambda ..), a function's name alone as
+    its value (l.bnf S; test-lisp-lambda.l, ";; cl" lines for sbcl/ecl).
+    Next: labels (several functions, each sees the others), closures.
 
 ---- Lisp: a non-last form is parsed twice ---
     B=)[Q]|$R)|$E\w\< tries every form as the tail one ($R), and when no

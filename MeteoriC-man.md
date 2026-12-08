@@ -1742,18 +1742,21 @@ All forms have a value (an `if` without else, `when` that is false:
   copied out to the heap around the call (op `R`).
 - Nested functions: a `defun` in a `defun` (seen in the rest of its
   body, as Scheme's `define`), `(flet ((f (x) ..)) body..)` (one
-  function). Static, no closures: the outer function's variables are
+  function), `(lambda (x) ..)` and `#'(lambda ..)` (its vector, as
+  `#'name`). Static, no closures: the outer function's variables are
   its slots, read and set in place
-  ([`test-lisp-nested-defun.l`](test-lisp-nested-defun.l)). Not
-  re-entrant: the outer one may not run again while the inner one is in
-  use. Its code goes before the outer one's (a callee before its
-  caller). TODO: `lambda`, `labels`, closures.
+  ([`test-lisp-nested-defun.l`](test-lisp-nested-defun.l),
+  [`test-lisp-lambda.l`](test-lisp-lambda.l)). Not re-entrant: the
+  outer one may not run again while the inner one is in use. Its code
+  goes before the outer one's (a callee before its caller). TODO:
+  `labels`, closures.
 
 
 ### Functions as values
 
-`#'name` is a `defun`'s vector (a constant). A variable holding one is
-called like a function, or by `funcall`:
+`#'name` is a `defun`'s vector (a constant); the name alone too (not
+CL: a variable of that name comes first), and a `lambda`. A variable
+holding one is called like a function, or by `funcall`:
 
 ```lisp
 (defun sq (x) (* x x))
@@ -2024,7 +2027,8 @@ loads in a row. A local sits in a register:
 | `exit`                         | yes | from any depth                                         |
 | `first` `second` `rest` `last` | no  | `car` `cadr` `cdr`                                     |
 | `flet`                         | yes | one function, static (no closures)                     |
-| `labels` `lambda`              | no  | TODO; a nested `defun`                                 |
+| `lambda`                       | yes | static, no closures (its vector, as `#'name`)          |
+| `labels`                       | no  | TODO; a nested `defun`                                 |
 | `format`                       | no  | `princ` `prin1` `terpri`                               |
 | `funcall`                      | yes | a variable: apply; `#'name`: a direct call             |
 | `getchar` `putchar`            | yes | not CL                                                 |

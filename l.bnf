@@ -26,7 +26,8 @@
 # I/O:    print prin1 princ terpri putchar getchar
 # Exit:   (exit n) (exit): the program ends, n (0) its exit code
 #
-# Functions as values: #'name is its vector (a const). (f args) with f a
+# Functions as values: #'name is its vector (a const), the name alone
+# too (not CL: a variable of that name first). (f args) with f a
 # variable, and (funcall f args), are APPLY: ops e / f (ivm.c), the
 # arguments staged on the proxy frame like a tail call's. Limits: the
 # callee is a plain call (not re-entrant: a recursive one is the R way),
@@ -35,7 +36,8 @@
 # (R, T in f itself).
 #
 # Nested functions: a defun in a defun (seen in the rest of its body, as
-# Scheme's define), (flet ((f (x) ..)) body..) (one function). Static,
+# Scheme's define), (flet ((f (x) ..)) body..) (one function), (lambda
+# (x) ..) and #'(lambda ..) (its vector, as #'name). Static,
 # no closures: the outer function's variables are its slots, read and
 # set in place. Not re-entrant: the outer one may not run again while
 # the inner one is in use.
@@ -129,7 +131,13 @@ C=)[0X]|($E[?G\x]$B[\y]\<
 # - Expressions: the value is in ACC
 E=($L[]|$S[\l1]
 
+# lambda: a nested function without a name (\f:), its vector the value
+# (\v), its code cut: nothing here. A function's name alone is its vector
+# too (as #'name), after the variables
 S='()\#0000|#'\h\i\v|\d|\s|\a\i|nil\#0000|t\#0001
+|(lambda \`(\`m\f:\{($A)\r$B\}\z[X]\`c\`)\v
+|#'(lambda \`(\`m\f:\{($A)\r$B\}\z[X]\`c\`)\v
+|\h\i\v
 
 # call arguments
 Z=)\e|$E\l\<

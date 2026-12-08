@@ -655,7 +655,8 @@ uchar func_begin(const char *name) {
   uchar base, vec;
   Symbol *s;
 
-  if (sym_find(name, SYM_ANY, 1) != SYM_NONE) return 0xff;   // a struct too
+  // a struct too. "": a lambda (l.bnf), any number of them
+  if (*name && sym_find(name, SYM_ANY, 1) != SYM_NONE) return 0xff;
   if (nvector >= (uchar)(MAX_VECTORS - 1)) IVM_GEN_FAIL("too many functions");
 
   // -O: frames start at FRAME_BASE (96), after the global bands 0..95
