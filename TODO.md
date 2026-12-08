@@ -148,6 +148,28 @@ Fast cons allocation on 6502 maintaining the ...11 stride6502 tag-check dispatch
      params (no proxy) when no later arg reads an earlier one
    - then the JIT sees a loop like while's
 
+-- loop function call opt
+   A loop function: its only self calls are tail calls (T), it
+   calls nothing else (a leaf). strike in test-byte-sieve-tail.l.
+   It is a loop with its params as the loop vars.
+
+   The call from scan today:
+     <18> +19 S04 <19> (00)
+   args into strike's static frame, then a call / return each
+   prime.
+
+   Ideas:
+   - inline it at the call site: the args go to its params, its
+     T becomes a jump back to the loop top, its return a jump
+     out (ACC the value). No call, no return
+   - only when small, or called once (else the bytes grow)
+   - the params stay the callee's slots: a nested loop is two
+     sets of slots, as dotimes / while
+   - with the T opt above, strike becomes the same code as the
+     while in test-byte-sieve-array.l
+   - scan sieve aren't leaves (they call): first strike, later
+     maybe loop functions calling loop functions (nested loops)
+
 -- clang clang.s DIFFER on test-array test-arrayinit:
    sizeof of an int array assumes a 16-bit int, clang's
    is 32-bit (in ptest.result too, not a regression):
