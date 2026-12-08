@@ -2166,7 +2166,10 @@ static int jit_rule_k(uchar rop, uchar op, const uchar *p) {
   // then the guards see the ACC as the template will
   for (r = RULES; (b = r->op) != 0 && !RMATCH(b); r++) ;
   if (!b) return 0;
-  if (r->acc & R_WRITE) acc_write(p[0]);
+  if (r->acc & R_WRITE) {
+    // R_DROP too (U): ACC's old value is never read, nothing to save
+    if (r->acc & R_DROP) acc_drop(); else acc_write(p[0]);
+  }
 
   // the first rule whose guard holds (R_AGAIN: from the first again)
 again:
@@ -2187,7 +2190,8 @@ again:
 
   // ACC after
   switch (r->acc & 0xF0) {
-  case R_SLOT:   acc_ps(p[0]); break;
+  // R_SLOT: the op wrote mem[a], so AX's "== mem[a]" (U from AX) is old
+  case R_SLOT:   acc_s = 0xff; acc_ps(p[0]); break;
   case R_LOST:   acc_lost(); break;
   case R_AX:     acc_ax(); break;
   case R_AXBZ:   acc_ax_byte(1); break;
@@ -2420,7 +2424,8 @@ static uchar emit_word_at_zp(uchar s, uchar off) {
   return 1;
 }
 
-// ACC's first car / cdr step (off: 0 car, JW cdr). ACC a zero page slot
+// AX = the word at ACC + off (0 car, JW cdr; car: a cons, no page
+// crossing). ACC a zero page slot
 // (a pending load of it, or AX == it: stored there just now): through it
 // (emit_word_at_zp), else ACC into AX first
 static void emit_acc_word_at(uchar off) {
@@ -2522,15 +2527,35 @@ static void emit_colon(const uchar *p) {
     return;
 
   // slot-get#: the word n
+  // (any pointer: a struct may cross a page, so not emit_car_ax)
   case 6:
-    acc_need();
-    emit_word_at((uchar)(n * JW));
+    if (((acc_at == ACC_PEND && !yah_is(acc_s)) || acc_at == ACC_AX) &&
+        !acc_hk && emit_word_at_zp(acc_s, (uchar)(n * JW)))
+      lc_acc_said++;
+    else {
+      acc_need();
+      emit_word_at((uchar)(n * JW));
+    }
     acc_ax();
     return;
 
   // slot-set# vv: the word n of mem[vv] = ACC (kept)
+  // (mem[vv] in zp: through it; a pending ACC from where it is, as ')')
   case 7:
+    if (slotlo(p[1]) <= 0xfe && !is_const(p[1]) && acc_at == ACC_PEND) {
+      em2(LDYN, (uchar)(n * JW + 1));
+      emit_lda_pend(1); em2(STAIY, (uchar)slotlo(p[1])); em(DEY);
+      emit_lda_pend(0); em2(STAIY, (uchar)slotlo(p[1]));
+      acc_keep();
+      return;
+    }
     acc_need();
+    if (slotlo(p[1]) <= 0xfe && !is_const(p[1])) {
+      em2(LDYN, (uchar)(n * JW)); em2(STAIY, (uchar)slotlo(p[1]));
+      em(INY); em(PHA); em(TXA); em2(STAIY, (uchar)slotlo(p[1])); em(PLA);
+      acc_keep();
+      return;
+    }
     if (is_const(p[1])) {
       em2(LDYN, (uchar)const_val(p[1])); em2(STYZ, tmp1);
       em2(LDYN, (uchar)(const_val(p[1]) >> 8)); em2(STYZ, tmp2);
@@ -5520,7 +5545,10 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
   for (i = 0; i < aj_len; i += n) {
     if (!(n = ivm_oplen(aj_code + i))) n = 1;
     if (aj_code[i] == 'c') aj_cons = 1;
-    if (aj_code[i] && strchr("cdD:g#", aj_code[i])) aj_lisp = 1;   // (strchr finds the 0)
+    if (aj_code[i] && strchr("cdDg#", aj_code[i])) aj_lisp = 1;    // (strchr finds the 0)
+    // : car / cdr (C..R, nth#, nthcdr#), not C's slot-get# / slot-set#
+    if (aj_code[i] == ':' && (aj_code[i + 1] & 0x80 ||
+        (uchar)((aj_code[i + 1] >> 4) - 4) < 2)) aj_lisp = 1;
   }
   #endif
 
@@ -5864,6 +5892,18 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
     case ':': {
       uchar b = (uchar)w, m = b & 0xf, cdr[16], q = 0;
 
+      // slot-set# vv: ACC kept where it is (a register too), mem[vv]'s
+      // register as the base (as ')')
+      if (b >> 4 == 7) {
+        if (acc_at == ACC_PEND &&
+            (acc_hk ? !acc_k : arm_k(acc_s) && !aj_img[acc_s])) {
+          r = 31;                                      // a 0: xzr
+          acc_keep();
+        } else r = arm_acc();
+        k = SRC(9, aj_code[i + 2]);
+        arm_em(RN(AR_STRX09 & ~31u, k) | r | (unsigned)m << 10);
+        break;
+      }
       acc_need();
       if (b & 0x80) {                                  // C....R
         for (b = (uchar)(b << 1); b & 0x7f; b = (uchar)(b << 1))
@@ -5881,10 +5921,6 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
         arm_lisp_steps(cdr, (uchar)(b >> 4 == 4 ? m + 1 : m));
         break;
       case 6: arm_em(AR_LDRX0 | (unsigned)m << 10); break;    // slot-get#
-      case 7:                                          // slot-set# vv
-        LD(9, aj_code[i + 2]);
-        arm_em(AR_STRX09 | (unsigned)m << 10);
-        break;
       }
       acc_ax();
       break;

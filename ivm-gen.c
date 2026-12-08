@@ -1244,14 +1244,17 @@ static void gen_drop_unused(void) {
 //   xx d     -> D xx     (xx < 32, a one-byte load: in place)
 //   L xx d   -> D xx     (DEL)
 //   S xx D xx -> S xx d  ACC holds mem[xx] already (DEL)
+//   x :11 S x -> I x     ACC x: a load of it before (dropped), or S I J U x
+//   x :10 S x -> J x
+//   x + y S x -> U x y   (y + x S x too)
 //   xx : a0  -> @ xx     car (DEL). @ is nil-safe in lisp code: the
 //   L xx : a0 -> @ xx    6502's $00-$03, the host's nil cell, arm's cbz
 //
 // The d not a jump target (ACC there may be another value).
 // Only lisp code has d, so only it has D.
 static void gen_lisp_slot(void) {
-  word pc, n, t, nb = (word)((bin_ptr >> 3) + 1);
-  uchar *a;
+  word pc, n, t, pp, nb = (word)((bin_ptr >> 3) + 1);
+  uchar *a, *p, pn = 0, ld, x;
 
   gen_tgt = (uchar *)calloc(nb, 2);
   if (!gen_tgt) IVM_GEN_FAIL("out of memory (peephole)");
@@ -1267,6 +1270,43 @@ static void gen_lisp_slot(void) {
   for (n = 0; n < nvector; n++)
     if (vectors[n] != 0xFFFF) SETBIT(gen_tgt, vectors[n]);
   SETBIT(gen_tgt, main_offset);
+
+  // x = x + 1 / - 1 / + y: one op (I J U). ACC from the op before: a
+  // load of x (dropped) or S x (kept). Not after a jump target
+  for (pc = 0, pp = 0xffff; pc < (word)bin_ptr; pp = pc, pn = (uchar)n, pc += n) {
+    a = bin + pc;
+    if (!(n = ivm_oplen(a))) n = 1;
+    if (pp == 0xffff || TGT(pc) || a[2] != 'S' || TGT(pc + 2)) continue;
+
+    // the slot ACC holds: a load's, an S's (I J U: theirs too)
+    p = bin + pp;
+    ld = p[0] < 32 || p[0] == 'L';
+    x = p[0] < 32 ? p[0] : (ld || strchr("SIJU", p[0])) ? p[1] : 0xff;
+    if (x == 0xff) continue;
+
+    // x :11 S x -> I x   x :10 S x -> J x
+    if (a[0] == ':' && (a[1] == 0x11 || a[1] == 0x10) && a[3] == x) {
+      a[0] = a[1] == 0x11 ? 'I' : 'J';
+      a[1] = x;
+    }
+    // x + y S x -> U x y
+    else if (a[0] == '+' && a[3] == x) {
+      a[0] = 'U';
+      a[2] = a[1];
+      a[1] = x;
+    }
+    // y + x S x -> U x y
+    else if (a[0] == '+' && a[1] == a[3]) {
+      a[0] = 'U';
+      a[2] = x;
+    }
+    else continue;
+
+    if (a[0] != 'U') DEL(pc + 2);
+    DEL(pc + 3);
+    if (ld) for (t = 0; t < pn; t++) DEL(pp + t);
+    n = 4;
+  }
 
   // the patterns
   for (pc = 0; pc < (word)bin_ptr; pc += n) {
@@ -1665,6 +1705,71 @@ static int gen_deadload(void) {
   return hit;
 }
 
+#ifdef IVM_OPT
+// -O, before the const pack: a struct field by its index k (a const
+// < 16) inline, as slot-get / slot-set. Before the pack: a field index
+// no op reads any more is left out of the image (CONST_USED).
+//
+//   S t ( t k  -> S t : 6k   ACC holds mem[t]
+//              -> : 6k       t read nowhere else (a chain's temp; value
+//                            numbering may load it again later: L t)
+//   ) p k      -> : 7k p     the same size; p not a const (a static
+//                            array / struct: the JIT stores absolute)
+//
+// A plain ( p k stays: one op, L p : 6k would be two.
+static int gen_field(void) {
+  word pc, n, t, nb = (word)((bin_ptr >> 3) + 1);
+  uchar *a, *q, cnt[256], hit = 0;
+
+  gen_tgt = (uchar *)calloc(nb, 2);
+  if (!gen_tgt) IVM_GEN_FAIL("out of memory (field)");
+  gen_del = gen_tgt + nb;
+
+  // jump targets, and how often each slot is named (2: saturated)
+  memset(cnt, 0, sizeof(cnt));
+  for (pc = 0; pc < (word)bin_ptr; pc += n) {
+    a = bin + pc;
+    if (!(n = ivm_oplen(a))) n = 1;
+    t = ivm_jump(a, pc);
+    if (t < (word)bin_ptr) SETBIT(gen_tgt, t);
+    if (a[0] < 32) { if (cnt[a[0]] < 3) cnt[a[0]]++; continue; }
+    IVM_EACH_SLOT(a, q, { if (cnt[*q] < 3) cnt[*q]++; });
+  }
+  for (n = 0; n < nvector; n++)
+    if (vectors[n] != 0xFFFF) SETBIT(gen_tgt, vectors[n]);
+  SETBIT(gen_tgt, main_offset);
+
+  #define FIELD(k) (isconst(k) && !const_is_reloc[CONST_TOP - (k)] && \
+                    const_val(k) < 16)
+  for (pc = 0; pc < (word)bin_ptr; pc += n) {
+    a = bin + pc;
+    if (!(n = ivm_oplen(a))) n = 1;
+
+    // S t ( t k -> (S t) : 6k
+    if (a[0] == 'S' && a[2] == '(' && a[3] == a[1] && FIELD(a[4]) &&
+        !TGT(pc + 2)) {
+      a[3] = (uchar)(0x60 | const_val(a[4]));
+      a[2] = ':';
+      DEL(pc + 4);
+      if (cnt[a[1]] == 2) { DEL(pc); DEL(pc + 1); }
+      n = 5;
+      hit = 1;
+    }
+
+    // ) p k -> : 7k p
+    else if (a[0] == ')' && FIELD(a[2]) && !isconst(a[1])) {
+      t = const_val(a[2]);
+      a[0] = ':';
+      a[2] = a[1];
+      a[1] = (uchar)(0x70 | t);
+      hit = 1;
+    }
+  }
+  #undef FIELD
+  return hit;
+}
+#endif
+
 static int gen_swap(void) {
   word pc, n, t, nb = (word)((bin_ptr >> 3) + 1), q;
   uchar *a, x, op, y, k = 0, m, ti, l, hit = 0, base, i;   // k: oscar64 warns
@@ -1879,6 +1984,7 @@ uchar *build_blob(int *out_len) {
   // func_live[] so dead frames free their slots. Also shrinks bin[].
 #ifdef IVM_OPT
   if (optimize) gen_drop_unused();
+  if (optimize) { if (gen_field()) gen_squeeze(); else free(gen_tgt); }
 #endif
 
   // Pack const image at h.con: [string data-offs...][0000][other ints].

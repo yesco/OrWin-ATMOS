@@ -125,8 +125,7 @@ static word ivm_oplen(const uchar *p) {
   // R vec nn fsz: save vec's frame;  R vec|0x80 (|0xC0): the call
   if (*p == 'R') return p[1] & 0x80 ? 2 : 4;
 
-  // : nn (C...R and the rest), : 7# vv (slot-set)
-  // TODO: vv isn't in the slot mask: a remap misses it
+  // : nn (C...R and the rest), : 7# vv (slot-set: vv a slot, IVM_EACH_SLOT)
   if (*p == ':') return (p[1] & 0xf0) == 0x70 ? 3 : 2;
   if (*p != '"') return 0;
 
@@ -152,7 +151,8 @@ static word ivm_jump(const uchar *p, word pc) {
 // do body for each slot operand of the op at p; q points at that byte
 //   IVM_EACH_SLOT(p, q, *q = map[*q]);
 #define IVM_EACH_SLOT(p, q, body) do {               \
-    uchar _m = ivm_opinfo(*(p)) & OPI_SLOTS;          \
+    uchar _m = *(p) != ':' ? ivm_opinfo(*(p)) & OPI_SLOTS : \
+      ((p)[1] & 0xf0) == 0x70 ? 2 : 0;                \
     (q) = (p);                                        \
     while (_m) {                                      \
       ++(q);                                          \
