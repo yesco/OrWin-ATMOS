@@ -45,6 +45,12 @@
 ;;;   oppagealloc       : A = pages -> A = the zeroed pages' first $XX
 ;;;                       (0 = fail), bumped up from the bottom
 ;;;   oppagenew         : the same, not zeroed
+;;;   opnth opnthcdr    : JT = n, AX = list -> AX = (nth n l) /
+;;;                       (nthcdr n l); opnthy opnthcdry: n in Y
+;;;   oplength          : AX = list -> AX = its length
+;;;   opmember opassoc  : JT = item / key, AX = list -> AX = the tail /
+;;;                       the pair, nil
+;;;   opequal           : JT = a, AX = b -> AX = t (1) / nil
 ;;;   opcons            : JT = car, AX = cdr -> AX = cell (no memory:
 ;;;                       a dummy cell, never 0)
 ;;;   opfree            : AX = ptr, no-op
@@ -183,6 +189,14 @@
 ;;;     _opmalloc           74  (_opmemset)
 ;;;     _oppagealloc        51  (_opmemset)  and _oppagenew: not zeroed
 ;;;     _opcons             60  (_oppagenew)  self: consy consp
+;;;     _opnthy              6  (_opnth*)
+;;;     _opnth              10  (_opnthcdr)
+;;;     _opnthcdry           6  (_opnthcdr*)
+;;;     _opnthcdr           34  ()
+;;;     _oplength           39  ()                    ivm-lisp.asm
+;;;     _opmember           43  ()
+;;;     _opassoc            47  (_opmember's ll_nil*)
+;;;     _opequal            83  (ll_nil*)
 ;;;     _opfree              1  ()
 ;;;       _ivmlib_heap       2  var: pagealloc's next free page (bumps up)
 ;;;       _ivmlib_heapend    2  var: malloc's top (bumps down)
@@ -251,6 +265,8 @@
 .export _opmul, _opdiv, _opmod, _opputnum
 .export _opputchar, _opgetchar, _opputs, _opprintstr
 .export _opmalloc, _opfree, _oppagealloc, _oppagenew, _opcons
+.export _opnth, _opnthy, _opnthcdr, _opnthcdry
+.export _oplength, _opmember, _opassoc, _opequal
 .export _ivmlib_consy
 .export _opmemset, _opmemset_adr
 .export _ivmlib_cut5, _ivmlib_args, _ivmlib_libv
@@ -1389,6 +1405,72 @@ consp = * - 1
         sty     consy
         ldx     zp03+1
         rts
+
+
+;;; nth nthcdr: (nth n l) (nthcdr n l): n cdrs, nth its car.
+;;;
+;;;   JT  n (_opnth _opnthcdr), or Y (_opnthy _opnthcdry: a constant)
+;;;   AX  the list
+;;;
+;;; Returns:
+;;;   AX  the element / the rest; past the end: nil
+;;;
+;;; No cons test: nil's car and cdr are the 0s at $00-$03.
+;;; A step: 34 cycles. ptr1 walks the list, X counts n's low byte,
+;;; JT+1 the 256s (+ 1).
+_opnthy:
+        sty     JT
+        ldy     #0
+        sty     JT+1
+_opnth:
+        jsr     _opnthcdr
+
+        ;; its car: ptr1 is the cell still
+        ldy     #1
+        lda     (ptr1),y
+        tax
+        dey
+        lda     (ptr1),y
+        rts
+
+_opnthcdry:
+        sty     JT
+        ldy     #0
+        sty     JT+1
+_opnthcdr:
+        sta     ptr1
+        stx     ptr1+1
+        inc     JT+1
+        ldx     JT
+        beq     nthout
+
+        ;; a cdr: its high byte through tmp3
+nthstep:
+        ldy     #3
+        lda     (ptr1),y
+        sta     tmp3
+        dey
+        lda     (ptr1),y
+        sta     ptr1
+        lda     tmp3
+        sta     ptr1+1
+        dex
+        bne     nthstep
+nthout:
+        dec     JT+1
+        bne     nthstep
+
+        lda     ptr1
+        ldx     ptr1+1
+        rts
+
+
+;;; length member assoc equal: ivm-lisp.asm, LK = JT (the JIT puts the
+;;; argument there), AX = the list
+LK = JT
+LA = ptr1
+LB = ptr2
+.include "ivm-lisp.asm"
 
 
 ;;; TODO: make it reuse, lol

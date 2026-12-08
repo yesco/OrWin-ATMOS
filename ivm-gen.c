@@ -937,6 +937,9 @@ static word gen_memadd(uchar *base, uchar **pp, const void *src, word n) {
 //   K zjp       -> zjp           K == 0 (const): always jumps -> dead code
 //   K zjp       ->               K != 0 (const): never jumps
 //
+// Then, last (gen_lisp_slot): xx d / L xx d -> D xx, S xx D xx -> S xx d,
+// xx :a0 / L xx :a0 -> @ xx
+//
 // NOT done: ?? before G (G is signed > 0: !!-1 jumps, -1 does not),
 //           0; (';' reloads the return value, Q returns 0)
 #define OP_DEL 0x7f
@@ -967,7 +970,7 @@ static int gen_acc_dead(word pc) {
 
   for (k = 0; k < 64 && pc < (word)bin_ptr; k++) {   // (B loops: give up)
     op = bin[pc];
-    if (op < 32 || strchr("LCUIJijH09Q@r'l([aKA`tuvnFV$", op)) return 1;
+    if (op < 32 || strchr("LCUIJijH09Q@r'l([aKA`tuvnFV$D", op)) return 1;
     if (op == 'B' || op == '_') { pc = ivm_jump(bin + pc, pc); continue; }
     if (!strchr(" \x7fONWYZ#\"", op)) return 0;
     if (!(n = ivm_oplen(bin + pc))) return 0;
@@ -1234,6 +1237,82 @@ static void gen_drop_unused(void) {
   gen_squeeze();
 }
 
+// -O, last: a load then d (cdr) -> D xx, one op for the VMs to
+// dispatch, not two. Last: a load still there after the other patterns
+// is one nothing else wanted, the value only in its slot.
+//
+//   xx d     -> D xx     (xx < 32, a one-byte load: in place)
+//   L xx d   -> D xx     (DEL)
+//   S xx D xx -> S xx d  ACC holds mem[xx] already (DEL)
+//   xx : a0  -> @ xx     car (DEL). @ is nil-safe in lisp code: the
+//   L xx : a0 -> @ xx    6502's $00-$03, the host's nil cell, arm's cbz
+//
+// The d not a jump target (ACC there may be another value).
+// Only lisp code has d, so only it has D.
+static void gen_lisp_slot(void) {
+  word pc, n, t, nb = (word)((bin_ptr >> 3) + 1);
+  uchar *a;
+
+  gen_tgt = (uchar *)calloc(nb, 2);
+  if (!gen_tgt) IVM_GEN_FAIL("out of memory (peephole)");
+  gen_del = gen_tgt + nb;
+
+  // jump targets, as gen_peephole
+  for (pc = 0; pc < (word)bin_ptr; pc += n) {
+    a = bin + pc;
+    if (!(n = ivm_oplen(a))) n = 1;
+    t = ivm_jump(a, pc);
+    if (t < (word)bin_ptr) SETBIT(gen_tgt, t);
+  }
+  for (n = 0; n < nvector; n++)
+    if (vectors[n] != 0xFFFF) SETBIT(gen_tgt, vectors[n]);
+  SETBIT(gen_tgt, main_offset);
+
+  // the patterns
+  for (pc = 0; pc < (word)bin_ptr; pc += n) {
+    a = bin + pc;
+    if (!(n = ivm_oplen(a))) n = 1;
+
+    // xx d -> D xx
+    if (a[0] < 32 && a[1] == 'd' && !TGT(pc + 1)) {
+      a[1] = a[0];
+      a[0] = 'D';
+      n = 2;
+    }
+
+    // L xx d -> D xx
+    else if (a[0] == 'L' && a[2] == 'd' && !TGT(pc + 2)) {
+      a[0] = 'D';
+      DEL(pc + 2);
+      n = 3;
+    }
+
+    // xx : a0 -> @ xx
+    else if (a[0] < 32 && a[1] == ':' && a[2] == 0xa0 && !TGT(pc + 1)) {
+      a[1] = a[0];
+      a[0] = '@';
+      DEL(pc + 2);
+      n = 3;
+    }
+
+    // L xx : a0 -> @ xx
+    else if (a[0] == 'L' && a[2] == ':' && a[3] == 0xa0 && !TGT(pc + 2)) {
+      a[0] = '@';
+      DEL(pc + 2);
+      DEL(pc + 3);
+      n = 4;
+    }
+
+    // S xx D xx -> S xx d
+    else if (a[0] == 'S' && a[2] == 'D' && a[3] == a[1] && !TGT(pc + 2)) {
+      a[2] = 'd';
+      DEL(pc + 3);
+      n = 4;
+    }
+  }
+  gen_squeeze();
+}
+
 // -O, after the slot remap (on the final slot numbers):
 // - the peephole puts DELs where it drops bytes
 // - the squeeze removes them, and fixes the jumps and vectors
@@ -1249,6 +1328,7 @@ static void gen_optimize(void) {
     gen_peephole();
     gen_squeeze();
   }
+  gen_lisp_slot();
 }
 #endif
 

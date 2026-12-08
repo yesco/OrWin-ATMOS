@@ -330,6 +330,11 @@ extern void opprintstr(void); // JSR + inline string + 0; AX preserved
 extern void opmalloc(void);   // AX = bytes -> AX = zeroed ptr (bump)
 extern void opfree(void);     // AX = ptr (no-op)
 extern void opcons(void);     // JT = car, AX = cdr -> AX = the cell
+extern void opnth(void), opnthcdr(void);     // JT = n, AX = list -> AX
+extern void opnthy(void), opnthcdry(void);   // the same, n in Y
+extern void oplength(void);                  // AX = list -> AX
+extern void opmember(void), opassoc(void);   // JT = item / key, AX = list
+extern void opequal(void);                   // JT = a, AX = b -> t / nil
 extern void opmemset(void);   // A = fill, X = pages, Y = rest; see 'm'
 extern uchar opmemset_adr[];  // its STA $xxxx,Y operand (self-modified)
 // strings / memory (V $ x y): arguments in ivmlib_args (a0 a1 a2), AX out
@@ -406,7 +411,8 @@ extern void   ivm_free(ivmvar p);
     SIM_opmalloc, SIM_opfree, SIM_optimed,
     SIM_opmove, SIM_opstrlen, SIM_opstrcmp, SIM_opstrncmp, SIM_opmemcmp,
     SIM_opstrchr, SIM_opmemchr, SIM_opstrcpy, SIM_opstrncpy, SIM_opwrite,
-    SIM_opcons,
+    SIM_opcons, SIM_opnth, SIM_opnthy, SIM_opnthcdr, SIM_opnthcdry,
+    SIM_oplength, SIM_opmember, SIM_opassoc, SIM_opequal,
     SIM_end
   };
   #define SIM_ivmlib_args  0xFDF0        // their arguments (a0 a1 a2)
@@ -1418,7 +1424,7 @@ static int acc_unread(word bc) {
 
   for (k = 0; k < 64 && bc < lc_len; k++) {      // (B loops: give up)
     op = lc_code[bc];
-    if (op < 32 || strchr("09Q12345678@r'l([aKLCUIJijH;tuvnV$", op)) return 1;
+    if (op < 32 || strchr("09Q12345678@r'l([aKLCUIJijH;tuvnV$D", op)) return 1;
     if (op == '_' || op == 'B') { bc = ivm_jump(lc_code + bc, bc); continue; }
     if (!strchr(" \x7fNOYZ\"", op) || !(n = ivm_oplen(lc_code + bc))) return 0;
     bc += n;
@@ -2371,7 +2377,7 @@ static void emit_apply_y(uchar v) {
 // A cons: 2 words, car cdr, its address ...11 (ivm.c ivm_cons)
 #define JW         2                      // the 6502's word: cdr's offset
 #define CONS_TAG   3                      // address & 3 == 3: a cons
-#define LISP_STEPS 15                     // max car / cdr steps of one op
+#define LISP_STEPS 16                     // max car / cdr steps of one op: nth 15
 
 // AX = the word at AX + off (tmp1 / tmp2 = AX). Y lost
 static void emit_word_at(uchar off) {
@@ -2380,15 +2386,69 @@ static void emit_word_at(uchar off) {
   em(DEY); em2(LDAIY, tmp1);
 }
 
+// AX = the word at mem[s] + off, through slot s itself: -z, its slot in
+// zero page is a pointer already. 7 B, no copy into tmp1 / tmp2.
+//
+// Returns:
+//   1  done
+//   0  s not in zero page (or a const): nothing emitted
+static uchar emit_word_at_zp(uchar s, uchar off) {
+  word a;
+
+  if (s == 0xff || is_const(s)) return 0;
+  a = slotlo(s);
+  if (a > 0xfe) return 0;
+  em2(LDYN, (uchar)(off + 1)); em2(LDAIY, (uchar)a); em(TAX);
+  em(DEY); em2(LDAIY, (uchar)a);
+  return 1;
+}
+
+// ACC's first car / cdr step (off: 0 car, JW cdr). ACC a pending load of
+// a zero page slot: through it (emit_word_at_zp), else ACC into AX first
+static void emit_acc_word_at(uchar off) {
+  if (acc_at == ACC_PEND && !acc_hk && !yah_is(acc_s) &&
+      emit_word_at_zp(acc_s, off)) {
+    lc_acc_said++;
+    return;
+  }
+  acc_need();
+  emit_word_at(off);
+}
+
 // The car / cdr steps on AX: no cons test, nil's car and cdr are the
 // 0s at $00-$03 (ivm-lib.asm _ivmlib_start).
 //   cdr   n steps: 0 car, 1 cdr
 //   n     how many
+//
+// The first step from ACC (emit_acc_word_at: a zp slot used in place).
+// n 0: ACC into AX only
 static void emit_lisp_steps(const uchar *cdr, uchar n) {
   uchar i;
 
-  for (i = 0; i < n; i++) emit_word_at((uchar)(cdr[i] ? JW : 0));
+  if (!n) { acc_need(); return; }
+  emit_acc_word_at((uchar)(cdr[0] ? JW : 0));
+  for (i = 1; i < n; i++) emit_word_at((uchar)(cdr[i] ? JW : 0));
 }
+
+// ACC = r(mem[s], ACC): JT ($FE / $FF) = mem[s] through Y, AX holds
+// ACC, JSR r (ivm-lib: opcons, opnth ...)
+static void emit_jt_call(uchar s, word r) {
+  acc_need();
+  if (is_const(s)) {
+    em2(LDYN, (uchar)const_val(s)); em2(STYZ, tmp1);
+    em2(LDYN, (uchar)(const_val(s) >> 8)); em2(STYZ, (uchar)(tmp1 + 1));
+  } else {
+    emop2(LDY, slotlo(s)); em2(STYZ, tmp1);
+    emop2(LDY, slothi(s)); em2(STYZ, (uchar)(tmp1 + 1));
+  }
+  if (r > lc_libtop) lc_libtop = r;          // the lib the image needs
+  ema(JSR, r);
+  acc_ax();
+}
+
+// nth# nthcdr#: up to this many steps inline (cadr cddr: 12 B a step),
+// more: ivm-lib's _opnthy _opnthcdry (ldy #n, jsr: 5 B)
+#define LISP_INLINE 2
 
 // : nn (: 7# vv), as ivm.c ivm_colon. p: at nn
 static void emit_colon(const uchar *p) {
@@ -2398,7 +2458,6 @@ static void emit_colon(const uchar *p) {
   if (b & 0x80) {
     for (b = (uchar)(b << 1); b & 0x7f; b = (uchar)(b << 1))
       cdr[k++] = (uchar)(b >> 7);
-    acc_need();
     emit_lisp_steps(cdr, k);
     acc_ax();
     return;
@@ -2429,10 +2488,18 @@ static void emit_colon(const uchar *p) {
 
   // nth#: n cdrs then car; nthcdr#: n cdrs (past the end: nil)
   case 4: case 5:
-    for (i = 0; i < n; i++) cdr[i] = 1;
-    cdr[n] = 0;
-    acc_need();
-    emit_lisp_steps(cdr, (uchar)(b >> 4 == 4 ? n + 1 : n));
+    k = (uchar)(b >> 4 == 4 ? n + 1 : n);
+    if (k > LISP_INLINE) {
+      word r = b >> 4 == 4 ? REF(opnthy) : REF(opnthcdry);
+      acc_need();
+      em2(LDYN, n);
+      if (r > lc_libtop) lc_libtop = r;
+      ema(JSR, r);
+    } else {
+      for (i = 0; i < n; i++) cdr[i] = 1;
+      cdr[n] = 0;
+      emit_lisp_steps(cdr, k);
+    }
     acc_ax();
     return;
 
@@ -3325,6 +3392,35 @@ static word ivm_jit1(const uchar *code, word code_len,
       // x 0 name: #TIMED. Host sim: JSR to a trap that prints the cycles
       // since the last one, the name's address after the JSR (0: none;
       // A X Y kept). Else nothing at all
+    #ifdef IVM_LISP
+      // x 32 a / x 33 a: (nth a ACC) (nthcdr a ACC), ivm-lib's _opnth
+      // _opnthcdr: JT = a
+      // x 34 .. x 37: length (a unused) member assoc equal, ivm-lisp.asm
+      if (op == 'x' && p[0] >= XY_LISP) {
+        word r = 0;
+        switch (p[0]) {
+        case XY_NTH:    r = REF(opnth); break;
+        case XY_NTHCDR: r = REF(opnthcdr); break;
+        case XY_LENGTH: r = REF(oplength); break;
+        case XY_MEMBER: r = REF(opmember); break;
+        case XY_ASSOC:  r = REF(opassoc); break;
+        case XY_EQUAL:  r = REF(opequal); break;
+        default:
+          printf("%%JIT: no lisp function %u\n", p[0]);
+          lc_err = 1;
+        }
+        if (p[0] == XY_LENGTH) {
+          acc_need();
+          if (r > lc_libtop) lc_libtop = r;
+          ema(JSR, r);
+          acc_ax();
+        } else
+          emit_jt_call(p[1], r);
+        p += 2;
+        break;
+      }
+    #endif
+
       if (op == 'x' && !p[0]) {
       #ifdef HOSTSIM
         if (!hl_lib) {
@@ -3708,35 +3804,31 @@ static word ivm_jit1(const uchar *code, word code_len,
 
     #ifdef IVM_LISP
     // c vv: ACC = cons(mem[vv], ACC): ivm-lib's _opcons, AX = cdr, the
-    // car in JT ($FE / $FF): through Y, AX holds the cdr
-    case 'c': {
-      uchar s = PAR;
-      word r = REF(opcons);
-      acc_need();
-      if (is_const(s)) {
-        em2(LDYN, (uchar)const_val(s)); em2(STYZ, tmp1);
-        em2(LDYN, (uchar)(const_val(s) >> 8)); em2(STYZ, (uchar)(tmp1 + 1));
-      } else {
-        emop2(LDY, slotlo(s)); em2(STYZ, tmp1);
-        emop2(LDY, slothi(s)); em2(STYZ, (uchar)(tmp1 + 1));
-      }
-      if (r > lc_libtop) lc_libtop = r;          // the lib the image needs
-      ema(JSR, r);
-      acc_ax();
+    // car in JT ($FE / $FF)
+    case 'c':
+      emit_jt_call(PAR, REF(opcons));
       break;
-    }
 
     // d: ACC = cdr(ACC)   D vv: ACC = cdr(mem[vv]). No cons check
     case 'd':
-      acc_need();
-      emit_word_at(JW);
+      emit_acc_word_at(JW);
       acc_ax();
       break;
+
+    // D vv: ACC holds mem[vv] already (S vv before): as d. zp (-z):
+    // through the slot itself
     case 'D': {
       uchar s = PAR;
+      if (acc_s == s && acc_at != ACC_LOST && !acc_hk) {
+        emit_acc_word_at(JW);
+        acc_ax();
+        break;
+      }
       acc_drop();
-      emit_load_slot(s);
-      emit_word_at(JW);
+      if (!emit_word_at_zp(s, JW)) {
+        emit_load_slot(s);
+        emit_word_at(JW);
+      }
       acc_ax();
       break;
     }
@@ -4094,6 +4186,17 @@ char *disasm(char *mc, char *end, char indent) {
   return end;
 }
 
+// (equal a b) on cpu_mem, as ivm-lisp.asm _opequal
+static word sim_equal(word a, word b) {
+  while (a != b) {
+    if ((a & 3) != 3 || (b & 3) != 3) return 0;
+    if (!sim_equal((word)SIM_W(a), (word)SIM_W(b))) return 0;
+    a = (word)SIM_W(a + 2);
+    b = (word)SIM_W(b + 2);
+  }
+  return 1;
+}
+
 static int sim_trap(Cpu6502 *c) {
   word ax = (word)(c->a | (c->x << 8)), jt = (word)SIM_W(0xFE), t;
   int ch;
@@ -4159,6 +4262,29 @@ static int sim_trap(Cpu6502 *c) {
     cpu_mem[t + 2] = (uchar)ax;
     cpu_mem[t + 3] = (uchar)(ax >> 8);
     sim_consy = (uchar)(sim_consy - 4);
+    SIM_AX(c, t);
+    break;
+  // (nth n l) (nthcdr n l): JT = n (y: Y), AX = the list, as ivm-lib.asm
+  // _opnth: past the end nil, nil's cdr the 0s at $02-$03
+  case SIM_opnth: case SIM_opnthy: case SIM_opnthcdr: case SIM_opnthcdry:
+    t = c->pc == SIM_opnthy || c->pc == SIM_opnthcdry ? c->y : jt;
+    while (t--) ax = (word)SIM_W(ax + 2);
+    if (c->pc <= SIM_opnthy) ax = (word)SIM_W(ax);
+    SIM_AX(c, ax);
+    break;
+  // length member assoc: down the conses (ivm-lisp.asm); equal: sim_equal
+  case SIM_oplength: case SIM_opmember: case SIM_opassoc:
+    for (t = 0; (ax & 3) == 3; ax = (word)SIM_W(ax + 2), t++) {
+      word p = (word)SIM_W(ax);
+      if (c->pc == SIM_opmember && p == jt) break;
+      if (c->pc == SIM_opassoc && (p & 3) == 3 && SIM_W(p) == jt) { ax = p; break; }
+    }
+    if (c->pc == SIM_oplength) ax = t;
+    else if ((ax & 3) != 3) ax = 0;
+    SIM_AX(c, ax);
+    break;
+  case SIM_opequal:
+    t = sim_equal(jt, ax);
     SIM_AX(c, t);
     break;
   // strings / memory, their arguments at SIM_ivmlib_args (the JIT put
@@ -4559,6 +4685,14 @@ static const char *arm_lib(uchar op, uchar id) {
   if (op == 'K') return "_opgetchar";
   if (op == 'V') return "_opmove";
   if (op == '$') return "_opstrlen";
+#ifdef IVM_LISP
+  // the lisp lib (nth nthcdr: inline, no routine)
+  if (id >= XY_LENGTH && id <= XY_LAST) {
+    static const char *lisp[] = {
+      "_oplength", "_opmember", "_opassoc", "_opequal" };
+    return lisp[id - XY_LENGTH];
+  }
+#endif
   return id >= 16 && id < 16 + IVM_NLIB ? xy[id - 16] : "_ivmlib_exit";
 }
 
@@ -5276,6 +5410,17 @@ static void arm_lisp_steps(const uchar *cdr, uchar n) {
     arm_em(AR_LDRX0 | (cdr[i] ? AW / 8u : 0u) << 10);
   }
 }
+
+// x 32 / x 33: x0 = (nth x1 x0) / (nthcdr x1 x0), a loop. x1 lost
+//   nth  1: then the car
+static void arm_nth(uchar nth) {
+  arm_em(AR_CBZ | 5u << 5 | 1);                      // cbz x1, done
+  arm_em(AR_CBZ | 4u << 5);                          // cbz x0, done
+  arm_em(AR_LDRX0 | (AW / 8u) << 10);                // ldr x0, [x0, cdr]
+  arm_em(AR_SUBI | 1u << 10 | 1u << 5 | 1);          // sub x1, x1, #1
+  arm_em(AR_B | (-4u & 0x3FFFFFFu));                 // b the cbz x1
+  if (nth) arm_lisp_steps((const uchar *)"\0", 1);
+}
 #endif
 
 // APPLY (e f): the callee's vector at run time. A table after _start
@@ -5283,6 +5428,7 @@ static void arm_lisp_steps(const uchar *cdr, uchar n) {
 // FR_ACC offset in mem[], int32 each
 static unsigned aj_apply_tab;           // 0: no e f
 static unsigned aj_cons;                // c's routine (after _start), 0: no c
+static uchar aj_lisp;                   // lisp ops in it: @ is nil-safe (car)
 #define AR_ADR10   0x1000000Au            // adr x10, rel  (| lo << 29, hi << 5)
 #define AR_AND93F  0x92401529u            // and x9, x9, #0x3f
 #define AR_LDRSW   0xB8A97800u            // ldrsw xd, [xn, x9, lsl #2]  (| n << 5 | d)
@@ -5349,11 +5495,14 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
   aj_lib = lib; aj_libbeg = libbeg;
 
   // does it cons (c)? Then x20 is the cons routine's: 0 at the start
-  aj_cons = 0;
+  // lisp ops in it (c d D : g #)? Then @ is car too (the -O peephole):
+  // nil 0 isn't mapped, so cbz first
+  aj_cons = aj_lisp = 0;
   #ifdef IVM_LISP
   for (i = 0; i < aj_len; i += n) {
     if (!(n = ivm_oplen(aj_code + i))) n = 1;
-    if (aj_code[i] == 'c') { aj_cons = 1; break; }
+    if (aj_code[i] == 'c') aj_cons = 1;
+    if (strchr("cdD:g#", aj_code[i])) aj_lisp = 1;
   }
   #endif
 
@@ -5510,6 +5659,29 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
 
     // x 0 name: #TIMED, nothing here (ACC kept)
     if (op == 'x' && !w) continue;
+
+    #ifdef IVM_LISP
+    // @ vv in lisp code: car of a slot, nil: nil
+    if (op == '@' && aj_lisp) {
+      acc_drop();
+      LD(0, (uchar)w);
+      arm_lisp_steps((const uchar *)"\0", 1);
+      acc_ax();
+      continue;
+    }
+
+    // x 32 a / x 33 a: (nth a ACC) (nthcdr a ACC), a loop. x 34 ..:
+    // the lib's (x0 the list, x1 = a; length: no a)
+    if (op == 'x' && w >= XY_LISP) {
+      acc_need();
+      if (w != XY_LENGTH) LD(1, aj_code[i + 2]);
+      if (w <= XY_NTHCDR) arm_nth(w == XY_NTH);
+      else if (w <= XY_LAST) arm_br(AR_BL, LIB(arm_lib(op, (uchar)w)));
+      else aj_bad = 1;
+      acc_ax();
+      continue;
+    }
+    #endif
 
     // the rules (arm_rules) for the ops they have
     if ((op == 'x' || op == 'y') && (w < 16 || w >= 16 + IVM_NLIB)) { aj_bad = 1; continue; }

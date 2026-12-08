@@ -326,6 +326,23 @@
 
 static word runs = 1;   // -rN
 
+// x / y ids 32..47: the lisp lib (IVM_LISP), in every backend. ACC the
+// list (b), a the other argument:
+// - 32 nth:    x 32 n: ACC = (nth n ACC)
+// - 33 nthcdr: x 33 n: ACC = (nthcdr n ACC)
+// - 34 length: x 34 a: ACC = (length ACC), a unused
+// - 35 member: x 35 i: ACC = (member i ACC)
+// - 36 assoc:  x 36 k: ACC = (assoc k ACC)
+// - 37 equal:  x 37 a: ACC = (equal a ACC)
+#define XY_LISP   32
+#define XY_NTH    32
+#define XY_NTHCDR 33
+#define XY_LENGTH 34
+#define XY_MEMBER 35
+#define XY_ASSOC  36
+#define XY_EQUAL  37
+#define XY_LAST   XY_EQUAL
+
 // x id a / y id a b: the library by vector, id 16 on (0-15 reserved),
 // the C ones (cc65's, the host's libc), called as C does: the arguments
 // in order, the last one ACC (cc65: in AX). ptr: which arguments (bit 0
@@ -667,8 +684,72 @@ ivmvar ivm_cons(ivmvar a, ivmvar d) {
   #define CHKLCONS(c) ((void)0)
 #endif
 
+#if !defined(IVMASM) && !defined(FIXED)
+
+// ivm_nth: (nth n l), (nthcdr n l): n cdrs (past the end: nil), nth its car
+//   id  XY_NTH, XY_NTHCDR
+//   n   how many cdrs
+//   l   the list
+//
+// Returns: the element / the rest
+ivmvar ivm_nth(uchar id, ivmvar n, ivmvar l) {
+  while (n--) {
+    CHKLCONS(l);
+    CHKL(l + sizeof(ivmvar), sizeof(ivmvar));
+    l = *LISP_PTR(l + sizeof(ivmvar));
+  }
+  if (id == XY_NTHCDR) return l;
+
+  CHKLCONS(l);
+  CHKL(l, sizeof(ivmvar));
+  return *LISP_PTR(l);
+}
+
+#define LISP_CONS(c) (((c) & 3) == 3)
+
+// ivm_equal: (equal a b): the same word, or both conses with equal cars
+// and cdrs. The cars by recursion, the cdrs a loop
+static ivmvar ivm_equal(ivmvar a, ivmvar b) {
+  while (a != b) {
+    if (!LISP_CONS(a) || !LISP_CONS(b)) return 0;
+    CHKL(a, 2 * sizeof(ivmvar));
+    CHKL(b, 2 * sizeof(ivmvar));
+    if (!ivm_equal(*LISP_PTR(a), *LISP_PTR(b))) return 0;
+    a = *LISP_PTR(a + sizeof(ivmvar));
+    b = *LISP_PTR(b + sizeof(ivmvar));
+  }
+  return 1;
+}
+
+// ivm_lisp: x id a, the lisp lib (XY_LISP on, as ivm-lisp.asm)
+//   id  XY_NTH .. XY_LAST
+//   a   mem[a]
+//   l   ACC: the list
+//
+// Returns: the new ACC
+ivmvar ivm_lisp(uchar id, ivmvar a, ivmvar l) {
+  ivmvar n = 0, p;
+
+  switch (id) {
+  case XY_NTH: case XY_NTHCDR: return ivm_nth(id, a, l);
+  case XY_EQUAL: return ivm_equal(a, l);
+  }
+
+  // length member assoc: down the list's conses
+  for (; LISP_CONS(l); l = *LISP_PTR(l + sizeof(ivmvar)), n++) {
+    CHKL(l, 2 * sizeof(ivmvar));
+    p = *LISP_PTR(l);
+    if (id == XY_MEMBER && p == a) return l;
+    if (id == XY_ASSOC && LISP_CONS(p)) {
+      CHKL(p, sizeof(ivmvar));
+      if (*LISP_PTR(p) == a) return p;
+    }
+  }
+  return id == XY_LENGTH ? n : 0;
+}
+
 // ivm_colon: the ": nn" ops, see LISP OPS in run_ivm.
-// One for the VMs: ivm-vm.asm and ivm-fixed.asm call it too.
+// The C VM's only: ivm-vm.asm and ivm-fixed.asm have them inline.
 //   bits  nn
 //   acc   ACC
 //   p     mem[vv] of ": 7# vv" (slot-set), else unused
@@ -731,22 +812,8 @@ ivmvar ivm_colon(word bits, ivmvar acc, ivmvar p) {
   case 2: return acc >> n;              // shr#
   case 3: return acc << n;              // shl#
 
-  case 4: // nth#
-  case 5: // nthcdr#
-
-    // cdr down n times (past the end: nil)
-    while (n--) {
-      CHKLCONS(acc);
-      CHKL(acc + sizeof(ivmvar), sizeof(ivmvar));
-      acc = *LISP_PTR(acc + sizeof(ivmvar));
-    }
-
-    if (bits >> 4 == 5) return acc;
-
-    // nth: its car
-    CHKLCONS(acc);
-    CHKL(acc, sizeof(ivmvar));
-    return *LISP_PTR(acc);
+  case 4: return ivm_nth(XY_NTH, n, acc);       // nth#
+  case 5: return ivm_nth(XY_NTHCDR, n, acc);    // nthcdr#
 
   case 6: // slot-get#
     CHKL(acc + n * sizeof(ivmvar), sizeof(ivmvar));
@@ -760,6 +827,8 @@ ivmvar ivm_colon(word bits, ivmvar acc, ivmvar p) {
 
   return acc;
 }
+
+#endif // !IVMASM !FIXED
 
 #endif // IVM_LISP
 
@@ -1913,7 +1982,12 @@ ZL(op_C,   'C')  {
 
 // Memory ops - word raw using variable
 // TODO: consider IVM host car(nil) cdr(nil) and setcar() setcdr()
+// @ vv: lisp (-O peephole: car of a slot): nil's cell is fine, 0 too
+#ifdef IVM_LISP
+ZL(op_at,  '@')  CHKPL(PAR, sizeof(ivmvar)); zp.acc = *LISP_PTR(PAR); goto pnext;
+#else
 ZL(op_at,  '@')  CHKP(PAR, sizeof(ivmvar)); zp.acc = *IVM_PTR(PAR); goto pnext;
+#endif
 ZL(op_bang,'!')  CHKP(PAR, sizeof(ivmvar)); *IVM_PTR(PAR) = zp.acc; goto pnext;
 
 #ifdef IVM_LISP
@@ -1990,8 +2064,13 @@ ZL(op_d,   'd')  CHKCONS(zp.acc);
 //   111 - slot-set vv:  slot[ptr+#] = acc;
  
 
-// : nn (: 7# vv) - ivm_colon()
+// : nn (: 7# vv) - ivm_colon(). add# (1+ 1-) here: no call
 ZL(op_colon,':')
+  if ((*zp.ipc & 0xf0) == 0x10) {
+    uchar n = *zp.ipc & 0xf;
+    zp.acc += n ? n : -1;
+    goto pnext;
+  }
   zp.acc = ivm_colon(*zp.ipc, zp.acc,
                      (*zp.ipc & 0xf0) == 0x70 ? zp.mem[zp.ipc[1]] : 0);
   #ifdef SOFT_HEAP
@@ -2298,7 +2377,17 @@ ZL(op_k,   'k')  {
 
 // library calls (ivm_libv): x id a / y id a b, the last argument in ACC
 // x 0 name: #TIMED, nothing here (the JIT on the host sim times it)
-ZL(op_x,   'x')  if (zp.ipc[0])
+ZL(op_x,   'x')
+                 #ifdef IVM_LISP
+                 if (zp.ipc[0] >= XY_LISP) {
+                   zp.acc = ivm_lisp(zp.ipc[0], zp.mem[zp.ipc[1]], zp.acc);
+                   #ifdef SOFT_HEAP
+                     if (ivm_bad) { ivm_bad = 0; goto badptr; }
+                   #endif
+                   zp.ipc += 2; goto xnext;
+                 }
+                 #endif
+                 if (zp.ipc[0])
                    zp.acc = ivm_lib(IVM_MEM, zp.ipc[0], zp.mem[zp.ipc[1]],
                                     zp.acc, 0);
                  zp.ipc += 2; goto xnext;

@@ -61,6 +61,7 @@
 	.global _opmul, _opdiv, _opmod, _opputnum
 	.global _opmalloc, _opfree, _opmemset, _opmemset_adr
 	.global _opmove, _opstrlen, _opstrcmp, _opstrncmp, _opmemcmp
+	.global _oplength, _opmember, _opassoc, _opequal
 	.global _opstrchr, _opmemchr, _opstrcpy, _opstrncpy, _opwrite
 
 	.text
@@ -493,6 +494,87 @@ _opdiv:
 	ret
 _opmod:
 	ret
+
+// =====================================================================
+// The lisp lib, x 34 .. x 37 (ivm.c XY_LISP, as ivm-lisp.asm): X0 = ACC
+// (the list / b), X1 = the argument. X0 = the result. X2 X3 lost.
+// Each routine its own unit (mklib): an image packs only those it calls.
+// nil is 0, t 1, a cons ends in %11: car [x], cdr [x, #8]. No load
+// from nil (0 isn't mapped): every cell tested first
+// =====================================================================
+
+// _oplength: X0 = the list -> X0 = its conses (a non-cons: the end)
+_oplength:
+	mov	x1, x0
+	mov	x0, #0
+1:	and	x2, x1, #3
+	cmp	x2, #3
+	b.ne	2f
+	ldr	x1, [x1, #8]
+	add	x0, x0, #1
+	b	1b
+2:	ret
+
+// _opmember: X0 = the list, X1 = the item -> X0 = the tail at it, nil
+_opmember:
+1:	and	x2, x0, #3
+	cmp	x2, #3
+	b.ne	9f
+	ldr	x2, [x0]
+	cmp	x2, x1
+	b.eq	8f
+	ldr	x0, [x0, #8]
+	b	1b
+9:	mov	x0, #0
+8:	ret
+
+// _opassoc: X0 = the alist, X1 = the key -> X0 = the pair, nil. An
+// element not a cons: skipped
+_opassoc:
+1:	and	x2, x0, #3
+	cmp	x2, #3
+	b.ne	9f
+	ldr	x3, [x0]
+	and	x2, x3, #3
+	cmp	x2, #3
+	b.ne	2f
+	ldr	x2, [x3]
+	cmp	x2, x1
+	b.eq	8f
+2:	ldr	x0, [x0, #8]
+	b	1b
+8:	mov	x0, x3
+	ret
+9:	mov	x0, #0
+	ret
+
+// _opequal: X0 = b, X1 = a -> X0 = t (1) if the same tree, else nil.
+// The cars by recursion (16 bytes of stack a level), the cdrs a loop
+_opequal:
+	stp	x29, x30, [sp, #-16]!
+1:	cmp	x0, x1
+	b.eq	8f
+	and	x2, x0, x1
+	and	x2, x2, #3
+	cmp	x2, #3
+	b.ne	9f
+	stp	x0, x1, [sp, #-16]!
+	ldr	x0, [x0]
+	ldr	x1, [x1]
+	bl	_opequal
+	mov	x2, x0
+	ldp	x0, x1, [sp], #16
+	cbz	x2, 9f
+	ldr	x0, [x0, #8]
+	ldr	x1, [x1, #8]
+	b	1b
+8:	mov	x0, #1
+	ldp	x29, x30, [sp], #16
+	ret
+9:	mov	x0, #0
+	ldp	x29, x30, [sp], #16
+	ret
+
 
 // =====================================================================
 // Data the 6502 library exports (stubs so symbols resolve)

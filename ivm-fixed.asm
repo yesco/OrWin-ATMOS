@@ -37,7 +37,12 @@ IVM_LISP = 1
 .endif
 IVMVAR  = 2                             ; sizeof(ivmvar)
 .ifdef IVM_LISP
-.import         _ivm_cons, _ivm_colon
+;;; x / y ids 32..47: the lisp lib (ivm.c XY_LISP)
+XY_LISP   = 32
+XY_NTHCDR = 33
+XY_LENGTH = 34
+XY_LAST   = 37                          ; equal
+.import         _ivm_cons
 .endif
 
 FR_RET  = 0
@@ -70,6 +75,12 @@ tail_pfp: .res 1
 tail_src: .res 1
 tail_dst: .res 1
 tail_cnt: .res 1
+
+;;; the lisp lib's zero page (ivm-lisp.asm): tmp, and op_T's (free
+;;; outside it)
+LK = tmp_lo
+LA = tail_nn
+LB = tail_nfp
 
 .code
 .export _IVM_ASM_START
@@ -982,21 +993,23 @@ op_g:   lda     _ivm_acc
 :       iny                         ; a cons: past oo
         NEXT
 
-;;; : nn: ACC = C..R of ACC inline (nn bit 7: its steps from bit 6, 0 car
-;;; 1 cdr, then a 1), the other : nn / : 7# vv: ivm_colon(nn, ACC,
-;;; mem[vv]) (ivm.c). nil's car / cdr: $00-$03 are 0s
+;;; : nn (: 7# vv) - the lisp ops, inline. As ivm.c ivm_colon.
+;;;
+;;;   nn  bit 7: C..R, its steps from bit 6 (0 car, 1 cdr), then a 1
+;;;       else the op in the top nibble, n in the low one:
+;;;       0# nothing, 1# add, 2# shr, 3# shl, 4# nth, 5# nthcdr,
+;;;       6# slot-get, 7# slot-set
+;;;   vv  slot-set's pointer, mem[vv]
+;;;
+;;; nil's car / cdr: $00-$03 are 0s, no cons test.
 op_colon:
         sty     savey
         lda     (_ivm_ipc),y            ; nn
-        bpl     colon_c
+        bpl     colon_ops
 
-        ;; swpi = the steps (bit 7 next), tmp = ACC
+        ;; swpi = the steps (bit 7 next), walk ACC in place
         asl     a
         sta     swpi
-        lda     _ivm_acc
-        sta     tmp_lo
-        lda     _ivm_acc+1
-        sta     tmp_hi
 
         ;; a step: C = car 0 / cdr 1, none left but the 1: done
 cxr_step:
@@ -1005,56 +1018,208 @@ cxr_step:
         ldy     #0
         bcc     :+
         ldy     #IVMVAR
-:       lda     (tmp_lo),y
+:       lda     (_ivm_acc),y
         tax
         iny
-        lda     (tmp_lo),y
-        sta     tmp_hi
-        stx     tmp_lo
+        lda     (_ivm_acc),y
+        sta     _ivm_acc+1              ; hi first: lo still read via ACC
+        stx     _ivm_acc
         jmp     cxr_step
 
 cxr_done:
-        lda     tmp_lo
+        jmp     pnext
+
+        ;; 0#: nothing. add# first (1+ 1-): + n, 0: - 1
+colon_ops:
+        cmp     #$10
+        bcc     colon_next
+        cmp     #$20
+        bcs     colon_more
+        and     #$0F
+        beq     colon_dec
+        clc
+        adc     _ivm_acc
+        sta     _ivm_acc
+        bcc     colon_next
+        inc     _ivm_acc+1
+colon_next:
+        jmp     pnext
+colon_dec:
+        lda     _ivm_acc
+        bne     :+
+        dec     _ivm_acc+1
+:       dec     _ivm_acc
+        jmp     pnext
+
+        ;; the rest: nn's top nibble picks the op, X = n (the low one)
+colon_more:
+        and     #$0F
+        tax
+        lda     (_ivm_ipc),y
+        lsr     a
+        lsr     a
+        lsr     a
+        lsr     a
+        cmp     #4
+        bcs     colon_list
+
+        ;; shr# shl#: n times (C: 1 shl)
+        lsr     a
+        txa
+        beq     colon_next
+        bcs     colon_shl
+colon_shr:
+        lsr     _ivm_acc+1
+        ror     _ivm_acc
+        dex
+        bne     colon_shr
+        jmp     pnext
+colon_shl:
+        asl     _ivm_acc
+        rol     _ivm_acc+1
+        dex
+        bne     colon_shl
+        jmp     pnext
+
+colon_list:
+        cmp     #6
+        bcs     colon_slot
+
+        ;; nth# nthcdr#: n cdrs (C kept: 1 nthcdr), then nth's car.
+        ;; Past the end: nil, its cdr is the 0s at $02-$03
+        lsr     a
+        lda     #1
+        sta     swpi
+
+        ;; x 32 / x 33 come in here too: X = n's low byte, swpi = its
+        ;; high byte + 1
+colon_nth:
+        txa
+        beq     colon_outer
+colon_cdr:
+        ldy     #IVMVAR+1
+        lda     (_ivm_acc),y
+        sta     tmp_hi
+        dey
+        lda     (_ivm_acc),y
         sta     _ivm_acc
         lda     tmp_hi
         sta     _ivm_acc+1
+        dex
+        bne     colon_cdr
+colon_outer:
+        dec     swpi
+        bne     colon_cdr
+colon_car:
+        bcs     colon_next
+        ldy     #0
+        lda     (_ivm_acc),y
+        tax
+        iny
+        lda     (_ivm_acc),y
+        sta     _ivm_acc+1
+        stx     _ivm_acc
         jmp     pnext
 
-        ;; the rest: the C helper
-colon_c:
-        ldx     #0
-        jsr     pushax
-        lda     _ivm_acc
-        ldx     _ivm_acc+1
-        jsr     pushax
-        ldy     savey
-        lda     (_ivm_ipc),y
-        and     #$F0
-        cmp     #$70                ; slot-set: vv
-        bne     @nop
-        inc     savey               ; pnext: past vv too
+        ;; slot-get#: ACC = the word n of ACC
+colon_slot:
+        lsr     a
+        bcs     colon_set
+        txa
+        asl     a
+        tay
+        lda     (_ivm_acc),y
+        tax
+        iny
+        lda     (_ivm_acc),y
+        sta     _ivm_acc+1
+        stx     _ivm_acc
+        jmp     pnext
+
+        ;; slot-set# vv: the word n of mem[vv] = ACC (kept), pnext past vv
+colon_set:
+        txa
+        asl     a
+        sta     swpi
+        inc     savey
         iny
         lda     (_ivm_ipc),y
         tay
         lda     MEM_LO_BASE,y
-        ldx     MEM_HI_BASE,y
-        jmp     @call
-@nop:   lda     #0
-        tax
-@call:  jsr     _ivm_colon
-        sta     _ivm_acc
-        stx     _ivm_acc+1
+        sta     tmp_lo
+        lda     MEM_HI_BASE,y
+        sta     tmp_hi
+        ldy     swpi
+        lda     _ivm_acc
+        sta     (tmp_lo),y
+        iny
+        lda     _ivm_acc+1
+        sta     (tmp_lo),y
         jmp     pnext
 .endif
 
-;;; x 0 name: #TIMED, nothing here (ACC kept). Other x: not ported
+;;; x 0 name: #TIMED, nothing here (ACC kept)
+;;; x 32 a / x 33 a: nth / nthcdr, n = mem[a], into the : loop
+;;; (C: 1 nthcdr). pnext: past a
+;;; Other x: not ported
 op_x:
         lda     (_ivm_ipc),y
-        beq     :+
+        beq     x_timed
+.ifdef IVM_LISP
+        cmp     #XY_LISP
+        bcc     x_bad
+        cmp     #XY_NTHCDR+1
+        bcs     x_lib
+        lsr     a
+        iny
+        sty     savey
+        lda     (_ivm_ipc),y
+        tay
+        lda     MEM_LO_BASE,y
+        ldx     MEM_HI_BASE,y
+        inx
+        stx     swpi
+        tax
+        jmp     colon_nth
+
+;;; x 34 a .. x 37 a: length member assoc equal (ivm-lisp.asm), LK = mem[a],
+;;; AX = ACC. pnext: past a
+x_lib:  cmp     #XY_LAST+1
+        bcc     :+
         jmp     op_bad
-:       iny                         ; past 0 and the name's slot
+:       sbc     #XY_LENGTH-1            ;; C 0: - 1 more
+        asl     a
+        tax
+        lda     x_libv,x
+        sta     x_jmp+1
+        lda     x_libv+1,x
+        sta     x_jmp+2
+        iny
+        sty     savey
+        lda     (_ivm_ipc),y
+        tay
+        lda     MEM_LO_BASE,y
+        sta     LK
+        lda     MEM_HI_BASE,y
+        sta     LK+1
+        lda     _ivm_acc
+        ldx     _ivm_acc+1
+        jsr     x_jmp
+        sta     _ivm_acc
+        stx     _ivm_acc+1
+        jmp     pnext
+x_jmp:  jmp     $FFFF                   ;; patched: the routine
+x_libv: .word   _oplength, _opmember, _opassoc, _opequal
+.endif
+x_bad:  jmp     op_bad
+x_timed:
+        iny                         ; past 0 and the name's slot
         iny
         NEXT
+
+.ifdef IVM_LISP
+.include "ivm-lisp.asm"
+.endif
 
 ;;; "  print string at ipc until 0
 op_str:

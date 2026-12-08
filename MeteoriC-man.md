@@ -43,6 +43,7 @@
   - [What a feature costs](#what-a-feature-costs)
   - [Tips](#tips)
 - [Optimizations](#optimizations)
+  - [ARM register allocation (`-Or`, ptest's `arm-Or`)](#arm-register-allocation--or-ptests-arm-or)
   - [Unused functions optimizations (`gen_drop_unused`, under `-O`)](#unused-functions-optimizations-gen_drop_unused-under--o)
 - [Not supported: a summary](#not-supported-a-summary)
 
@@ -1259,6 +1260,55 @@ built, `-DIVM_OPT`), value numbering 2.1 KB, CSE 3.5 KB (not built,
 
 - Array lookup/setting; addopts to size of indexing variable, size of
   array, constant index, constant pointer/array, setting constant value.
+
+### ARM register allocation (`-Or`, ptest's `arm-Or`)
+
+The hottest 16 slots live in ARM registers, for the whole program.
+`ivm-jit.x -Or` uses all 16, `-OrN` the first N. Plain `arm` has
+none: every slot is a load / store on `x19` (mem[]).
+
+Why whole program is safe: slot numbers are already placed by the
+call tree (frames live at the same time don't overlap). So a register
+per slot number is as safe as the memory slot, nothing is saved around
+a call.
+
+**Scoring** (pass 0, `arm_score`):
+
+- Every load and store of a slot, in any form, adds 20^loop depth x
+  its function's weight.
+- Loop depth: from the backward jumps (`arm_scan`). Everything between
+  a jump back and its target is one deeper (at most 7). So a loop's
+  variable, its limit and its body all score as loop code.
+- A function's weight: 1 + the sum of its call sites, each its
+  caller's weight x 20^depth of the call. From `main` down, 8 rounds
+  (recursion: capped at 1e15).
+- So a call inside a double loop multiplies the callee by 400.
+
+**Allocation** (`arm_pick`, before pass 1):
+
+- Greedy: the best scored slot gets the next register, 16 rounds.
+- The registers, in order: x21-x28, x13-x17, x5-x7. Not used: x0-x4
+  and x8-x12 (the lib's), x19 (mem[]), x20 (the cons routine).
+- Not mapped:
+  - a slot whose address is taken (`` ` ``): it must stay in mem[]
+  - a number constant: already an immediate. Only if it's built
+    (`movz`) inside a loop (a score of 20 up), then loaded once.
+- `_start` loads the registers' start values (the slot's initial
+  value, a const's value), then calls `main`.
+
+**Code** (pass 1):
+
+- A mapped slot is used in place, as an operand: `add x0, x0, x21`,
+  `cmp x0, x22`, `ldr x0, [x23, x21, lsl #3]`.
+- `I J H U` add to the register itself. The `n` loop step is
+  `add x0, x21, #1; mov x21, x0; cmp`, no memory access.
+- `R` saves and restores its frame through the same helpers
+  (`arm_rsave`), so the registers holding that frame come back after
+  the call.
+- A loop head is aligned to 16 bytes (nops, run once on the way in).
+  Then a loop's speed doesn't depend on where it lands. Without
+  registers (plain `arm`) the loops wait on memory: aligning showed
+  nothing there.
 
 
 ### Unused functions optimizations (`gen_drop_unused`, under `-O`)
