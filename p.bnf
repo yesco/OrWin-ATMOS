@@ -1,0 +1,259 @@
+# -- BNF for Pascal -> IVM engine (the same one as c.bnf, b.bnf, l.bnf)
+#
+#   ./tc prog          (./mc prog.p)
+#   ./parse.x -O p.bnf prog.p
+#
+# Values are 16 bit words, UNSIGNED (Pascal's integer: signed). Keywords
+# match in any case. Define before use (no forward).
+#
+# Top:    program NAME;   uses ...;   (skipped)
+#         const N = 10; M = N * 2;     (constant expressions)
+#         var a, b: integer; c: char; p: ^integer;
+#             v: array[0..N] of integer; s: array[1..9] of char;
+#         procedure p(a, b: integer; c: char); var ...; begin ... end;
+#         function f(n: integer): integer; ... f := n ...;
+#         begin ... end.              (the program: main)
+# Types:  integer word cardinal smallint boolean: 16 bit; char byte: 8
+#         (an array of boolean: bytes)
+#         ^T a pointer; array[lo..hi] of T: hi + 1 elements, a[i] at i
+#         (lo not subtracted: 1..9 leaves element 0 unused)
+# Stmts:  := begin end  if then else  while do  repeat until
+#         for := to / downto do  break continue  exit(v) exit
+#         write writeln (strings ' or ", numbers, char, char arrays)
+#         read(c)  inc dec  new dispose getmem freemem  poke doke
+# Expr:   * div mod and shl shr, + - or xor, = <> < <= > >=  not  -
+#         Left to right: a + b * c is an ERROR, write a + (b * c)
+#         / is div (no reals)
+#         and or xor: bitwise (booleans 0 / 1: logical). not: logical
+#         true false nil  chr ord succ pred odd sqr  peek deek  p^ a[i]
+# Not:    records, sets, case, var params, nested procedures, strings
+#         (string), real, with, goto, forward, typed constants
+#
+# Rules:
+#   P top  N consts  V var section  v one declaration  m names  q word type
+#   Y if / while with compare-and-branch
+#   F function / procedure  a A g l params  H locals  B begin end
+#   C statements  K statement  M assignment, call  W J write args
+#   E expr  R operand with code  S simple (slot)  O operators
+#   x w: right side of a compare  Z call args  y h constant expressions
+
+#= { }
+#= (* *)
+#= //
+
+# - Top
+P=program \*;\o\<
+|uses \*;\o\<
+|const $N\o\<
+|var $V\o\<
+|$F\o\<
+|begin\f:main\o\{\r$C end.\}[Q]\o\<
+|
+
+# constants: N = E; ...
+N=\'w\+=$y\c[\g];\<|
+
+# a constant expression, and the same + 1 (an array's size: hi + 1)
+y=[\m]$E\=!
+h=[\m]$E\#0001[+\2]\=!
+
+# - Declarations (the type is last: an alt per type, the names undone
+#   when it does not match)
+V=$v;\<|
+v=\'c$m:char|\'c$m:byte
+|\'C$m:^char|\'C$m:^byte|\'W$m:^$q
+# arrays: the element type a literal (a rule's result would be a third
+#   capture: \@ would take it for an array of structs)
+|\'c\+:packed array\[\*..$h\]of char\@|\'c\+:packed array\[\*..$h\]of byte\@
+|\'c\+:packed array\[\*..$h\]of boolean\@
+|\'c\+:array\[\*..$h\]of char\@|\'c\+:array\[\*..$h\]of byte\@
+|\'c\+:array\[\*..$h\]of boolean\@
+|\'w\+:array\[\*..$h\]of integer\@|\'w\+:array\[\*..$h\]of word\@
+|\'w\+:array\[\*..$h\]of cardinal\@|\'w\+:array\[\*..$h\]of smallint\@
+|\'w$m:$q
+m=\+,\<|\+
+# 16 bit (boolean too: it prints as 1 / 0), 8 bit
+q=integer|word|cardinal|smallint|boolean
+r=char|byte
+
+# - Procedures, functions. A function's name is its result cell (f := v),
+#   loaded at its end (capture 1: \f)
+F=function \o\f\{$a\r:$T;$H$B;\}[L\1X]\o
+|procedure \o\f\{$a\r;$H$B;\}[X]\o
+T=$q|$r|^$q|^$r
+a=()|($A)|
+A=$g;\<|$g
+g=\'c$l:$r|\'C$l:^$r|\'W$l:^$q|\'w$l:$q
+l=\p,\<|\p
+H=var $V|
+
+# - Blocks
+B=begin $C end
+C=;\<|$K\<|
+
+# - Statements
+K=$Y
+|$B
+|if $E then[?G\x] $K else[_\x\w\y] $K[\y]
+|if $E then[?G\x] $K[\y]
+|while [\(\m]$E do[?G\x] $K[\-B\z\y\)]
+|repeat [\(\m]$C until[\-]$E[??G\xB\z\y\)]
+# memset: for i := 0 to n do a[i] := v   (ACC = n + 1; m ptr val)
+#   a char array: any v; a word array: 0 only (2 bytes an element)
+#   captures: 1=i 2=E 3=a 4=i 5=v 6=const 1 (7=const 2)
+|for \i:=0 to $E do \i\?\C\[\1\]:=\d\#0001[+\6m\3\5]
+|for \i:=0 to $E do \i\?\C\[\1\]:=true\#0001\#0001[+\6m\3\5]
+|for \i:=0 to $E do \i\?\C\[\1\]:=false\#0000\#0001[+\6m\3\5]
+|for \i:=0 to $E do \i\?\W\[\1\]:=0\#0000\#0001\#0002[+\6*\7m\3\5]
+# for: t i limit exit (i <= limit), body, n: i++ and back
+#   captures: 1=i 2=E 3=E 4=the limit
+|for \i:=$E[\(S\1] to $E[S\t] do[\mt\1\4\x] $K[\-n\z\y\)]
+# downto: out when i < limit, after the body when i = limit (no wrap)
+|for \i:=$E[\(S\1] downto $E[S\t] do[\mL\1<\4??G\x] $K[\-L\1=\4??G\xJ\1B\z\y\y\)]
+|break[_\/]
+|continue[_\~]
+|exit($E)[X]
+|exit[Q]
+|writeln($W[N]
+|writeln()[N]
+|writeln[N]
+|write($W
+|read(\i\?c)[Ks\1]
+|read(\i)[KS\1]
+|inc(\i\?c)[i\1]
+|dec(\i\?c)[j\1]
+|inc(\i)[I\1]
+|dec(\i)[J\1]
+|inc(\i,$E)[+\1S\1]
+|dec(\i,$E)[S\tL\1-\3S\1]
+|new(\i\?\C)\#0001[L\2M\1]
+|new(\i)\#0002[L\2M\1]
+|getmem(\i,$E)[M\1]
+|setlength(\i,$E)\#0002[*\3M\1]
+|dispose(\i)
+|freemem(\i)
+|poke($E[S\j],$E)[w\2]
+|doke($E[S\j],$E)[!\2]
+|$M
+
+# if / while (l OP r), both simple: t / u, compare-and-branch in one op
+#   (t: l <= r, u: l < r; > >= swap them). As c.bnf
+Y=if $S<=$S then[t\1\2\x] $K else[_\x\w\y] $K[\y]
+|if $S<=$S then[t\1\2\x] $K[\y]
+|if $S>=$S then[t\2\1\x] $K else[_\x\w\y] $K[\y]
+|if $S>=$S then[t\2\1\x] $K[\y]
+|if $S<$S then[u\1\2\x] $K else[_\x\w\y] $K[\y]
+|if $S<$S then[u\1\2\x] $K[\y]
+|if $S>$S then[u\2\1\x] $K else[_\x\w\y] $K[\y]
+|if $S>$S then[u\2\1\x] $K[\y]
+|while [\(\m]$S<=$S do[t\1\2\x] $K[\-B\z\y\)]
+|while [\(\m]$S>=$S do[t\2\1\x] $K[\-B\z\y\)]
+|while [\(\m]$S<$S do[u\1\2\x] $K[\-B\z\y\)]
+|while [\(\m]$S>$S do[u\2\1\x] $K[\-B\z\y\)]
+
+# write args, each with its , or ) (a rule that returned is not tried
+#   again: "c + 1" must not stop at c): a string, a char (variable, array
+#   element, chr), a char array (its text), else a number
+W=\s,[\l1P]\<|\s)[\l1P]
+|\i\?c,[\l1E]\<|\i\?c)[\l1E]
+|\i\?\C,[\l1P]\<|\i\?\C)[\l1P]
+|\i\?\C\[$E[S\j]\],[\[\1\3E]\<|\i\?\C\[$E[S\j]\])[\[\1\3E]
+|chr($E),[E]\<|chr($E))[E]
+|$E,[.]\<|$E)[.]
+
+# - Assignment, a procedure call
+#   a[i] := E   captures: 1=a 2=i (3: a temp) then E
+M=\i\?c:=$E[s\1]
+|\i:=$E[S\1]
+|\i\?\C\[$S\]:=$E[\]\1\2]
+|\i\?\W\[$S\]:=$E[)\1\2]
+|\i\?\C\[$E[S\j]\]:=$E[\]\1\3]
+|\i\?\W\[$E[S\j]\]:=$E[)\1\3]
+|\i\?\C^:=$E[w\1]
+|\i^:=$E[!\1]
+|\h\i($Z)[\v]
+|\h\i[\v]
+
+# - Expressions
+E=$R$O|$S[\l1]$O
+
+# a call; a function without ( ): called too (in itself: a recursion)
+R=\h\i($Z)[\v]
+|\h\i[\v]
+|\i\?\C\[$S\][\[\1\2]
+|\i\?\W\[$S\][(\1\2]
+|\i\?\C\[$E[S\j]\][\[\1\3]
+|\i\?\W\[$E[S\j]\][(\1\3]
+|\i\?\C^[r\1]
+|\i^[@\1]
+|($E)
+|not $R[?]
+|not $S[\l1?]
+|-$R[S\t]\#0000[L\3-\2]
+|-$S\#0000[L\2-\1]
+|chr($E)
+|ord($E)
+|succ($E)\#0001[+\2]
+|pred($E)\#0001[-\2]
+|odd($E)\#0001[&\2]
+|sqr($E)[S\t*\2]
+|sizeof($T)\#0002[\l2]
+|sizeof(\i\?c)\#0001[\l2]
+|sizeof(\i)\#0002[\l2]
+|peek($E[S\j])[r\2]
+|deek($E[S\j])[@\2]
+
+S=\d|\s|\i|true\#0001|false\#0000|nil\#0000
+
+Z=$E,[S\k]\<|$E|
+
+# Left to right, only the same or a looser level may follow (as c.bnf).
+#   The levels: * div mod and shl shr, + - or xor, the compares
+O=
+|\>* [S\j]$R[*\a1]\<
+|div [S\j]$R[S\tL\a1/\a3]\<
+|/ [S\j]$R[S\tL\a1/\a3]\<
+|mod [S\j]$R[S\tL\a1%\a3]\<
+|and [S\j]$R[&\a1]\<
+|shl [S\j]$R[S\tL\a1\{\a3]\<
+|shr [S\j]$R[S\tL\a1\}\a3]\<
+|* $S[*\a1]\<
+|div $S[/\a1]\<
+|/ $S[/\a1]\<
+|mod $S[%\a1]\<
+|and $S[&\a1]\<
+|shl $S[\{\a1]\<
+|shr $S[\}\a1]\<
+|\>+ [S\j]$R[+\a1]\<
+|- [S\j]$R[S\tL\a1-\a3]\<
+|or [S\j]$R[|\a1]\<
+|xor [S\j]$R[^\a1]\<
+|+ $S[+\a1]\<
+|- $S[-\a1]\<
+|or $S[|\a1]\<
+|xor $S[^\a1]\<
+|\><=[S\j]$x[<\a1?]\<
+|>=[S\j]$x[>\a1?]\<
+|<>[S\j]$x[=\a1?]\<
+|< [S\j]$x[>\a1]\<
+|> [S\j]$x[<\a1]\<
+|=[S\j]$x[=\a1]\<
+|
+
+# the right side of a compare: arithmetic, its own levels
+x=$R$w|$S[\l1]$w
+w=
+|\>* [S\j]$R[*\a1]\<
+|div [S\j]$R[S\tL\a1/\a3]\<
+|/ [S\j]$R[S\tL\a1/\a3]\<
+|mod [S\j]$R[S\tL\a1%\a3]\<
+|* $S[*\a1]\<
+|div $S[/\a1]\<
+|/ $S[/\a1]\<
+|mod $S[%\a1]\<
+|\>+ [S\j]$R[+\a1]\<
+|- [S\j]$R[S\tL\a1-\a3]\<
+|+ $S[+\a1]\<
+|- $S[-\a1]\<
+|
+.

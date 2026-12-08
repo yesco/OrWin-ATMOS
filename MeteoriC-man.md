@@ -43,9 +43,16 @@
 - [Binary size: the runtime library](#binary-size-the-runtime-library)
   - [What a feature costs](#what-a-feature-costs)
   - [Tips](#tips)
-- [Pascal (`tpi.bnf`)](#pascal-tpibnf)
-- [Lisp (`l.bnf`)](#lisp-lbnf)
+- [Pascal (`p.bnf`)](#pascal-pbnf)
   - [A program](#a-program)
+  - [Types](#types-1)
+  - [Statements and expressions](#statements-and-expressions)
+  - [Silent differences to Pascal](#silent-differences-to-pascal)
+  - [Errors](#errors-1)
+  - [Pascal forms, A to Z](#pascal-forms-a-to-z)
+  - [Pascal: what is done, what is not](#pascal-what-is-done-what-is-not)
+- [Lisp (`l.bnf`)](#lisp-lbnf)
+  - [A program](#a-program-1)
   - [Values and types](#values-and-types)
   - [Control](#control)
   - [Variables, assignment](#variables-assignment)
@@ -54,7 +61,7 @@
   - [Lists](#lists)
   - [Memory, input, output](#memory-input-output)
   - [Silent differences to Common Lisp](#silent-differences-to-common-lisp)
-  - [Errors](#errors-1)
+  - [Errors](#errors-2)
   - [All forms, A to Z](#all-forms-a-to-z)
 - [Optimizations](#optimizations)
   - [ARM register allocation (`-Or`, ptest's `arm-Or`)](#arm-register-allocation--or-ptests-arm-or)
@@ -73,7 +80,7 @@ whatever the grammar describes:
 
 - `c.bnf`: a limited, but growing, subset of C (most of this manual)
 - `l.bnf`: a small, statically typed Lisp (see [Lisp](#lisp-lbnf))
-- `tpi.bnf`: a small Pascal, outdated (see [Pascal](#pascal-tpibnf))
+- `p.bnf`: a small Pascal (see [Pascal](#pascal-pbnf))
 
 It is part of the OrWin-ATMOS project, where it's used to run several
 cooperative programs at the same time on a virtual machine (VM). This
@@ -1297,88 +1304,261 @@ brings into the image:
   loops' branches across a page).
 
 
-## Pascal (`tpi.bnf`)
+## Pascal (`p.bnf`)
 
-**NOTE: outdated, and broken today.** `tpi.bnf` was written early
-(TinyPascal, `tpi.c`'s grammar), before the engine wrote a rule's
-use as `$E` (as `c.bnf` and `l.bnf` do now). It still writes `DB`,
-`E[..]`, so even `program t; begin end.` is rejected. Its tests
-([`test.p`](test.p), [`test-pointers.p`](test-pointers.p)) don't
-compile. TODO: bring it up to date (TODO.md).
+The same engine with a Pascal grammar: `p.bnf` turns a `.p` file into
+the same `.ivm` bytecode, on all the backends. A limited, but growing,
+subset of Pascal, compiled like the C subset: unsigned 16 bit words,
+fixed frames, no run-time types. What is there, and the common Pascal
+words that are not (yet): [Pascal forms, A to Z](#pascal-forms-a-to-z),
+and the checklist after it.
 
-    ./tc prog          builds parse.x, runs parse.x -O -v tpi.bnf prog.p
-    parse.x [-O] [-v ...] tpi.bnf prog.p
+    ./tc prog          builds parse.x, runs parse.x -O -v p.bnf prog.p
+    ./mc prog.p        the same
+    parse.x [-O] [-v ...] p.bnf prog.p
 
-What it was, from [`test.p`](test.p):
+`./ptest NAME.p` runs a `test-NAME.p` on all backends. The byte sieve
+([`test-byte-sieve-prime.p`](test-byte-sieve-prime.p)) is as fast as
+its C version, in fewer bytes:
+
+| sieve                     | bytecode |    VM ops | zsim cycles |
+| ------------------------- | -------: | --------: | ----------: |
+| `test-byte-sieve-prime.c` |     92 B | 1,166,673 |  13,336,864 |
+| `test-byte-sieve-prime.p` |     74 B | 1,166,716 |  12,416,978 |
+
+The old grammar, `tpi.bnf` (TinyPascal), is still there but outdated:
+it was written before a rule's use became `$E`, and parses nothing.
+
+Examples (each line's output is checked, [`./run.sh`](Tests/Compiler/run.sh) in
+[`Tests/Compiler/`](Tests/Compiler/)):
+
+- [`man-pascal.p`](Tests/Compiler/man-pascal.p): the examples of this section
+- [`man-pascal-quirks.p`](Tests/Compiler/man-pascal-quirks.p): the silent differences to Free Pascal
+- [`man-pascal-err.p`](Tests/Compiler/man-pascal-err.p): what is rejected (records, `case`, `var` parameters ...)
+- the ptest tests [`test-pascal.p`](test-pascal.p), [`test-byte-sieve-prime.p`](test-byte-sieve-prime.p), [`test-pointers.p`](test-pointers.p)
+
+
+### A program
 
 ```pascal
-program Showcase;
+program demo;
 
-function Two(a : integer; b : integer) : integer;
-begin
-   Two := a + b;                     { the result: assign the name }
-end;
+const
+  N = 5;
 
 var
-   i : integer;
+  i, total: integer;
+  c: char;
+  squares: array[0..N] of integer;
+
+function fac(n: integer): integer;
+begin
+  if n <= 1 then fac := 1 else fac := n * fac(n - 1)
+end;
+
+procedure say(s: integer; c: char);
+begin
+  write(s); write(c); writeln
+end;
 
 begin
-   writeln("Two: ", Two(3, 4));      { strings in " " }
-   for i := 1 to 10 do
-      write(i, " ");
-   writeln();
+  writeln(fac(5));                     { 120 }
+  say(42, '!');                        { 42! }
+  for i := 0 to N do squares[i] := i * i;
+  writeln(squares[N]);                 { 25 }
+  writeln('it''s ', 'done')            { it's done }
 end.
 ```
 
-The grammar's features, and what C can do that it can't (yet):
+- `program NAME;` and `uses ...;` are skipped. The program's
+  `begin ... end.` is its `main`.
+- `const`, `var`, `procedure`, `function` in any order, any number of
+  times; a name is **defined before it is used** (no `forward`).
+- A function's result: assign its name (`fac := 1`). Its name in an
+  expression is a call, with or without `( )` (in itself: a recursion).
+- Comments: `{ }`, `(* *)`, `//`. Keywords in any case.
+
+
+### Types
+
+| Pascal                                 | here                                         |
+| -------------------------------------- | -------------------------------------------- |
+| `integer` `word` `cardinal` `smallint` | 16 bit, **unsigned** (`integer` too)         |
+| `boolean`                              | 16 bit: `true` 1, `false` 0, prints 1 / 0    |
+| `char` `byte`                          | 8 bit                                        |
+| `^integer` `^char` ...                 | pointers: `p^`, `new(p)`                     |
+| `array[lo..hi] of T`                   | `hi + 1` elements, `a[i]` at `i` (see below) |
+| `array of boolean` / `char` / `byte`   | bytes                                        |
+
+- Several names, one type: `a, b, c: integer;`.
+- An array starts at 0: `lo` is not subtracted, `array[1..9]` has 10
+  elements, the first unused. No bounds checks.
+- **NOTE:** `write(a[i])` of a `boolean` / `byte` array prints the
+  character (they are bytes, as `char`); `write(ord(a[i]))` the number.
+- **NOTE (silent):** `integer` is unsigned: `0 - 1` is 65535, compares
+  are unsigned (as C, see [Types](#types)).
+
+
+### Statements and expressions
+
+| works                                                               |                                                                                |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `x := E` `a[i] := E` `p^ := E`                                      |                                                                                |
+| `begin ... end`                                                     | `;` between statements, an extra one is fine                                   |
+| `if E then S` `if E then S else S`                                  |                                                                                |
+| `while E do S` `repeat ... until E`                                 |                                                                                |
+| `for i := A to B do S` `for i := A downto B do S`                   | `downto 0` stops (no wrap)                                                     |
+| `break` `continue` `exit` `exit(v)`                                 | `exit(v)`: return `v` (as FreePascal); plain `exit` in a function: 0           |
+| `write(...)` `writeln(...)` `writeln`                               | strings `'...'` (`''` a quote) or `"..."`, numbers, chars, a char array's text |
+| `read(c)`                                                           | one char                                                                       |
+| `inc(x)` `inc(x, n)` `dec(x)` `dec(x, n)`                           |                                                                                |
+| `new(p)` `dispose(p)` `getmem(p, n)` `freemem(p)` `setlength(p, n)` | `dispose` `freemem`: nothing (no free)                                         |
+| `poke(a, v)` `doke(a, v)` `peek(a)` `deek(a)`                       | memory, not Pascal                                                             |
+| `* div mod and shl shr`, `+ - or xor`, `= <> < <= > >=`             | three levels, left to right                                                    |
+| `not` `-` `( )`, `true` `false` `nil`                               | `not`: logical (0 / 1)                                                         |
+| `chr` `ord` `succ` `pred` `odd` `sqr` `sizeof`                      |                                                                                |
+
+- **Precedence:** left to right, as in C, and only where that gives
+  Pascal's result: after an operator only one of the same or a looser
+  level. `a + b * c` is an error, write `a + (b * c)`. After a compare
+  an arithmetic chain is fine: `i < n - 1`.
+- `and` `or` `xor` are bitwise: logical on booleans (compares give 1).
+- `/` is `div` (no reals).
+- `for i := 0 to n do a[i] := v` is a `memset` (one op), as in C; also
+  with `true` / `false`. `while` / `if` with a simple compare (`k <=
+  SIZE`) is one compare-and-branch op (`t` / `u`).
+
+
+### Silent differences to Pascal
+
+Each of these compiles and runs, and prints another value than Free
+Pascal ([`man-pascal-quirks.p`](Tests/Compiler/man-pascal-quirks.p)):
+
+| ours                               | value |         fpc |                                |
+| ---------------------------------- | ----: | ----------: | ------------------------------ |
+| `0 - 1`                            | 65535 |          -1 | unsigned 16 bit                |
+| `-1 < 1`                           |     0 |        TRUE | unsigned compare               |
+| `300 * 300`                        | 24464 |       90000 | wraps                          |
+| `not 5`                            |     0 |          -6 | `not` is logical               |
+| `7 / 2`                            |     3 |         3.5 | `/` is `div`                   |
+| `writeln(true, ' ', 3 > 4)`        |   1 0 |  TRUE FALSE | booleans are numbers           |
+| `f := 5; exit` (in function `f`)   |     0 |           5 | plain `exit`: 0, use `exit(v)` |
+| `a[0]` of `array[1..3]`            | works | range error | starts at 0, no bounds checks  |
+| `write(b[i])`, `b` a boolean array |  char |        TRUE | bytes: use `ord(b[i])`         |
+| `chr(300)`                         |   `,` | range error | cut to a byte                  |
+
+
+### Errors
+
+Pascal stops at the **first** error (C goes on with the next
+statement). The message names the line and the furthest point reached:
+
+    ERROR: undefined function: case
+    REJECT:
+    prog.p:4: begin case i of 1: writeln(1) end end.
+    prog.p:4:       ^
+
+What is rejected today, each one checked:
+[`man-pascal-err.p`](Tests/Compiler/man-pascal-err.p).
+
+
+### Pascal forms, A to Z
+
+`no` marks common Pascal (Turbo / Free Pascal) words that are not here
+(yet).
+
+| name                                             |     | notes                                              |
+| ------------------------------------------------ | --- | -------------------------------------------------- |
+| `+` `-` `*`                                      | yes | wraps, unsigned                                    |
+| `/`                                              | yes | `div` (no reals)                                   |
+| `=` `<>` `<` `<=` `>` `>=`                       | yes | unsigned, give 1 / 0                               |
+| `^` (`p^`, `^T`)                                 | yes | `^integer` `^word` ... `^char` `^byte`             |
+| `abs`                                            | no  | unsigned: nothing to do                            |
+| `and` `or` `xor`                                 | yes | bitwise (booleans: logical)                        |
+| `arctan` `cos` `exp` `ln` `sin` `sqrt`           | no  | no reals                                           |
+| `array [lo..hi] of T`                            | yes | `hi + 1` elements from 0; `packed` ignored         |
+| `assign` `close` `reset` `rewrite`               | no  | no files                                           |
+| `begin` `end`                                    | yes |                                                    |
+| `boolean`                                        | yes | 16 bit, an array of them: bytes                    |
+| `break` `continue`                               | yes |                                                    |
+| `byte` `char`                                    | yes | 8 bit                                              |
+| `cardinal` `integer` `smallint` `word`           | yes | 16 bit, unsigned                                   |
+| `case`                                           | no  | `if ... else if`                                   |
+| `chr` `ord`                                      | yes | `chr`: the low byte                                |
+| `concat` `copy` `delete` `insert` `length` `pos` | no  | no `string`                                        |
+| `const`                                          | yes | constant expressions                               |
+| `dec` `inc`                                      | yes | `inc(x)` `inc(x, n)`                               |
+| `dispose` `freemem`                              | yes | nothing (no free)                                  |
+| `div` `mod`                                      | yes |                                                    |
+| `downto` `to` `for`                              | yes | the `for` loop ops                                 |
+| `eof` `eoln` `readln`                            | no  | `read(c)`                                          |
+| `exit`                                           | yes | `exit(v)` returns `v`; plain `exit` 0              |
+| `false` `true` `nil`                             | yes | 0 1 0                                              |
+| `forward`                                        | no  | define before use                                  |
+| `function` `procedure`                           | yes | top level only, value parameters                   |
+| `getmem` `new` `setlength`                       | yes | `new(p)`: 2 bytes (1 for `^char`)                  |
+| `goto` `label`                                   | no  |                                                    |
+| `halt`                                           | no  | `exit` in the program                              |
+| `hi` `lo`                                        | no  | `x shr 8`, `x and 255`                             |
+| `if` `then` `else`                               | yes | a simple compare: one op                           |
+| `in`, `set of`                                   | no  |                                                    |
+| `longint` `int64` `real` `single`                | no  | 16 bit only                                        |
+| `max` `min`                                      | no  | `if`                                               |
+| `not`                                            | yes | logical: 0 / 1                                     |
+| `odd` `pred` `succ` `sqr`                        | yes |                                                    |
+| `peek` `poke` `deek` `doke`                      | yes | not Pascal: memory                                 |
+| `program` `uses`                                 | yes | skipped                                            |
+| `random` `randomize`                             | no  |                                                    |
+| `read`                                           | yes | `read(c)`: one char                                |
+| `record`                                         | no  | TODO (C has structs)                               |
+| `repeat` `until`                                 | yes |                                                    |
+| `shl` `shr`                                      | yes |                                                    |
+| `sizeof`                                         | yes | 2, 1 for a `char`                                  |
+| `str` `val` `upcase`                             | no  |                                                    |
+| `string`                                         | no  | `array[..] of char`, 0 ended                       |
+| `type`                                           | no  | the types in place                                 |
+| `var` (declarations)                             | yes | lists: `a, b: integer`                             |
+| `var` (parameters)                               | no  | pass a pointer                                     |
+| `while` `do`                                     | yes | a simple compare: one op                           |
+| `with`                                           | no  |                                                    |
+| `write` `writeln`                                | yes | strings, numbers, chars, a char array; no `:width` |
+
+
+### Pascal: what is done, what is not
 
 Program, declarations:
 
-- [x] `program NAME;` declarations, `begin ... end.`
-- [x] `var x : integer;` (`integer` `word`: 16 bit), `^integer` pointers
-- [x] `function f(a : integer; b : integer) : integer;` its own `var`s, `f := v` the result
-- [x] comments `{ ... }`
-- [ ] `procedure` (a function call as a statement)
-- [ ] several names in one `var a, b : integer;`
-- [ ] `const`
-- [ ] `char`, `byte`, `boolean`, strings in `' '`
-- [ ] `array [a..b] of T` (C: arrays, initializers)
+- [x] `program`, `uses` (skipped), `begin ... end.` as main
+- [x] `const` (constant expressions)
+- [x] `var`: lists, `integer` `word` `cardinal` `smallint` `boolean` `char` `byte`, pointers, arrays
+- [x] `procedure`, `function`, parameters (lists, by type), local `var`s
+- [x] comments `{ }` `(* *)` `//`
 - [ ] `record` (C: structs, arrays of structs)
 - [ ] `var` (by reference) parameters
-- [ ] nested functions (Pascal's own: see the Lisp TODO, static lexical functions)
+- [ ] nested procedures (see the Lisp TODO: static lexical functions)
+- [ ] `forward`
+- [ ] `string`, typed constants (initialized arrays: C has them)
+- [ ] enumerations, sets, subranges as types, `type` declarations
+- [ ] `real`, signed `integer`, `longint`
 
 Statements:
 
-- [x] `x := E`, `p^ := E`, `p[i] := E`
-- [x] `if E then S` `if E then S else S`, `begin ... end` blocks
-- [x] `for i := A to B do S`
-- [x] `write(...)` `writeln(...)`: strings and numbers, comma separated
-- [x] `new` `dispose` `getmem` `freemem` `setlength`
-- [ ] `while`, `repeat ... until` (C: `while`, `for` forms)
-- [ ] `for ... downto`
-- [ ] `case` (C: none either)
-- [ ] `break` `continue` (C: yes)
-- [ ] `exit`, `halt`
-- [ ] `read` `readln` (C: `getchar`)
+- [x] `:=` `if` `while` `repeat` `for to / downto` `break` `continue` `exit`
+- [x] `write` `writeln`, `read(c)`, `inc` `dec`, `new` `getmem` ...
+- [ ] `case` (C: no `switch` either)
+- [ ] `with`, `goto`
+- [ ] field widths: `write(x:5)`
+- [ ] `readln`, reading numbers
 
-Expressions:
+The compiler around it:
 
-- [x] `+ - * /`, `&` `|` `^` (not Pascal: C's), `shl` `shr`, `not`
-- [x] `=` `<` `>`
-- [x] calls (in expressions, as arguments), `p^`, `p[i]` (a simple index), `sizeof`
-- [ ] `<>` `<=` `>=`
-- [ ] `div` `mod`, `and` `or` (C: `%`, `&&` `||`)
-- [ ] any index expression (C: yes)
-
-The compiler around it (what `c.bnf` uses):
-
-- [ ] the `$E` rule syntax: it parses at all
-- [ ] error recovery: report and go on with the next statement
-- [ ] recursion (`R`), tail calls (`T`)
-- [ ] the fused loop ops (`for` is a plain compare and jump), `memset` loops
-- [ ] `-O`: frame packing, peephole, partial evaluation (not checked)
-- [ ] the runtime library: `strlen`, `peek` `poke` ...
-- [ ] `ptest`: `test-*.p` with a `.out`, on all backends
+- [x] the same ops as `c.bnf`: compare-and-branch, the `for` loop ops, `memset` loops
+- [x] `-O`: frame packing, peephole
+- [x] recursion (`R`)
+- [x] `ptest`: `test-*.p` on all backends
+- [ ] self tail calls (`T`): `f := f(n - 1)` is a plain recursion
+- [ ] error recovery: Pascal stops at the first error (C goes on)
+- [x] assigning another function's name is an error ([`test-wrong.p`](test-wrong.p): rejected)
 
 ---
 

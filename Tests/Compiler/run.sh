@@ -15,6 +15,8 @@
 #                  not part of it)
 # man-lisp-err.l   Lisp stops at its first error: each ";;; --- name"
 #                  part is a program of its own, each must be rejected
+# man-pascal*.p    Pascal (p.bnf): as a Lisp one, the lines "//=> text";
+#                  man-pascal-err.p: its parts "// --- name"
 #
 # The compiler is built in a temp dir (clang or gcc, -DRUN: it runs the
 # program on the host VM); nothing is written here.
@@ -28,41 +30,44 @@ CC=clang
 command -v clang >/dev/null || CC=gcc
 $CC -DRUN -O2 -w "$ROOT/parse.c" -o "$T/parse.x" || exit 1
 
-# the time limit of one Lisp compile + run (#'self in self hangs)
+# the time limit of one Lisp / Pascal compile + run (#'self in self hangs)
 LIMIT=10
 
-files=${*:-man-*.c man-*.l}
+files=${*:-man-*.c man-*.l man-*.p}
 fails=0
 
 for f in $files; do
-  # Lisp: the expected lines, or the rejected parts
-  case $f in *.l)
-    b=$(basename "$f" .l)
+  # Lisp, Pascal: the expected lines, or the rejected parts
+  case $f in *.l|*.p)
+    b=$(basename "$f"); b=${b%.*}
+    case $f in *.l) bnf=l.bnf; m=";";; *) bnf=p.bnf; m="//";; esac
     case $b in *-err)
       rm -rf "$T/$b"; mkdir "$T/$b"
-      awk -v d="$T/$b" '/^;;; --- / { n = $3 } n { print > (d "/" n ".l") }' "$f"
+      awk -v d="$T/$b" -v e="${f##*.}" '/^(;;;|\/\/) --- / { n = $3 }
+        n { print > (d "/" n "." e) }' "$f"
       bad=
-      for p in "$T/$b"/*.l; do
-        n=$(basename "$p" .l)
-        (cd "$T/$b" && timeout $LIMIT ../parse.x "$ROOT/l.bnf" "$p" > "$n.out" 2>&1)
+      for p in "$T/$b"/*.?; do
+        n=$(basename "$p"); n=${n%.*}
+        (cd "$T/$b" && timeout $LIMIT ../parse.x "$ROOT/$bnf" "$p" > "$n.out" 2>&1)
         if grep -q -- "--- ACCEPT ---" "$T/$b/$n.out" || [ -f "$T/$b/$n.ivm" ]; then
           bad="$bad $n"
         fi
       done
       if [ -z "$bad" ]; then
-        echo "ok    $b (rejected: $(ls "$T/$b"/*.l | wc -l))"
+        echo "ok    $b (rejected: $(ls "$T/$b"/*.? | wc -l))"
       else
         echo "FAIL  $b: accepted:$bad"; fails=$((fails + 1))
       fi
       continue;;
     esac
-    (cd "$T" && rm -f "$b.ivm" && timeout $LIMIT ./parse.x "$ROOT/l.bnf" "$HERE/$f" > "$b.out" 2>&1)
+    (cd "$T" && rm -f "$b.ivm" && timeout $LIMIT ./parse.x "$ROOT/$bnf" "$HERE/$f" > "$b.out" 2>&1)
     if ! grep -q -- "--- ACCEPT ---" "$T/$b.out"; then
       echo "FAIL  $b: does not compile"; grep "ERROR" "$T/$b.out" | head -5
       fails=$((fails + 1)); continue
     fi
     sed -n '/^--- RUN ---$/,/^--- END/p' "$T/$b.out" | sed '1d;$d;s/ *$//' > "$T/$b.got"
-    sed -n '/^ *;/!s/.*;=> //p' "$f" | sed 's/ ; .*//; s/ *$//' > "$T/$b.want"
+    awk -v m="$m" '$0 !~ "^ *" m && index($0, m "=> ") {
+      sub(".*" m "=> ", ""); sub(" " m " .*", ""); sub(/ *$/, ""); print }' "$f" > "$T/$b.want"
     if diff "$T/$b.want" "$T/$b.got" > "$T/$b.diff"; then
       echo "ok    $b ($(wc -l < "$T/$b.want") lines)"
     else

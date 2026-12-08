@@ -25,7 +25,7 @@ for a in "$@"; do
   shift
   if [ "$a" = -O0 ]; then opt=; else set -- "$@" "$a"; fi
 done
-time ./parse.x $opt -v "$@" tpi.bnf $name.p
+time ./parse.x $opt -v "$@" p.bnf $name.p
 
 echo
 ls -ugGlf $name.p $name.ivm 2>/dev/null

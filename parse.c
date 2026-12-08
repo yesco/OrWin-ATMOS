@@ -63,6 +63,7 @@
 //   \+         ident declare (match + add to current scope)
 //   \f         declare function: name = ret-value cell of a new frame + vector
 //   \fNAME     the same, only if the name is NAME (else fail: "\fmain")
+//   \f:NAME    declare NAME, read no name (p.bnf: the program's body is main)
 //   \p         declare parameter (frame cell base+4+n); \r ends the list
 //   \r         end of param list OR flag REGISTER after literal "register"
 //   \m         member: .f or ->f of the struct of the last \i: const k
@@ -2089,19 +2090,21 @@ static uchar ident_as;
 static uchar apply_n;
 
 static uchar match_ident(void) {
-  uchar c, slot, any;
+  uchar c, slot, any, as;
   word start_abs, i;
   Symbol *s;
 
+  // \^ \h \a: once, for this \i only (also when it reads no name)
   start_abs = abs_pos();
-  any = any_name;               // once: for this \i only
+  any = any_name;
   any_name = 0;
+  as = ident_as;
+  ident_as = 0;
   if (!read_ident()) return 0;
 
   // next char after the name, no newline crossed: '(' means a call
   skip_hspace();
-  c = nextc;
-  if (ident_as) { c = ident_as; ident_as = 0; }
+  c = as ? as : nextc;
 
   // TODO: rewrite sym_find to take c, if it's '(' it's function
   //   otherwise look for var...SYM_FUNC = '(' BTW will make things work!
@@ -2300,11 +2303,18 @@ static uchar init_end(void) {
 
 // \f — declare function: new frame + vector (func_begin in ivm-gen.c)
 //   name  the name it must be ("\fmain"), n its length; 0: any
-static uchar match_ident_func_decl(const uchar *name, uchar n) {
+//   fix   1: name is the name, none is read ("\f:main")
+static uchar match_ident_func_decl(const uchar *name, uchar n, uchar fix) {
   uchar vec;
 
-  if (!read_ident()) return 0;
-  if (n && (id_buf[n] || strncmp(id_buf, (const char *)name, n))) return 0;
+  // the name: the given one, or read (and the given one checked)
+  if (fix) {
+    memcpy(id_buf, name, n);
+    id_buf[n] = 0;
+  } else {
+    if (!read_ident()) return 0;
+    if (n && (id_buf[n] || strncmp(id_buf, (const char *)name, n))) return 0;
+  }
   vec = func_begin(id_buf);
   if (vec == 0xff) return 0;   // declared twice
   syms[nsym - 1].ret_slot = (uchar)last_sym;   // struct pt *f(): its struct
@@ -2485,28 +2495,37 @@ static uchar read_c_char(uchar *out) {
 // emit_code=0 (\s): match "..." → data_pool + reloc pointer const (capture)
 // emit_code=1 (\u): opening " already matched; emit body bytes + 0 into bytecode
 static uchar match_str(uchar emit_code) {
-  uchar c;
+  uchar c, q = '"';
   word off = 0;
   uchar slot;
 
+  // \s: " or ' (Pascal), the same one ends it. \u: " only (its opening
+  // " may be matched already: a string starting with ' is still text)
   if (!emit_code) {
     skip_ws();
     off = data_string_start();
-    EXPECT('"');
+    if (nextc == '\'') q = nextc;
+    EXPECT(q);
   } else if (nextc == '"') {
     // opening " still in source (some rules only emit ["] without matching it)
     skip();
   }
   // else: opening " already matched as a literal before \u
 
-  while (nextc && nextc != '"') {
-    if (!read_c_char(&c)) return 0;
+  // the text, to the closing quote: '' in a '...' string is a ' (Pascal)
+  for (;;) {
+    if (nextc == q) {
+      skip();
+      if (q != '\'' || nextc != '\'') break;
+      skip();
+      c = q;
+    } else if (!nextc || !read_c_char(&c))
+      return 0;
     if (emit_code)
       emit(c);
     else
       data_putc(c);
   }
-  EXPECT('"');
   note_progress();
 
   if (emit_code) {
@@ -3019,10 +3038,10 @@ int run() {
   }
   else if (c == HIBIT('+')) ok = match_ident_decl();
   else if (c == HIDIR('f')) {
-    uchar n = 0;
-    while (isalnum(a[1 + n]) || a[1 + n] == '_') n++;
-    ok = match_ident_func_decl(a + 1, n);
-    adv = 1 + n;
+    uchar n = 0, fix = a[1] == ':';
+    while (isalnum(a[1 + fix + n]) || a[1 + fix + n] == '_') n++;
+    ok = match_ident_func_decl(a + 1 + fix, n, fix);
+    adv = 1 + fix + n;
   }
   else if (c == HIDIR('p')) ok = match_param_decl();
   else if (c == HIDIR('q')) struct_end();

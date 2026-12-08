@@ -64,13 +64,21 @@ NEXT ---- Lisp: static lexical functions (2026-12-08) ---
     the struct's fields (a cell each). Also *p = *q, p->f chains stay
     as they are.
 
----- Pascal (tpi.bnf) needs to be updated ---
-    It's broken: written before a rule's use was $E, it still writes
-    DB, E[..], so nothing parses (not even "program t; begin end.").
-    test.p test-pointers.p don't compile. Then catch up with c.bnf and
-    l.bnf (ops, loops, the lib, -O, error recovery), test-*.p with a
-    .out on all backends in ptest. The checklist: MeteoriC-man.md,
-    Pascal (tpi.bnf).
+---- Pascal: p.bnf next steps ---
+    Done (2026-12-08): p.bnf, a new grammar on the $E engine (tpi.bnf:
+    outdated, parses nothing). ./tc ./mc use it. The byte sieve: 74 B,
+    the C one's ops, fewer cycles. The checklist: MeteoriC-man.md,
+    Pascal (p.bnf). Next:
+    - records (c.bnf's structs), var parameters, case
+    - error recovery (\! stops at } only: Pascal's end)
+    - self tail calls: f := f(..) as the last statement, T
+    - plain exit in a function returns 0, not the result so far (fpc:
+      f := 5; exit gives 5). Load f's result cell, then X: the cell is
+      capture 1 of rule F, out of reach in a statement (K): a directive
+      for "the current function's result", or exit as [Q] only in a
+      procedure. exit(v) works (man-pascal-quirks.p)
+    - typed constants (initialized arrays), string
+    - ptest-stamp: p.bnf tc (and l.bnf lc, test-*.l .p) are not in it
 
 
 -- To chain car and cdr traversals on the 6502 without temporary zero-page variables or stack spills, load the low byte into X (or Y), overwrite zp_ptr+1 directly from the high byte, and transfer X into zp_ptr.
