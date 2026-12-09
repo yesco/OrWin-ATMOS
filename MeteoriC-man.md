@@ -1876,6 +1876,51 @@ Each of these compiles and runs, and gives another value than SBCL
 | `(car 5)`                 |  memory | error | the host VM catches it                                                         |
 
 
+### SAFE: tagged values (`-DSAFE`)
+
+`parse.x -DSAFE l.bnf prog.l` (or a line `;; parse.x -DSAFE` in the
+source, for `./lc` `./mc`): the same grammar, `#if SAFE` parts on. A
+value says what it is, in its low bits:
+
+```
+bits    what
+------  ------------------------------------------------
+xxxx0   a number, n << 1: 0..32767 (wraps at 15 bits)
+xxx01   a symbol: car its value, cdr the next symbol
+xxx11   a cons
+0       nil (the number 0 too)
+1       t (a symbol)
+```
+
+- The compares give 0 / 1: nil / t, no code. `+ - mod logand logior
+  logxor` work on the tagged words as they are; `* / >> 1+ 1-` and the
+  I/O untag / tag around.
+- Type tests: `numberp` `consp` `atom` `symbolp` (`(numberp nil)` is
+  t, nil is 0).
+- Symbols: `'foo` (one object per name, case sensitive: `'Foo` is
+  another), `'|a b|` and `'a\ b` (any chars), `(intern "foo")`,
+  `(symbol-name s)`. Quoted lists `'(a 1 (b c))`, `(quote x)`: consed
+  at run time.
+- `print` `prin1` `princ` print any value: `(a 1 (b . c))`, `t`. The
+  typed ones, no dispatch: `putn` `puts` `nl`.
+- `(readline buf n)`: a line into `buf`, its length; the end: -1.
+- Not in SAFE: `:char` variables (words), shifts by a variable.
+
+**NOTE:** intern, print and readline (`x 38..40`) are the host VM's
+only (`./lc`): not on the 6502 or arm yet (TODO.md, Lisp SAFE).
+
+[`./mclisp`](mclisp) is a Lisp REPL written in it:
+[`read.l`](read.l) (the reader) and [`repl.l`](repl.l) (eval and
+apply, McCarthy's LISP 1.5 page as its header): quote cond if lambda
+(closures) define, the primitives.
+
+    $ ./mclisp
+    > (define fac (lambda (n) (if (= n 0) 1 (* n (fac (- n 1))))))
+    fac
+    > (fac 7)
+    5040
+
+
 ### Errors
 
 Lisp stops at the **first** error (C goes on with the next

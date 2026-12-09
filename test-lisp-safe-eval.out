@@ -1,0 +1,12 @@
+a
+(b c)
+(x y z)
+second
+(b . a)
+fac
+5040
+map
+(1 4 9 16)
+adder
+15
+(1 two (3))

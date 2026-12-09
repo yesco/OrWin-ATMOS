@@ -1,0 +1,22 @@
+; test-mclisp.in - ./mclisp (repl.l, eval apply): ./mclisp test-mclisp.in | diff - test-mclisp.out
+42                                   ; a number: itself
+(quote (a b c))
+'(a b c)
+(car '(a b c)) (cdr '(a b c))        ; two forms on a line
+(cons 'x '(y z))
+(atom 'a) (atom '(a)) (eq 'a 'a) (eq 'a 'b)
+(+ 1 2) (* 6 7) (- 10 3) (< 1 2)
+(cond ((eq 'a 'b) 'first) ((atom 'a) 'second))
+((lambda (x y) (cons y x)) 'a 'b)    ; a pair
+(define fac (lambda (n) (if (= n 0) 1 (* n (fac (- n 1))))))
+(fac 7)
+(define map (lambda (f l) (if (null l) nil (cons (f (car l)) (map f (cdr l))))))
+(map (lambda (x) (* x x)) '(1 2 3 4))
+(define adder (lambda (n) (lambda (x) (+ x n))))
+((adder 10) 5)                       ; a closure: lexical
+(define x 1)
+((lambda (x) (+ x ((adder 100) x))) 5)
+x
+(list 1 'two (list 3))
+'Foo (eq 'Foo 'foo) '|hello world| (eq '|a b| 'a\ b)   ; case sensitive, | | and \ quote
+(foo 1)                              ; unbound: not a function

@@ -1,0 +1,21 @@
+#!/bin/sh
+# Usage: ./mclisp [FILE]   the MeteoriC Lisp REPL: repl.l (eval, apply)
+#
+# Reads a line, evaluates each form in it, prints its value. FILE: the
+# lines from it, else from the terminal. ^D (the end) quits.
+#
+# read.l + repl.l into TMP/mclisp.l (no load yet: cat), compiled -DSAFE
+# (tagged values) and run on the host VM. mclisp.x: parse.x without
+# VERBOSE, -q: the program's output only. -O0: -O lays out every
+# frame before packing them, repl.l is too big for that (TODO.md).
+
+. ./deps   # stale: rebuild only when a source changed
+if stale mclisp.x $PARSE_SRC mclisp; then
+  clang -DRUN -O3 parse.c -o mclisp.x || exit 1
+fi
+
+cat read.l repl.l > TMP/mclisp.l || exit 1
+if [ -n "$1" ]; then
+  exec ./mclisp.x -q -DSAFE l.bnf TMP/mclisp.l < "$1"
+fi
+exec ./mclisp.x -q -DSAFE l.bnf TMP/mclisp.l

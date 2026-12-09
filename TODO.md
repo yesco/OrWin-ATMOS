@@ -58,6 +58,35 @@ NEXT ---- Lisp: SAFE, tagged values (2026-12-09) ---
       byte, CSP ($05-$06) with it (ivm-lib.asm zero page map).
     - host ivm.c: SOFT_BASE 8. 5 bytes used (nil, t), the data at 0
       mod 4: a static atom ('foo) is at an address xxx01.
+    - 6502 (and arm): the data must start at 0 mod 4 too (zsim:
+      (symbolp 'foo) is nil, test-lisp-safe-atoms.l).
+    - intern (x 38) is ivm.c's only (SOFT_HEAP): ivm-lisp.asm, the 6502
+      JIT (a build fails: "short branch out of range"), arm.
+    - type tests in an if / cond: a jump, not a value then ?G. consp
+      has g (not a cons); : 00 oo numberpIF, : 01 oo symbolpIF (ivm_colon
+      has the slots).
+    - print / prin1 / princ (x 39), readline (x 40): ivm.c's only too.
+    - a defarray's size is tagged: twice the room (l.bnf SAFE notes).
+    - quoted lists are consed at run time, each time: static conses
+      need the data relocated (their car / cdr are addresses).
+    - nil is 0, the number: (print nil) is 0, in a list too.
+
+NEXT ---- Lisp: repl.l (./mclisp), the interpreter (2026-12-09) ---
+    read.l + repl.l, cat-ed (no load), -DSAFE, -O0. Works: quote cond
+    if lambda (lexical closures) define, the primitives.
+    - GC: none. Every call conses its args and its env pairs: about
+      500 deep (count n) runs out of the 32K soft heap, cons then gives
+      0 and it goes on, wrong.
+    - -O: "constants collided with frames" (test-lisp-safe-eval.l, pc).
+      -O lays out every frame end to end before gen_pack: 13 functions
+      + 47 consts don't fit in 256 slots. It was compiled wrong, silently,
+      before slot_check (ivm-gen.c). Fix: pack as it goes, or count the
+      frames' real need.
+    - load: (load "read.l"), a real include in parse.c (file, line), so
+      errors say read.l:12. Then test-lisp-safe-eval.l is no copy.
+    - a form over lines: the reader reads one line.
+    - errors: car of a number stops the VM (host check); a REPL error
+      should go back to the prompt.
 
 ---- Lisp: APPLY (e f) needs what R does for direct calls ---
     A direct call saves what a nested call would overwrite (R, the

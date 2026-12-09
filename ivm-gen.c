@@ -360,6 +360,15 @@ uchar add_const_raw(unsigned int v, uchar reloc) {
   return addr;
 }
 
+// next_slot must stay below the constants: they grow down from
+// CONST_TOP, frames and temps up. add_const_raw checks a new const, this
+// a slot (-O lays out every frame one after another before gen_pack:
+// a slot over a const's would be taken for it)
+void slot_check(void) {
+  if (next_slot > (uchar)(CONST_TOP + 1 - nconst))
+    IVM_GEN_FAIL("constants collided with frames");
+}
+
 uchar add_const(unsigned int v) {
   return add_const_raw(v, 0);
 }
@@ -667,6 +676,7 @@ uchar func_begin(const char *name) {
   base = next_slot;
   if (base >= CONST_TOP - 40) IVM_GEN_FAIL("out of slots");
   next_slot = base + 4;
+  slot_check();
 
   vec = nvector++;
   func_sym = nsym;
@@ -698,6 +708,7 @@ Symbol *param_add(uchar v, const char *name) {
   s = sym_add(name, SYM_VAR, slot);
   s->pidx = (uchar)(slot - frame_base[v] - 3);   // k + 1
   next_slot = slot + 1;
+  slot_check();
 
   return s;
 }
@@ -748,6 +759,7 @@ void apply_ensure(void) {
   func_live[apply_vec] = 1;
   vectors[apply_vec] = 0xFFFF;
   next_slot = (uchar)(next_slot + 4 + MAX_PARAMS);
+  slot_check();
   nvector++;
 }
 
@@ -770,6 +782,7 @@ void recurse_ensure(void) {
   vectors[recurse_vec] = 0xFFFF;
 
   next_slot = (uchar)(next_slot + 4 + MAX_PARAMS);
+  slot_check();
   nvector++;
 }
 

@@ -129,12 +129,27 @@ r=)[0X]|$R)
 C=)[0X]|($E[?G\x]$B[\y]\<
 
 # - Expressions: the value is in ACC
+#if SAFE
+# '(a 1 (b c)): a quoted list, consed at run time (a new one each time:
+# static conses would need the data relocated). K: data to the ), D: a
+# datum (an atom: its symbol, nil t: 0 1)
+E=($L[]|'($K[]|$S[\l1]
+K=)[0]|$D[S\t]$K[c\2]
+D=($K[]|\d[\l1]|\`'[\l1]
+#else
 E=($L[]|$S[\l1]
+#endif
 
 # lambda: a nested function without a name (\f:), its vector the value
 # (\v), its code cut: nothing here. A function's name alone is its vector
 # too (as #'name), after the variables
+#if SAFE
+# 'foo: a static symbol (parse.c LISP ATOMS). After \d ('a' is a char),
+# before \s (it takes '...' as a string too, Pascal's)
+S='()\#0000|#'\h\i\v|\d|'\`'|\s|\a\i|nil\#0000|t\#0001
+#else
 S='()\#0000|#'\h\i\v|\d|\s|\a\i|nil\#0000|t\#0001
+#endif
 |(lambda \`(\`m\f:\{($A)\r$B\}\z[X]\`c\`)\v
 |#'(lambda \`(\`m\f:\{($A)\r$B\}\z[X]\`c\`)\v
 |\h\i\v
@@ -171,6 +186,21 @@ L=\h\i$Z[\v]
 |dotimes (\{\'w\+$E[S\t])[\(Z\1\mu\1\3\x]$b[\-n\z\y\)0]\}
 #endif
 |dolist (\{\'w\+$E[S\t])\#0000[\(\mL\3?G\x(\3\4S\1]$b[\-D\3S\3B\z\y\)0]\}
+#if SAFE
+# type tests: t (1) or nil (0), from the tag bits. nil is 0, a number:
+# (numberp nil) is t, (symbolp nil) nil.
+# TODO: in an if / cond, a test that jumps (g: not a cons, : 0n oo)
+|numberp $E)\#0001[&\2?]
+|consp $E)\#0003[&\2=\2]
+|atom $E)\#0003[&\2=\2?]
+|symbolp $E)\#0003\#0001[&\2=\3]
+|quote $D)[]
+# (readline buf n): a line into buf (x 40), its length; the end: -1
+|readline $E[S\t]$E)[:\#21x\#28\2:\#31]
+# symbols: intern (the lisp lib, x 38), symbol-name its name (+5)
+|intern $E)[x\#26\#00]
+|symbol-name $E)[:\#15]
+#endif
 |and $E$n[]
 |or $E$q[]
 |$M[]
@@ -312,12 +342,20 @@ Y=aref \a\i\?\C$E[S\j])[\[\1\3]
 |exit )[0q]
 |princ "["]\u)
 |princ \a\i\?\C)[L\1P]
+# the typed printers: putn a number, puts a string, nl a newline. Fast:
+# no dispatch, in SAFE too
+|puts "["]\u)
+|puts \a\i\?\C)[L\1P]
+|nl )[N0]
 #if SAFE
-|princ $E)[:\#21.]
-|prin1 $E)[:\#21.]
+|putn $E)[:\#21.]
+# any value (the lisp lib, x 39): a number, a symbol, a list
+|princ $E)[x\#27\#00]
+|prin1 $E)[x\#27\#00]
 |print "["]\u)[N]
-|print $E)[:\#21.N]
+|print $E)[x\#27\#00N]
 #else
+|putn $E)[.]
 |princ $E)[.]
 |prin1 $E)[.]
 |print "["]\u)[N]

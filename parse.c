@@ -82,6 +82,9 @@
 // NUMBERS:
 //   \d         parse number / char literal, sets type for guard
 //
+// LISP:
+//   \`'        a lisp atom 'name: its static symbol, a const (l.bnf SAFE)
+//
 // STRINGS:
 //   \s         string const "..." → data pool + reloc pointer (capture)
 //   \u         emit string body + 0 into bytecode (opening " already matched)
@@ -448,6 +451,10 @@ static uchar fun_pure[MAX_VECTORS];
 #ifdef RUN
   #include "ivm.c"
   static uchar compile_only;  // -c: write the .ivm, don't run it
+  static uchar quiet;         // -q: only the program's output (./mclisp)
+  #define QUIET quiet
+#else
+  #define QUIET 0
 #endif
 
 // ------------------------------------------------------------
@@ -948,6 +955,7 @@ static uchar alloc_slot(void) {
   slot_past_proxy(1);                      // a failed alt left it there
   s = next_slot;
   next_slot++;
+  slot_check();
 
 #ifdef SYMS
   // TODO: make a function or macro this disturbes readabilty
@@ -2938,6 +2946,108 @@ static uchar match_num(void) {
 
 
 // ------------------------------------------------------------
+// LISP ATOMS (l.bnf SAFE: #tagged)
+//
+// A symbol is an object at an address xxx01 (the data starts at 0 mod 4):
+//   +0 car   its value
+//   +2 cdr   the next symbol
+//   +4 len   of its name, 0..127 (128+: other objects)
+//   +5 name  0 terminated, as written (case sensitive)
+//
+// The data starts with the anchor: a symbol at offset 1, its name "".
+// The compiler links the static ones ('foo) by data offset in cdr, the
+// first intern (ivm.c) makes them addresses: the oblist is the anchor's
+// cdr chain.
+#ifdef BNF_TEXT
+
+#define SYM_ANCHOR 1
+
+// the anchor, at data offset 1 (offset 0: a pad, never a string)
+static void lisp_anchor(void) {
+  uchar i;
+
+  data_putc(0);
+  for (i = 0; i < 6; i++) data_putc(0);   // car cdr len "" 0
+}
+
+// a word in the data
+static word data_word(word off) {
+  return (word)(data_pool[off] | data_pool[off + 1] << 8);
+}
+
+// \`': a lisp atom 'name: a const, the static symbol's address (nil t:
+// 0 1). Its name as written (case sensitive):
+// - |foo bar|: any chars to the next |
+// - \x: the char x (foo\ bar)
+static uchar match_atom(void) {
+  char name[128];
+  uchar n = 0, slot, i, bar = 0, c;
+  word off, last;
+
+  skip_ws();
+  if (nextc == '|') { bar = 1; skip(); }
+  for (;;) {
+    c = nextc;
+    if (!c) {
+      if (bar) return 0;                    // no closing |
+      break;
+    }
+    if (bar) {
+      if (c == '|') { skip(); break; }
+    } else if (c == '\\') {
+      skip();
+      if (!(c = nextc)) return 0;
+    } else if (!isalnum(c) && !strchr("_-*+/<>=!?%&", c))
+      break;
+    if (n >= 127) return 0;
+    name[n++] = (char)c;
+    skip();
+  }
+  if (!n) return 0;
+  note_progress();
+
+  // nil t: 0 1, not symbols
+  if (!bar && ((n == 3 && !memcmp(name, "nil", 3)) || (n == 1 && *name == 't'))) {
+    record_capture(MAKE_CAP(add_const(n == 1), TY_WORD));
+    return 1;
+  }
+
+  // known: down the chain from the anchor
+  for (off = SYM_ANCHOR; ; off = last) {
+    last = data_word(off + 2);
+    if (off != SYM_ANCHOR && data_pool[off + 4] == n &&
+        !memcmp(data_pool + off + 5, name, n))
+      break;
+    if (!last) {
+
+      // new: at 1 mod 4, linked after the last one
+      while ((data_len & 3) != 1) data_putc(0);
+      last = off;
+      off = data_len;
+      for (i = 0; i < 4; i++) data_putc(0);
+      data_putc((char)n);
+      for (i = 0; i < n; i++) data_putc(name[i]);
+      data_putc(0);
+      data_pool[last + 2] = (uchar)off;
+      data_pool[last + 3] = (uchar)(off >> 8);
+      break;
+    }
+  }
+
+  // its const: one per symbol
+  slot = 0;
+  for (i = 0; i < (uchar)nconst; i++)
+    if (const_is_reloc[i] == 1 && const_pool[i] == off)
+      slot = (uchar)(CONST_TOP - i);
+  if (!slot) slot = add_string_reloc(off);
+  record_capture(MAKE_CAP(slot, TY_WORD));
+  return 1;
+}
+
+#endif // BNF_TEXT
+
+
+// ------------------------------------------------------------
 // STACK
 
 // Remember where the current alt starts (input, symbols, scope, slots,
@@ -3251,6 +3361,11 @@ int run() {
     else code_insert();
     adv = 2;
   }
+
+  // \`': a lisp atom 'name (l.bnf SAFE, see match_atom)
+  #ifdef BNF_TEXT
+    else if (c == HIBIT('`') && a[1] == '\'') { ok = match_atom(); adv = 2; }
+  #endif
 
   // \`: a number / 'c' for an initializer (\,): no const slot
   else if (c == HIBIT('`')) {
@@ -3895,6 +4010,9 @@ static void init(char *src_path) {
   next_slot = 0;
   pending_register = 0;
   gen_reset();
+  #ifdef BNF_TEXT
+    if (bnf_tagged) lisp_anchor();     // l.bnf SAFE: the symbols' anchor
+  #endif
 #ifdef IVM_PEVAL
   memset(shared_slot, 0, sizeof(shared_slot));
   memset(fun_pure, 0, sizeof(fun_pure));
@@ -3999,6 +4117,7 @@ int main(int argc, char **argv) {
       #endif
       #ifdef RUN
         case 'c': compile_only = 1; continue;  // just the .ivm, don't run it
+        case 'q': quiet = 1;        continue;  // no --- lines: the output only
       #endif
       default: ;// TODO: give error
       }
@@ -4020,7 +4139,7 @@ int main(int argc, char **argv) {
     if (bnf && bnf_out) srcpath = bnf;
   #endif
   if (!bnf || !srcpath) {
-    eprintf("usage: %s [-v ...] [-O] [-S] [-i] [-c] [-DNAME] c.bnf src.c\n", argv[0]);
+    eprintf("usage: %s [-v ...] [-O] [-S] [-i] [-c] [-q] [-DNAME] c.bnf src.c\n", argv[0]);
     #ifdef BNF_TEXT
       eprintf("       %s -B c.bnf    (writes c.bnf.bin)\n", argv[0]);
     #endif
@@ -4134,7 +4253,7 @@ again:
   }
 #endif
 
-  eprintf("--- ACCEPT ---\n");
+  if (!QUIET) eprintf("--- ACCEPT ---\n");
 
 #ifdef VERBOSE
   eprintf("--- BYTECODE (%u bytes) ---\n", (unsigned)bin_ptr);
@@ -4190,7 +4309,7 @@ again:
 
         fclose(of);
 
-        eprintf("--- SAVED %s (%d bytes) ---\n", out, blen);
+        if (!QUIET) eprintf("--- SAVED %s (%d bytes) ---\n", out, blen);
         #ifdef SYMS
           if (sym_fp) {
             sym_write_all();
@@ -4214,16 +4333,18 @@ again:
         proc = Nevm(blob);
         if (proc) {
 
-          eprintf("--- RUN ---\n");
+          if (!QUIET) eprintf("--- RUN ---\n");
           #ifdef IVM_OPS
             ivm_nops = 0;                 // not the compile time runs
           #endif
           ret = run_ivm(proc);
-          #ifdef IVM_OPS
-            eprintf("--- END acc=%u ops=%lu ---\n", ret, ivm_nops);
-          #else
-            eprintf("--- END acc=%u ---\n", ret);
-          #endif
+          if (!QUIET) {
+            #ifdef IVM_OPS
+              eprintf("--- END acc=%u ops=%lu ---\n", ret, ivm_nops);
+            #else
+              eprintf("--- END acc=%u ---\n", ret);
+            #endif
+          }
           free(proc);
 
         }
