@@ -1,4 +1,4 @@
-= src b59f723fec15
+= src merged
 === ./ptest 42.c
 =           4 ops (   40 B) - pc-O0   - test-42.c  2 BC        [  42 ms]
 =           4 ops (   37 B) - ivm     - test-42.c  2 BC        [  46 ms]

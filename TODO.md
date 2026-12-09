@@ -1,5 +1,6 @@
 # OrWIN-ATMOS
 
+
 NEXT? ---- char* array --- 
     FIX: char* a[]= {"ab","cd"} is now a compile error.
     (see further down!)
@@ -118,6 +119,13 @@ NEXT ---- Lisp: repl.l (./mclisp), the interpreter (2026-12-09) ---
     - errors: car of a number stops the VM (host check); a REPL error
       should go back to the prompt.
     - test-repl.in: not in ptest (stdin). ./mclisp test-repl.in | diff.
+    - ptest's mclisp row: 9 of 28 .l tests run in the REPL. Missing:
+      cXXr past cadr cddr caar, intern symbol-name, push pop, funcall
+      #' labels flet, (defarray v '(1 2 3)), word arrays (it's bytes),
+      typed params (:char c), a test's names that are repl.l's.
+    - ./mclisp FOO.l: callc 4 args at most; FOO.l's globals (defvar)
+      not seen by the REPL; its names clash with read.l / repl.l's
+      (prefix those?); the slots: 193 + 56 consts of 254 with fib fac.
 
 ---- Lisp SAFE: car / cdr of no pointer is nil (2026-12-09) ---
     A word with its low bit 0 (nil, a number) is no pointer: its car /
@@ -434,6 +442,9 @@ Fast cons allocation on 6502 maintaining the ...11 stride6502 tag-check dispatch
 --- TODO: 
 The -C (Check) Flag Cluster
 
+    -C0: No checks, no dynamic type dispatch, know what you do and what is pointer!
+    -Ca: All checks enabled (equivalent to -Cbsonpi, --pascal alias!)
+    -C:  the same as -Ca ("Pascal mode": safe, checked)
     -Cb: Bounds checking (array indexing)
     -Cs: Stack overflow checking (crucial when the 6502 hardware stack is 256 bytes or cc65's software stack is tight)
     -Co: Overflow checking (integer wrap-around)
@@ -448,8 +459,6 @@ The -C (Check) Flag Cluster
          flag too: its own -C, or a bit in the .ivm header.
     -Cp: Pointer alignment / valid RAM range checking (e.g., catching accidental writes to ROM or zero-page)
     -Ci: Initialized variable checking (compile-time warning/error)
-    -Ca: All checks enabled (equivalent to -Cbsonpi, --pascal alias!)
-    -C:  the same as -Ca ("Pascal mode": safe, checked)
 
     Not -p / -P: by convention -p is profiling (cc, prof) and -P is the
     preprocessor's "no #line markers" (cpp, gcc -E -P). -C is Free

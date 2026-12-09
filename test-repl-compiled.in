@@ -1,0 +1,8 @@
+; test-repl-compiled.in - ./mclisp test-fun-recurse.l test-repl-compiled.in:
+; fac fib compiled in, called from the REPL (binds callc)
+(fac 7)
+(fib 15)                             ; compiled: no heap per call
+(+ (fac 5) 1)
+(define sq (lambda (x) (* x x)))
+(sq (fib 10))                        ; interpreted around compiled
+(main)

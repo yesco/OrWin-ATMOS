@@ -27,6 +27,32 @@ apply, McCarthy's LISP 1.5 page as its header).
   the host's 32K heap. A loop of primitives conses nothing.
 - Test: `./mclisp test-repl.in | diff - test-repl.out` (`-6502` too).
 
+**Compiled in:** `./mclisp foo.l bar.l` compiles foo.l and bar.l
+into the REPL (-DSAFE): each `defun` is callable from the prompt, at
+compiled speed; only the user facing level is interpreted. Their
+`main` is `(main)`.
+
+    $ ./mclisp test-fun-recurse.l
+    > (fib 15)
+    610
+    > (define sq (lambda (x) (* x x)))
+    sq
+    > (sq (fib 10))
+    3025
+
+The sieve: `echo '(main)' | ./mclisp test-byte-sieve-array.l` 0.17 s
+(interpreted 4.2 s), on sim65 2.5 s (27 s). How: ./mclisp writes
+TMP/mclisp-bind.l, `binds` gives each function's symbol a code (30200
++ i), `callc` calls function j (up to 4 args). A name in foo.l that
+read.l / repl.l use too is an error (pos line mem ev ...). Test:
+`./mclisp test-fun-recurse.l test-repl-compiled.in | diff -
+test-repl-compiled.out`.
+
+**ptest:** a .l test's `mclisp` row is it in the REPL, interpreted
+(ops, and how many times pc-O0's: test-fun-recurse.l 94x). A named
+test (`./ptest NAME`) also gets a `safe` row: compiled -DSAFE (fib:
++5% ops).
+
 `./mclisp -6502` runs the same on the 6502 (the JIT's image on sim65),
 `./mclisp -atmos` writes `TMP/mclisp.tap` for the Oric (22K: not run).
 

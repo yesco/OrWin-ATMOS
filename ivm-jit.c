@@ -477,7 +477,13 @@ static uchar  lc_err;         // set when a short branch is out of range
 
 typedef struct { word at, bc_target, bc_from; uchar sh; } LcFix;
 
-static LcFix lc_fix[256];
+// forward branches to patch: the host's as many as repl.l needs
+#ifdef __CC65__
+  #define LC_NFIX 256
+#else
+  #define LC_NFIX 4096
+#endif
+static LcFix lc_fix[LC_NFIX];
 static word  lc_nfix;
 static word  lc_bc;           // bytecode pc of the current op
 static const uchar *lc_code;  // the bytecode
@@ -592,7 +598,11 @@ static void emjump(uchar bop, word bc_target) {
   }
 
   // a fixup: patched at the end
-  if (lc_nfix >= 256) { lc_err = 1; return; }
+  if (lc_nfix >= LC_NFIX) {
+    if (!lc_err) printf("%%JIT: too many forward branches (LC_NFIX)\n");
+    lc_err = 1;
+    return;
+  }
   f = &lc_fix[lc_nfix++];
   f->bc_target = bc_target;
   f->bc_from = lc_bc;

@@ -64,6 +64,11 @@
 ; quits.
 ;
 ; More than the page: see codes. (oblist): all the symbols.
+;
+; ./mclisp FOO.l ...: FOO.l compiled in, before this file (cat), and
+; TMP/mclisp-bind.l (made by ./mclisp): binds gives each defun's symbol
+; a code (30200 + i), callc calls the function j. Only the user facing
+; level pays: in a compiled function it is compiled
 
 (defarray :char mem 8400)               ; defarray's bytes
 (defvar memtop 0)
@@ -195,6 +200,18 @@
          (setq v (prim j v y))
          (setq l (cdr l)))
        v)
+
+      ; a compiled function (./mclisp FOO.l: binds, 30200 + i): its
+      ; args, callc (TMP/mclisp-bind.l)
+      ((and (numberp f) (>= f 30200))
+       (setq x (cons 0 0))
+       (setq y x)
+       (dolist (z (cdr e))
+         (setq v (ev z a))
+         (setf (cdr y) (cons v nil))
+         (setq y (cdr y)))
+       (setq l (cdr x))
+       (callc (- f 30200) (car l) (cadr l) (caddr l) (cadddr l)))
 
       ; apply a closure: its params bound to the args onto its a, its
       ; body (a tail)
@@ -342,15 +359,21 @@
          (setq x (cdr x)))
        v))))
 
-; read a line, eval each form in it, print its value
+; read a line, eval each form in it, print its value. *echo* nil: no
+; prompt, no values (a program's output only: ptest's mclisp)
+(defvar echo 0)
 (defun main ()
-  (codes)
-  (putz "> ")
-  (while (more)
-    (skipws)
-    (while (/= (peekc) 0)
-      (pr (ev (rd) nil))
-      (nl)
-      (skipws))
-    (putz "> "))
-  (nl))
+  (let ((v nil))
+    (codes)
+    (binds)
+    (setq echo (intern "*echo*"))
+    (setf (car echo) t)
+    (putz "> ")
+    (while (more)
+      (skipws)
+      (while (/= (peekc) 0)
+        (setq v (ev (rd) nil))
+        (when (car echo) (pr v) (nl))
+        (skipws))
+      (when (car echo) (putz "> ")))
+    (when (car echo) (nl))))

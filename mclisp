@@ -1,44 +1,95 @@
 #!/bin/sh
-# Usage: ./mclisp [-6502 | -atmos] [FILE]   the MeteoriC Lisp REPL: repl.l
+# Usage: ./mclisp [-6502 | -atmos | -v] [FOO.l ...] [FILE]
+#   the MeteoriC Lisp REPL: repl.l
 #
 # Reads a line, evaluates each form in it, prints its value (a list goes
 # on over lines). FILE: the lines from it, else from the terminal. ^D
 # (the end) quits.
 #
+# FOO.l ...: compiled in (-DSAFE), each defun callable from the REPL:
+# its symbol's value a code (30200 + i), the REPL calls it (callc, up
+# to 4 args). Their main is umain, (main) calls it.
+#
 #   ./mclisp test-repl.in | diff - test-repl.out     the test
 #   (cat test-byte-sieve-array.l; echo '(main)') | ./mclisp
+#   echo '(main)' | ./mclisp test-byte-sieve-array.l   compiled
 #
-# read.l + repl.l into TMP/mclisp.l (no load yet: cat), compiled -DSAFE
-# (tagged values), -O0: -O lays out every frame before packing them,
-# repl.l is too big for that (TODO.md).
+# read.l, FOO.l ..., TMP/mclisp-bind.l (binds callc: made here), repl.l
+# into TMP/mclisp.l (no load yet: cat), compiled -DSAFE (tagged values),
+# -O0: -O lays out every frame before packing them, repl.l is too big
+# for that (TODO.md). A name in FOO.l and read.l / repl.l: an error.
 #
 # Where it runs:
 # - (none)  the host VM: mclisp.x, parse.x without VERBOSE, -q (the
 #           program's output only)
 # - -6502   the 6502 JIT's image on sim65 (ivm-jit.x, ivm-lib.asm)
 # - -atmos  writes TMP/mclisp.tap for the Oric Atmos (not run)
+# - -v      the host VM, its --- RUN / --- END ops= lines too (ptest)
 #
-# repl.l is 4068 bytes of bytecode (parse.c's MAX_BIN_LEN: 4096)
 
 . ./deps   # stale: rebuild only when a source changed
 
 target=host
+q=-q x=mclisp.x ops=
 case "$1" in
+  -v)     q= x=mclisp-v.x ops=-DIVM_OPS; shift;;
   -6502)  target=6502; shift;;
   -atmos) target=atmos; shift;;
 esac
 
-cat read.l repl.l > TMP/mclisp.l || exit 1
+# FOO.l ...: their defuns (top level, "(defun name (params)"), main as
+# umain: binds (each symbol's code) and callc (j: a call of function j)
+srcs=
+while [ -n "$1" ] && [ "${1%.l}" != "$1" ]; do
+  srcs="$srcs $1"
+  shift
+done
+: > TMP/mclisp-user.l
+for f in $srcs; do
+  sed 's/^(defun main /(defun umain /' "$f" >> TMP/mclisp-user.l || exit 1
+  echo >> TMP/mclisp-user.l
+done
+awk '
+  /^\(defun [^ ()]+ *\(/ {
+    name = $2
+    p = $0; sub(/^\(defun [^ ()]+ *\(/, "", p); sub(/\).*/, "", p)
+    n = 0
+    k = split(p, w, /[ \t]+/)
+    for (i = 1; i <= k; i++) if (w[i] != "" && w[i] !~ /^:/) n++
+    if (n > 4) { print "%mclisp: " name ": " n " args, callc takes 4" > "/dev/stderr"; next }
+    names[++m] = name; nargs[m] = n
+  }
+  END {
+    print "; TMP/mclisp-bind.l - made by ./mclisp: the compiled functions"
+    print "(defun binds ()"
+    print "  (let ((k 30200))"
+    for (i = 1; i <= m; i++) {
+      s = names[i] == "umain" ? "main" : names[i]
+      print "    (setf (car (intern \"" s "\")) k) (incf k)"
+    }
+    print "    0))"
+    print "(defun callc (j a b c d)"
+    if (!m) { print "  nil)"; exit }
+    print "  (cond"
+    split("a b c d", v, " ")
+    for (i = 1; i <= m; i++) {
+      as = ""
+      for (q = 1; q <= nargs[i]; q++) as = as " " v[q]
+      print "    (" (i == 1 ? "(zerop j)" : "(zerop (decf j))") " (" names[i] as "))"
+    }
+    print "    (t nil)))"
+  }' TMP/mclisp-user.l > TMP/mclisp-bind.l || exit 1
+cat read.l TMP/mclisp-user.l TMP/mclisp-bind.l repl.l > TMP/mclisp.l || exit 1
 
-# the host VM
+# the host VM (-v: mclisp-v.x, counting ops: 25% slower)
 if [ $target = host ]; then
-  if stale mclisp.x $PARSE_SRC mclisp; then
-    clang -DRUN -O3 parse.c -o mclisp.x || exit 1
+  if stale $x $PARSE_SRC mclisp; then
+    clang -DRUN $ops -O3 parse.c -o $x || exit 1
   fi
   if [ -n "$1" ]; then
-    exec ./mclisp.x -q -DSAFE l.bnf TMP/mclisp.l < "$1"
+    exec ./$x $q -DSAFE l.bnf TMP/mclisp.l < "$1"
   fi
-  exec ./mclisp.x -q -DSAFE l.bnf TMP/mclisp.l
+  exec ./$x $q -DSAFE l.bnf TMP/mclisp.l
 fi
 
 # the 6502: parse.x -c (the .ivm), the JIT's image
