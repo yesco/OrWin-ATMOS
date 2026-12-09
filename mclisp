@@ -1,8 +1,12 @@
 #!/bin/sh
 # Usage: ./mclisp [-6502 | -atmos] [FILE]   the MeteoriC Lisp REPL: repl.l
 #
-# Reads a line, evaluates each form in it, prints its value. FILE: the
-# lines from it, else from the terminal. ^D (the end) quits.
+# Reads a line, evaluates each form in it, prints its value (a list goes
+# on over lines). FILE: the lines from it, else from the terminal. ^D
+# (the end) quits.
+#
+#   ./mclisp test-repl.in | diff - test-repl.out     the test
+#   (cat test-byte-sieve-array.l; echo '(main)') | ./mclisp
 #
 # read.l + repl.l into TMP/mclisp.l (no load yet: cat), compiled -DSAFE
 # (tagged values), -O0: -O lays out every frame before packing them,
@@ -13,6 +17,8 @@
 #           program's output only)
 # - -6502   the 6502 JIT's image on sim65 (ivm-jit.x, ivm-lib.asm)
 # - -atmos  writes TMP/mclisp.tap for the Oric Atmos (not run)
+#
+# repl.l is 4068 bytes of bytecode (parse.c's MAX_BIN_LEN: 4096)
 
 . ./deps   # stale: rebuild only when a source changed
 

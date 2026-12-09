@@ -39,112 +39,314 @@
 ; Our Lisp has no mutual recursion (define before use, no prototypes),
 ; so eval, apply, evcon and evlis are one function, ev:
 ; - evcon, evlis: loops in it
-; - apply: the end of an eval of a call, its body a tail call (a loop)
+; - a tail (if's branch, a body's last form, a closure's body): (ev ..)
+;   last, our T: a goto, no frame. A loop in the REPL's Lisp (a tail
+;   call) runs in constant stack
 ;
 ; What's different from the page:
-; - numbers: evaluate to themselves. nil is 0, t is t
-; - a symbol's global value is its car (the page: its property list,
-;   APVAL). A variable: the alist a first, then the global
-; - lambda makes a closure, (closure params body a): its a is where it
-;   was made (lexical, not the page's dynamic scope: no FUNARG problem)
-; - (define name value), (if p a b): more than the page
-; - the primitives are symbols whose value is themselves: apply runs a
-;   symbol (prim). More than the page's five: + - * < = null numberp
-;   symbolp list print
+; - numbers: themselves. nil is 0, t is t. A string: its address, a
+;   number (read.l). print princ prin1: one read as a string (strs) as
+;   its chars, putz puts: any number as one
+; - a variable: the alist a first, then its global value (its car)
+; - lambda, defun: a closure (closure params body a), its a where it
+;   was made (lexical: no FUNARG problem), its body forms a progn
+; - the special forms and primitives: their symbol's value a code
+;   (codes): one lookup, not a compare per name. A code's clause: j
+;   counted down to it, (zerop (decf j)) each, no number constants (a
+;   number is one, 128 at most, frames and constants 254)
+; - a primitive's args: in x y, not a list: a loop of them conses
+;   nothing (no GC yet). + - * .. on more than two: folded
+; - arrays (defarray): bytes in mem, the value its index there
 ; - no label (define is global: a function sees itself)
 ;
 ; ./mclisp: read.l + repl.l, -DSAFE. A line is read, each form in it
-; evaluated, its value printed. ^D (the end) quits.
+; evaluated, its value printed; a list goes on over lines. ^D (the end)
+; quits.
+;
+; More than the page: see codes. (oblist): all the symbols.
 
-; pairlis[x;y;a]: the pairs (x . y) onto a
-(defun pairlis (k v a)
-  (while k
-    (setq a (cons (cons (car k) (car v)) a))
-    (setq k (cdr k))
-    (setq v (cdr v)))
-  a)
+(defarray :char mem 8400)               ; defarray's bytes
+(defvar memtop 0)
 
-; a primitive f on its args l (apply's atom[fn] part)
-(defun prim (f l)
-  (let ((x (car l)) (y (cadr l)))
-    (cond ((eq f 'car) (car x))
-          ((eq f 'cdr) (cdr x))
-          ((eq f 'cons) (cons x y))
-          ((eq f 'atom) (atom x))
-          ((eq f 'eq) (eq x y))
-          ((eq f 'null) (null x))
-          ((eq f '+) (+ x y))
-          ((eq f '-) (- x y))
-          ((eq f '*) (* x y))
-          ((eq f '<) (< x y))
-          ((eq f '=) (= x y))
-          ((eq f 'numberp) (numberp x))
-          ((eq f 'symbolp) (symbolp x))
-          ((eq f 'list) l)
-          ((eq f 'print) (print x))
-          (t (puts "undefined: ") (prin1 f) (nl) nil))))
-
-; the primitives' values: themselves
-(defun prims ()
-  (dolist (p '(car cdr cons atom eq null + - * < = numberp symbolp
-               list print))
-    (setf (car p) p))
+; the groups in the string s, read (rd): each its symbols' value k,
+; k + 1 ..
+(defun setcodes (:char* s k)
+  (let ((i 0))
+    (while (aref s i)
+      (setf (aref line i) (aref s i))
+      (incf i))
+    (setf (aref line i) 0))
+  (setq pos 0)
+  (skipws)
+  (while (/= (peekc) 0)
+    (dolist (x (rd)) (setf (car x) k))
+    (incf k)
+    (skipws))
   0)
 
-; eval[e;a], apply in it
+; the special forms (30000 + i: ev) and the primitives (30100 + i: prim).
+; Strings (read): a symbol in a quote is a constant
+(defun codes ()
+  (setcodes "(quote) (if) (lambda) (defun) (define defvar defconstant)
+ (defarray) (cond) (progn) (let let*) (setq setf) (incf) (decf) (while)
+ (dotimes) (dolist) (when) (unless) (and) (or) (list) (oblist)" 30000)
+  (setcodes "(car) (cdr) (aref) (cons) (atom) (eq eql) (null not) (+) (-)
+ (*) (/) (mod) (<) (>) (<=) (>=) (=) (/=) (numberp) (symbolp) (consp)
+ (print) (princ prin1) (terpri nl) (putchar) (putz) (puts) (putn)
+ (putnl) (1+) (1-) (zerop) (cadr) (cddr) (caar) (rplaca) (rplacd)
+ (length) (assoc) (member) (equal) (getchar) (exit)" 30100))
+
+; print x: a string read (strs) as its chars
+(defun pr (x)
+  (if (and (numberp x) (member x strs)) (putz x) (prin1 x)))
+
+; putz x: a symbol its name, a number as a string's address
+(defun pz (x)
+  (cond ((symbolp x) (putz (symbol-name x)))
+        ((numberp x) (putz x))
+        (t (prin1 x))))
+
+; the primitive j (codes, - 30100) on x y
+(defun prim (j x y)
+  (cond ((zerop j) (car x))
+        ((zerop (decf j)) (cdr x))
+        ((zerop (decf j)) (aref mem (+ x y)))
+        ((zerop (decf j)) (cons x y))
+        ((zerop (decf j)) (atom x))
+        ((zerop (decf j)) (eq x y))
+        ((zerop (decf j)) (null x))
+        ((zerop (decf j)) (+ x y))
+        ((zerop (decf j)) (- x y))
+        ((zerop (decf j)) (* x y))
+        ((zerop (decf j)) (/ x y))
+        ((zerop (decf j)) (mod x y))
+        ((zerop (decf j)) (< x y))
+        ((zerop (decf j)) (> x y))
+        ((zerop (decf j)) (<= x y))
+        ((zerop (decf j)) (>= x y))
+        ((zerop (decf j)) (= x y))
+        ((zerop (decf j)) (/= x y))
+        ((zerop (decf j)) (numberp x))
+        ((zerop (decf j)) (symbolp x))
+        ((zerop (decf j)) (consp x))
+        ((zerop (decf j)) (pr x) (nl) x)                ; print
+        ((zerop (decf j)) (pr x) x)                     ; princ prin1
+        ((zerop (decf j)) (nl) nil)                     ; terpri nl
+        ((zerop (decf j)) (putchar x) x)
+        ((zerop (decf j)) (pz x) x)                     ; putz
+        ((zerop (decf j)) (pz x) (nl) x)                ; puts
+        ((zerop (decf j)) (putn x) x)
+        ((zerop (decf j)) (putnl x) x)
+        ((zerop (decf j)) (1+ x))
+        ((zerop (decf j)) (1- x))
+        ((zerop (decf j)) (zerop x))
+        ((zerop (decf j)) (cadr x))
+        ((zerop (decf j)) (cddr x))
+        ((zerop (decf j)) (caar x))
+        ((zerop (decf j)) (rplaca x y))
+        ((zerop (decf j)) (rplacd x y))
+        ((zerop (decf j)) (length x))
+        ((zerop (decf j)) (assoc x y))
+        ((zerop (decf j)) (member x y))
+        ((zerop (decf j)) (equal x y))
+        ((zerop (decf j)) (getchar))
+        ((zerop (decf j)) (exit x))
+        (t nil)))
+
+; x := v, x a variable (in a, else its global) or a place (aref ..)
+; (car ..) (cdr ..): f its head's value (codes), y c its args' values
+(defun store (x f y c v a)
+  (cond ((symbolp x)
+         (setq c (assoc x a))
+         (if c (setf (cdr c) v) (setf (car x) v)))
+        ((= f 30102) (setf (aref mem (+ y c)) v))
+        ((= f 30100) (setf (car y) v))
+        ((= f 30101) (setf (cdr y) v)))
+  v)
+
+; eval[e;a], apply in it. A tail (if's branch, a body's last form, a
+; closure's body): (ev ..) last, our T: a goto, no frame
 (defun ev (e a)
-  (cond
+  (let ((f nil) (j 0) (x nil) (y nil) (l nil) (c nil) (v nil))
+    (cond
 
-    ; atom[e]: a number (nil too), t, a variable: a, then its global
-    ((numberp e) e)
-    ((eq e t) t)
-    ((symbolp e)
-     (let ((b (assoc e a)))
-       (if b (cdr b) (car e))))
+      ; atom[e]: a number (nil, a string too), t, a variable: a, then its
+      ; global
+      ((numberp e) e)
+      ((eq e t) t)
+      ((symbolp e)
+       (setq c (assoc e a))
+       (if c (cdr c) (car e)))
 
-    ; the special forms
-    ((eq (car e) 'quote) (cadr e))
-    ((eq (car e) 'if)
-     (if (ev (cadr e) a) (ev (caddr e) a) (ev (cadddr e) a)))
-    ((eq (car e) 'lambda) (list 'closure (cadr e) (caddr e) a))
-    ((eq (car e) 'define)
-     (setf (car (cadr e)) (ev (caddr e) a))
-     (cadr e))
+      ; a primitive: its args in x y, the rest folded
+      ((progn (setq f (ev (car e) a))
+              (setq j (if (numberp f) (- f 30100) 1000))
+              (< j 100))
+       (setq l (cdr e))
+       (when l (setq x (ev (car l) a)) (setq l (cdr l)))
+       (when l (setq y (ev (car l) a)) (setq l (cdr l)))
+       (setq v (prim j x y))
+       (while l
+         (setq y (ev (car l) a))
+         (setq v (prim j v y))
+         (setq l (cdr l)))
+       v)
 
-    ; evcon: the first clause whose test is true, its value
-    ((eq (car e) 'cond)
-     (let ((c (cdr e)) (r nil))
-       (while c
-         (if (ev (caar c) a)
-             (progn (setq r (ev (cadar c) a)) (setq c nil))
-             (setq c (cdr c))))
-       r))
+      ; apply a closure: its params bound to the args onto its a, its
+      ; body (a tail)
+      ((and (consp f) (eq (car f) 'closure))
+       (setq x (cadddr f))
+       (setq l (cdr e))
+       (dolist (p (cadr f))
+         (setq y (ev (car l) a))
+         (setq x (cons (cons p y) x))
+         (setq l (cdr l)))
+       (setq l (caddr f))
+       (while (cdr l)
+         (ev (car l) x)
+         (setq l (cdr l)))
+       (ev (car l) x))
 
-    ; a call: the function, evlis (its args, consed on at the tail),
-    ; then apply
-    (t
-     (let ((f (ev (car e) a)) (h (cons 0 0)) (tl 0))
-       (setq tl h)
-       (dolist (x (cdr e))
-         (setf (cdr tl) (cons (ev x a) nil))
-         (setq tl (cdr tl)))
-       (cond ((symbolp f) (prim f (cdr h)))
-             ((and (consp f) (eq (car f) 'closure))
-              (ev (caddr f) (pairlis (cadr f) (cdr h) (cadddr f))))
-             (t (puts "not a function: ") (prin1 f) (nl) nil))))))
+      ; not a special form
+      ((not (and (numberp f) (>= f 30000) (< f 30100)))
+       (putz "not a function: ")
+       (prin1 (car e))
+       (nl)
+       nil)
+
+      ; the special forms (codes): j counts down to its code
+      ((zerop (setq j (- f 30000))) (cadr e))                   ; quote
+      ((zerop (decf j))                                         ; if
+       (ev (if (ev (cadr e) a) (caddr e) (cadddr e)) a))
+      ((zerop (decf j)) (list 'closure (cadr e) (cddr e) a))    ; lambda
+      ((zerop (decf j))                                         ; defun
+       (setf (car (cadr e)) (list 'closure (caddr e) (cdddr e) nil))
+       (cadr e))
+      ((zerop (decf j))                                         ; define ..
+       (setf (car (cadr e)) (ev (caddr e) a))
+       (cadr e))
+
+      ; (defarray [:char] name n): n bytes of mem, 0
+      ((zerop (decf j))
+       (setq l (cdr e))
+       (when (cddr l) (setq l (cdr l)))
+       (setq x (ev (cadr l) a))
+       (if (> (+ memtop x) 8400)
+           (progn (putz "no room: ") nil)
+           (progn
+             (setf (car (car l)) memtop)
+             (dotimes (i x) (setf (aref mem (+ memtop i)) 0))
+             (setq memtop (+ memtop x))
+             (car l))))
+
+      ; evcon: the first clause whose test is true, its body (a tail)
+      ((zerop (decf j))
+       (setq c (cdr e))
+       (while (and c (not (setq x (ev (caar c) a))))
+         (setq c (cdr c)))
+       (setq l (cdar c))
+       (if l
+           (progn
+             (while (cdr l)
+               (ev (car l) a)
+               (setq l (cdr l)))
+             (ev (car l) a))
+           x))
+
+      ; progn, let let* (both one by one: the bindings onto a), when
+      ; unless: a body
+      ((or (zerop (decf j))
+           (and (zerop (decf j))
+                (progn
+                  (dolist (p (cadr e))
+                    (setq y (if (consp p) (ev (cadr p) a) nil))
+                    (setq a (cons (cons (if (consp p) (car p) p) y) a)))
+                  (setq v t)))
+           (and (= j 7) (ev (cadr e) a))
+           (and (= j 8) (not (ev (cadr e) a))))
+       (setq l (if (and (zerop j) (not v)) (cdr e) (cddr e)))
+       (while (cdr l)
+         (ev (car l) a)
+         (setq l (cdr l)))
+       (ev (car l) a))
+      ((or (= j 7) (= j 8)) nil)
+
+      ; setq setf, incf decf (j 1 2): store. More pairs: the rest, a
+      ; tail
+      ((< (decf j) 3)
+       (setq x (cadr e))
+       (setq v (ev (if (zerop j) (caddr e) x) a))
+       (unless (zerop j)
+         (setq y (if (cddr e) (ev (caddr e) a) 1))
+         (setq v (if (= j 1) (+ v y) (- v y))))
+       (when (consp x)
+         (setq f (ev (car x) a))
+         (setq y (ev (cadr x) a))
+         (setq c (ev (caddr x) a)))
+       (store x f y c v a)
+       (if (and (zerop j) (cdddr e))
+           (ev (cons (car e) (cdddr e)) a)
+           v))
+
+      ((zerop (setq j (- j 3)))                                 ; while
+       (while (ev (cadr e) a)
+         (dolist (z (cddr e)) (ev z a)))
+       nil)
+
+      ; dotimes dolist: its variable's cell onto a, set each time
+      ((zerop (decf j))
+       (setq c (cons (car (cadr e)) 0))
+       (setq x (cons c a))
+       (dotimes (i (ev (cadr (cadr e)) a))
+         (setf (cdr c) i)
+         (dolist (z (cddr e)) (ev z x)))
+       nil)
+      ((zerop (decf j))
+       (setq c (cons (car (cadr e)) 0))
+       (setq x (cons c a))
+       (setq l (ev (cadr (cadr e)) a))
+       (while l
+         (setf (cdr c) (car l))
+         (dolist (z (cddr e)) (ev z x))
+         (setq l (cdr l)))
+       nil)
+
+      ; and or (j 3 4): the first false / true, else the last
+      ((< j 5)
+       (setq v (= j 3))
+       (setq l (cdr e))
+       (while l
+         (setq v (ev (car l) a))
+         (setq l (if (eq (not v) (= j 3)) nil (cdr l))))
+       v)
+
+      ; evlis: consed on at the tail
+      ((= j 5)
+       (setq x (cons 0 0))
+       (setq y x)
+       (dolist (z (cdr e))
+         (setq v (ev z a))
+         (setf (cdr y) (cons v nil))
+         (setq y (cdr y)))
+       (cdr x))
+
+      ; all the symbols (the oblist, a chain): a list of it
+      (t
+       (setq x (oblist))
+       (while x
+         (setq v (cons x v))
+         (setq x (cdr x)))
+       v))))
 
 ; read a line, eval each form in it, print its value
 (defun main ()
-  (let ((n 0))
-    (prims)
-    (puts "> ")
-    (setq n (readline line 256))
-    (while (/= n (- 0 1))
-      (setq pos 0)
-      (skipws)
-      (while (/= (peekc) 0)
-        (print (ev (rd) nil))
-        (skipws))
-      (puts "> ")
-      (setq n (readline line 256)))
-    (nl)))
+  (codes)
+  (putz "> ")
+  (while (more)
+    (skipws)
+    (while (/= (peekc) 0)
+      (pr (ev (rd) nil))
+      (nl)
+      (skipws))
+    (putz "> "))
+  (nl))

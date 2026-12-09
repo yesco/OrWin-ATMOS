@@ -4,9 +4,9 @@
 ; t is 1 (a symbol), nil 0 (also the number 0): (numberp nil) is t,
 ; (symbolp nil) nil, unlike Common Lisp.
 
-; a test's t / nil as 1 / 0; pr a number (putn: no x 39, every backend)
-(defun b (x) (putn (if x 1 0)))
-(defun pr (x) (putn x) (nl))
+; a test's t / nil as 1 / 0; pr a number (putchar putnl: no x 39, every backend)
+(defun b (x) (putchar (if x '1' '0')))
+(defun pr (x) (putnl x))
 
 (defun show (x)
   (b (numberp x)) (b (consp x)) (b (atom x)) (b (symbolp x))

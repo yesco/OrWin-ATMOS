@@ -8,6 +8,7 @@
 ;;;   prints as 0, t as 1)
 ;;; - (f x) with f a variable calls it (as funcall): defun walks its body
 ;;; - / is integer, << >>, strlen putchar getchar exit, defarray
+;;; - putz puts putn putnl nl (as C's); a string's \n \t: the chars
 ;;; - :char :word on a param or let binding: declared (ub8, ub16)
 ;;;   :char* :word*: none. defarray: its type declaimed, a global (SBCL)
 ;;;
@@ -19,7 +20,8 @@
            #:eq #:/ #:print #:prin1 #:princ #:defun)
   (:export #:if #:when #:unless #:cond #:and #:or #:not #:null #:zerop
            #:eq #:/ #:print #:prin1 #:princ #:defun
-           #:while #:<< #:>> #:defarray #:putchar #:getchar #:strlen #:exit))
+           #:while #:<< #:>> #:defarray #:putchar #:getchar #:strlen #:exit
+           #:putz #:puts #:putn #:putnl #:nl))
 (in-package :ml-sys)
 
 (declaim (optimize (speed 3) (safety 0) (debug 0)))
@@ -112,6 +114,13 @@
 (cl:defun prin1 (x) (out x))
 (cl:defun princ (x) (out x))
 (cl:defun print (x) (out x) (terpri) x)
+;; as C's: a string, a string and a newline, a number and a space, a
+;; number and a newline, a newline
+(cl:defun putz (x) (out x))
+(cl:defun puts (x) (out x) (terpri) x)
+(cl:defun putn (x) (out x) (write-char #\Space) x)
+(cl:defun putnl (x) (out x) (terpri) x)
+(cl:defun nl () (terpri) 0)
 (cl:defun putchar (c) (write-char (code-char c)) c)
 (cl:defun getchar () (let ((c (read-char *standard-input* nil))) (cl:if c (char-code c) 65535)))
 (cl:defun strlen (a) (cl:or (position 0 a) (length a)))

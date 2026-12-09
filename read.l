@@ -6,16 +6,26 @@
 ; The line is in line (readline), pos the next char. A form:
 ; - ( ... ): a list, the forms in it (no dotted pairs)
 ; - 'x: (quote x)
+; - 'c': the char c, its code (as ours, not CL)
 ; - digits: a number
+; - "text": a string, its address (as a number, no strings yet). \n \t
+;   \x: newline tab x. Kept: the name of a symbol (intern), in strs
 ; - else: a symbol, its name as written (case sensitive, intern):
 ;   |a b| any chars to the next |, \x the char x. nil t: nil t
 ; - ; to the end: a comment
 ;
-; A form is on one line: a list not closed by its end is closed there.
+; A list not closed at the line's end goes on on the next line (more:
+; readline). The end of the input (^D) closes it.
 
 (defarray :char line 256)
 (defarray :char tok 128)
 (defvar pos 0)
+(defvar strs nil)                       ; the strings read
+
+; the next line into line (nil: the end)
+(defun more ()
+  (setq pos 0)
+  (/= (readline line 256) (- 0 1)))
 
 ; the char at pos (0: the end)
 (defun peekc () (aref line pos))
@@ -28,9 +38,37 @@
     (while (/= (peekc) 0) (incf pos)))
   0)
 
-; ends an atom: the end, a space, ( ) ' ;
+; skipws, on to the next lines (in a list)
+(defun skipwsl ()
+  (skipws)
+  (while (and (= (peekc) 0) (more))
+    (skipws))
+  0)
+
+; ends an atom: the end, a space, ( ) ' " ;
 (defun delim (c)
-  (or (= c 0) (<= c 32) (= c '(') (= c ')') (= c 39) (= c 59)))   ; ' ;
+  (or (= c 0) (<= c 32) (= c '(') (= c ')') (= c 39) (= c 34) (= c 59)))
+
+; "text" (pos: its "): the address of its chars, a symbol's name
+(defun rdstr ()
+  (let ((n 0) (c 0) (s 0))
+    (incf pos)
+    (while (and (/= (peekc) 0) (/= (peekc) 34))
+      (setq c (peekc))
+      (incf pos)
+      (when (and (= c 92) (/= (peekc) 0))           ; \
+        (setq c (peekc))
+        (incf pos)
+        (cond ((= c 'n') (setq c 10))
+              ((= c 't') (setq c 9))))
+      (when (< n 127)
+        (setf (aref tok n) c)
+        (incf n)))
+    (when (= (peekc) 34) (incf pos))
+    (setf (aref tok n) 0)
+    (setq s (symbol-name (intern tok)))
+    (unless (member s strs) (setq strs (cons s strs)))
+    s))
 
 ; an atom: a number if all digits, else its symbol
 (defun rdatom ()
@@ -74,21 +112,27 @@
   (let ((c (peekc)))
     (cond ((= c 0) nil)
 
-          ; 'x: (quote x)
+          ; 'c': its code, 'x: (quote x)
+          ((and (= c 39) (/= (aref line (+ pos 1)) 0)
+                (= (aref line (+ pos 2)) 39))
+           (setq pos (+ pos 3))
+           (aref line (- pos 2)))
           ((= c 39)
            (incf pos)
            (list 'quote (rd)))
+
+          ((= c 34) (rdstr))
 
           ; a list: its forms, consed on at the tail
           ((= c '(')
            (incf pos)
            (let ((head (cons 0 0)) (tl 0))
              (setq tl head)
-             (skipws)
+             (skipwsl)
              (while (and (/= (peekc) ')') (/= (peekc) 0))
                (setf (cdr tl) (cons (rd) 0))
                (setq tl (cdr tl))
-               (skipws))
+               (skipwsl))
              (when (= (peekc) ')') (incf pos))
              (cdr head)))
 

@@ -1003,7 +1003,8 @@ def native(t, res, io, have_ivm):
 
 # cl-prelude.lisp's own names (ML-SYS): a test's defun can't take them
 CL_OURS = ("IF WHEN UNLESS COND AND OR NOT NULL ZEROP EQ / PRINT PRIN1 PRINC"
-           " DEFUN WHILE << >> DEFARRAY PUTCHAR GETCHAR STRLEN").split()
+           " DEFUN WHILE << >> DEFARRAY PUTCHAR GETCHAR STRLEN"
+           " PUTZ PUTS PUTN PUTNL NL").split()
 
 
 def cl_lisp(t):
@@ -1013,6 +1014,10 @@ def cl_lisp(t):
     (N isn't n): a name as a string, as that reads it"""
     src = open(t + ".l", encoding="latin-1").read()
     src = re.sub(r"'(.)'", lambda m: str(ord(m.group(1))), src)
+    # a string's \n \t (ours, as C's): the chars (CL: \n is n)
+    src = re.sub(r'"(?:[^"\\]|\\.)*"',
+                 lambda m: m.group(0).replace("\\n", "\n")
+                                     .replace("\\t", "\t"), src)
     # ";; cl FORM": a comment to us, FORM in CL (what CL lacks)
     src = re.sub(r"^;; cl ", "", src, flags=re.M)
     inv = lambda n: (n.upper() if n == n.lower() else

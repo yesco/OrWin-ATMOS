@@ -1,3 +1,36 @@
+[`./mclisp`](mclisp) is a Lisp REPL written in it:
+[`read.l`](read.l) (the reader) and [`repl.l`](repl.l) (eval and
+apply, McCarthy's LISP 1.5 page as its header).
+
+    $ ./mclisp
+    > (defun fac (n) (if (= n 0) 1 (* n (fac (- n 1)))))
+    fac
+    > (fac 7)
+    5040
+
+- Special forms: quote if lambda (closures) defun define defvar
+  defconstant defarray cond progn let let* setq setf incf decf while
+  dotimes dolist when unless and or list.
+- Primitives: car cdr cons atom eq null not + - * / mod < > <= >= =
+  /= 1+ 1- zerop numberp symbolp consp cadr cddr caar rplaca rplacd
+  length assoc member equal aref print princ prin1 terpri nl putchar
+  putz puts putn putnl getchar exit. `(oblist)`: all the symbols.
+- A list goes on over lines; `'c'` is a char's code; `"text"` reads as
+  its address, a number (no strings yet): print princ show it as text,
+  putz puts any number.
+- `./mclisp FILE`: FILE's lines as the input. A program, then its run:
+
+      (cat test-byte-sieve-array.l; echo '(main)') | ./mclisp
+
+  (the sieve: 4 s on the host VM, 27 s on sim65)
+- No GC: each closure call conses its bindings, (fib 15) runs out of
+  the host's 32K heap. A loop of primitives conses nothing.
+- Test: `./mclisp test-repl.in | diff - test-repl.out` (`-6502` too).
+
+`./mclisp -6502` runs the same on the 6502 (the JIT's image on sim65),
+`./mclisp -atmos` writes `TMP/mclisp.tap` for the Oric (22K: not run).
+
+
 # MeteoriC-65 C Manual
 
 <!-- toc -->
@@ -1905,7 +1938,10 @@ xxx11   a cons
   `(symbol-name s)`. Quoted lists `'(a 1 (b c))`, `(quote x)`: consed
   at run time.
 - `print` `prin1` `princ` print any value: `(a 1 (b . c))`, `t`. The
-  typed ones, no dispatch: `putn` `puts` `nl`.
+  typed ones, no dispatch, as C's: `putz` (a string) `puts` (and a
+  newline) `putn` (a number and a space) `putnl` (and a newline) `nl`.
+  These are in every Lisp here, SAFE or not, and on SBCL / ECL
+  (cl-prelude.lisp).
 - `(readline buf n)`: a line into `buf`, its length; the end: -1.
 - Not in SAFE: `:char` variables (words), shifts by a variable.
 

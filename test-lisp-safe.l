@@ -12,8 +12,8 @@
 (defarray v 4)
 (defarray :char buf 4)
 
-; a number (putn: no x 39, every backend)
-(defun pr (x) (putn x) (nl))
+; a number (putnl: no x 39, every backend)
+(defun pr (x) (putnl x))
 
 (defun fac (n)
   (if (<= n 1) 1 (* n (fac (1- n)))))
@@ -57,7 +57,7 @@
   (dotimes (i 4) (setf (aref buf i) (+ 'a' i)))
   (pr (+ (aref v 1) (aref v 3)))       ; 400
   (pr (aref buf 2))                    ; 99
-  (puts buf) (terpri)                    ; abcd
+  (puts buf)                             ; abcd
 
   ; lists
   (let ((l (list 1 2 3 4)))

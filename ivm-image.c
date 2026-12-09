@@ -474,7 +474,7 @@ int host_image(uchar *blob, const char *target, uchar zp, uchar zp_at,
   for (i = 0; i < ncall; i++)
     vec_bc[i] = (word)((blob[hcall + 2 * i] | (blob[hcall + 2 * i + 1] << 8)) - hcode);
   map = (word *)calloc(code_len ? code_len : 1, sizeof(word));
-  out = (uchar *)malloc(8192);
+  out = (uchar *)malloc(JIT_OUT_MAX);
   img = (word *)calloc(memsz ? memsz : 1, sizeof(word));
   if (!map || !out || !img) { printf("%%JIT: out of memory\n"); goto done; }
 
@@ -531,7 +531,7 @@ int host_image(uchar *blob, const char *target, uchar zp, uchar zp_at,
     lc_constmem = img;
     lc_initmem = img;              // _start's global inits fold into it
     lc_kcut = kcut;
-    size = ivm_jit(blob + hcode, code_len, out, 8192, map, code_len,
+    size = ivm_jit(blob + hcode, code_len, out, JIT_OUT_MAX, map, code_len,
                    mem_base, at, vec_bc, blob + hfp, ncall, (uchar)hpvec);
     if (!size) { printf("--- JIT: compilation failed ---\n"); goto done; }
     if (lc_kread && !kkeep) { kkeep = 1; continue; }

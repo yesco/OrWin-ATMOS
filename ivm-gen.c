@@ -345,8 +345,13 @@ uchar add_const_raw(unsigned int v, uchar reloc) {
   if (nconst >= MAX_CONSTS)
     IVM_GEN_FAIL("constant pool full");
   // collide with real low-slot high-water (next_slot), not fixed FRAME_BASE
-  if ((uchar)(CONST_TOP - nconst) < next_slot)
+  if ((uchar)(CONST_TOP - nconst) < next_slot) {
+    #ifndef __CC65__
+    fprintf(stderr, "%%slots %u + consts %u > %u\n",
+            (unsigned)next_slot, (unsigned)nconst + 1, CONST_TOP + 1);
+    #endif
     IVM_GEN_FAIL("constants collided with frames");
+  }
 
   // save value
   const_pool[nconst] = (uint16_t)v;
@@ -366,8 +371,13 @@ uchar add_const_raw(unsigned int v, uchar reloc) {
 // a slot (-O lays out every frame one after another before gen_pack:
 // a slot over a const's would be taken for it)
 void slot_check(void) {
-  if (next_slot > (uchar)(CONST_TOP + 1 - nconst))
+  if (next_slot > (uchar)(CONST_TOP + 1 - nconst)) {
+    #ifndef __CC65__
+    fprintf(stderr, "%%slots %u + consts %u > %u\n",
+            (unsigned)next_slot, (unsigned)nconst, CONST_TOP + 1);
+    #endif
     IVM_GEN_FAIL("constants collided with frames");
+  }
 }
 
 uchar add_const(unsigned int v) {

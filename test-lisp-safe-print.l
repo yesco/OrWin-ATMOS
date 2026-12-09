@@ -1,5 +1,5 @@
 ; test-lisp-safe-print.l - SAFE: print prin1 princ of any value (x 39),
-; the typed printers putn puts nl
+; the typed printers putn putz nl
 ;; parse.x -DSAFE
 ;
 ; nil is 0, the number: it prints as 0, in a list too.
@@ -16,5 +16,5 @@
   (print nil)                             ; 0
   (print 42)                              ; 42
   (prin1 '(x)) (princ '(Y)) (nl)          ; (x)(Y)
-  (putn 7) (puts " seven") (nl)           ; 7 seven
+  (putn 7) (putz "seven") (nl)           ; 7 seven
   (print (list (intern "hi") '() (cons 'a (cons 'b 'c)))))   ; (hi 0 (a b . c))

@@ -1,0 +1,106 @@
+> > > 42
+> (a b c)
+> (a b c)
+> a
+(b c)
+> (x y z)
+(1 . 2)
+> t
+0
+t
+0
+t
+0
+> 3
+42
+7
+3
+2
+t
+0
+> 10
+120
+> 42
+42
+t
+t
+t
+t
+> second
+> yes
+0
+> 3
+0
+2
+0
+> (b . a)
+> Foo
+0
+hello world
+t
+> 97
+48
+> > > hello
+hi there
+hi there
+no newlineno newline
+
+0
+> putz putz 
+puts
+puts
+12 12
+34
+34
+A65
+
+0
+> > > fac
+> 5040
+> fib
+> 55
+> count
+> 5050
+> > > map
+> (1 4 9 16)
+> (2 3 4)
+> adder
+> 15
+> x
+> 110
+> 1
+> > > (1 2)
+> (1 2)
+> v
+20
+20
+21
+26
+25
+25
+> 2
+(1 2)
+> p
+one
+0
+(one 2)
+> w2
+0
+3
+> > > 10
+> abc0
+
+0
+> > > flags
+> 0
+> 81
+9
+> > > SIZE
+> sv
+> primes
+> 45
+> > (1 two (3))
+> 116
+> not a function: foo
+0
+> 

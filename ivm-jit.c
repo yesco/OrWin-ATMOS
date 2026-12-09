@@ -108,6 +108,11 @@ Simplyfy function calling code:
 
 #include "ivm-walk.c"     // ivm_oplen, ivm_jump: label prescan
 
+// the 6502 code's buffer (the host's, -o an image too): repl.l is 19K
+#ifndef JIT_OUT_MAX
+  #define JIT_OUT_MAX 32768
+#endif
+
 // HOSTSIM: not built by cc65 (host): the generated code runs in cpu6502.c,
 // and the ivm-lib.asm routines are traps implemented in C (see the end of
 // this file: sim_run_blob). -DNOHOSTSIM turns it off.
@@ -4490,14 +4495,14 @@ word sim_run_blob(uchar *blob, uchar zp, uchar zp_at, word org) {
     vec_bc[i] = (word)((blob[hcall + 2 * i] | (blob[hcall + 2 * i + 1] << 8)) - hcode);
   code_len = (word)((hdata > hcode ? hdata : len) - hcode);
   map = (word *)calloc(code_len ? code_len : 1, sizeof(word));
-  out = (uchar *)malloc(8192);
+  out = (uchar *)malloc(JIT_OUT_MAX);
   lc_main_bc = (word)(hmain - hcode);
   lc_main_at = 0;
   lc_constidx = (uchar)cidx;
   lc_constmem = img;
   lc_initmem = img;
   lc_kcut = (uchar)(cidx < memsz ? cidx : 0xff);
-  size = ivm_jit(blob + hcode, code_len, out, 8192, map, code_len,
+  size = ivm_jit(blob + hcode, code_len, out, JIT_OUT_MAX, map, code_len,
                  mem_base, org, vec_bc, blob + hfp, ncall, (uchar)hpvec);
   for (i = 0; i < membytes / 2; i++) SIM_SETW(mem_base + 2 * i, img[i]);
   if (lc_kread) {

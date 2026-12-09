@@ -120,7 +120,7 @@
           ((eq f 'symbolp) (symbolp x))
           ((eq f 'list) l)
           ((eq f 'print) (print x))
-          (t (puts "undefined: ") (prin1 f) (nl) nil))))
+          (t (putz "undefined: ") (prin1 f) (nl) nil))))
 
 ; the primitives' values: themselves
 (defun prims ()
@@ -169,7 +169,7 @@
        (cond ((symbolp f) (prim f (cdr h)))
              ((and (consp f) (eq (car f) 'closure))
               (ev (caddr f) (pairlis (cadr f) (cdr h) (cadddr f))))
-             (t (puts "not a function: ") (prin1 f) (nl) nil))))))
+             (t (putz "not a function: ") (prin1 f) (nl) nil))))))
 
 ; s into line, then each form in it: its value printed
 (defun run (:char* s)

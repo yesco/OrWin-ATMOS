@@ -81,21 +81,31 @@ NEXT ---- Lisp: SAFE, tagged values (2026-12-09) ---
     - nil is 0, the number: (print nil) is 0, in a list too.
 
 NEXT ---- Lisp: repl.l (./mclisp), the interpreter (2026-12-09) ---
-    read.l + repl.l, cat-ed (no load), -DSAFE, -O0. Works: quote cond
-    if lambda (lexical closures) define, the primitives.
-    - GC: none. Every call conses its args and its env pairs: about
-      500 deep (count n) runs out of the 32K soft heap, cons then gives
-      0 and it goes on, wrong.
+    read.l + repl.l, cat-ed (no load), -DSAFE, -O0. Runs
+    test-byte-sieve-array.l (cat it, then (main)), test-repl.in.
+    Limits it is at:
+    - bytecode: 4068 of parse.c's 4096 (MAX_BIN_LEN; -DMAX_BIN_LEN=8192
+      builds a bigger one). Anything more in repl.l needs it raised.
+    - slots + consts: 254 for the whole program (frames end to end, at
+      -O0 too), consts 128. A number is a const (each, tagged), so is
+      a symbol in a quote (each): codes come from a string, read.
+    - jumps: forward 255 bytes, a loop's back 255: ev's tail is (ev ..)
+      (T), not a while; setq's setting is store.
+    - the 6502 JIT: 19K of code (JIT_OUT_MAX was 8192). Atmos: 22K +
+      the heap, not run.
     - -O: "constants collided with frames" (test-lisp-safe-eval.l, pc).
-      -O lays out every frame end to end before gen_pack: 13 functions
-      + 47 consts don't fit in 256 slots. It was compiled wrong, silently,
-      before slot_check (ivm-gen.c). Fix: pack as it goes, or count the
-      frames' real need.
+      -O lays out every frame end to end before gen_pack. Fix: pack as
+      it goes, or count the frames' real need.
+    Open:
+    - GC: none. A closure call conses its bindings: (fib 15) runs out
+      of the 32K soft heap, cons then gives 0 and it goes on, wrong.
+    - strings: "text" is its address (a number); print princ know the
+      ones read (strs), not in a list: (list "a") prints a number.
     - load: (load "read.l"), a real include in parse.c (file, line), so
       errors say read.l:12. Then test-lisp-safe-eval.l is no copy.
-    - a form over lines: the reader reads one line.
     - errors: car of a number stops the VM (host check); a REPL error
       should go back to the prompt.
+    - test-repl.in: not in ptest (stdin). ./mclisp test-repl.in | diff.
 
 ---- Lisp: APPLY (e f) needs what R does for direct calls ---
     A direct call saves what a nested call would overwrite (R, the

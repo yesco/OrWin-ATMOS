@@ -322,7 +322,7 @@ static void anim_report(void) {
   #define MAX_DATA    1024
   #pragma stacksize(1024)
   #pragma heapsize(2048)
-#else
+#elif !defined(MAX_BIN_LEN)
   #define MAX_BIN_LEN 4096
 #endif
 #define MAX_SLOTS 255
@@ -3286,9 +3286,13 @@ int run() {
   if (!(c & 0x80)) {
 
     // rsa long as matching keep moving forward!
+    // A word's letters and digits: no space between them ("cons p" is
+    // not consp, test-lisp-cons-p.l)
+    uchar prev = 0;
     for (;;) {
       if (nextc != c) {
-        if (c != ' ' && c != '\t') skip_ws();
+        if (c != ' ' && c != '\t' && !(isalnum(prev) && isalnum(c)))
+          skip_ws();
         if (nextc != c &&
             !(ignore_case && isalpha(c) && tolower(nextc) == tolower(c))) {
           vlog("  fail lit '%c' @%u got '%c'\n", c, abs_pos(),
@@ -3301,6 +3305,7 @@ int run() {
       note_progress();
 
       vlog("  ok lit '%c' @%u\n", c, abs_pos());
+      prev = c;
       c = *++a;
       if (!c || (c & 0x80)) break;
 

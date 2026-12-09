@@ -1,0 +1,85 @@
+; test-repl.in - ./mclisp (read.l repl.l: eval apply): every feature
+; ./mclisp test-repl.in | diff - test-repl.out (-6502: the same)
+42                                   ; a number: itself
+(quote (a b c))
+'(a b c)
+(car '(a b c)) (cdr '(a b c))        ; two forms on a line
+(cons 'x '(y z)) (cons 1 2)
+(atom 'a) (atom '(a)) (eq 'a 'a) (eq 'a 'b) (null nil) (not 3)
+(+ 1 2) (* 6 7) (- 10 3) (/ 17 5) (mod 17 5) (< 1 2) (>= 1 2)
+(+ 1 2 3 4) (* 1 2 3 4 5)            ; more args: folded
+(1+ 41) (1- 43) (zerop 0) (numberp 1) (symbolp 'a) (consp '(a))
+(cond ((eq 'a 'b) 'first) ((atom 'a) 'second))
+(if (< 1 2) 'yes 'no) (if nil 'yes)
+(and 1 2 3) (and 1 nil 3) (or nil 2) (or nil nil)
+((lambda (x y) (cons y x)) 'a 'b)    ; a pair
+'Foo (eq 'Foo 'foo) '|hello world| (eq '|a b| 'a\ b)   ; case sensitive
+'a' '0'                              ; a char: its code
+
+; strings: their address, as a number. print princ: its chars
+"hello" (print "hi there") (princ "no newline") (terpri)
+(putz "putz ") (puts "puts") (putn 12) (putnl 34) (putchar 'A') (nl)
+
+; define, defun (a body: several forms), a list over several lines
+(define fac (lambda (n) (if (= n 0) 1 (* n (fac (- n 1))))))
+(fac 7)
+(defun fib (n)
+  (if (< n 2)
+      n
+      (+ (fib (- n 1)) (fib (- n 2)))))
+(fib 10)                             ; no GC: a call conses its bindings
+(defun count (n)
+  (let ((i 0) (s 0))
+    (while (< i n)
+      (incf i)
+      (setq s (+ s i)))
+    s))
+(count 100)
+
+; closures: lexical
+(define map (lambda (f l) (if (null l) nil (cons (f (car l)) (map f (cdr l))))))
+(map (lambda (x) (* x x)) '(1 2 3 4))
+(map 1+ '(1 2 3))                    ; a primitive as a value
+(define adder (lambda (n) (lambda (x) (+ x n))))
+((adder 10) 5)
+(define x 1)
+((lambda (x) (+ x ((adder 100) x))) 5)
+x
+
+; let let* setq setf incf decf when unless progn
+(let ((a 1) (b 2)) (list a b))
+(let* ((a 1) (b (+ a 1))) (list a b))
+(defvar v 10) (setq v 20) v (incf v) (incf v 5) (decf v) v
+(setq x 1 v 2) (list x v)
+(define p (list 1 2 3)) (setf (car p) 'one) (setf (cdr (cdr p)) nil) p
+(when (= 1 1) 'w1 'w2) (unless (= 1 1) 'u) (progn 1 2 3)
+
+; loops
+(let ((s 0)) (dotimes (i 5) (setq s (+ s i))) s)
+(dolist (e '(a b c)) (princ e)) (terpri)
+
+; arrays
+(defarray :char flags 10)
+(dotimes (i 10) (setf (aref flags i) (* i i)))
+(aref flags 9) (aref flags 3)
+
+; a sieve (test-byte-sieve-array.l, smaller)
+(defconstant SIZE 100)
+(defarray :char sv 101)
+(defun primes ()
+  (let ((count 0) (k 0) (prime 0))
+    (dotimes (i 101) (setf (aref sv i) 1))
+    (dotimes (i 101)
+      (cond ((aref sv i)
+             (setq prime (+ i i 3))
+             (setq k (+ i prime))
+             (while (<= k SIZE)
+               (setf (aref sv k) 0)
+               (setq k (+ k prime)))
+             (incf count))))
+    count))
+(primes)
+
+(list 1 (quote two) (list 3))
+(length (oblist))                    ; the symbols
+(foo 1)                              ; unbound: not a function

@@ -5,9 +5,9 @@
 ; evaluated (no static conses yet). nil and t in it are nil and t, an
 ; atom its symbol (tree is not t + ree).
 
-; a test's t / nil as 1 / 0; pr a number (putn: no x 39, every backend)
-(defun b (x) (putn (if x 1 0)))
-(defun pr (x) (putn x) (nl))
+; a test's t / nil as 1 / 0; pr a number (putchar putnl: no x 39, every backend)
+(defun b (x) (putchar (if x '1' '0')))
+(defun pr (x) (putnl x))
 
 (defun main ()
   (let ((l '(a 1 (b c) nil t tree 32767)))
