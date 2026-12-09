@@ -282,6 +282,7 @@
 .export _opnth, _opnthy, _opnthcdr, _opnthcdry
 .export _oplength, _opmember, _opassoc, _opequal
 .export _opintern, _opprin1, _opreadline
+.export _opclomake, _opcloin, _oprcin, _opcloout
 .export _ivmlib_consy
 .export _opmemset, _opmemset_adr
 .export _ivmlib_cut5, _ivmlib_args, _ivmlib_libv
@@ -1782,6 +1783,523 @@ pr_dot: tya
 pr_close:
         lda     #')'
         jmp     _opputchar
+
+
+;;; ===========================================================================
+;;; Closures (ivm.c XY_CLOSURE; ivm-jit.c's sim traps the same in C)
+;;;
+;;; A region's descriptor (the JIT's): its address in mem[], its bytes,
+;;; its owner (the block it holds now, 0: none). A block: the
+;;; descriptor, then its copy of the region. A closure: 4 bytes, its
+;;; vector, its block (the heap: above 255, a vector is less).
+;;;
+;;; A call's record, on a stack of its own (CLO_RSTACK bytes, malloc'd
+;;; at the first): the owner before, the descriptor (0: a vector's),
+;;; the callee's frame kept (0: none) and its bytes, the region's copy,
+;;; the frame's, then the record's size (popped from the top).
+;;; ===========================================================================
+CLO_RSTACK = 2048
+CLO_REC    = 7                         ;; owner desc cfrom cn, then the copies
+
+;;; X bytes from (ptr1) to (ptr2). Y lost
+clocpy:
+        txa
+        beq     @done
+        ldy     #0
+@loop:  lda     (ptr1),y
+        sta     (ptr2),y
+        iny
+        dex
+        bne     @loop
+@done:  rts
+
+;;; clo_d's region: clo_a, clo_n; ptr1 = the descriptor
+clodesc:
+        lda     clo_d
+        sta     ptr1
+        lda     clo_d+1
+        sta     ptr1+1
+        ldy     #0
+        lda     (ptr1),y
+        sta     clo_a
+        iny
+        lda     (ptr1),y
+        sta     clo_a+1
+        iny
+        lda     (ptr1),y
+        sta     clo_n
+        rts
+
+;;; a record for clo_d at the stack's top (clo_r): the owner before, the
+;;; region to it (or into the record), no frame kept yet
+clopush:
+        lda     clo_rsp+1
+        bne     @have
+        lda     #<CLO_RSTACK
+        ldx     #>CLO_RSTACK
+        jsr     _opmalloc
+        sta     clo_rsp
+        stx     clo_rsp+1
+@have:  jsr     clodesc
+        lda     clo_rsp
+        sta     clo_r
+        sta     ptr2
+        lda     clo_rsp+1
+        sta     clo_r+1
+        sta     ptr2+1
+        ldy     #3                      ;; the owner: into the record
+        lda     (ptr1),y
+        sta     clo_o
+        iny
+        lda     (ptr1),y
+        sta     clo_o+1
+        ldy     #0
+        lda     clo_o
+        sta     (ptr2),y
+        iny
+        lda     clo_o+1
+        sta     (ptr2),y
+        iny
+        lda     clo_d
+        sta     (ptr2),y
+        iny
+        lda     clo_d+1
+        sta     (ptr2),y
+        lda     #0
+        iny
+        sta     (ptr2),y
+        iny
+        sta     (ptr2),y
+        iny
+        sta     (ptr2),y
+        lda     clo_a                   ;; the region: from
+        sta     ptr1
+        lda     clo_a+1
+        sta     ptr1+1
+        lda     clo_o+1                 ;; to its owner's copy, or the record's
+        ora     clo_o
+        beq     @rec
+        clc
+        lda     clo_o
+        adc     #2
+        sta     ptr2
+        lda     clo_o+1
+        adc     #0
+        sta     ptr2+1
+        bne     @copy                   ;; always
+@rec:   clc
+        lda     clo_r
+        adc     #CLO_REC
+        sta     ptr2
+        lda     clo_r+1
+        adc     #0
+        sta     ptr2+1
+@copy:  ldx     clo_n
+        jmp     clocpy
+
+;;; the record done: its size (A) on top, the stack past it
+clodone:
+        tay
+        sta     (ptr2),y                ;; ptr2: the record (clofix)
+        sec                             ;; + size + 1
+        adc     clo_rsp
+        sta     clo_rsp
+        bcc     @done
+        inc     clo_rsp+1
+@done:  rts
+
+;;; ptr2 = clo_r
+clofix:
+        lda     clo_r
+        sta     ptr2
+        lda     clo_r+1
+        sta     ptr2+1
+        rts
+
+;;; x 41 / x 44: AX = the vector, a0 = the descriptor, a1 = 1: its own
+;;; block (a copy of the region now) -> AX = the closure (0: no memory)
+_opclomake:
+        sta     clo_v
+        stx     clo_v+1
+        lda     _ivmlib_args
+        sta     clo_d
+        lda     _ivmlib_args+1
+        sta     clo_d+1
+        jsr     clodesc
+        lda     _ivmlib_args+2
+        bne     @new                    ;; a copy: its own
+        ldy     #3                      ;; the region's owner: its block
+        lda     (ptr1),y
+        sta     clo_b
+        iny
+        lda     (ptr1),y
+        sta     clo_b+1
+        ora     clo_b
+        bne     @cell
+@new:   lda     clo_n
+        clc
+        adc     #2
+        ldx     #0
+        bcc     @small
+        inx
+@small: jsr     _opmalloc
+        sta     clo_b
+        stx     clo_b+1
+        ora     clo_b+1
+        beq     @fail
+        lda     clo_b                   ;; its descriptor
+        sta     ptr2
+        lda     clo_b+1
+        sta     ptr2+1
+        ldy     #0
+        lda     clo_d
+        sta     (ptr2),y
+        iny
+        lda     clo_d+1
+        sta     (ptr2),y
+        jsr     clodesc
+        lda     _ivmlib_args+2
+        beq     @own
+        lda     clo_a                   ;; a copy: the region into it
+        sta     ptr1
+        lda     clo_a+1
+        sta     ptr1+1
+        clc
+        lda     clo_b
+        adc     #2
+        sta     ptr2
+        lda     clo_b+1
+        adc     #0
+        sta     ptr2+1
+        ldx     clo_n
+        jsr     clocpy
+        jmp     @cell
+@own:   ldy     #3                      ;; else the region's owner now
+        lda     clo_b
+        sta     (ptr1),y
+        iny
+        lda     clo_b+1
+        sta     (ptr1),y
+@cell:  lda     #4
+        ldx     #0
+        jsr     _opmalloc
+        sta     ptr2
+        stx     ptr2+1
+        ora     ptr2+1
+        beq     @fail
+        ldy     #0
+        lda     clo_v
+        sta     (ptr2),y
+        iny
+        lda     clo_v+1
+        sta     (ptr2),y
+        iny
+        lda     clo_b
+        sta     (ptr2),y
+        iny
+        lda     clo_b+1
+        sta     (ptr2),y
+        lda     ptr2
+        ldx     ptr2+1
+        rts
+@fail:  lda     #0
+        tax
+        rts
+
+;;; y 43: a0 = the descriptor: the region saved, a fresh one (no owner)
+_oprcin:
+        lda     _ivmlib_args
+        sta     clo_d
+        lda     _ivmlib_args+1
+        sta     clo_d+1
+        jsr     clopush
+        jsr     clodesc
+        lda     #0
+        ldy     #3
+        sta     (ptr1),y
+        iny
+        sta     (ptr1),y
+        jsr     clofix
+        lda     clo_n
+        clc
+        adc     #CLO_REC
+        jmp     clodone
+
+;;; y 42: a0 = a closure (a vector: nothing), a1 = the apply's param
+;;; table -> A = its vector: the region saved, its block in, the
+;;; callee's frame kept (to the region's end)
+_opcloin:
+        lda     _ivmlib_args+1
+        bne     @clo
+        lda     clo_rsp+1               ;; a vector: an empty record
+        bne     @have
+        lda     #<CLO_RSTACK
+        ldx     #>CLO_RSTACK
+        jsr     _opmalloc
+        sta     clo_rsp
+        stx     clo_rsp+1
+@have:  lda     clo_rsp
+        sta     clo_r
+        lda     clo_rsp+1
+        sta     clo_r+1
+        jsr     clofix
+        lda     #0
+        ldy     #2
+        sta     (ptr2),y
+        iny
+        sta     (ptr2),y
+        lda     #CLO_REC
+        jsr     clodone
+        lda     _ivmlib_args
+        rts
+@clo:   lda     _ivmlib_args            ;; the closure: its vector, block
+        sta     ptr1
+        lda     _ivmlib_args+1
+        sta     ptr1+1
+        ldy     #0
+        lda     (ptr1),y
+        sta     clo_v
+        ldy     #2
+        lda     (ptr1),y
+        sta     clo_b
+        iny
+        lda     (ptr1),y
+        sta     clo_b+1
+        sta     ptr1+1                  ;; its descriptor
+        lda     clo_b
+        sta     ptr1
+        ldy     #0
+        lda     (ptr1),y
+        sta     clo_d
+        iny
+        lda     (ptr1),y
+        sta     clo_d+1
+        jsr     clopush
+        clc                             ;; its block in
+        lda     clo_b
+        adc     #2
+        sta     ptr1
+        lda     clo_b+1
+        adc     #0
+        sta     ptr1+1
+        lda     clo_a
+        sta     ptr2
+        lda     clo_a+1
+        sta     ptr2+1
+        ldx     clo_n
+        jsr     clocpy
+        jsr     clodesc                 ;; the region's owner: it
+        ldy     #3
+        lda     clo_b
+        sta     (ptr1),y
+        iny
+        lda     clo_b+1
+        sta     (ptr1),y
+        lda     _ivmlib_args+2          ;; its frame: the table's - 8
+        sta     ptr1
+        lda     _ivmlib_args+3
+        sta     ptr1+1
+        lda     clo_v
+        asl     a
+        tay
+        lda     (ptr1),y
+        sec
+        sbc     #8
+        sta     clo_o                   ;; (the frame, here)
+        iny
+        lda     (ptr1),y
+        sbc     #0
+        sta     clo_o+1
+        jsr     clofix
+        ldy     #4
+        lda     clo_o
+        sta     (ptr2),y
+        iny
+        lda     clo_o+1
+        sta     (ptr2),y
+        clc                             ;; its bytes: to the region's end
+        lda     clo_a
+        adc     clo_n
+        sec
+        sbc     clo_o
+        iny
+        sta     (ptr2),y
+        tax
+        lda     clo_o                   ;; the frame into the record
+        sta     ptr1
+        lda     clo_o+1
+        sta     ptr1+1
+        clc
+        lda     clo_r
+        adc     #CLO_REC
+        bcc     @r1
+        inc     ptr2+1
+@r1:    clc
+        adc     clo_n
+        sta     ptr2
+        bcc     @r2
+        inc     ptr2+1
+@r2:    stx     clo_c
+        jsr     clocpy
+        jsr     clofix
+        lda     #CLO_REC
+        clc
+        adc     clo_n
+        clc
+        adc     clo_c
+        jsr     clodone
+        lda     clo_v
+        rts
+
+;;; after the call: the region to its owner (the callee's frame in it as
+;;; before), the one before back. AX kept
+_opcloout:
+        sta     clo_x
+        stx     clo_x+1
+        lda     clo_rsp                 ;; the size, on top
+        sec
+        sbc     #1
+        sta     ptr1
+        lda     clo_rsp+1
+        sbc     #0
+        sta     ptr1+1
+        ldy     #0
+        lda     (ptr1),y
+        sta     clo_c
+        lda     ptr1                    ;; the record
+        sec
+        sbc     clo_c
+        sta     clo_r
+        sta     clo_rsp
+        lda     ptr1+1
+        sbc     #0
+        sta     clo_r+1
+        sta     clo_rsp+1
+        jsr     clofix
+        ldy     #2
+        lda     (ptr2),y
+        sta     clo_d
+        iny
+        lda     (ptr2),y
+        sta     clo_d+1
+        ora     clo_d
+        bne     @reg
+        jmp     @done                   ;; a vector's
+@reg:   jsr     clodesc
+        ldy     #3                      ;; its owner now
+        lda     (ptr1),y
+        sta     clo_b
+        iny
+        lda     (ptr1),y
+        sta     clo_b+1
+        ora     clo_b
+        beq     @prev
+        lda     clo_a                   ;; the region to it
+        sta     ptr1
+        lda     clo_a+1
+        sta     ptr1+1
+        clc
+        lda     clo_b
+        adc     #2
+        sta     ptr2
+        lda     clo_b+1
+        adc     #0
+        sta     ptr2+1
+        ldx     clo_n
+        jsr     clocpy
+        jsr     clofix                  ;; the callee's frame: as before
+        ldy     #4
+        lda     (ptr2),y
+        sta     clo_o
+        iny
+        lda     (ptr2),y
+        sta     clo_o+1
+        ora     clo_o
+        beq     @prev
+        iny
+        lda     (ptr2),y
+        sta     clo_c
+        clc                             ;; to: its block + 2 + frame - region
+        lda     clo_b
+        adc     #2
+        sta     ptr2
+        lda     clo_b+1
+        adc     #0
+        sta     ptr2+1
+        lda     clo_o
+        sec
+        sbc     clo_a
+        clc
+        adc     ptr2
+        sta     ptr2
+        bcc     @f1
+        inc     ptr2+1
+@f1:    clc                             ;; from: the record + 7 + n
+        lda     clo_r
+        adc     #CLO_REC
+        sta     ptr1
+        lda     clo_r+1
+        adc     #0
+        sta     ptr1+1
+        lda     ptr1
+        clc
+        adc     clo_n
+        sta     ptr1
+        bcc     @f2
+        inc     ptr1+1
+@f2:    ldx     clo_c
+        jsr     clocpy
+@prev:  jsr     clofix                  ;; the owner before: back
+        ldy     #0
+        lda     (ptr2),y
+        sta     clo_o
+        iny
+        lda     (ptr2),y
+        sta     clo_o+1
+        jsr     clodesc
+        ldy     #3
+        lda     clo_o
+        sta     (ptr1),y
+        iny
+        lda     clo_o+1
+        sta     (ptr1),y
+        ora     clo_o                   ;; its copy in, or the record's
+        beq     @rec
+        clc
+        lda     clo_o
+        adc     #2
+        sta     ptr1
+        lda     clo_o+1
+        adc     #0
+        sta     ptr1+1
+        jmp     @in
+@rec:   clc
+        lda     clo_r
+        adc     #CLO_REC
+        sta     ptr1
+        lda     clo_r+1
+        adc     #0
+        sta     ptr1+1
+@in:    lda     clo_a
+        sta     ptr2
+        lda     clo_a+1
+        sta     ptr2+1
+        ldx     clo_n
+        jsr     clocpy
+@done:  lda     clo_x
+        ldx     clo_x+1
+        rts
+
+clo_d:   .word   0                     ;; a descriptor
+clo_a:   .word   0                     ;; its region
+clo_n:   .byte   0                     ;; its bytes
+clo_b:   .word   0                     ;; a block
+clo_o:   .word   0                     ;; an owner, a frame
+clo_v:   .word   0                     ;; a vector
+clo_r:   .word   0                     ;; a record
+clo_c:   .byte   0                     ;; a count
+clo_x:   .word   0                     ;; AX kept
+clo_rsp: .word   0                     ;; the records' top (0: none yet)
 
 
 ;;; TODO: make it reuse, lol

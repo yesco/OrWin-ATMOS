@@ -422,6 +422,7 @@ extern void   ivm_free(ivmvar p);
     SIM_opcons, SIM_opnth, SIM_opnthy, SIM_opnthcdr, SIM_opnthcdry,
     SIM_oplength, SIM_opmember, SIM_opassoc, SIM_opequal,
     SIM_opintern, SIM_opprin1, SIM_opreadline,
+    SIM_opclomake, SIM_opcloin, SIM_oprcin, SIM_opcloout,
     SIM_end
   };
   #define SIM_ivmlib_args  0xFDF0        // their arguments (a0 a1 a2)
@@ -629,6 +630,11 @@ static void emjump(uchar bop, word bc_target) {
 // consts are not in an image's mem[] (from lc_kcut on: their values are
 // immediates); a read of one from memory sets lc_kread: lay out again with them
 static uchar lc_kcut = 0xff, lc_kread;
+
+// closures: the regions' descriptors (their descriptor value, address)
+#define LC_NCLO 8
+static uchar lc_nclo;
+static word lc_clod[LC_NCLO], lc_cloa[LC_NCLO];
 
 static word slotlo(uchar s) {
   if (s >= lc_kcut) lc_kread = 1;
@@ -1571,6 +1577,7 @@ static int r_live(word from, uchar s, uchar pfp) {
     if ((op == 'e' || op == 'f') && lc_fbase &&
         s > lc_fbase[lc_code[pc + 2]] + FR_ACC &&
         s <= lc_fbase[lc_code[pc + 2]] + FR_ACC + 8) return 1;
+    if (op == 'y' && (lc_code[pc + 1] == XY_APPLY || lc_code[pc + 1] == XY_RCALL)) return 1;
     w = (uchar)(strchr("SZYsC", op) != 0);          // its first: written
     IVM_EACH_SLOT(lc_code + pc, q,
       if (w) w = 0; else if (*q == s) return 1);
@@ -2735,6 +2742,22 @@ static word ivm_jit1(const uchar *code, word code_len,
           for (k = 1; k < code[i + 1]; k++)
             wword((uchar)(frame_base[f] + FR_ACC + k));
       }
+      // y 42 / y 43: as e (n: nn | tail | pv << 8), and the regions'
+      // slots (swapped: words)
+      if (code[i] == 'y' && (code[i + 1] == XY_APPLY || code[i + 1] == XY_RCALL) &&
+          frame_base && lc_constmem) {
+        word f, k, nv = const_val(code[i + 2]);
+        for (f = 0; f < ncall; f++)
+          for (k = 1; k < (nv & 0x7f); k++)
+            wword((uchar)(frame_base[f] + FR_ACC + k));
+      }
+      if (((code[i] == 'x' && (code[i + 1] == XY_CLOSURE || code[i + 1] == XY_CLOCOPY)) ||
+           (code[i] == 'y' && code[i + 1] == XY_RCALL)) && frame_base && lc_constmem) {
+        word d = const_val(code[i + (code[i] == 'x' ? 2 : 3)]), k;
+        uchar ve = (uchar)(d >> 8);
+        word e = ve < ncall ? frame_base[ve] : lc_constidx;
+        for (k = frame_base[d & 0xff]; k < e; k++) wword((uchar)k);
+      }
       if (IS_LOOP(code[i]) && is_loop_head(i)) {
         LBL(i + 4);                                // body start
         continue;
@@ -2806,7 +2829,11 @@ static word ivm_jit1(const uchar *code, word code_len,
     for (si = 0; si < code_len; si += sn) {
       sn = ivm_oplen(code + si);
       if (!sn) sn = 1;
-      if (code[si] == 'e' || code[si] == 'f') { apply_used = 1; break; }
+      if (code[si] == 'e' || code[si] == 'f' ||
+          (code[si] == 'y' && (code[si + 1] == XY_APPLY || code[si + 1] == XY_RCALL))) {
+        apply_used = 1;
+        break;
+      }
     }
     lc_apply_jmp = lc_apply_ptab = lc_apply_vtab = 0xffff;
     if (apply_used) {
@@ -2821,6 +2848,34 @@ static word ivm_jit1(const uchar *code, word code_len,
       // startup JMP's operand: main, not vector 0)
       lc_apply_vtab = lc_at;
       for (i = 0; i < ncall; i++) { em(0); em(0); }
+    }
+  }
+
+  // closures: a descriptor per region (ivm-lib.asm _opclomake): its
+  // address in mem[], its bytes, its owner (0)
+  lc_nclo = 0;
+  {
+    word si, sn;
+    uchar k;
+    for (si = 0; si < code_len; si += sn) {
+      word d;
+      uchar ve;
+      if (!(sn = ivm_oplen(code + si))) sn = 1;
+      if (!((code[si] == 'x' && (code[si + 1] == XY_CLOSURE || code[si + 1] == XY_CLOCOPY)) ||
+            (code[si] == 'y' && code[si + 1] == XY_RCALL))) continue;
+      d = const_val(code[si + (code[si] == 'x' ? 2 : 3)]);
+      for (k = 0; k < lc_nclo && lc_clod[k] != d; k++) ;
+      if (k < lc_nclo) continue;
+      if (lc_nclo == LC_NCLO || !frame_base) { lc_err = 1; break; }
+      ve = (uchar)(d >> 8);
+      lc_clod[k] = d;
+      lc_cloa[k] = (word)(lc_out_org + lc_at);
+      lc_nclo++;
+      {
+        word a = slotlo(frame_base[d & 0xff]);
+        word e = ve < ncall ? slotlo(frame_base[ve]) : slotlo(lc_constidx);
+        em((uchar)a); em((uchar)(a >> 8)); em((uchar)(e - a)); em(0); em(0);
+      }
     }
   }
 
@@ -3483,6 +3538,79 @@ static word ivm_jit1(const uchar *code, word code_len,
       // x 34 .. x 37: length (a unused) member assoc equal, ivm-lisp.asm
       // x 38 .. x 40: intern (a: the anchor) prin1 (a unused) readline
       // (a: the buffer), ivm-lib.asm (l.bnf SAFE)
+      // closures (ivm.c XY_CLOSURE), ivm-lib.asm's _opclomake _opcloin
+      // _oprcin _opcloout, their args in ivmlib_args:
+      // x 41 d / x 44 d: a0 = d's descriptor, a1 = 1: a copy; AX the
+      //   vector -> AX the closure
+      // y 42 n f: a0 = mem[f], a1 = the apply's param table -> A its
+      //   vector (the call as e's), then out (AX kept)
+      // y 43 n d: a0 = d's descriptor: a fresh one; d's first vector
+      if ((op == 'x' && (p[0] == XY_CLOSURE || p[0] == XY_CLOCOPY)) ||
+          (op == 'y' && (p[0] == XY_APPLY || p[0] == XY_RCALL))) {
+        word d = 0, da = 0, rin, rout;
+        uchar k, nn = 0, pv = 0, tail = 0, ds = p[op == 'x' ? 1 : 2];
+
+        if (op == 'x' || p[0] == XY_RCALL) {
+          d = const_val(ds);
+          for (k = 0; k < lc_nclo && lc_clod[k] != d; k++) ;
+          if (k == lc_nclo) { lc_err = 1; p += op == 'x' ? 2 : 3; break; }
+          da = lc_cloa[k];
+        }
+        acc_need();
+        if (op == 'x') {
+          rin = REF(opclomake);
+          if (rin > lc_libtop) lc_libtop = rin;
+          em2(LDYN, (uchar)da); ema(STY, args);
+          em2(LDYN, (uchar)(da >> 8)); ema(STY, (word)(args + 1));
+          em2(LDYN, p[0] == XY_CLOCOPY); ema(STY, (word)(args + 2));
+          ema(JSR, rin);
+          acc_ax();
+          p += 2;
+          break;
+        }
+        nn = (uchar)(const_val(p[1]) & 0x7f);
+        tail = (uchar)(const_val(p[1]) & Y_TAIL);
+        pv = (uchar)(const_val(p[1]) >> 8);
+        rout = REF(opcloout);
+        if (rout > lc_libtop) lc_libtop = rout;
+        em(PHA); em(TXA); em(PHA);
+        if (p[0] == XY_APPLY) {
+          rin = REF(opcloin);
+          emop2(LDA, slotlo(p[2])); ema(STA, args);
+          emop2(LDA, slothi(p[2])); ema(STA, (word)(args + 1));
+          em2(LDAN, (uchar)lc_apply_ptab); ema(STA, (word)(args + 2));
+          em2(LDAN, (uchar)(lc_apply_ptab >> 8)); ema(STA, (word)(args + 3));
+        } else {
+          rin = REF(oprcin);
+          em2(LDAN, (uchar)da); ema(STA, args);
+          em2(LDAN, (uchar)(da >> 8)); ema(STA, (word)(args + 1));
+        }
+        if (rin > lc_libtop) lc_libtop = rin;
+        ema(JSR, rin);
+        if (p[0] == XY_RCALL) em2(LDAN, (uchar)(d & 0xff));
+        em(ASLA); ema(STA, (word)(args + 4));
+
+        // as e: the earlier args into its params, its entry, AX back
+        if (nn > 1) {
+          word src = frame_base ? slotlo((uchar)(frame_base[pv] + FR_ACC + 1)) : 0;
+          ema(LDY, (word)(args + 4));
+          ema(LDAY, lc_apply_ptab); em2(STAZ, tmp1);
+          ema(LDAY, (word)(lc_apply_ptab + 1)); em2(STAZ, tmp2);
+          em2(LDYN, (uchar)(2 * (nn - 1) - 1));
+          ema(LDAY, src); em2(STAIY, tmp1); em(DEY); em2(BPL, (uchar)-8);
+        }
+        ema(LDY, (word)(args + 4));
+        ema(LDAY, (word)(lc_out_org + lc_apply_vtab)); em2(STAZ, tmp1);
+        ema(LDAY, (word)(lc_out_org + lc_apply_vtab + 1)); em2(STAZ, tmp2);
+        em(PLA); em(TAX); em(PLA);
+        ema(JSR, lc_apply_jmp);
+        ema(JSR, rout);
+        acc_ax();
+        if (tail) em(RTS);                  // (an X after it: never run)
+        p += 3;
+        break;
+      }
+
       if (op == 'x' && p[0] >= XY_LISP) {
         word r = 0;
         switch (p[0]) {
@@ -4297,6 +4425,19 @@ static word sim_equal(word a, word b) {
   return 1;
 }
 
+// closures, as ivm-lib.asm's _opclomake ..: a region's descriptor (the
+// JIT's): its address in mem[], its bytes, its owner (the block it
+// holds now, 0: none). A block: the descriptor, then its copy. The
+// calls' records: here, a stack (the owner before, the descriptor, the
+// callee's frame and its bytes kept, the region's copy then the frame's)
+#define SIM_NREC 256
+#define SIM_RECB 512
+static struct { word owner, desc, cfrom; uchar cn; uchar d[SIM_RECB]; } sim_rec[SIM_NREC];
+static word sim_nrec;
+static void sim_copy(word dst, word src, word n) {
+  while (n--) cpu_mem[(word)dst++] = cpu_mem[(word)src++];
+}
+
 static int sim_trap(Cpu6502 *c) {
   word ax = (word)(c->a | (c->x << 8)), jt = (word)SIM_W(0xFE), t;
   int ch;
@@ -4334,6 +4475,77 @@ static int sim_trap(Cpu6502 *c) {
     SIM_AX(c, t);
     break;
   case SIM_opfree: break;
+
+  // x 41 x 44: a0 the descriptor, a1 1: a copy; AX the vector
+  case SIM_opclomake: {
+    word dsc = (word)SIM_W(SIM_ivmlib_args), a = (word)SIM_W(dsc), b, cl;
+    uchar nb = cpu_mem[(word)(dsc + 2)], cp = cpu_mem[SIM_ivmlib_args + 2];
+    b = cp ? 0 : (word)SIM_W(dsc + 3);
+    if (!b) {
+      if (!(b = sim_malloc((word)(nb + 2)))) { SIM_AX(c, 0); break; }
+      SIM_SETW(b, dsc);
+      if (cp) sim_copy((word)(b + 2), a, nb);
+      else SIM_SETW(dsc + 3, b);
+    }
+    if (!(cl = sim_malloc(4))) { SIM_AX(c, 0); break; }
+    SIM_SETW(cl, ax);
+    SIM_SETW(cl + 2, b);
+    SIM_AX(c, cl);
+    break;
+  }
+  // y 42: a0 a closure (a vector: nothing), a1 the apply's param table
+  // -> AX its vector. y 43: a0 the descriptor, a fresh one
+  case SIM_opcloin: case SIM_oprcin: {
+    word f = (word)SIM_W(SIM_ivmlib_args), b = 0, dsc, a, own, fr, v = 0;
+    uchar nb;
+    if (sim_nrec == SIM_NREC) { printf("%%JIT sim: closures too deep\n"); return 0; }
+    if (c->pc == SIM_opcloin && f < 256) {
+      sim_rec[sim_nrec++].desc = 0;
+      SIM_AX(c, f);
+      break;
+    }
+    if (c->pc == SIM_opcloin) {
+      v = (word)SIM_W(f);
+      b = (word)SIM_W(f + 2);
+      dsc = (word)SIM_W(b);
+    } else dsc = f;
+    a = (word)SIM_W(dsc); nb = cpu_mem[(word)(dsc + 2)]; own = (word)SIM_W(dsc + 3);
+    sim_rec[sim_nrec].owner = own;
+    sim_rec[sim_nrec].desc = dsc;
+    sim_rec[sim_nrec].cfrom = 0;
+    if (own) sim_copy((word)(own + 2), a, nb);
+    else memcpy(sim_rec[sim_nrec].d, cpu_mem + a, nb);
+    if (b) {
+      sim_copy(a, (word)(b + 2), nb);
+      fr = (word)(SIM_W((word)SIM_W(SIM_ivmlib_args + 2) + 2 * v) - 2 * (FR_ACC + 1));
+      sim_rec[sim_nrec].cfrom = fr;
+      sim_rec[sim_nrec].cn = (uchar)(a + nb - fr);
+      memcpy(sim_rec[sim_nrec].d + nb, cpu_mem + fr, sim_rec[sim_nrec].cn);
+    }
+    SIM_SETW(dsc + 3, b);
+    sim_nrec++;
+    SIM_AX(c, v);
+    break;
+  }
+  // after the call: the region to its owner (the callee's frame in it
+  // as before), the one before back. AX kept
+  case SIM_opcloout: {
+    word dsc, a, cur;
+    uchar nb, i;
+    if (!sim_nrec) break;
+    i = (uchar)--sim_nrec;
+    if (!(dsc = sim_rec[i].desc)) break;
+    a = (word)SIM_W(dsc); nb = cpu_mem[(word)(dsc + 2)]; cur = (word)SIM_W(dsc + 3);
+    if (cur) {
+      sim_copy((word)(cur + 2), a, nb);
+      if (sim_rec[i].cfrom)
+        memcpy(cpu_mem + (word)(cur + 2 + sim_rec[i].cfrom - a), sim_rec[i].d + nb, sim_rec[i].cn);
+    }
+    SIM_SETW(dsc + 3, sim_rec[i].owner);
+    if (sim_rec[i].owner) sim_copy(a, (word)(sim_rec[i].owner + 2), nb);
+    else memcpy(cpu_mem + a, sim_rec[i].d, nb);
+    break;
+  }
   // JT = car, AX = cdr -> AX = the cell, as ivm-lib.asm _opcons: 63 cells
   // a page ($XXFB down to $XX03), a new page (from the bottom, not zeroed:
   // _oppagenew) when Y < 6.
