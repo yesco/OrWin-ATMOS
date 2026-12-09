@@ -1796,19 +1796,11 @@ Limits:
   ```
 
 - `#'f` in a `defvar` is an error; in a `let` it's fine.
-- **NOTE (silent):** an apply (a call through a variable or `funcall`)
-  in the arguments of another apply shares its proxy frame, and gives a
-  wrong value. A direct call saves it (`R`), an apply does not (yet,
-  [`test-lisp-apply-nested.l`](test-lisp-apply-nested.l)). Use a `let`
-  first:
-
-  ```lisp
-  (let ((f #'add))
-    (print (f 10 (f 1 2))))           ; 4 (should be 13)
-  (let ((f #'add) (x 0))
-    (setq x (f 1 2))
-    (print (f 10 x)))                 ; 13
-  ```
+- An apply in the arguments of another apply works: the args staged
+  on the proxy before a call among the later ones go to temps, copied
+  to the proxy right before the call
+  ([`test-lisp-apply-nested.l`](test-lisp-apply-nested.l)). Without
+  such a call the args are staged directly, as before.
 
 - `(funcall #'name ...)` of a `defun` is a direct call, as `(name
   ...)`: inside `name` itself too (recursion is `R`, a self tail call
@@ -1881,7 +1873,6 @@ Each of these compiles and runs, and gives another value than SBCL
 | `(print t)` `(print nil)` |     1 0 | T NIL |                                                                                |
 | `(print (list 1 2))`      | address | (1 2) | no types at run time                                                           |
 | `(let ((:char c 300)) c)` |     300 |       | a `:char` let or parameter is not cut ([`test-lisp-char.l`](test-lisp-char.l)) |
-| `(f 10 (f 1 2))`, `f` add |       4 |    13 | nested apply, see above                                                        |
 | `(car 5)`                 |  memory | error | the host VM catches it                                                         |
 
 

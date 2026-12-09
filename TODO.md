@@ -62,8 +62,6 @@ NEXT ---- Lisp: SAFE, tagged values (2026-12-09) ---
 ---- Lisp: APPLY (e f) needs what R does for direct calls ---
     A direct call saves what a nested call would overwrite (R, the
     save at "f("); an apply doesn't yet:
-    - an apply in another apply's arguments: both stage on the same
-      proxy, (f 10 (f 1 2)) is 4, not 13 (test-lisp-apply-nested.l)
     - an applied function that is running: e enters its static frame
       again, its return link is overwritten, it hangs. The callee is
       only known at run time: e checks if its frame is live, saves it
@@ -84,6 +82,9 @@ NEXT ---- Lisp: SAFE, tagged values (2026-12-09) ---
 
         (defun main ()
           (print (fr 3)))                        ; 3
+    Done (2026-12-09): an apply in another apply's arguments (or a call
+    that applies): the args staged before it go to temps, copied to the
+    proxy before the e (parse.c apply_unstage, test-lisp-apply-nested.l).
     Done (2026-12-08): (funcall #'f ..) of a defun is a direct call
     (l.bnf), so R / T inside f itself (test-lisp-funcall-self.l).
 

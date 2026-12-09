@@ -30,8 +30,8 @@
 # too (not CL: a variable of that name first). (f args) with f a
 # variable, and (funcall f args), are APPLY: ops e / f (ivm.c), the
 # arguments staged on the proxy frame like a tail call's. Limits: the
-# callee is a plain call (not re-entrant: a recursive one is the R way),
-# a nested apply in the arguments of another apply shares the proxy.
+# callee is a plain call (not re-entrant: a recursive one is the R way).
+# A call among the later args: the staged ones go via temps (\e).
 # (funcall #'f args) of a defun is no apply: a direct call, as (f args)
 # (R, T in f itself).
 #

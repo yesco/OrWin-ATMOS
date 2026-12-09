@@ -2360,6 +2360,65 @@ static uchar match_param_decl(void) {
 }
 
 // ------------------------------------------------------------
+// APPLY: its earlier args, staged on the proxy (\l), stay there while
+// the later ones run. A call among those (an apply of its own, a function
+// that applies) may stage on the same proxy: (f 10 (f 1 2)). Then at \e
+// the args staged before the last such call go to temps instead, copied
+// to the proxy right before the e (ACC, the last arg, kept in a temp)
+
+#define MAX_ZDEPTH 8
+
+static word stage_at[MAX_ZDEPTH][MAX_PARAMS];   // \l's S, per Z depth
+
+// how many Z (call args) are open below this one
+static uchar z_depth(void) {
+  uchar i, d = 0;
+
+  for (i = 0; i < sp; i++)
+    if (stack[i].rule == 'Z' - 'A') d++;
+  return d;
+}
+
+// \l of an apply: where its S goes
+static void apply_staged(void) {
+  uchar d = z_depth();
+
+  if (d < MAX_ZDEPTH && cur.arg_i < MAX_PARAMS)
+    stage_at[d][cur.arg_i] = (word)bin_ptr;
+}
+
+// \e of an apply
+static void apply_unstage(void) {
+  uchar d = z_depth(), n = (uchar)(cur.arg_i - 1), k, ta, op;
+  word pc, len, last = 0, *at = stage_at[d];
+
+  if (d >= MAX_ZDEPTH || cur.arg_i < 2) return;
+
+  // the last call after the first S
+  for (pc = at[0]; pc < (word)bin_ptr; pc += len) {
+    op = bin[pc];
+    if (op >= 0xC0 || op == 'e' || op == 'f' || op == 'R') last = pc;
+    if (!(len = ivm_oplen(bin + pc))) len = 1;
+  }
+
+  // the S before it: to temps (ACC's after them)
+  ta = next_slot;
+  for (k = 0; k < n && at[k] < last; k++)
+    bin[at[k] + 1] = (uchar)(ta + 1 + k);
+  if (!k) return;
+  next_slot = (uchar)(ta + 1 + k);
+
+  // to the proxy
+  emit('S'); emit(ta);
+  for (n = 0; n < k; n++) {
+    emit('L'); emit((uchar)(ta + 1 + n));
+    emit('S'); emit(arg_slot(apply_vec, n));
+  }
+  emit('L'); emit(ta);
+  acc_invalidate();
+}
+
+// ------------------------------------------------------------
 // CODE MOVING (l.bnf: nested functions)
 //
 //   \`m  code mark: here (cur.mark)
@@ -3334,6 +3393,7 @@ int run() {
           cv = recurse_vec;
         }
       }
+      if (cv == apply_vec) apply_staged();
       emit('S');
       emit(arg_slot(cv, cur.arg_i));
     }
@@ -3358,6 +3418,7 @@ int run() {
   else if (c == HIDIR('e')) {
     apply_n = cur.arg_i;
     apply_pfp = apply_vec != 0xff ? apply_vec : 0;   // the proxy's vector (fptab)
+    if (sp >= 1 && stack[sp - 1].func_vec == 0xff) apply_unstage();
   }
 
   // \v (pattern): the function matched by \h\i as a value: its vector, a const
