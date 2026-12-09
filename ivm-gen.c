@@ -126,6 +126,17 @@ uchar fneed[MAX_VECTORS];
 // cells, as the tail proxy's (parse.c call_check sets it)
 uchar fexcl[MAX_VECTORS];
 uchar fn_taken[MAX_VECTORS];  // 1 = its vector is used as a value (#'f): called by e / f
+uchar fouter[MAX_VECTORS];    // a nested function's outer one, 0xff: none
+uchar fregend[MAX_VECTORS];   // 1: a closure region ends at its frame (its
+                              // size: this fp - the first's), -O keeps it
+                              // after the region (exclusive, vector order)
+
+// closures (parse.c clo_value): ivm.c's lisp ids
+#define XY_CLOSURE 41      // x 41 d:     ACC = (ACC . block), d's region
+#define XY_APPLY   42      // y 42 n f:   apply f: a closure, a vector
+#define XY_RCALL   43      // y 43 n d:   call d's region, a fresh one
+#define XY_CLOCOPY 44      // x 44 d:     as 41, a new block: a copy
+#define Y_TAIL     0x80    // n: nn | tail | pv << 8
 uchar apply_vec = 0xff;   // apply's own proxy frame (\l in l.bnf), 0xff: none yet
 void gen_fn_taken(uchar v) { if (v < MAX_VECTORS) fn_taken[v] = 1; }
 uchar func_live[MAX_VECTORS]; // 1 = reachable from main (set by gen_drop_unused)
@@ -1054,6 +1065,8 @@ void gen_reset(void) {
   recurse_vec = 0xff;
   memset(fexcl, 0, sizeof(fexcl));
   memset(fn_taken, 0, sizeof(fn_taken));
+  memset(fouter, 0xff, sizeof(fouter));
+  memset(fregend, 0, sizeof(fregend));
   apply_vec = 0xff;
   memset(fneed, 0, sizeof(fneed));
   memset(func_live, 1, sizeof(func_live)); // optimistic until drop_unused
@@ -2013,19 +2026,104 @@ static int gen_swap(void) {
 #endif // IVM_CSE
 
 #ifdef IVM_OPT
+// reach[v]: the functions v can call, a bit each
+#define NVBYTES (MAX_VECTORS / 8)
+static uchar reach[MAX_VECTORS][NVBYTES];
+#define REACH(v, c) (reach[v][(c) >> 3] & (1 << ((c) & 7)))
+
+// reach_add: v calls c, and so do v's outer functions (a nested one's
+// range runs on into its outer's code after it: whose call it is isn't
+// known)
+static void reach_add(uchar v, uchar c) {
+  for (; v != 0xff; v = fouter[v])
+    if (c != v) reach[v][c >> 3] |= (uchar)(1 << (c & 7));
+}
+
+// gen_reach: reach[] of each live function, from its code.
+//
+// A call:
+// - 0xC0|vec, R's (vec|0x80)
+// - y 43 n d (a closure's region call): d's const, else any function
+// - an apply (e f, y 42 n f): every taken function (#'f, a lambda)
+//
+// Then on through the callees: v reaches c if any chain of calls does.
+// A call of itself isn't put in: REACH(v, v) is a cycle through other
+// functions.
+static void gen_reach(void) {
+  word pc, n, e, starts[MAX_VECTORS];
+  uchar v, c, k, x, *a, more;
+
+  memset(reach, 0, sizeof(reach));
+  for (v = 0; v < nvector; v++)
+    starts[v] = (vectors[v] == 0xFFFF) ? (word)bin_ptr : vectors[v];
+
+  // the calls in v's body: up to the next function's entry
+  for (v = 0; v < nvector; v++) {
+    if (!func_live[v] || vectors[v] == 0xFFFF) continue;
+    for (e = (word)bin_ptr, c = 0; c < nvector; c++)
+      if (starts[c] > starts[v] && starts[c] < e) e = starts[c];
+    for (pc = starts[v]; pc < e; pc += n) {
+      a = bin + pc;
+      if (!(n = ivm_oplen(a))) n = 1;
+      if (*a >= 0xC0 || (*a == 'R' && (a[1] & 0x80))) {
+        c = (uchar)((*a == 'R' ? a[1] : *a) & 0x3f);
+        if (c < nvector) reach_add(v, c);
+      } else if (*a == 'y' && a[1] == XY_RCALL && isconst(a[3]) &&
+                 const_val(a[3]) < nvector) {
+        reach_add(v, (uchar)const_val(a[3]));
+      } else if (*a == 'y' && a[1] == XY_RCALL) {
+        for (c = 0; c < nvector; c++) reach_add(v, c);
+      } else if (*a == 'e' || *a == 'f' || (*a == 'y' && a[1] == XY_APPLY)) {
+        for (c = 0; c < nvector; c++)
+          if (fn_taken[c]) reach_add(v, c);
+      }
+    }
+  }
+
+  // what the callees reach too, until nothing more
+  do {
+    more = 0;
+    for (v = 0; v < nvector; v++)
+      for (c = 0; c < nvector; c++)
+        if (c != v && REACH(v, c))
+          for (k = 0; k < NVBYTES; k++) {
+            x = (uchar)(reach[v][k] | reach[c][k]);
+            if (x != reach[v][k]) { reach[v][k] = x; more = 1; }
+          }
+  } while (more);
+}
+
+// gen_fneed: fneed[v], the cells below v's frame: room for every
+// sharing frame v reaches (through an exclusive one too). In a cycle
+// (it reaches itself through others): exclusive
+static void gen_fneed(void) {
+  uchar v, d, n, more;
+
+  gen_reach();
+  for (v = 0; v < nvector; v++) {
+    fneed[v] = 0;
+    if (REACH(v, v) || fregend[v]) fexcl[v] = 1;
+  }
+
+  #define SHARES(v) (func_live[v] && !fexcl[v] && !IS_PROXY(v))
+  do {
+    more = 0;
+    for (v = 0; v < nvector; v++)
+      if (SHARES(v))
+        for (d = 0; d < nvector; d++)
+          if (d != v && SHARES(d) && REACH(v, d)) {
+            n = (uchar)(fneed[d] + frame_end(d) - frame_base[d]);
+            if (n > fneed[v]) { fneed[v] = n; more = 1; }
+          }
+  } while (more);
+  #undef SHARES
+}
+
 // -O: [registers][globals][frames packed by call graph]
 // Fills map[] for the variable slots, returns the first free slot (consts).
 static uchar gen_pack(uchar *map) {
   uchar s, v, f0, b, e, top, k, p;
   uchar inner = 0;      // bit k: proxy k (tail, apply) is in a frame's cells
-
-  // a function's address is taken (#'f): an apply calls any of them, the
-  // call graph is not known: no frame shares cells with another
-  for (v = 0; v < nvector; v++)
-    if (fn_taken[v]) {
-      for (v = 0; v < nvector; v++) fexcl[v] = 1;
-      break;
-    }
 
   // a proxy made inside a frame stays in its cells: that frame never
   // shares (a proxy is the whole program's)
@@ -2039,6 +2137,9 @@ static uchar gen_pack(uchar *map) {
         inner |= (uchar)(1 << k);
       }
   }
+
+  // who shares: the call graph (applies too)
+  gen_fneed();
 
   // registers, then the other globals, each in slot order
   f0 = 0;

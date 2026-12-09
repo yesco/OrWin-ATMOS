@@ -1481,12 +1481,7 @@ static uchar fold_expr(uchar must) {
 // quiet: GEN is printed only when the owning alt accepts (pop)
 static uchar apply_n, apply_pfp;   // \e \n (l.bnf)
 
-// closures (see clo_value): ivm.c's lisp ids
-#define XY_CLOSURE 41      // x 41 d:     ACC = (ACC . block), d's region
-#define XY_APPLY   42      // y 42 n f:   apply f: a closure, a vector
-#define XY_RCALL   43      // y 43 n d:   call d's region, a fresh one
-#define XY_CLOCOPY 44      // x 44 d:     as 41, a new block: a copy
-#define Y_TAIL     0x80    // n: nn | tail | pv << 8
+// closures (see clo_value): ivm.c's lisp ids, in ivm-gen.c (XY_CLOSURE ..)
 
 static uchar clo_all;      // y ops, the regions known (kept by init)
 static uchar apply_y;      // \n: XY_APPLY, XY_RCALL
@@ -2654,6 +2649,7 @@ static void vec_rewind(uchar k) {
   if (apply_vec != 0xff && apply_vec >= k) apply_vec = 0xff;
   for (i = k; i < nvector; i++) {
     fexcl[i] = fn_taken[i] = clo_free_v[i] = 0;
+    fouter[i] = 0xff;
     #ifdef IVM_PEVAL
       fun_pure[i] = 0;
     #endif
@@ -2698,6 +2694,7 @@ static void nest_leave(void) {
 
   // its frame inside the outer's: -O packs neither
   fexcl[v] = fexcl[o] = 1;
+  fouter[v] = o;                         // its code inside o's (gen_reach)
   #ifdef IVM_PEVAL
     fun_pure[v] = fun_pure[o] = 2;
   #endif
@@ -2763,7 +2760,10 @@ static uchar clo_pass;                // compiles again for them
 
 // a region's operand: its first vector, the one after it
 static uchar reg_desc(uchar i) {
-  return const_slot((word)(region[i].vf | (region[i].vf + region[i].nvec) << 8));
+  uchar e = (uchar)(region[i].vf + region[i].nvec);
+
+  if (e < MAX_VECTORS) fregend[e] = 1;        // -O: right after the region
+  return const_slot((word)(region[i].vf | e << 8));
 }
 
 // \f, an outermost function: the proxies first (clo_all)

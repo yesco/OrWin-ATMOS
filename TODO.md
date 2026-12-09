@@ -199,8 +199,13 @@ NEXT ---- slots past 254, the layout (2026-12-09) ---
         test-lisp-man-or-boy.l     60 -> 52
         test-lisp-closure.l       107 -> 107
         repl.l                    176 -> 176 (its frames straddle)
-    - mutual recursion: fneed only counts calls to earlier functions: a
-      test that a forward / mutual call keeps its frame
+    - mutual recursion: there are no forward calls (Lisp, C), only
+      through apply: gen_fneed (call graph) makes a cycle's frames
+      exclusive. But at run time a function re-entered through apply
+      shares its one static frame: test-lisp-apply-recurse.l fails
+      (VMs hang, zsim arm-Or 10 30 2042, not 10 60 2064; at -O0 too).
+      Fix: an apply that can reach the caller saves its frame, as R
+      does for a self call (NEXT)
 
 NEXT ---- Lisp: repl.l (./mclisp), the interpreter (2026-12-09) ---
     read.l + repl.l, cat-ed (no load), -DSAFE, -O0. Runs

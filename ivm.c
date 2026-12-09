@@ -3047,7 +3047,7 @@ uchar *load_blob(const char *path, int *out_len) {
     printf("malloc %d fail\n", cap);
     goto err;
   }
-  img = blob_raw + ((0u - (unsigned)(blob_raw + hdr.data)) & 3);
+  img = blob_raw + ((0u - (unsigned)(size_t)(blob_raw + hdr.data)) & 3);
   memcpy(img, &hdr, sizeof(hdr));
 
   n = (int)fread(img + sizeof(hdr), 1, (unsigned)(cap - (int)sizeof(hdr)), f);
