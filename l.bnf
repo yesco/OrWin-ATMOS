@@ -137,16 +137,15 @@ C=)[0X]|($E[?G\x]$B[\y]\<
 # '(a 1 (b c)): a quoted list, consed at run time (a new one each time:
 # static conses would need the data relocated). K: data to the ), D: a
 # datum (an atom: its symbol, nil t: 0 1)
-E=($L[]|'($K[]|$S[\l1]
+E=($L[]|#'($L[]|'($K[]|$S[\l1]
 K=)[0]|$D[S\t]$K[c\2]
 D=($K[]|\d[\l1]|\`'[\l1]
 #else
-E=($L[]|$S[\l1]
+E=($L[]|#'($L[]|$S[\l1]
 #endif
 
-# lambda: a nested function without a name (\f:), its vector the value
-# (\v), its code cut: nothing here. A function's name alone is its vector
-# too (as #'name), after the variables
+# A function's name alone is its vector too (as #'name), after the
+# variables
 #if SAFE
 # 'foo: a static symbol (parse.c LISP ATOMS). After \d ('a' is a char),
 # before \s (it takes '...' as a string too, Pascal's)
@@ -154,8 +153,6 @@ S='()\#0000|#'\h\i\v|\d|'\`'|\s|\a\i|nil\#0000|t\#0001
 #else
 S='()\#0000|#'\h\i\v|\d|\s|\a\i|nil\#0000|t\#0001
 #endif
-|(lambda \`(\`m\f:\{($A)\r$B\}\z[X]\`c\`)\v
-|#'(lambda \`(\`m\f:\{($A)\r$B\}\z[X]\`c\`)\v
 |\h\i\v
 
 # call arguments
@@ -173,6 +170,10 @@ L=\h\i$Z[\v]
 # marked, cut: it goes in before the outer one's (\`i in P). The form is
 # nil. flet labels: the functions (F), seen in the body
 |defun \`(\`m\f\{($A)\r$B\}\z[X]\`c\`)[0]
+# lambda: a nested function without a name (\f:), its code cut. A
+# closure (\`k \`p): the variables it reads of a function around it, by
+# value. \`v: the value, a closure or its vector (#'( in E: the same)
+|lambda \`(\`m\f:\{($A)\r\`k$B\}\z[X]\`p\`c\`)\`v[]
 |flet\{($F$b\}[]
 |labels\{($F$b\}[]
 |if $E[?G\x]$E[_\x\w\y]$e[\y]

@@ -2101,6 +2101,8 @@ static uchar ident_as;
 // production (apply: e nn vv)
 static uchar apply_n;
 
+static uchar clo_var(word i, uchar slot);
+
 static uchar match_ident(void) {
   uchar c, slot, any, as;
   word start_abs, i;
@@ -2150,7 +2152,7 @@ static uchar match_ident(void) {
     if (s->ret_addr_slot != 0xff && c != '[' && !any) return 0;
     cur.func_vec = 0xff;
     cur.rec = (uchar)i;
-    slot = s->address;
+    slot = clo_var(i, s->address);
   }
   record_capture(MAKE_CAP(slot, sym_type(s)));
 
@@ -2568,6 +2570,7 @@ static void code_insert(void) {
 // - -O packs both frames on their own (fexcl)
 
 #define MAX_NEST 4
+#define MAX_CAP  8           // a closure's captured variables (nth# 1..15)
 
 typedef struct {
   word at;           // source place of the \`(
@@ -2577,6 +2580,10 @@ typedef struct {
   uchar func;        // cur_func
   uchar hi;          // hi_slot
   uchar pend;        // pending_func_entry: its entry after the inner code
+  uchar clos;        // a closure (lambda, \`k): its captures below
+  uchar ncap;
+  word cap[MAX_CAP]; // the captured variables (symbols)
+  uchar cslot[MAX_CAP];  // their slots, in its frame
 } Nest;
 
 static Nest nest[MAX_NEST];
@@ -2611,6 +2618,7 @@ static void vec_rewind(uchar k) {
 
   if (k >= nvector) return;
   if (nest_floor > frame_base[k]) nest_floor = frame_base[k];
+  if (next_slot > frame_base[k]) next_slot = frame_base[k];   // its frame
   if (recurse_vec != 0xff && recurse_vec >= k) recurse_vec = 0xff;
   if (apply_vec != 0xff && apply_vec >= k) apply_vec = 0xff;
   for (i = k; i < nvector; i++) {
@@ -2647,6 +2655,7 @@ static uchar nest_enter(void) {
   n->func = cur_func;
   n->hi = hi_slot;
   n->pend = pending_func_entry;
+  n->clos = n->ncap = 0;
   func_nest = nest_n;
   return 1;
 }
@@ -2678,6 +2687,156 @@ static void nest_leave(void) {
   next_slot = nest_floor = (uchar)i;
 }
 
+
+// ------------------------------------------------------------
+// CLOSURES (l.bnf: lambda). Step 1: captures by value, read only
+//
+//   \`k  closure: after its params, its captured variables' slots
+//   \`p  prologue: before \`c, their values from the closure (ENV)
+//   \`v  value: after \`), the closure in ACC
+//
+// A lambda that reads a variable of a function around it is a closure,
+// a list: (vector v0 v1 ..), the values when it is made. Its body reads
+// its own slots, copied from the list at its entry (nth# k+1): no code
+// where the name is read. Each one taken when first read (above all
+// temps, kept: nest_floor). Without any: its vector, as #'name.
+//
+// An apply of a closure (\e, clo_all): ENV = it, the vector its car.
+// ENV is the apply proxy's FR_VAL cell (the proxy never runs). A
+// program with a closure compiles again: then every apply checks
+// (clo_all), a program without one is as before.
+
+#ifndef FR_VAL
+  #define FR_VAL 1         // a frame's return value cell (ivm.c)
+#endif
+
+static uchar clo_all;      // every apply checks for a closure (kept by init)
+static uchar clo_seen;     // a closure was made: compile again
+
+// a lambda that sets a variable it captures: static, as a nested defun
+// (the outer one's slot, right while it runs). Its source place, from
+// the first compile (kept by init)
+#define MAX_CLO_STATIC 8
+static word clo_static[MAX_CLO_STATIC];
+static uchar nclo_static;
+static uchar clo_redo;     // one found: compile again
+
+static uchar clo_env(void) {
+  apply_ensure();
+  return (uchar)(frame_base[apply_vec] + FR_VAL);
+}
+
+// the slot a variable is read at here: a closure around us that has it
+// outside: its copy (captured now if not yet)
+//
+//   i     the variable's symbol
+//   slot  its own slot
+static uchar clo_var(word i, uchar slot) {
+  uchar d = nest_n, k;
+  word f;
+  Nest *n;
+
+  if (!nest_n || !syms[i].scope) return slot;    // a global
+  while (d--) {
+    n = nest + d;
+    f = d + 1 < nest_n ? nest[d + 1].sym : func_sym;   // its FUNC symbol
+    if (i >= f) break;                           // its own, or inside
+    if (!n->clos) continue;
+
+    for (k = 0; k < n->ncap && n->cap[k] != i; k++) ;
+    if (k == n->ncap) {
+      if (k == MAX_CAP) FAIL("a closure captures too many variables");
+      n->cap[k] = i;
+      n->cslot[k] = next_slot++;
+      n->ncap++;
+      if (nest_floor < next_slot) nest_floor = next_slot;
+    }
+    return n->cslot[k];
+  }
+  return slot;
+}
+
+// \`k
+static void clo_begin(void) {
+  Nest *n = nest + nest_n - 1;
+  uchar i;
+
+  for (i = 0; i < nclo_static; i++)
+    if (clo_static[i] == n->at) return;
+  n->clos = 1;
+  clo_env();
+}
+
+// \`p: at its entry, L ENV  : nth# k+1  S its slot, each. If its body sets
+// one (by value: the change would be lost): static, the next compile
+static void clo_prologue(void) {
+  Nest *n = nest + nest_n - 1;
+  word at = vectors[last_func_vec], pc, len, m = (word)(6 * n->ncap);
+  uchar k, op, w, env = clo_env();
+
+  if (!n->ncap) return;
+
+  for (pc = at; pc < (word)bin_ptr; pc += len) {
+    op = bin[pc];
+    if (!(len = ivm_oplen(bin + pc))) len = 1;
+    w = bin[pc + 1];
+    if (op != ':' && strchr("SsZYIJUCM", op) && len > 1 &&
+        memchr(n->cslot, w, n->ncap)) {
+      if (nclo_static == MAX_CLO_STATIC) FAIL("too many lambdas set a variable");
+      clo_static[nclo_static++] = n->at;
+      clo_redo = 1;                    // again: it is static then
+      n->ncap = 0;                     // no closure made now (\`v)
+      return;
+    }
+  }
+
+  if (bin_ptr + m >= MAX_BIN_LEN - 1) FAIL("bytecode buffer overflow");
+  memmove(bin + at + m, bin + at, bin_ptr - at);
+  bin_ptr += m;
+  for (k = 0; k < n->ncap; k++) {
+    pc = at + 6 * k;
+    bin[pc] = 'L'; bin[pc + 1] = env;
+    bin[pc + 2] = ':'; bin[pc + 3] = (uchar)(0x41 + k);
+    bin[pc + 4] = 'S'; bin[pc + 5] = n->cslot[k];
+  }
+}
+
+// \`v: 0  c v.. (the last first)  c vector
+static void clo_value(void) {
+  Nest *n = nest + nest_n;            // just left (nest_leave)
+  uchar v = cur.func_vec, k;
+
+  gen_fn_taken(v);
+  if (!n->clos || !n->ncap) {
+    emit('L'); emit(const_slot(v));
+  } else {
+    clo_seen = 1;
+    emit('0');
+    for (k = n->ncap; k--; ) {
+      emit('c'); emit(clo_var(n->cap[k], syms[n->cap[k]].address));
+    }
+    emit('c'); emit(const_slot(v));
+  }
+  acc_invalidate();
+}
+
+// \e of an apply, clo_all: a closure (> 63) is ENV, its car the vector
+//   S ta  L f S tv  > 63 zjp  L f S ENV L f car S tv  L ta
+static void clo_apply(void) {
+  word *f = &stack[sp - 1].prod_cap[1];
+  uchar ta = next_slot, tv = (uchar)(next_slot + 1), fs = CAP_SLOT(*f);
+
+  next_slot = (uchar)(tv + 1);
+  emit('S'); emit(ta);
+  emit('L'); emit(fs); emit('S'); emit(tv);
+  emit('>'); emit(const_slot(MAX_VECTORS - 1));
+  emit(0x80 | 10);
+  emit('L'); emit(fs); emit('S'); emit(clo_env());
+  emit('L'); emit(fs); emit(':'); emit(0xa0); emit('S'); emit(tv);
+  emit('L'); emit(ta);
+  acc_invalidate();
+  *f = MAKE_CAP(tv, CAP_TYPE(*f));
+}
 
 // \q — the \f just declared is a struct, a prototype: its params are the
 //   fields (k: param k). No code, no vector, no frame: given back. Its
@@ -3162,7 +3321,7 @@ static void push(uchar r) {
 static void restore_scope(void) {
   sym_truncate(cur.nsym_save);
   scope_depth = cur.scope_save;
-  next_slot = cur.slot_save;
+  next_slot = cur.slot_save < nest_floor ? nest_floor : cur.slot_save;
   next_glob = cur.glob_save;
   next_reg = cur.reg_save;
 }
@@ -3384,8 +3543,12 @@ int run() {
 
   // \`( \`): nest function, unnest function (l.bnf, see nest_enter)
   // \`m \`c \`i: code mark, cut, insert (see code_mark)
-  else if (c == HIBIT('`') && a[1] && strchr("()mci", a[1])) {
+  // \`k \`p \`v: closure, its prologue, its value (see clo_begin)
+  else if (c == HIBIT('`') && a[1] && strchr("()mcikpv", a[1])) {
     if (a[1] == '(') ok = nest_enter();
+    else if (a[1] == 'k') clo_begin();
+    else if (a[1] == 'p') clo_prologue();
+    else if (a[1] == 'v') clo_value();
     else if (a[1] == ')') nest_leave();
     else if (a[1] == 'm') code_mark();
     else if (a[1] == 'c') code_cut();
@@ -3566,7 +3729,10 @@ int run() {
   else if (c == HIDIR('e')) {
     apply_n = cur.arg_i;
     apply_pfp = apply_vec != 0xff ? apply_vec : 0;   // the proxy's vector (fptab)
-    if (sp >= 1 && stack[sp - 1].func_vec == 0xff) apply_unstage();
+    if (sp >= 1 && stack[sp - 1].func_vec == 0xff) {
+      apply_unstage();
+      if (clo_all) clo_apply();
+    }
   }
 
   // \v (pattern): the function matched by \h\i as a value: its vector, a const
@@ -4065,6 +4231,7 @@ static void init(char *src_path) {
   last_func_vec = 0xff;
   nest_n = nest_floor = 0;
   held_len = 0;
+  clo_seen = 0;
   func_nest = 0;
   func_top = 0;
 
@@ -4273,6 +4440,17 @@ again:
   // That slot may have been changed by the store. The second time
   // value numbering knows it (vn_alias) from the start.
   // a direct self call found unsafe: again, it staged this time
+  // a closure made: every apply checks for one (clo_apply). A lambda
+  // found setting a variable it captures: static (clo_static)
+  if (clo_redo || (clo_seen && !clo_all)) {
+    if (clo_seen) clo_all = 1;
+    clo_redo = 0;
+    #ifdef VERBOSE
+      if (verbose) eprintf("--- a closure: again ---\n");
+    #endif
+    goto again;
+  }
+
   if (rdir_new) {
     rdir_new = 0;
     #ifdef VERBOSE

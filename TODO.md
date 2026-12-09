@@ -21,7 +21,19 @@ NEXT ---- Lisp: static lexical functions (2026-12-08) ---
     its value (l.bnf S; test-lisp-lambda.l, ";; cl" lines for sbcl/ecl).
     Done (2026-12-09): flet / labels with several functions (l.bnf F):
     each sees itself and the ones before it (test-lisp-labels.l).
-    Next: a later one in labels (mutual recursion), closures. It needs:
+    Done (2026-12-09): closures step 1: a lambda that reads an outer
+    variable is a list (#'f v0 v1 ..), the values copied (test-lisp-
+    closure.l). A lambda that sets one stays static.
+    Next, closures step 2 (replaces step 1's copies): a closure is
+    (vector . block), the block a heap copy of the outer function's
+    static frame region (its nested frames are inside it). Calling one
+    is an R on the heap: the region's owner (0 or a block) pushed, the
+    region written back to it, the closure's block loaded; on return
+    written back, the old owner's block reloaded (or the stack copy).
+    The block is the master copy: a closure called while it runs (man
+    or boy) sees its newest state. An extended x op in the lisp block,
+    vectors 0-255. test-lisp-man-or-boy.l (and .js to compare).
+    Next: a later one in labels (mutual recursion). It needs:
     - its name declared before the bodies (a forward declaration: the
       vector, the frame; its params, locals later)
     - R of a function not compiled yet: its frame size (R's fsz) isn't
