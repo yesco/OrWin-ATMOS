@@ -119,22 +119,49 @@ NEXT ---- Lisp: compile at run time, a code object (2026-12-09) ---
     3. in the image: after the slot changelist, mem[] room, its
        registers, the compiler linked in
 
+NEXT ---- slots past 254, the layout (2026-12-09) ---
+    The compile summary (parse.x, at its end) shows where they go.
+    - wide operands: the compiler 16 bit slots inside (the type in its
+      own byte). In the image an operand 240..255 is wide: & 0xf the
+      high part, the next byte the low: 4096 slots. A flag in the
+      blob's flags (BLOB_WIDE): the 6502 VMs (ivm.c cc65, ivm-vm.asm,
+      fix) refuse it. parse.x as a program: ~2650 slots at worst (no
+      frame shared), under 1000 usually
+    - jumps: one byte; wide inside makes the code bigger before the
+      squeeze: emit the short form below 240, never grow on the pack
+    - fp: a byte (zp.fp, the fp table). Only for small images: a wide
+      one can have word fps
+    - the layout: HOT (0..31: short L, arm -Or registers), the frames,
+      the other globals, the consts (they fall away in the JIT: no
+      memory wasted). HOT: REGISTER globals, then globals by their
+      load count (loads ~5x stores)
+    - per function / block consts (as Smalltalk did): the JIT's
+      consts never need a slot
+    - 1..8 (load local, frame relative): not used, also not in the
+      IVM. Enable, measure (bytes, speed)
+    - closures copy a frame's region: on arm -Or a slot in a register
+      isn't in mem[]. test-lisp-closure.l man-or-boy pass on arm-Or
+      now: a test of a closure over a hot (register) local, to be sure
+    - packing and calls through a pointer (#'f, apply): no frame shares
+      (fexcl all). Mutual recursion: fneed only counts calls to earlier
+      functions: a test that a forward / mutual call keeps its frame
+
 NEXT ---- Lisp: repl.l (./mclisp), the interpreter (2026-12-09) ---
     read.l + repl.l, cat-ed (no load), -DSAFE, -O0. Runs
     test-byte-sieve-array.l (cat it, then (main)), test-repl.in.
     Limits it is at:
     - bytecode: 4068 of parse.c's 4096 (MAX_BIN_LEN; -DMAX_BIN_LEN=8192
       builds a bigger one). Anything more in repl.l needs it raised.
-    - slots + consts: 254 for the whole program (frames end to end, at
-      -O0 too), consts 128. A number is a const (each, tagged), so is
-      a symbol in a quote (each): codes come from a string, read.
+    - slots + consts: 254 for the whole program, consts 128. A number
+      is a const (each, tagged), so is a symbol in a quote (each):
+      codes come from a string, read. -O0 219 of 254, -O 176 (see
+      NEXT: slots past 254)
     - jumps: forward 255 bytes, a loop's back 255: ev's tail is (ev ..)
       (T), not a while; setq's setting is store.
     - the 6502 JIT: 19K of code (JIT_OUT_MAX was 8192). Atmos: 22K +
       the heap, not run.
-    - -O: "constants collided with frames" (test-lisp-safe-eval.l, pc).
-      -O lays out every frame end to end before gen_pack. Fix: pack as
-      it goes, or count the frames' real need.
+    - -O compiles it now (globals and frames one bump, gen_pack sorts
+      them out): ./mclisp could go -O (3699 bytecodes, not 4298)
     Open:
     - GC: none. A closure call conses its bindings: (fib 15) runs out
       of the 32K soft heap, cons then gives 0 and it goes on, wrong.

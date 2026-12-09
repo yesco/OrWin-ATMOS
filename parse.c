@@ -553,8 +553,7 @@ typedef struct {
   word code_save; // bin_ptr at alt entry (backtrack)
   uchar ginit_save;   // ginit_len at alt entry (global init code, backtrack)
   uchar slot_save;    // next_slot at alt entry (backtrack frees slots)
-  uchar glob_save;    // next_glob, next_reg the same (-O globals)
-  uchar reg_save;
+  uchar reg_save;     // next_reg (REGISTER globals)
   uchar func_vec;     // vector of the function matched by \i in THIS frame (for \v)
   uchar arg_i;        // call args stored so far (rule Z, for \k)
   uchar rsave;        // \i emitted R's save for this call, \v the call:
@@ -926,7 +925,8 @@ static word cap_val(uchar n) {
 
 // Slot layout:
 //   optimize==0: single bump next_slot from 0 (globals and frames intermixed)
-//   optimize!=0: REGISTER globals 0..31, other globals 32..95, frames >= FRAME_BASE (96)
+//   optimize!=0: the same, globals marked (glob_slot, reg_slot): gen_pack
+//                puts them first, then packs the frames
 // Failed alts restore next_slot via slot_save (see restore_scope).
 
 // Compiling again (see main): no \" warnings the second time.
@@ -981,6 +981,18 @@ static uchar alloc_register_slot(void) {
   uchar s;
 
   if (next_reg >= 32) FAIL("too many REGISTER globals (max 32)");
+
+#ifdef IVM_OPT
+  // -O: from the bump, marked (gen_pack puts them at 0..31)
+  if (optimize) {
+    next_reg++;
+    s = alloc_slot();
+    slot_mark(glob_slot, s);
+    slot_mark(reg_slot, s);
+    return s;
+  }
+#endif
+
   s = next_reg++;
 
   // keep intermixed bump above registers when !optimize
@@ -995,12 +1007,12 @@ static uchar alloc_register_slot(void) {
 static uchar alloc_global_slot(void) {
   uchar s;
 
-  if (!optimize)
-    return alloc_slot();
-  if (next_glob >= FRAME_BASE)
-    FAIL("too many globals (32..95 full)");
+  s = alloc_slot();
 
-  s = next_glob++;
+  // -O: marked, gen_pack keeps it out of the frames
+#ifdef IVM_OPT
+  if (optimize) slot_mark(glob_slot, s);
+#endif
 
   return s;
 }
@@ -1379,16 +1391,14 @@ static void call_save(const uchar *a) {
   if (!cur.rsave) return;
 
   n = (uchar)(3 + frame_nparams[sf]);           // the last param: FR_ACC (3)
+  // a proxy made inside this frame: the frame's, unless at its end so
+  // far (-O: then its own band, see frame_trim)
   if (sf == last_func_vec) {
     n = (uchar)(next_slot - frame_base[sf]);
-
-    // -O: the proxy (made inside this frame's slots so far) is packed
-    // out of it, its own band: the frame stops there (else the save
-    // takes the proxy's count of other slots, fun-nested-recurse)
-    if (optimize && recurse_vec != 0xff &&
-        frame_base[recurse_vec] > frame_base[sf] &&
-        frame_base[recurse_vec] < next_slot)
-      n = (uchar)(frame_base[recurse_vec] - frame_base[sf]);
+#ifdef IVM_OPT
+    if (optimize)
+      n = (uchar)(frame_trim(frame_base[sf], next_slot) - frame_base[sf]);
+#endif
   }
   emit_recurse_save(sf, n);
   if (cur.rdirect) {
@@ -1804,6 +1814,12 @@ static uchar *run_production(uchar *p) {
                 break;
               }
           }
+
+          // its slot goes back (the last one handed out), not a global
+          if (next_slot == dest + 1) next_slot--;
+#ifdef IVM_OPT
+          slot_unmark(dest, dest + 1);
+#endif
           break;
         }
 
@@ -2205,8 +2221,6 @@ static uchar match_ident_decl(void) {
     } else
       slot = alloc_slot();
     set_decl_type(sym_add(id_buf, SYM_VAR, slot));
-    if (scope_depth && static_decl && slot < FRAME_BASE)   // (-O)
-      static_slot[slot >> 3] |= (uchar)(1 << (slot & 7));  // gen_pack
   }
   record_capture(MAKE_CAP(slot, cur_type));
 
@@ -2231,11 +2245,10 @@ static uchar array_sym(word cnt, uchar k) {
   s = &syms[nsym - 1];
   slot = s->address;
   if (s->type != SYM_VAR || !cnt) return 0;
-  if ((scope_depth == 0 || static_decl) && optimize) {
-    if (next_glob == slot + 1) next_glob--;
-    if (slot < FRAME_BASE)                     // (a static: not kept)
-      static_slot[slot >> 3] &= (uchar)~(1 << (slot & 7));
-  } else if (next_slot == slot + 1) next_slot--;
+  if (next_slot == slot + 1) next_slot--;
+#ifdef IVM_OPT
+  slot_unmark(slot, slot + 1);                 // (-O: not a global now)
+#endif
 
 #ifdef IVM_PEVAL
   shared_slot[slot >> 3] &= (uchar)~(1 << (slot & 7));  // given back
@@ -3284,7 +3297,6 @@ static void alt_mark(void) {
   cur.nsym_save = nsym;
   cur.scope_save = scope_depth;
   cur.slot_save = next_slot;
-  cur.glob_save = next_glob;
   cur.reg_save = next_reg;
   cur.code_save = bin_ptr;
   cur.ginit_save = ginit_len;
@@ -3361,10 +3373,14 @@ static void push(uchar r) {
 // ------------------------------------------------------------
  
 static void restore_scope(void) {
+  uchar e = next_slot;
+
   sym_truncate(cur.nsym_save);
   scope_depth = cur.scope_save;
   next_slot = cur.slot_save < nest_floor ? nest_floor : cur.slot_save;
-  next_glob = cur.glob_save;
+#ifdef IVM_OPT
+  slot_unmark(next_slot, e);       // the alt's globals: given back
+#endif
   next_reg = cur.reg_save;
 }
 
@@ -4271,8 +4287,6 @@ static void init(char *src_path) {
   vn_reset();
 #endif
 
-  if (optimize)
-    next_slot = FRAME_BASE; // frames; globals use next_reg / next_glob
 
   nvector = 0;
 
@@ -4315,6 +4329,28 @@ static void shutdown(void) {
 
   sym_free();
 }
+
+#ifndef __CC65__
+// compile_summary: what the compile made, at its end (Turbo Pascal's)
+//   blen  the .ivm's size
+void compile_summary(int blen) {
+  word vars = constidx;
+
+  eprintf("Bytecodes      : %5u\n", (unsigned)bin_ptr);
+  eprintf("Image          : %5d bytes\n", blen);
+  eprintf("Data           : %5u bytes\n", (unsigned)data_len);
+  if (bss_len) eprintf("Arrays (bss)   : %5u bytes\n", (unsigned)bss_len);
+  if (sum_glob != 0xff) {
+    eprintf("Slots  globals : %5u\n", (unsigned)sum_glob);
+    eprintf("       frames  : %5u   (packed, before: %u)\n",
+            (unsigned)(vars - sum_glob), (unsigned)(sum_slots - sum_glob));
+  } else
+    eprintf("Slots  vars    : %5u   (not packed)\n", (unsigned)vars);
+  eprintf("       consts  : %5u\n", (unsigned)nconst);
+  eprintf("       total   : %5u of %u\n", (unsigned)(vars + nconst),
+          CONST_TOP + 1);
+}
+#endif
 
 
 /// ------------------------------------------------------------
@@ -4578,6 +4614,9 @@ again:
         fclose(of);
 
         if (!QUIET) eprintf("--- SAVED %s (%d bytes) ---\n", out, blen);
+        #ifndef __CC65__
+          if (!QUIET) compile_summary(blen);
+        #endif
         #ifdef SYMS
           if (sym_fp) {
             sym_write_all();

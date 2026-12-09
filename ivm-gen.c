@@ -37,10 +37,6 @@
   #define MAX_SLOTS     256
 #endif
 
-#ifndef FRAME_BASE
-  #define FRAME_BASE    96
-#endif
-
 #ifndef CONST_TOP
   #define CONST_TOP     253
 #endif
@@ -137,7 +133,9 @@ uchar cur_func;           // function being emitted (gen_func_entry), 0xff none
 uchar next_slot; // frames/locals bump (and all slots when !optimize)
 
 // optimize==0: intermixed layout from 0 (as before); short L if slot<32
-// optimize!=0: REGISTER 0..31, other globals 32..95, frames at FRAME_BASE (96)+
+// optimize!=0: the same one bump, globals marked in glob_slot[]: after
+//   gen_pack the REGISTER globals first (0..31), then the other globals,
+//   then the frames (packed)
 //
 // IVM_OPT: -O  = include optimizer that does various things:
 // - layout (frame packing)
@@ -161,11 +159,31 @@ uchar optimize;
 #if !defined(__CC65__) && !defined(IVM_NO_CSE) && !defined(IVM_CSE)
   #define IVM_CSE
 #endif
-uchar next_reg;   // next REGISTER global (0..31)
-uchar next_glob;  // next normal global when optimize (32..95)
-// statics' slots (global, their names gone with their scope): gen_pack
-// keeps them as it keeps the globals a symbol names
-uchar static_slot[FRAME_BASE / 8];
+uchar next_reg;   // REGISTER globals so far (32 at most)
+
+#ifdef IVM_OPT
+// -O: which slots are globals (statics too), and which of them REGISTER.
+// gen_pack lays them out first, never shares them; a frame steps over
+// one of them in its range
+uchar glob_slot[256 / 8];
+uchar reg_slot[256 / 8];
+#define IS_GLOB(s) (glob_slot[(uchar)(s) >> 3] & (1 << ((s) & 7)))
+#define IS_REG(s)  (reg_slot[(uchar)(s) >> 3] & (1 << ((s) & 7)))
+
+void slot_mark(uchar *m, uchar s) {
+  m[s >> 3] |= (uchar)(1 << (s & 7));
+}
+
+// slots s..e-1 given back (a failed alt, an array's slot): not globals
+void slot_unmark(uchar s, uchar e) {
+  uchar b;
+  for (; s < e; s++) {
+    b = (uchar)~(1 << (s & 7));
+    glob_slot[s >> 3] &= b;
+    reg_slot[s >> 3] &= b;
+  }
+}
+#endif
 word main_offset;
 uchar main_vec;           // vector index of function "main", 0xff = none
 
@@ -224,12 +242,68 @@ void emit(uchar c) {
   bin[bin_ptr++] = c;
 }
 
+#ifdef IVM_OPT
+#define IS_PROXY(v) ((v) == recurse_vec || (v) == apply_vec)
+
+// s is a proxy's cell (tail, apply): its own band, in no frame
+static uchar in_proxy(uchar s) {
+  uchar k, v;
+  for (k = 0; k < 2; k++) {
+    v = k ? apply_vec : recurse_vec;
+    if (v != 0xff && s >= frame_base[v] && s < frame_base[v] + 4 + MAX_PARAMS)
+      return 1;
+  }
+  return 0;
+}
+
+// frame_trim: a frame's end e, less what isn't its own at the end
+//   b  the frame's base
+//   e  its end so far (the next frame's base, or next_slot)
+//
+// Off the end:
+// - globals (declared between two functions)
+// - a proxy with nothing of the frame after it: its own band
+//
+// A proxy with the frame's cells after it stays the frame's (as at
+// -O0: an R save copies it with them).
+uchar frame_trim(uchar b, uchar e) {
+  uchar k, p, more = 1;
+
+  while (more) {
+    more = 0;
+    while (e > b && IS_GLOB(e - 1)) e--;
+    for (k = 0; k < 2; k++) {
+      p = k ? apply_vec : recurse_vec;
+      if (p != 0xff && frame_base[p] >= b && frame_base[p] < e &&
+          frame_base[p] + 4 + MAX_PARAMS >= e) {
+        e = frame_base[p];
+        more = 1;
+      }
+    }
+  }
+  return e;
+}
+
+// frame v's end: the next frame's base (the last one next_slot),
+// trimmed. A proxy: just its 4 + MAX_PARAMS cells.
+static uchar frame_end(uchar v) {
+  uchar w = (uchar)(v + 1), e;
+
+  if (IS_PROXY(v)) return (uchar)(frame_base[v] + 4 + MAX_PARAMS);
+  while (w < nvector && IS_PROXY(w)) w++;
+  e = (w < nvector) ? frame_base[w] : next_slot;
+  return frame_trim(frame_base[v], e);
+}
+#else
+  #define frame_end(v) frame_base[(v) + 1]
+#endif
+
 // -O: a call to c, its frame goes below ours (see fneed)
 static void fneed_call(uchar c) {
   uchar n;
 
   if (cur_func < nvector && c < cur_func) {
-    n = fneed[c] + frame_base[c + 1] - frame_base[c];
+    n = fneed[c] + frame_end(c) - frame_base[c];
     if (n > fneed[cur_func]) fneed[cur_func] = n;
   }
 }
@@ -337,6 +411,10 @@ uchar slots_show;               // parse.x -s: slots_dump before gen_pack
 void slots_dump(void);
 #endif
 
+// the compile summary (parse.c): slots before the pack, the globals
+// (-O: gen_pack's count, else 0xff: not told apart)
+uchar sum_slots, sum_glob = 0xff;
+
 uchar add_const_raw(unsigned int v, uchar reloc) {
   uchar i, addr;
 
@@ -349,7 +427,7 @@ uchar add_const_raw(unsigned int v, uchar reloc) {
 
   if (nconst >= MAX_CONSTS)
     IVM_GEN_FAIL("constant pool full");
-  // collide with real low-slot high-water (next_slot), not fixed FRAME_BASE
+  // collide with real low-slot high-water (next_slot)
   if ((uchar)(CONST_TOP - nconst) < next_slot) {
     #ifndef __CC65__
     fprintf(stderr, "%%slots %u + consts %u > %u\n",
@@ -637,9 +715,13 @@ void slots_dump(void) {
     // its end: the next frame's base, the last one next_slot
     for (e = next_slot, v = 0; v < nvector; v++)
       if (frame_base[v] > b && frame_base[v] < e) e = frame_base[v];
+#ifdef IVM_OPT
+    while (e > b && IS_GLOB(e - 1)) e--;          // -O: globals after it
+    if (IS_PROXY(w)) e = (uchar)(b + 4 + MAX_PARAMS);
+#endif
 
     if (b > at)
-      fprintf(stderr, "  %3u..%3u %3u  (globals)\n",
+      fprintf(stderr, "  %3u..%3u %3u  (globals, or locals after a proxy)\n",
               (unsigned)at, (unsigned)(b - 1), (unsigned)(b - at));
     if (w == recurse_vec) name = "(the tail proxy)";
     else if (w == apply_vec) name = "(the apply proxy)";
@@ -748,9 +830,6 @@ uchar func_begin(const char *name) {
   if (*name && sym_find(name, SYM_ANY, 1) != SYM_NONE) return 0xff;
   if (nvector >= (uchar)(MAX_VECTORS - 1)) IVM_GEN_FAIL("too many functions");
 
-  // -O: frames start at FRAME_BASE (96), after the global bands 0..95
-  if (optimize && next_slot < FRAME_BASE)
-    next_slot = FRAME_BASE;
   slot_past_proxy(4 + MAX_PARAMS);                 // header + params
 
   base = next_slot;
@@ -827,8 +906,6 @@ void slot_past_proxy(uchar n) {
 void apply_ensure(void) {
   if (apply_vec != 0xff) return;
   if (nvector >= MAX_VECTORS) IVM_GEN_FAIL("out of vectors (apply proxy)");
-  if (optimize && next_slot < FRAME_BASE)
-    next_slot = FRAME_BASE;
   if ((word)next_slot + 4 + MAX_PARAMS >= CONST_TOP)
     IVM_GEN_FAIL("out of slots (apply proxy)");
   apply_vec = nvector;
@@ -848,8 +925,6 @@ void apply_ensure(void) {
 void recurse_ensure(void) {
   if (recurse_vec != 0xff) return;
   if (nvector >= MAX_VECTORS) IVM_GEN_FAIL("out of vectors (tail proxy)");
-  if (optimize && next_slot < FRAME_BASE)
-    next_slot = FRAME_BASE;
   if ((word)next_slot + 4 + MAX_PARAMS >= CONST_TOP)
     IVM_GEN_FAIL("out of slots (tail proxy)");
   recurse_vec = nvector;
@@ -964,7 +1039,7 @@ void gen_reset(void) {
   nconst = 0;
   constidx = 255;
   next_reg = 0;
-  next_glob = 32;
+  sum_glob = 0xff;
   nreloc_const = 0;
   data_len = 0;
   bss_len = 0;
@@ -982,7 +1057,10 @@ void gen_reset(void) {
   apply_vec = 0xff;
   memset(fneed, 0, sizeof(fneed));
   memset(func_live, 1, sizeof(func_live)); // optimistic until drop_unused
-  memset(static_slot, 0, sizeof(static_slot));
+#ifdef IVM_OPT
+  memset(glob_slot, 0, sizeof(glob_slot));
+  memset(reg_slot, 0, sizeof(reg_slot));
+#endif
 
   acc_invalidate();
 }
@@ -1938,9 +2016,8 @@ static int gen_swap(void) {
 // -O: [registers][globals][frames packed by call graph]
 // Fills map[] for the variable slots, returns the first free slot (consts).
 static uchar gen_pack(uchar *map) {
-  uchar s, v, f0, b, e, top;
-  word i;
-  Symbol *y;
+  uchar s, v, f0, b, e, top, k, p;
+  uchar inner = 0;      // bit k: proxy k (tail, apply) is in a frame's cells
 
   // a function's address is taken (#'f): an apply calls any of them, the
   // call graph is not known: no frame shares cells with another
@@ -1950,22 +2027,32 @@ static uchar gen_pack(uchar *map) {
       break;
     }
 
-  // registers + globals: only slots a symbol still names, in slot order
-  // (failed alts don't give back next_reg / next_glob: those are holes)
-  f0 = 0;
-  for (s = 0; s < FRAME_BASE; s++)
-    for (i = 0, y = syms; i < nsym; i++, y++)
-      if ((y->type == SYM_VAR && y->address == s) ||
-          (static_slot[s >> 3] & (1 << (s & 7)))) {
-        map[s] = f0++;
-        break;
+  // a proxy made inside a frame stays in its cells: that frame never
+  // shares (a proxy is the whole program's)
+  for (k = 0; k < 2; k++) {
+    p = k ? apply_vec : recurse_vec;
+    if (p == 0xff) continue;
+    for (v = 0; v < nvector; v++)
+      if (!IS_PROXY(v) && func_live[v] && frame_base[v] <= frame_base[p] &&
+          frame_base[p] < frame_end(v)) {
+        fexcl[v] = 1;
+        inner |= (uchar)(1 << k);
       }
+  }
+
+  // registers, then the other globals, each in slot order
+  f0 = 0;
+  for (s = 0; s < next_slot; s++)
+    if (IS_REG(s)) map[s] = f0++;
+  for (s = 0; s < next_slot; s++)
+    if (IS_GLOB(s) && !IS_REG(s)) map[s] = f0++;
   top = f0;
+  sum_glob = f0;
 
   // frame of v starts fneed[v] cells above f0 (dead functions: no cells)
   for (v = 0; v < nvector; v++) {
     b = frame_base[v];
-    e = (v + 1 < nvector) ? frame_base[v + 1] : next_slot;
+    e = frame_end(v);
     // tail proxy: never share (a self-tail copies proxy -> live frame;
     // sharing it with anything would alias one or the other). Packed
     // in its own exclusive band below, not here.
@@ -1974,28 +2061,33 @@ static uchar gen_pack(uchar *map) {
     if (!func_live[v]) {
       // still give map entries (any residual refs) but share one dummy cell
       for (s = b; s < e; s++)
-        map[s] = f0;
+        if (!IS_GLOB(s) && !in_proxy(s)) map[s] = f0;
       continue;
     }
     for (s = b; s < e; s++)
-      map[s] = f0 + fneed[v] + s - b;
+      if (!IS_GLOB(s) && !in_proxy(s)) map[s] = f0 + fneed[v] + s - b;
     if (f0 + fneed[v] + e - b > top)
       top = f0 + fneed[v] + e - b;
   }
 
   // temps allocated before the first frame: own cells on top
   e = nvector ? frame_base[0] : next_slot;
-  for (s = FRAME_BASE; s < e; s++)
-    map[s] = top++;
+  for (s = 0; s < e; s++)
+    if (!IS_GLOB(s) && !in_proxy(s)) map[s] = top++;
 
   // tail proxy, straddled frames (fexcl): private cells, each its own
   // exclusive band (see above)
   for (v = 0; v < nvector; v++)
     if ((recurse_vec != 0xff && v == recurse_vec) || (fexcl[v] && func_live[v])) {
+      // a proxy in a frame: mapped with it
+      if (IS_PROXY(v) && (inner & (v == apply_vec ? 2 : 1)))
+        continue;
       b = frame_base[v];
-      e = (v + 1 < nvector) ? frame_base[v + 1] : next_slot;
+      e = frame_end(v);
+      // at the same offsets (an R save copies the span)
       for (s = b; s < e; s++)
-        map[s] = top++;
+        if (!IS_GLOB(s)) map[s] = top + s - b;
+      top = (uchar)(top + e - b);
     }
 
   return top;
@@ -2138,6 +2230,7 @@ uchar *build_blob(int *out_len) {
 #ifndef __CC65__
     if (slots_show) slots_dump();
 #endif
+    sum_slots = next_slot;
 
     // vars: -O closes the gaps (gen_pack), consts right after (no gap)
 #ifdef IVM_OPT
