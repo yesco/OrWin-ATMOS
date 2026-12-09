@@ -143,7 +143,7 @@ NEXT ---- Lisp: repl.l (./mclisp), the interpreter (2026-12-09) ---
     - errors: car of a number stops the VM (host check); a REPL error
       should go back to the prompt.
     - test-repl.in: not in ptest (stdin). ./mclisp test-repl.in | diff.
-    - ptest's mclisp row: 9 of 28 .l tests run in the REPL. Missing:
+    - ptest's mclisp row: 9 of 29 .l tests run in the REPL. Missing:
       cXXr past cadr cddr caar, intern symbol-name, push pop, funcall
       #' labels flet, (defarray v '(1 2 3)), word arrays (it's bytes),
       typed params (:char c), a test's names that are repl.l's.
