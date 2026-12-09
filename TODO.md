@@ -107,6 +107,22 @@ NEXT ---- Lisp: repl.l (./mclisp), the interpreter (2026-12-09) ---
       should go back to the prompt.
     - test-repl.in: not in ptest (stdin). ./mclisp test-repl.in | diff.
 
+---- Lisp SAFE: car / cdr of no pointer is nil (2026-12-09) ---
+    A word with its low bit 0 (nil, a number) is no pointer: its car /
+    cdr nil, t's too. test-lisp-safe-car-num.l.
+    - host VM: LISP_NOPTR (ivm_safe: the blob's BLOB_SAFE), not the
+      check's stop. arm: tbz x0 #0, cmp #1 b.eq (t), ldr: 4 words a step
+    - 6502 JIT, 6502 VMs: not yet (its car reads at any address: an lsr
+      bcc a step). The test fails there.
+    - arm, t not 1 (Jonas): t any mapped symbol (its car cdr 0), then a
+      step is tbz + ldr (2 words, no cmp). In SAFE an odd const 1 is
+      only t (numbers are even). Where 1 is made: the const pool (the
+      image: patch 1 to t's address), cset in < = > ? (csel x0, xT,
+      xzr: the same 1 word with t in a register), _opprin1 (t: its
+      address). if / when / while / cond test ?G: fused, no value.
+      and / or: each part ?G, the value the last part's (a compare's:
+      cset, so t).
+
 ---- Lisp: APPLY (e f) needs what R does for direct calls ---
     A direct call saves what a nested call would overwrite (R, the
     save at "f("); an apply doesn't yet:

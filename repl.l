@@ -68,8 +68,10 @@
 (defarray :char mem 8400)               ; defarray's bytes
 (defvar memtop 0)
 
-; the groups in the string s, read (rd): each its symbols' value k,
-; k + 1 ..
+; the groups in the string s (< 256 chars: line), read (rd): each its
+; symbols' value k, k + 1 ..
+;
+; Returns: the next k
 (defun setcodes (:char* s k)
   (let ((i 0))
     (while (aref s i)
@@ -82,19 +84,21 @@
     (dolist (x (rd)) (setf (car x) k))
     (incf k)
     (skipws))
-  0)
+  k)
 
 ; the special forms (30000 + i: ev) and the primitives (30100 + i: prim).
 ; Strings (read): a symbol in a quote is a constant
 (defun codes ()
-  (setcodes "(quote) (if) (lambda) (defun) (define defvar defconstant)
+  (let ((k 0))
+    (setcodes "(quote) (if) (lambda) (defun) (define defvar defconstant)
  (defarray) (cond) (progn) (let let*) (setq setf) (incf) (decf) (while)
  (dotimes) (dolist) (when) (unless) (and) (or) (list) (oblist)" 30000)
-  (setcodes "(car) (cdr) (aref) (cons) (atom) (eq eql) (null not) (+) (-)
- (*) (/) (mod) (<) (>) (<=) (>=) (=) (/=) (numberp) (symbolp) (consp)
- (print) (princ prin1) (terpri nl) (putchar) (putz) (puts) (putn)
- (putnl) (1+) (1-) (zerop) (cadr) (cddr) (caar) (rplaca) (rplacd)
- (length) (assoc) (member) (equal) (getchar) (exit)" 30100))
+    (setq k (setcodes "(car) (cdr) (aref) (cons) (atom) (eq eql) (null not)
+ (+) (-) (*) (/) (mod) (<) (>) (<=) (>=) (=) (/=) (numberp) (symbolp)
+ (consp)" 30100))
+    (setcodes "(print) (princ prin1) (terpri nl) (putchar) (putz) (puts)
+ (putn) (putnl) (1+) (1-) (zerop) (cadr) (cddr) (caar) (rplaca) (rplacd)
+ (length) (assoc) (member) (equal) (getchar) (exit)" k)))
 
 ; print x: a string read (strs) as its chars
 (defun pr (x)

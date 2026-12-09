@@ -686,6 +686,11 @@ ivmvar ivm_cons(ivmvar a, ivmvar d) {
 // are whatever is there. The host (SOFT_HEAP) does test: CHKCONS.
 #define LISP_PTR(a) ((ivmvar *)(IVM_MEM + (unsigned)(a)))
 
+// SAFE (the blob's BLOB_SAFE): a word with its low bit 0 is no pointer
+// (nil, a number): its car / cdr nil, not the host's check (arm: tbz)
+uchar ivm_safe;
+#define LISP_NOPTR(a) (ivm_safe && !((a) & 1))
+
 // Host range check in a function (CHKPL is run_ivm's: goto badptr): on
 // failure ivm_bad is set, run_ivm goes to badptr after the call
 #ifdef SOFT_HEAP
@@ -793,6 +798,7 @@ ivmvar ivm_colon(word bits, ivmvar acc, ivmvar p) {
 
     // a step left while the sentinel isn't at the top: 0 car, 1 cdr
     while (bits & 0x7f) {
+      if (LISP_NOPTR(acc)) return 0;
       CHKLCONS(acc);
       if (bits & 0x80) acc += sizeof(ivmvar);
       bits = (uchar)(bits << 1);
@@ -1813,6 +1819,7 @@ ivmvar run_ivm(Process *p) {
   ivm_fp  = p->h.fp;
   ivm_acc = p->h.acc;
   ivm_pvec = (uchar)p->h.hdr.pvec;
+  ivm_safe = (uchar)(p->h.hdr.flags & BLOB_SAFE);
   #ifdef IVM_ABS
     // relocated absolute pointers
     ivm_fptab = (uchar *)(unsigned)p->h.hdr.fp;
@@ -1864,6 +1871,7 @@ ivmvar run_ivm(Process *p) {
   // load process head → ZP global
   memcpy(&zp, &p->h, sizeof(zp));
   zp.mem = p->h.mem;   // (host: in the soft heap, not p->mem)
+  ivm_safe = (uchar)(p->h.hdr.flags & BLOB_SAFE);
 
   #ifdef IVM_ABS
     // pool only used if needed elsewhere
@@ -2021,10 +2029,12 @@ ZL(op_bang,'!')  CHKP(PAR, sizeof(ivmvar)); *IVM_PTR(PAR) = zp.acc; goto pnext;
 
 // D vv : acc = CDR(vv)
 // d    : acc = CDR(acc)
-ZL(op_D,   'D')  CHKCONS(PAR);
+ZL(op_D,   'D')  if (LISP_NOPTR(PAR)) { zp.acc = 0; goto pnext; }
+                 CHKCONS(PAR);
                  CHKPL(PAR + sizeof(ivmvar), sizeof(ivmvar));
                  zp.acc = *LISP_PTR(PAR + sizeof(ivmvar));    goto pnext;
-ZL(op_d,   'd')  CHKCONS(zp.acc);
+ZL(op_d,   'd')  if (LISP_NOPTR(zp.acc)) { zp.acc = 0; goto xnext; }
+                 CHKCONS(zp.acc);
                  CHKPL(zp.acc + sizeof(ivmvar), sizeof(ivmvar));
                  zp.acc = *LISP_PTR(zp.acc + sizeof(ivmvar)); goto xnext;
 

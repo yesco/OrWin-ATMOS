@@ -5499,17 +5499,19 @@ static uchar aj_safe;                   // BLOB_SAFE: lisp tagged, t is 1
 // mapped here (the 6502 reads 0s there), so cbz to the end: nil.
 // cdr: 0 car 1 cdr each
 //
-// SAFE (aj_safe): t (1) isn't mapped either: cmp #1, b.ls to a mov x0 #0
-// after the steps (a b over it). 3 words a step, not 2
+// SAFE (aj_safe): a word with its low bit 0 is no pointer (nil, a
+// number): tbz to a mov x0 #0 after the steps (a b over it). t (1)
+// isn't mapped either: cmp #1, b.eq there too. 4 words a step, not 2
 static void arm_lisp_steps(const uchar *cdr, uchar n) {
   unsigned end = arm_at + n * 8u, zero;
   uchar i;
 
   if (aj_safe) {
-    zero = arm_at + n * 12u + 4u;
+    zero = arm_at + n * 16u + 4u;
     for (i = 0; i < n; i++) {
+      arm_em(0x36000000u | (((zero - arm_at) >> 2) & 0x3FFF) << 5); // tbz x0, #0
       arm_em(AR_CMPI | 1u << 10);
-      arm_em(AR_BC | C_LS | (((zero - arm_at) >> 2) & 0x7FFFF) << 5);
+      arm_em(AR_BC | C_EQ | (((zero - arm_at) >> 2) & 0x7FFFF) << 5);
       arm_em(AR_LDRX0 | (cdr[i] ? AW / 8u : 0u) << 10);
     }
     arm_em(AR_B | 2u);                    // over the mov

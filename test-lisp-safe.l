@@ -10,7 +10,7 @@
 (defconstant N 10)
 (defvar total 0)
 (defarray v 4)
-(defarray :char buf 4)
+(defarray :char buf 5)                  ; 4 chars and the 0
 
 ; a number (putnl: no x 39, every backend)
 (defun pr (x) (putnl x))

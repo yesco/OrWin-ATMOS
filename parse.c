@@ -322,8 +322,11 @@ static void anim_report(void) {
   #define MAX_DATA    1024
   #pragma stacksize(1024)
   #pragma heapsize(2048)
-#elif !defined(MAX_BIN_LEN)
+#elif !defined(MAX_BIN_LEN) && defined(__CC65__)
   #define MAX_BIN_LEN 4096
+#elif !defined(MAX_BIN_LEN)
+  // the host: as much as it wants (repl.l: 4K)
+  #define MAX_BIN_LEN 32768
 #endif
 #define MAX_SLOTS 255
 
@@ -2232,13 +2235,23 @@ static uchar array_sym(word cnt, uchar k) {
 
 // the element count: the product of the const captures, 0 none:
 //   \+\[N\]: N   struct \i \+: its fields   struct \i \+\[N\]: fields * N
+// an array's size, a :char array's element: #tagged (l.bnf SAFE) its
+// number is n << 1, the size is n, a byte holds n (aref tags it, setf
+// untags; a word array holds the tagged word)
+static word lit_untag(word v) {
+  #ifdef BNF_TEXT
+    if (bnf_tagged) return (word)(v >> 1);
+  #endif
+  return v;
+}
+
 static word cap_count(void) {
   uchar i, k;
   word n = 0;
 
   for (i = 1; i <= cur.prod_n; i++) {
     k = CAP_SLOT(cur.prod_cap[i]);
-    if (is_lit(k)) n = (word)((n ? n : 1) * lit_val(k));
+    if (is_lit(k)) n = (word)((n ? n : 1) * lit_untag(lit_val(k)));
   }
   return n;
 }
@@ -2279,6 +2292,7 @@ static uchar init_elem(void) {
   if (cur.result == VAL_RAW) v = ia_v;          // \`: no const slot
   else if (!is_lit(k)) return 0;
   else v = (word)lit_val(k);
+  if (ESIZE() == 1) v = lit_untag(v);           // SAFE: a word array as is
   data_putc((char)v);
   if (ESIZE() == 2) data_putc((char)(v >> 8));
   return 1;
@@ -4133,6 +4147,9 @@ int main(int argc, char **argv) {
       case 'O': eprintf("-O: not in this build (-DIVM_OPT)\n"); continue;
 #endif
       case 'S': stripe = 1;      continue;
+      #ifndef __CC65__
+        case 's': slots_show = 1;  continue;  // the slots, the consts
+      #endif
       case 'i': ignore_case = 1; continue; // LOL
       #ifdef BNF_TEXT
         case 'B': bnf_out = 1;     continue;  // write c.bnf.bin, that's all

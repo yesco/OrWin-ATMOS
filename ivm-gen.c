@@ -332,6 +332,11 @@ uchar bss_end_slot = 0;          // the end marker's const slot, 0 none
 #define CAP_IS_PTR(w) ((((w) >> 8) & 0x20) == 0)
 #define MAKE_CAP(slot, ty) ((word)(((word)(uchar)(slot)) | (word)(ty)))
 
+#ifndef __CC65__
+uchar slots_show;               // parse.x -s: slots_dump before gen_pack
+void slots_dump(void);
+#endif
+
 uchar add_const_raw(unsigned int v, uchar reloc) {
   uchar i, addr;
 
@@ -349,6 +354,7 @@ uchar add_const_raw(unsigned int v, uchar reloc) {
     #ifndef __CC65__
     fprintf(stderr, "%%slots %u + consts %u > %u\n",
             (unsigned)next_slot, (unsigned)nconst + 1, CONST_TOP + 1);
+    slots_dump();
     #endif
     IVM_GEN_FAIL("constants collided with frames");
   }
@@ -375,6 +381,7 @@ void slot_check(void) {
     #ifndef __CC65__
     fprintf(stderr, "%%slots %u + consts %u > %u\n",
             (unsigned)next_slot, (unsigned)nconst, CONST_TOP + 1);
+    slots_dump();
     #endif
     IVM_GEN_FAIL("constants collided with frames");
   }
@@ -603,6 +610,68 @@ word sym_func(uchar v) {
 
   return SYM_NONE;
 }
+
+#ifndef __CC65__
+// slots_dump: where the slots went, before gen_pack (parse.x -s, and on
+// "constants collided with frames"):
+// - the frames, from slot 0 up: each function's (its header, params,
+//   locals, temps), at -O0 end to end (no pack), a gap: globals
+// - the constants, from CONST_TOP down: a number (SAFE: n << 1), a
+//   string, a symbol (a Lisp atom, xxx01), an array (bss)
+void slots_dump(void) {
+  uchar v, w, b, e, k, done[MAX_VECTORS];
+  word i, n, at = 0;
+  const char *name;
+
+  memset(done, 0, sizeof(done));
+  fprintf(stderr, "--- slots: %u frames and globals, %u consts, of %u ---\n",
+          (unsigned)next_slot, (unsigned)nconst, CONST_TOP + 1);
+  for (k = 0; k < nvector; k++) {
+
+    // the next frame up
+    for (w = 0xff, v = 0; v < nvector; v++)
+      if (!done[v] && (w == 0xff || frame_base[v] < frame_base[w])) w = v;
+    done[w] = 1;
+    b = frame_base[w];
+
+    // its end: the next frame's base, the last one next_slot
+    for (e = next_slot, v = 0; v < nvector; v++)
+      if (frame_base[v] > b && frame_base[v] < e) e = frame_base[v];
+
+    if (b > at)
+      fprintf(stderr, "  %3u..%3u %3u  (globals)\n",
+              (unsigned)at, (unsigned)(b - 1), (unsigned)(b - at));
+    if (w == recurse_vec) name = "(the tail proxy)";
+    else if (w == apply_vec) name = "(the apply proxy)";
+    else name = (i = sym_func(w)) != SYM_NONE ? syms[i].name : "?";
+    fprintf(stderr, "  %3u..%3u %3u  %s (%u params)\n", (unsigned)b,
+            (unsigned)(e - 1), (unsigned)(e - b), *name ? name : "(lambda)",
+            (unsigned)frame_nparams[w]);
+    at = e;
+  }
+  if (next_slot > at)
+    fprintf(stderr, "  %3u..%3u %3u  (globals)\n", (unsigned)at,
+            (unsigned)(next_slot - 1), (unsigned)(next_slot - at));
+
+  for (i = 0; i < nconst; i++) {
+    n = const_pool[i];
+    fprintf(stderr, "  %3u const  ", (unsigned)(CONST_TOP - i));
+    if (const_is_reloc[i] == 2)
+      fprintf(stderr, "an array (bss +%u)\n", (unsigned)n);
+    else if (const_is_reloc[i] && (n & 1) && n + 5 < data_len &&
+             data_pool[n + 3] < 128)
+      fprintf(stderr, "'%s\n", data_pool[n + 4] ? (char *)data_pool + n + 4
+                                                : "(the anchor: intern oblist)");
+    else if (const_is_reloc[i])
+      fprintf(stderr, "\"%.30s\"\n", (char *)data_pool + n);
+    else if ((blob_flags & 1) && !(n & 1))
+      fprintf(stderr, "%u (%u)\n", (unsigned)(n >> 1), (unsigned)n);
+    else
+      fprintf(stderr, "%u\n", (unsigned)n);
+  }
+}
+#endif
+
 
 // drop symbols declared after the first n
 void sym_truncate(word n) {
@@ -2065,6 +2134,10 @@ uchar *build_blob(int *out_len) {
     if (apply_vec != 0xff &&
         next_slot < (uchar)(frame_base[apply_vec] + 4 + MAX_PARAMS))
       next_slot = (uchar)(frame_base[apply_vec] + 4 + MAX_PARAMS);
+
+#ifndef __CC65__
+    if (slots_show) slots_dump();
+#endif
 
     // vars: -O closes the gaps (gen_pack), consts right after (no gap)
 #ifdef IVM_OPT
