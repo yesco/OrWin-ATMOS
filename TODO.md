@@ -91,6 +91,32 @@ NEXT ---- Lisp: SAFE, tagged values (2026-12-09) ---
       need the data relocated (their car / cdr are addresses).
     - nil is 0, the number: (print nil) is 0, in a list too.
 
+NEXT ---- Lisp: compile at run time, a code object (2026-12-09) ---
+    (compile 'f): f compiled (arm), its symbol's value a code object; ev
+    calls it, as it calls callc's now: transparent to the interpreter.
+    - a code object: a heap object xxx01, its tag byte 129 (128+: not a
+      symbol), car its entry, cdr its arity. Not a bare address: on arm
+      code is 4 aligned, an even word is a number in SAFE
+    - the values now: (closure params body env) walked; 30200 + i
+      (./mclisp FOO.l, callc); a code object called
+    Patching it into a running image: the compiler sees the whole
+    program now.
+    - slots: a frame is a fixed range of mem[], laid out for all of it,
+      254 slots + consts. A new one needs mem[] room past memsz (the
+      slot changelist first)
+    - registers: -Or gives slots x21.. for all of it. New code: plain
+      arm (2.7x slower than -Or, ~75x faster than ev) or a reserved set
+    - names: the program's vectors, globals' slots (its .sym, loaded)
+    - code memory: mmap PROT_EXEC, __builtin___clear_cache
+    - the compiler in it: parse.c l.bnf ivm-gen + the JIT's arm half,
+      ~200 KB of C: a C runtime with it, not the asm lib alone
+    Steps:
+    1. the code object (tag 129), ev calls it; callc's become them
+    2. (compile 'f): f's source out, ./mclisp FOO.l again (~60 ms),
+       exec it (the REPL's state lost)
+    3. in the image: after the slot changelist, mem[] room, its
+       registers, the compiler linked in
+
 NEXT ---- Lisp: repl.l (./mclisp), the interpreter (2026-12-09) ---
     read.l + repl.l, cat-ed (no load), -DSAFE, -O0. Runs
     test-byte-sieve-array.l (cat it, then (main)), test-repl.in.
