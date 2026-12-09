@@ -1804,18 +1804,19 @@ All forms have a value (an `if` without else, `when` that is false:
   `labels` (each function sees itself and the ones before it, not yet a
   later one: no mutual recursion), `(lambda (x) ..)` and
   `#'(lambda ..)` (its vector, as
-  `#'name`). Static: the outer function's variables are its slots,
-  read and set in place. A `lambda` that reads one is a closure
-  instead: a list, its vector and the values it reads when made (by
-  value; one that sets one stays static,
-  [`test-lisp-closure.l`](test-lisp-closure.l))
+  `#'name`). The outer function's variables are its slots, read and
+  set in place. As a value, one that reads them is a closure: its
+  vector and a heap copy of the outermost function's frames, swapped
+  in when it is called, its changes kept
+  ([`test-lisp-closure.l`](test-lisp-closure.l),
+  [`test-lisp-man-or-boy.l`](test-lisp-man-or-boy.l))
   ([`test-lisp-nested-defun.l`](test-lisp-nested-defun.l),
   [`test-lisp-lambda.l`](test-lisp-lambda.l),
   [`test-lisp-labels.l`](test-lisp-labels.l)). Not re-entrant: the
   outer one may not run again while the inner one is in use. Its code
   goes before the outer one's (a callee before its caller). TODO:
-  a later function in `labels` (mutual recursion), closures that share
-  and set their variables (man or boy).
+  a later function in `labels` (mutual recursion). Closures run on the
+  C VM for now (not yet the JITs).
 
 
 ### Functions as values
@@ -2137,7 +2138,7 @@ loads in a row. A local sits in a register:
 | `exit`                         | yes | from any depth                                         |
 | `first` `second` `rest` `last` | no  | `car` `cadr` `cdr`                                     |
 | `flet` `labels`                | yes | static (no closures); `labels`: not a later function   |
-| `lambda`                       | yes | closures by value (read only), else its vector         |
+| `lambda`                       | yes | closures (a heap copy of the frames), else its vector  |
 | `format`                       | no  | `princ` `prin1` `terpri`                               |
 | `funcall`                      | yes | a variable: apply; `#'name`: a direct call             |
 | `getchar` `putchar`            | yes | not CL                                                 |

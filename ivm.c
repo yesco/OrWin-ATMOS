@@ -350,6 +350,24 @@ static word runs = 1;   // -rN
 #define XY_READLINE 40
 #define XY_LAST   XY_READLINE
 
+// closures (parse.c clo_value): a region d (vectors vf .. ve-1: their
+// frames in a row, from fp[vf] to fp[ve]) is d = vf | ve << 8
+// - 41 closure: x 41 d: ACC = (ACC block), d's block (a new one if
+//   none): the vector, the region's heap copy. Two words on the heap,
+//   above 255 (a vector is 0..255)
+// - 42 apply:   y 42 n f: f a closure: its block swapped in for the
+//   call (as R), the vector its car; else a vector (as e / f).
+//   n = nn | Y_TAIL | pv << 8 (e's operands, f's tail)
+// - 43 call:    y 43 n d: d's vf, a fresh one (the region saved too)
+// - 44 closure: x 44 d: as 41, its own block: the region now (made in
+//   a nested function: that one's frame may change)
+#define XY_CLOSURE 41
+#define XY_APPLY   42
+#define XY_RCALL   43
+#define XY_CLOCOPY 44
+#define Y_TAIL     0x80
+#define CLO_MAXVEC 0xff     // above: a closure (the heap is higher)
+
 // x id a / y id a b: the library by vector, id 16 on (0-15 reserved),
 // the C ones (cc65's, the host's libc), called as C does: the arguments
 // in order, the last one ACC (cc65: in AX). ptr: which arguments (bit 0
@@ -657,6 +675,9 @@ void ivm_free(ivmvar p) {
 
 ivmvar lastcons = 0;
 uchar  consleft = 0;
+
+// a region's block it holds now (closures, see clo_call), by its vf
+static ivmvar region_owner[256];
 
 ivmvar ivm_cons(ivmvar a, ivmvar d) {
 
@@ -1175,6 +1196,7 @@ Process* Nevm(uchar *loaded) {
   soft_top = SOFT_BASE;
   #ifdef IVM_LISP
     consleft = 0;         // its cons block went with the heap
+    memset(region_owner, 0, sizeof region_owner);   // its blocks too
   #endif
   if (bh->data && bh->len > bh->data) {
     word n = (word)(bh->len - bh->data);
@@ -1306,6 +1328,13 @@ typedef struct ivm_rframe {
   // its parameter count: the proxy's nn-1 staged args follow the frame
   uchar nn;
 
+  // a region's (clo_call): its vf + 1 (0: none), the block it held then
+  // (0: none, the frame's copy is in data). A closure's call: its frame
+  // on (cfrom, to the region's end), the block's, after the region's
+  uchar region;
+  word owner;
+  uchar cfrom;
+
   // the frame (size), then the proxy's staged args (nn-1)
   word data[1];
 } ivm_rframe;
@@ -1323,10 +1352,57 @@ static ivm_rframe *recurse_new(uchar nfp, uchar nn, uchar fsz) {
   rf->dest = nfp;
   rf->size = fsz;
   rf->nn = nn;
+  rf->region = rf->cfrom = 0;
   rf->prev = recurse_stack;
   recurse_stack = rf;
   return rf;
 }
+
+#ifdef IVM_LISP
+
+// CLOSURES (XY_CLOSURE): a region's owner (region_owner) is the block
+// it holds now (0: none, a fresh one). Its block is the master copy:
+// written back before another one comes in
+
+// region d's frames: from base, n words
+static void region_at(word d, uchar *base, uchar *n) {
+  uchar *fpt = VADDR(zp.hdr.fp);
+
+  *base = fpt[d & 0xff];
+  *n = (uchar)(fpt[d >> 8] - *base);
+}
+
+// the region to its block b (out), or from it (in)
+static void region_io(ivmvar b, uchar base, uchar n, uchar out) {
+  ivmvar *q = LISP_PTR(b) + 1;
+  uchar i;
+
+  for (i = 0; i < n; i++)
+    if (out) q[i] = zp.mem[base + i];
+    else zp.mem[base + i] = q[i];
+}
+
+// recurse_return of a region's record: its block back to it, the one
+// it held before in (1), or the frame's copy (0: the caller does). A
+// closure's call: its frame in the block as before (it may run still:
+// its own call's, the shared variables are the others)
+static uchar region_back(ivm_rframe *rf) {
+  uchar vf = (uchar)(rf->region - 1), i, n;
+  ivmvar cur = region_owner[vf];
+
+  if (cur) {
+    region_io(cur, rf->dest, rf->size, 1);
+    n = (uchar)(rf->dest + rf->size - rf->cfrom);
+    for (i = 0; rf->cfrom && i < n; i++)
+      (LISP_PTR(cur) + 1)[rf->cfrom - rf->dest + i] = rf->data[rf->size + i];
+  }
+  region_owner[vf] = rf->owner;
+  if (!rf->owner) return 0;
+  region_io(rf->owner, rf->dest, rf->size, 0);
+  return 1;
+}
+
+#endif // IVM_LISP
 
 // pop recurse_stack: restore its frame and the proxy's staged args,
 // free it, and really resume —
@@ -1340,8 +1416,12 @@ static void recurse_return(void) {
 
   if (!rf) { printf("\n[IVM] R: return with no recurse frame\n"); return; }
 
-  for (i = 0; i < rf->size; i++)
-    zp.mem[rf->dest + i] = rf->data[i];
+#ifdef IVM_LISP
+  if (rf->region && region_back(rf)) ;
+  else
+#endif
+    for (i = 0; i < rf->size; i++)
+      zp.mem[rf->dest + i] = rf->data[i];
   if (rf->nn > 1) {
     pfp = VADDR(zp.hdr.fp)[(uchar)zp.hdr.pvec];
     for (i = 0; (uchar)(i + 1) < rf->nn; i++)
@@ -1395,6 +1475,107 @@ static void call_enter(uchar fi, uchar nfp) {
   zp.fp = nfp;
   zp.ipc = VADDR(callv[fi]);
 }
+
+#ifdef IVM_LISP
+
+// x 41 d: (vector . block), the region's block (a new one: its owner).
+// Above any vector (CLO_MAXVEC): the host's soft heap starts lower
+static ivmvar clo_make(uchar id, word d, ivmvar vec) {
+  uchar vf = (uchar)d, base, n;
+  ivmvar b = id == XY_CLOCOPY ? 0 : region_owner[vf], c;
+
+  #ifdef SOFT_HEAP
+    if (soft_top <= CLO_MAXVEC) soft_top = CLO_MAXVEC + 1;
+  #endif
+  if (!b) {
+    region_at(d, &base, &n);
+    b = ivm_zalloc((word)((n + 1) * sizeof(ivmvar)));
+    if (!b) {
+      #ifdef SOFT_HEAP
+        ivm_bad = 1;                    // out of heap: stop (badptr)
+      #endif
+      return 0;
+    }
+    *LISP_PTR(b) = d;
+    if (id == XY_CLOCOPY) region_io(b, base, n, 1);
+    else region_owner[vf] = b;
+  }
+  c = ivm_zalloc(2 * sizeof(ivmvar));
+  if (!c) {
+    #ifdef SOFT_HEAP
+      ivm_bad = 1;
+    #endif
+    return 0;
+  }
+  LISP_PTR(c)[0] = vec;
+  LISP_PTR(c)[1] = b;
+  return c;
+}
+
+// y 42 n f, y 43 n d (XY_APPLY, XY_RCALL): 0 a bad closure
+static uchar clo_call(uchar id, word n, ivmvar f) {
+  static uchar xret[] = { 'X' };      // a tail one's resume: return
+  uchar nn = (uchar)(n & 0x7f), tail = (uchar)(n & Y_TAIL);
+  uchar pfp = VADDR(zp.hdr.fp)[n >> 8], fi, nfp, base, sz, i;
+  ivmvar b = 0;
+  word d;
+  ivm_rframe *rf;
+
+  if (id == XY_RCALL) d = f;
+  else if (f > CLO_MAXVEC) {             // a closure (a vector: 0..255)
+    CHKL(f, 2 * sizeof(ivmvar));
+    b = *LISP_PTR(f + sizeof(ivmvar));
+    CHKL(b, sizeof(ivmvar));
+    d = *LISP_PTR(b);
+    f = *LISP_PTR(f);
+  } else {
+
+    // a vector: e, f
+    fi = (uchar)f;
+    nfp = VADDR(zp.hdr.fp)[fi];
+    apply_stage(nfp, nn, pfp);
+    if (!tail) {
+      zp.mem[nfp + FR_PREV] = zp.fp;
+      zp.mem[nfp + FR_RET] = VWORD(zp.ipc + 3);
+    } else if (zp.fp != nfp) {
+      zp.mem[nfp + FR_RET]  = zp.mem[zp.fp + FR_RET];
+      zp.mem[nfp + FR_PREV] = zp.mem[zp.fp + FR_PREV];
+    }
+    call_enter(fi, nfp);
+    return 1;
+  }
+
+  // the region saved (R's record): to its block, or the record
+  fi = (uchar)(id == XY_RCALL ? d : f);
+  region_at(d, &base, &sz);
+  nfp = VADDR(zp.hdr.fp)[fi];
+  rf = recurse_new(base, 1, (uchar)(sz + (b ? base + sz - nfp : 0)));
+  if (!rf) return 0;
+  rf->size = sz;
+  rf->region = (uchar)((d & 0xff) + 1);
+  rf->owner = region_owner[d & 0xff];
+  if (rf->owner) region_io(rf->owner, base, sz, 1);
+  else
+    for (i = 0; i < sz; i++) rf->data[i] = zp.mem[base + i];
+
+  // the closure's block in (its frame kept), or a fresh one
+  if (b) {
+    region_io(b, base, sz, 0);
+    rf->cfrom = nfp;
+    for (i = 0; i < (uchar)(base + sz - nfp); i++)
+      rf->data[sz + i] = zp.mem[nfp + i];
+  }
+  region_owner[d & 0xff] = b;
+
+  apply_stage(nfp, nn, pfp);
+  rf->resume = tail ? xret : zp.ipc + 3;
+  rf->fp = zp.fp;
+  zp.mem[nfp + FR_RET] = RECURSE_RET;
+  call_enter(fi, nfp);
+  return 1;
+}
+
+#endif // IVM_LISP
 
 
 // Highest frequency:
@@ -2417,7 +2598,10 @@ ZL(op_k,   'k')  {
 ZL(op_x,   'x')
                  #ifdef IVM_LISP
                  if (zp.ipc[0] >= XY_LISP) {
-                   zp.acc = ivm_lisp(zp.ipc[0], zp.mem[zp.ipc[1]], zp.acc);
+                   if (zp.ipc[0] == XY_CLOSURE || zp.ipc[0] == XY_CLOCOPY)
+                     zp.acc = clo_make(zp.ipc[0], zp.mem[zp.ipc[1]], zp.acc);
+                   else
+                     zp.acc = ivm_lisp(zp.ipc[0], zp.mem[zp.ipc[1]], zp.acc);
                    #ifdef SOFT_HEAP
                      if (ivm_bad) { ivm_bad = 0; goto badptr; }
                    #endif
@@ -2428,7 +2612,19 @@ ZL(op_x,   'x')
                    zp.acc = ivm_lib(IVM_MEM, zp.ipc[0], zp.mem[zp.ipc[1]],
                                     zp.acc, 0);
                  zp.ipc += 2; goto xnext;
-ZL(op_y,   'y')  zp.acc = ivm_lib(IVM_MEM, zp.ipc[0], zp.mem[zp.ipc[1]],
+ZL(op_y,   'y')
+                 #ifdef IVM_LISP
+                 if (zp.ipc[0] >= XY_LISP) {          // XY_APPLY XY_RCALL
+                   if (!clo_call(zp.ipc[0], zp.mem[zp.ipc[1]], zp.mem[zp.ipc[2]]))
+                     #ifdef SOFT_HEAP
+                       goto badptr;
+                     #else
+                       goto xnext;
+                     #endif
+                   goto xnext;
+                 }
+                 #endif
+                 zp.acc = ivm_lib(IVM_MEM, zp.ipc[0], zp.mem[zp.ipc[1]],
                                   zp.mem[zp.ipc[2]], zp.acc);
                  zp.ipc += 3; goto xnext;
 // V dd ss zz: memmove, ACC = dd.  $ vv: strlen

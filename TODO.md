@@ -25,15 +25,14 @@ NEXT ---- Lisp: static lexical functions (2026-12-08) ---
     Done (2026-12-09): closures step 1: a lambda that reads an outer
     variable is a list (#'f v0 v1 ..), the values copied (test-lisp-
     closure.l). A lambda that sets one stays static.
-    Next, closures step 2 (replaces step 1's copies): a closure is
-    (vector . block), the block a heap copy of the outer function's
-    static frame region (its nested frames are inside it). Calling one
-    is an R on the heap: the region's owner (0 or a block) pushed, the
-    region written back to it, the closure's block loaded; on return
-    written back, the old owner's block reloaded (or the stack copy).
-    The block is the master copy: a closure called while it runs (man
-    or boy) sees its newest state. An extended x op in the lisp block,
-    vectors 0-255. test-lisp-man-or-boy.l (and .js to compare).
+    Done (2026-12-09): closures step 2 (replaces step 1's copies): a
+    closure is its vector and a block, a heap copy of the outermost
+    function's static frames (its region). y 42 calls one (the block
+    swapped in, R's record), y 43 calls the outermost one fresh. The
+    block is the master copy; the callee's own frame is kept per call.
+    test-lisp-man-or-boy.l (and .js), C VM. Next: the JITs (arm, 6502),
+    the asm VM. A closure made two levels down gets its own copy (x 44:
+    curry); one that sets an outermost variable changes only its copy.
     Next: a later one in labels (mutual recursion). It needs:
     - its name declared before the bodies (a forward declaration: the
       vector, the frame; its params, locals later)

@@ -40,10 +40,12 @@
 # Nested functions: a defun in a defun (seen in the rest of its body, as
 # Scheme's define), (flet ((f (x) ..) (g ..)) body..) and labels (each
 # function sees itself and the ones before it, not yet a later one), (lambda
-# (x) ..) and #'(lambda ..) (its vector, as #'name). Static,
-# no closures: the outer function's variables are its slots, read and
-# set in place. Not re-entrant: the outer one may not run again while
-# the inner one is in use.
+# (x) ..) and #'(lambda ..). The outer function's variables are its
+# slots, read and set in place. As a value (lambda, #'f), one that reads
+# a name around it is a closure: its vector and a heap copy of the
+# outermost function's frames (its region), swapped in when called (y
+# 42, as R). A call of that outermost function starts a fresh region (y
+# 43). parse.c clo_value, ivm.c XY_CLOSURE. test-lisp-man-or-boy.l
 #
 # Tail position (the last form of a defun, and through if cond when unless
 # progn let): rule R, it always returns; a self call there is T (a loop).
@@ -118,7 +120,8 @@ b=)[]|$E\w\<
 
 # - Tail position: the value is returned from here
 R=($U|$E[X]
-U=\h\i$Z[\vX]
+U=\h\i\`r$Z[f\n\1]
+|\h\i$Z[\vX]
 |funcall #'\h\i$Z[\vX]
 |funcall $S$Z[f\n\1]
 |\a\i$Z[f\n\1]
@@ -132,16 +135,17 @@ U=\h\i$Z[\vX]
 r=)[0X]|$R)
 C=)[0X]|($E[?G\x]$B[\y]\<
 
-# - Expressions: the value is in ACC
+# - Expressions: the value is in ACC. #'f, f a nested function: a
+# closure if it reads a name around it (\`w, as lambda's \`v)
 #if SAFE
 # '(a 1 (b c)): a quoted list, consed at run time (a new one each time:
 # static conses would need the data relocated). K: data to the ), D: a
 # datum (an atom: its symbol, nil t: 0 1)
-E=($L[]|#'($L[]|'($K[]|$S[\l1]
+E=($L[]|#'($L[]|'($K[]|#'\h\i\`w[]|\h\i\`w[]|$S[\l1]
 K=)[0]|$D[S\t]$K[c\2]
 D=($K[]|\d[\l1]|\`'[\l1]
 #else
-E=($L[]|#'($L[]|$S[\l1]
+E=($L[]|#'($L[]|#'\h\i\`w[]|\h\i\`w[]|$S[\l1]
 #endif
 
 # A function's name alone is its vector too (as #'name), after the
@@ -163,17 +167,19 @@ Z=)\e|$E\l\<
 F=)|(\`(\`m\f\{($A)\r$B\}\z[X]\`c\`)\<
 
 # - Control (a user function first: its name is never taken for a form)
-L=\h\i$Z[\v]
+# a call of a function with closures (its region, \`r): an apply
+L=\h\i\`r$Z[e\n\1]
+|\h\i$Z[\v]
 |funcall #'\h\i$Z[\v]
 |funcall $S$Z[e\n\1]
 # a nested function: \`( \`) nest / unnest function, \`m \`c its code
 # marked, cut: it goes in before the outer one's (\`i in P). The form is
 # nil. flet labels: the functions (F), seen in the body
 |defun \`(\`m\f\{($A)\r$B\}\z[X]\`c\`)[0]
-# lambda: a nested function without a name (\f:), its code cut. A
-# closure (\`k \`p): the variables it reads of a function around it, by
-# value. \`v: the value, a closure or its vector (#'( in E: the same)
-|lambda \`(\`m\f:\{($A)\r\`k$B\}\z[X]\`p\`c\`)\`v[]
+# lambda: a nested function without a name (\f:), its code cut. \`v:
+# its value, a closure if it reads a name around it (parse.c
+# clo_value), else its vector (#'( in E: the same)
+|lambda \`(\`m\f:\{($A)\r$B\}\z[X]\`c\`)\`v[]
 |flet\{($F$b\}[]
 |labels\{($F$b\}[]
 |if $E[?G\x]$E[_\x\w\y]$e[\y]

@@ -1,15 +1,17 @@
-; test-lisp-closure.l - closures (step 1: captures by value, read only)
+; test-lisp-closure.l - closures
 ;
-; A lambda that reads a variable of a function around it is a closure,
-; (#'f v0 v1 ..): f's vector (its call number) and the values when
-; it is made. So it works after that function returned, each one its
-; own values. A list, not a CL vector.
+; A nested function (lambda) that reads a name of a function around it,
+; as a value, is a closure: its vector and a heap copy of that
+; function's frames (its region), swapped in when it is called. So it
+; works after that function returned, each one its own.
 ; - mkadd: two closures, each its own n
 ; - two captured variables
 ; - compose: closures captured by a closure, applied in it
-; - curry: a closure made in a closure, a captures through the middle
+; - curry: a closure made in a closure, a read through the middle one
+;   (that one its own copy of the region)
 ; - map1 with a closure, and with a plain #'name and a lambda without
 ;   captures (no closure: its vector)
+; - counter: a closure that sets its variable, two of them apart
 ;
 ; Expected output at each line.
 
@@ -20,6 +22,7 @@
 (defun mk2 (a b) (lambda (x) (+ (* a x) b)))
 (defun compose (f g) (lambda (x) (funcall f (funcall g x))))
 (defun curry (a) (lambda (b) (lambda (c) (+ a (+ b c)))))
+(defun counter () (let ((n 0)) (lambda () (setq n (+ n 1)))))
 
 (defun main ()
   (let ((a5 (mkadd 5)) (a10 (mkadd 10)))
@@ -36,4 +39,9 @@
     (print (car r))                      ; 4
     (print (cadr r)))                    ; 5
   (print (cadr (map1 #'dbl (list 1 2))))      ; 4
-  (print (cadr (map1 (lambda (x) (+ x 1)) (list 1 2)))))  ; 3
+  (print (cadr (map1 (lambda (x) (+ x 1)) (list 1 2))))  ; 3
+  (let ((c1 (counter)) (c2 (counter)))
+    (funcall c1)
+    (funcall c1)
+    (print (funcall c1))                 ; 3
+    (print (funcall c2))))               ; 1
