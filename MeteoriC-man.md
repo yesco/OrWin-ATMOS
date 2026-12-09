@@ -1756,8 +1756,8 @@ All forms have a value (an `if` without else, `when` that is false:
   [`test-lisp-labels.l`](test-lisp-labels.l)). Not re-entrant: the
   outer one may not run again while the inner one is in use. Its code
   goes before the outer one's (a callee before its caller). TODO:
-  a later function in `labels` (mutual recursion). Closures run on the
-  C VM and the JITs (6502, arm), not yet the asm VMs.
+  a later function in `labels` (mutual recursion). Closures run on
+  every backend (man or boy, the 6502 JIT: k = 6, its stack).
 
 
 ### Functions as values

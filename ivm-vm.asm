@@ -52,7 +52,9 @@ XY_LISP   = 32
 XY_NTHCDR = 33
 XY_LENGTH = 34
 XY_LAST   = 37                          ; equal
-.import         _ivm_cons
+XY_CLOSURE = 41                         ;; closures: x 41 44, y 42 43 (ivm.c
+XY_CLOCOPY = 44                         ;; clo_op, in C as R's recurse_op)
+.import         _ivm_cons, _clo_op
 .endif
 
 
@@ -1942,6 +1944,13 @@ op_dollar:
         jmp     anext
 
 op_y:   FIXIPC                          ; ipc -> id a b
+.ifdef IVM_LISP
+        lda     (_ivm_ipc),y            ;; y 42 43: closures (clo_op)
+        cmp     #XY_LISP
+        bcc     :+
+        jmp     x_clo
+:
+.endif
         sty     savey
         iny
         jsr     slotax                  ; a
@@ -1991,7 +2000,11 @@ lib_v:  .word   _strcmp, _strncmp, _memcmp, _strchr, _memchr
 .ifdef IVM_LISP
 ;;; x 32 a / x 33 a: nth / nthcdr, n = mem[a], into the : loop
 ;;; (C: 1 nthcdr). pnext: past a
-x_lisp: cmp     #XY_NTHCDR+1
+x_lisp: cmp     #XY_CLOSURE
+        beq     x_clo
+        cmp     #XY_CLOCOPY
+        beq     x_clo
+        cmp     #XY_NTHCDR+1
         bcs     x_lib
         lsr     a
         iny
@@ -2027,6 +2040,12 @@ x_lib:  cmp     #XY_LAST+1
         jmp     pnext
 x_jmp:  jmp     $FFFF                   ;; patched: the routine
 x_libv: .word   _oplength, _opmember, _opassoc, _opequal
+
+;;; x 41 d / x 44 d / y 42 n f / y 43 n d: closures, in C (clo_op: ipc
+;;; at the id, it leaves ipc at what runs next)
+x_clo:  jsr     _clo_op
+        ldy     #0
+        jmp     xnext
 
 .include "ivm-lisp.asm"
 .endif

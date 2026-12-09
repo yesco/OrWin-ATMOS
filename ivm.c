@@ -1965,6 +1965,11 @@ void recurse_op(void) {
   ivm_ipc = (uchar *)(unsigned)ivm_callv[fi];
 }
 
+#ifdef IVM_LISP
+// closures, as clo_call / region_back above over slice_lo slice_hi
+static uchar slice_back(ivm_rframe *rf);
+#endif
+
 void recurse_pop(void) {
   ivm_rframe *rf = recurse_stack;
   uchar pfp = ivm_fptab[ivm_pvec];
@@ -1972,6 +1977,10 @@ void recurse_pop(void) {
 
   if (!rf) { printf("\n[IVM] R: return with no recurse frame\n"); return; }
 
+#ifdef IVM_LISP
+  if (rf->region && slice_back(rf)) ;
+  else
+#endif
   for (i = 0; i < rf->size; i++)
     SLICE_SET(rf->dest + i, rf->data[i]);
   for (i = 0; (uchar)(i + 1) < rf->nn; i++)
@@ -1983,6 +1992,136 @@ void recurse_pop(void) {
   recurse_stack = rf->prev;
   free(rf);
 }
+
+#ifdef IVM_LISP
+
+// CLOSURES (XY_CLOSURE) for the asm VMs: as clo_make / clo_call /
+// region_back above, mem[] the slices, the registers the ivm_* globals.
+// JSR'd by op_x op_y with ivm_ipc at the id; it leaves ivm_ipc at what
+// runs next
+
+// region d's frames: from base, n words
+static void slice_at(word d, uchar *base, uchar *n) {
+  *base = ivm_fptab[d & 0xff];
+  *n = (uchar)(ivm_fptab[d >> 8] - *base);
+}
+
+// the region to its block b (out), or from it (in)
+static void slice_io(ivmvar b, uchar base, uchar n, uchar out) {
+  ivmvar *q = LISP_PTR(b) + 1;
+  uchar i;
+
+  for (i = 0; i < n; i++)
+    if (out) q[i] = SLICE(base + i);
+    else SLICE_SET(base + i, q[i]);
+}
+
+static uchar slice_back(ivm_rframe *rf) {
+  uchar vf = (uchar)(rf->region - 1), i, n;
+  ivmvar cur = region_owner[vf];
+
+  if (cur) {
+    slice_io(cur, rf->dest, rf->size, 1);
+    n = (uchar)(rf->dest + rf->size - rf->cfrom);
+    for (i = 0; rf->cfrom && i < n; i++)
+      (LISP_PTR(cur) + 1)[rf->cfrom - rf->dest + i] = rf->data[rf->size + i];
+  }
+  region_owner[vf] = rf->owner;
+  if (!rf->owner) return 0;
+  slice_io(rf->owner, rf->dest, rf->size, 0);
+  return 1;
+}
+
+void clo_op(void) {
+  static uchar xret[] = { 'X' };      // a tail one's resume: return
+  uchar id = ivm_ipc[0], fi, nfp, pfp, base, sz, nn, tail, i;
+  word n, d;
+  ivmvar f, b = 0, c;
+  ivm_rframe *rf;
+
+  // x 41 d / x 44 d: (vector block)
+  if (id == XY_CLOSURE || id == XY_CLOCOPY) {
+    d = SLICE(ivm_ipc[1]);
+    ivm_ipc += 2;
+    b = id == XY_CLOCOPY ? 0 : region_owner[d & 0xff];
+    if (!b) {
+      slice_at(d, &base, &sz);
+      if (!(b = ivm_zalloc((word)((sz + 1) * sizeof(ivmvar))))) { ivm_acc = 0; return; }
+      *LISP_PTR(b) = d;
+      if (id == XY_CLOCOPY) slice_io(b, base, sz, 1);
+      else region_owner[d & 0xff] = b;
+    }
+    if (!(c = ivm_zalloc(2 * sizeof(ivmvar)))) { ivm_acc = 0; return; }
+    LISP_PTR(c)[0] = ivm_acc;
+    LISP_PTR(c)[1] = b;
+    ivm_acc = c;
+    return;
+  }
+
+  // y 42 n f / y 43 n d
+  n = SLICE(ivm_ipc[1]);
+  f = SLICE(ivm_ipc[2]);
+  nn = (uchar)(n & 0x7f);
+  tail = (uchar)(n & Y_TAIL);
+  pfp = ivm_fptab[n >> 8];
+  if (id == XY_RCALL) d = f;
+  else if (f > CLO_MAXVEC) {
+    b = LISP_PTR(f)[1];
+    d = *LISP_PTR(b);
+    f = *LISP_PTR(f);
+  } else {
+
+    // a vector: e, f
+    fi = (uchar)f;
+    nfp = ivm_fptab[fi];
+    for (i = 0; (uchar)(i + 1) < nn; i++)
+      SLICE_SET(nfp + FR_ACC + 1 + i, SLICE(pfp + FR_ACC + 1 + i));
+    SLICE_SET(nfp + FR_ACC, ivm_acc);
+    if (!tail) {
+      SLICE_SET(nfp + FR_PREV, ivm_fp);
+      SLICE_SET(nfp + FR_RET, (word)(unsigned)(ivm_ipc + 3));
+    } else if (ivm_fp != nfp) {
+      SLICE_SET(nfp + FR_RET, SLICE(ivm_fp + FR_RET));
+      SLICE_SET(nfp + FR_PREV, SLICE(ivm_fp + FR_PREV));
+    }
+    ivm_fp = nfp;
+    ivm_ipc = (uchar *)(unsigned)ivm_callv[fi];
+    return;
+  }
+
+  // the region saved (R's record): to its block, or the record
+  fi = (uchar)(id == XY_RCALL ? d : f);
+  slice_at(d, &base, &sz);
+  nfp = ivm_fptab[fi];
+  rf = recurse_new(base, 1, (uchar)(sz + (b ? base + sz - nfp : 0)));
+  if (!rf) return;
+  rf->size = sz;
+  rf->region = (uchar)((d & 0xff) + 1);
+  rf->owner = region_owner[d & 0xff];
+  if (rf->owner) slice_io(rf->owner, base, sz, 1);
+  else
+    for (i = 0; i < sz; i++) rf->data[i] = SLICE(base + i);
+
+  // the closure's block in (its frame kept), or a fresh one
+  if (b) {
+    slice_io(b, base, sz, 0);
+    rf->cfrom = nfp;
+    for (i = 0; i < (uchar)(base + sz - nfp); i++)
+      rf->data[sz + i] = SLICE(nfp + i);
+  }
+  region_owner[d & 0xff] = b;
+
+  for (i = 0; (uchar)(i + 1) < nn; i++)
+    SLICE_SET(nfp + FR_ACC + 1 + i, SLICE(pfp + FR_ACC + 1 + i));
+  SLICE_SET(nfp + FR_ACC, ivm_acc);
+  rf->resume = tail ? xret : ivm_ipc + 3;
+  rf->fp = ivm_fp;
+  SLICE_SET(nfp + FR_RET, RECURSE_RET);
+  ivm_fp = nfp;
+  ivm_ipc = (uchar *)(unsigned)ivm_callv[fi];
+}
+
+#endif // IVM_LISP
 
 extern ivmvar run_ivm_asm(void);
 

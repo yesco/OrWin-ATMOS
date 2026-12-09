@@ -35,8 +35,14 @@ NEXT ---- Lisp: static lexical functions (2026-12-08) ---
     on sp, the owners after the RW end). Done (2026-12-10): the 6502 JIT
     (ivm-lib.asm _opclomake .., a record stack of its own; the sim's
     traps in C). man or boy to k = 6 (the 6502 stack: k = 7 is 64
-    calls deep), test-big-lisp-man-or-boy.l k = 10. Next: the asm VMs
-    (ivm-vm.asm, ivm-fixed.asm: as R, recurse_op in C). A closure made two levels down gets its own copy (x 44:
+    calls deep), test-big-lisp-man-or-boy.l k = 10.
+    TODO (maybe): the 6502's stack deeper: at a call (push time), S too
+    low: copy the stack's top part out (the heap), move it up, push a
+    return address to a routine that copies it back when it's returned
+    to. Unlimited depth, a cost only then (man or boy k = 10 on the
+    6502 JIT, test-lisp-recurse-deep.l's s 200). Done (2026-12-10):
+    the asm VMs (ivm-vm.asm, ivm-fixed.asm: clo_op in C, as R's
+    recurse_op). A closure made two levels down gets its own copy (x 44:
     curry); one that sets an outermost variable changes only its copy.
     Next: a later one in labels (mutual recursion). It needs:
     - its name declared before the bodies (a forward declaration: the
