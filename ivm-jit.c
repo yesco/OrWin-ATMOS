@@ -2390,16 +2390,16 @@ static void emit_word_at(uchar off) {
   em(DEY); em2(LDAIY, tmp1);
 }
 
-// $03 is always 0 (nil's cdr's high byte, ivm-lib.asm _ivmlib_start),
-// $04 free: ($03),Y with $04 = the page, Y = the low byte is AX itself
-#define ZP03 0x03
+// $04 is always 0 (t's cdr's high byte, ivm-lib.asm _ivmlib_start),
+// $05 free: ($04),Y with $05 = the page, Y = the low byte is AX itself
+#define ZP04 0x04
 
 // AX = car(AX): 10 B, not 12 (emit_word_at). Only on a cons: its cell
 // never crosses a page ($XX03..$XXFB), so the iny can't wrap. Y lost
 static void emit_car_ax(void) {
-  em(TAY); em2(STXZ, ZP03 + 1);
-  em(INY); em2(LDAIY, ZP03); em(TAX);
-  em(DEY); em2(LDAIY, ZP03);
+  em(TAY); em2(STXZ, ZP04 + 1);
+  em(INY); em2(LDAIY, ZP04); em(TAX);
+  em(DEY); em2(LDAIY, ZP04);
 }
 
 // a car / cdr step on AX
@@ -2439,7 +2439,7 @@ static void emit_acc_word_at(uchar off) {
 }
 
 // The car / cdr steps on AX: no cons test, nil's car and cdr are the
-// 0s at $00-$03 (ivm-lib.asm _ivmlib_start).
+// 0s at $00-$03, t's (t = 1) at $01-$04 (ivm-lib.asm _ivmlib_start).
 //   cdr   n steps: 0 car, 1 cdr
 //   n     how many
 //
@@ -5441,12 +5441,29 @@ static void arm_rsave(const uchar *rl, uchar n, unsigned at, uchar ld) {
 #define AR_LSRI   0xD340FC00u             // lsr x0, x0, #k        (| k << 16)
 #define AR_LSLI   0xD3400000u             // lsl x0, x0, #k: ubfm (64-k)&63, 63-k
 
+static uchar aj_safe;                   // BLOB_SAFE: lisp tagged, t is 1
+
 // the car / cdr steps on x0. No cons test, but nil's: address 0 isn't
 // mapped here (the 6502 reads 0s there), so cbz to the end: nil.
 // cdr: 0 car 1 cdr each
+//
+// SAFE (aj_safe): t (1) isn't mapped either: cmp #1, b.ls to a mov x0 #0
+// after the steps (a b over it). 3 words a step, not 2
 static void arm_lisp_steps(const uchar *cdr, uchar n) {
-  unsigned end = arm_at + n * 8u;
+  unsigned end = arm_at + n * 8u, zero;
   uchar i;
+
+  if (aj_safe) {
+    zero = arm_at + n * 12u + 4u;
+    for (i = 0; i < n; i++) {
+      arm_em(AR_CMPI | 1u << 10);
+      arm_em(AR_BC | C_LS | (((zero - arm_at) >> 2) & 0x7FFFF) << 5);
+      arm_em(AR_LDRX0 | (cdr[i] ? AW / 8u : 0u) << 10);
+    }
+    arm_em(AR_B | 2u);                    // over the mov
+    arm_em(AR_MOV);                       // mov x0, #0: nil
+    return;
+  }
 
   for (i = 0; i < n; i++) {
     arm_em(AR_CBZ | ((((end - arm_at) >> 2) & 0x7FFFF) << 5));

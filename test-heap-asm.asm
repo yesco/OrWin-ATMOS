@@ -16,7 +16,7 @@
 ;;; - pagealloc of 0 or 128+ pages: 0
 ;;; - the two ends can meet exactly, not cross
 ;;; - cons: 63 cells a page ($XXFB down to $XX03), car / cdr stored,
-;;;   a new page lazily on the 64th, through (zp03),Y
+;;;   a new page lazily on the 64th, through (zp04),Y
 ;;; - cons with no memory: a dummy cell $0103, never 0; the next one
 ;;;   tries for a page again
 
@@ -72,10 +72,11 @@
 .endmacro
 
 _main:
-        ;; $03 = 0, as _ivmlib_start's NIL: cons writes through (zp03),Y.
-        ;; (cl65's own config here: $02-$03 is cc65's sreg, unused by us)
+        ;; $04 = 0, as _ivmlib_start's NIL / t: cons writes through
+        ;; (zp04),Y. (cl65's own config here: $04-$05 is cc65's regsave,
+        ;; unused by us)
         lda     #0
-        sta     $03
+        sta     $04
 
         ;; the heap
         lda     #<BOTTOM

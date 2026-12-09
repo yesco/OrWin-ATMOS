@@ -308,6 +308,7 @@ uchar    nreloc_const = 0; // how many reloc entries (for pack)
 
 uchar data_pool[MAX_DATA];
 word  data_len = 0;
+word  blob_flags;     // the blob header's flags (ivm-blob.c BLOB_SAFE ...)
 
 // Static arrays (bss): zeroed memory the loader sets aside after the
 // blob's end; never in the file. Their consts are reloc words (kind 2):
@@ -888,6 +889,7 @@ void gen_reset(void) {
   nreloc_const = 0;
   data_len = 0;
   bss_len = 0;
+  blob_flags = 0;
   bss_end_slot = 0;
   pending_func_entry = 0xff;
   main_vec = 0xff;
@@ -2188,6 +2190,7 @@ uchar *build_blob(int *out_len) {
 
   h.constidx = constidx;
   h.pvec = recurse_vec;
+  h.flags = blob_flags;
 
   // magic header put first
   h.magic[0] = 'I';

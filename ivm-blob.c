@@ -25,6 +25,11 @@
 //
 // (pvec went in before main, as it should. But ivm-print and the jit had
 // their own copies then, and read every later field one word off.)
+// flags: what the program needs of a backend
+// - BLOB_SAFE: lisp tagged values (l.bnf SAFE): t is 1, car / cdr of t
+//   must read nil (arm: not only cbz)
+#define BLOB_SAFE 1
+
 typedef struct BlobHeader {
   // file identity (not relocated)
   char magic[4]; // "IVM\0"
@@ -34,6 +39,7 @@ typedef struct BlobHeader {
   word memsz;
   word constidx;
   word pvec;     // the one tail/recurse-proxy vector (T/R); 0xff: unused
+  word flags;    // BLOB_SAFE ...
 
   // relocated offsets: the call table follows this struct in the image
   word main;

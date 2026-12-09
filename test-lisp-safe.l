@@ -4,8 +4,8 @@
 ; The same results as unsafe: the tags are invisible to a program that
 ; only computes with numbers. And (car t) (cdr t) are nil.
 ;
-; Fails (TODO.md, Lisp SAFE): zsim (cdr t) is zp03 ($03-$04 not 0s yet),
-; arm (car t) segfaults (cbz only guards nil).
+; Differs on arm: its words are 64 bit (the cell size, TODO), so no wrap
+; at 15 bits: (+ 32767 1) is 32768, (- 7 10) huge.
 
 (defconstant N 10)
 (defvar total 0)

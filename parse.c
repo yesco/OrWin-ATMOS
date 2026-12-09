@@ -4011,7 +4011,10 @@ static void init(char *src_path) {
   pending_register = 0;
   gen_reset();
   #ifdef BNF_TEXT
-    if (bnf_tagged) lisp_anchor();     // l.bnf SAFE: the symbols' anchor
+    if (bnf_tagged) {                  // l.bnf SAFE: the symbols' anchor
+      lisp_anchor();
+      blob_flags |= BLOB_SAFE;
+    }
   #endif
 #ifdef IVM_PEVAL
   memset(shared_slot, 0, sizeof(shared_slot));

@@ -236,6 +236,8 @@ if (h.len == 0 || h.len > len)
   fprintf(fp, "%04x  H  constidx:   %04x\n", HOFF(constidx), h.constidx);
   fprintf(fp, "%04x  H  pvec:       %04x%s\n", HOFF(pvec), h.pvec,
           h.pvec == 0xff ? "  (unused)" : "");
+  fprintf(fp, "%04x  H  flags:      %04x%s\n", HOFF(flags), h.flags,
+          h.flags & BLOB_SAFE ? "  (safe lisp)" : "");
   fprintf(fp, "%04x  H  main:       %04x\n", HOFF(main), h.main);
   fprintf(fp, "%04x  H  code:       %04x\n", HOFF(code), h.code);
   fprintf(fp, "%04x  H  call:       %04x\n", HOFF(call), h.call);

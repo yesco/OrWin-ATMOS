@@ -404,15 +404,15 @@ static void hl_mm_head(void) {
   // zero page
   printf("$0000 --- zero page ---\n");
   if (sim) {
-    printf("  $00-$03  NIL: 0 (NULL, car and cdr of nil read 0)\n");
-    printf("  $04      ivm-lib: zp03+1 (the string loop's page)\n");
+    printf("  $00-$04  NIL: 0 (NULL, car and cdr of nil and t read 0)\n");
+    printf("  $05      ivm-lib: zp04+1 (the string loop's page)\n");
     printf("  $%02X-$%02X  sim65's arg pointer (CSP)\n", hl_mm.csp,
            hl_mm.csp + 1);
     printf("  $%02X-$%02X  ivm-lib: ptr1 ptr2 tmp3 tmp4\n", hl_mm.csp + 2,
            hl_mm.zplo - 1);
   } else {
-    printf("  $00-$03  NIL: 0 (NULL, car and cdr of nil read 0)\n");
-    printf("  $04      ivm-lib: zp03+1 (the string loop's page)\n");
+    printf("  $00-$04  NIL: 0 (NULL, car and cdr of nil and t read 0)\n");
+    printf("  $05      ivm-lib: zp04+1 (the string loop's page)\n");
     printf("  $E2-$FB  ivm-lib: cc65's zero page (ptr1 .. tmp4)\n");
   }
   if (hl_mm.zpn)
@@ -443,6 +443,7 @@ int host_image(uchar *blob, const char *target, uchar zp, uchar zp_at,
   word vec_bc[64], *map = NULL, *img = NULL, i, w, size = 0;
   word bss_n = 0, bss_img, heapend, floor, libbeg, libend, membytes = 0;
   word imgmem, imgdata, mem_base, at = 0, n, imgbytes, imgend, heap, gap;
+  word dpad;
   uchar ncall = (uchar)((hcon - hcall) / 2), kkeep = 0, kcut, seen0, zpa = 0;
   uchar *out = NULL, mb[512], h[17], hn = 0;
   FILE *f;
@@ -490,6 +491,10 @@ int host_image(uchar *blob, const char *target, uchar zp, uchar zp_at,
     membytes = (word)((kcut == 0xff ? memsz : kcut) * 2);
     imgmem = libend;
     imgdata = zp ? imgmem : (word)(imgmem + membytes);
+
+    // the data at 0 mod 4: a lisp symbol is xxx01 (l.bnf SAFE)
+    dpad = (word)((0 - imgdata) & 3);
+    imgdata = (word)(imgdata + dpad);
     if (zp) {
       zpa = zp_at ? zp_at : (uchar)(tg->zptop - membytes);
       if (membytes > tg->zptop || zpa + membytes > tg->zptop ||
@@ -641,6 +646,7 @@ int host_image(uchar *blob, const char *target, uchar zp, uchar zp_at,
   } else
     fwrite(HL(libbeg), 1, (word)(libend - libbeg), f);
   if (!zp) fwrite(mb, 1, membytes, f);
+  for (n = 0; n < dpad; n++) fputc(0, f);
   fwrite(blob + hdata, 1, datalen, f);
   while (gap--) fputc(0, f);
   fwrite(out, 1, size, f);
@@ -827,6 +833,7 @@ int arm_host_image(uchar *blob, const char *outfile) {
 
   memsz = bh->memsz; cidx = bh->constidx;
   hcall = bh->call; hcon = bh->con; hdata = bh->data;
+  aj_safe = (uchar)(bh->flags & BLOB_SAFE);    // car / cdr of t: nil
   code = blob + bh->code;
   code_len = (word)((hdata > bh->code) ? (hdata - bh->code) : (bh->len - bh->code));
   main_bc = (word)(bh->main - bh->code);
