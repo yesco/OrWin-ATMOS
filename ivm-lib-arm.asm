@@ -288,17 +288,52 @@ _opmemset_adr:
 
 // _opmalloc: X0 = size in bytes, X0 = zeroed block (0 if none)
 //
-// A bump on brk: fresh pages are zero, nothing is freed, so no
-// state of its own (the break is it). Two syscalls per call.
+// A bump in a chunk of ARM_HEAP_CHUNK bytes (brk'd, aligned to its
+// size: fresh pages, zero; nothing is freed). X18 the next byte (0: no
+// chunk yet: execve starts every register 0; nothing else uses it): its
+// chunk's end is where X18 rounds up to. A new chunk: two syscalls;
+// one bigger than a chunk: its own brk.
 //
 // The size is x4: sizeof(word) from the compiler is still 2,
 // and a word here is 8 (the parked pointer arithmetic).
+	.equ	ARM_HEAP_CHUNK, 0x100000	// 1 MB (glibc's brk steps: 128K)
 _opmalloc:
 	cbz	x0, 1f
 	lsl	x9, x0, #2
 	add	x9, x9, #7
 	and	x9, x9, #~7
-	mov	x8, #214		// SYS_brk
+	tst	x18, #ARM_HEAP_CHUNK - 1	// none yet, or used up to its end
+	b.eq	2f
+	add	x10, x18, x9
+	sub	x11, x10, #1			// its end: still in x18's chunk?
+	eor	x11, x11, x18
+	tst	x11, #~(ARM_HEAP_CHUNK - 1)
+	b.ne	2f
+	mov	x0, x18
+	mov	x18, x10
+	ret
+2:	mov	x10, #ARM_HEAP_CHUNK		// a new chunk (or a big one alone)
+	cmp	x9, x10
+	b.hi	3f
+	mov	x8, #214			// SYS_brk
+	mov	x0, #0
+	svc	#0
+	mov	x10, #ARM_HEAP_CHUNK		// aligned up
+	sub	x10, x10, #1
+	add	x10, x0, x10
+	and	x10, x10, #~(ARM_HEAP_CHUNK - 1)
+	add	x0, x10, #ARM_HEAP_CHUNK
+	mov	x11, x0
+	svc	#0
+	cmp	x0, x11				// short: out of memory
+	b.lo	4f
+	add	x0, x10, x9
+	mov	x18, x0
+	mov	x0, x10
+	ret
+4:	mov	x0, #0
+	ret
+3:	mov	x8, #214		// SYS_brk
 	mov	x0, #0
 	svc	#0			// X0 = the break
 	add	x10, x0, #7
@@ -778,6 +813,23 @@ _opprin1v:
 // (size), the callee's frame's (to the region's end). X0 kept.
 // =====================================================================
 
+// CLOCPY src, dst, n: n words, 4 at a time (ldp stp q: as _opmove),
+// then 1. X1 Q0 Q1 lost, src dst n moved
+	.macro	CLOCPY src, dst, n
+1001:	cmp	\n, #4
+	b.lo	1002f
+	ldp	q0, q1, [\src], #32
+	stp	q0, q1, [\dst], #32
+	sub	\n, \n, #4
+	b	1001b
+1002:	cbz	\n, 1003f
+	ldr	x1, [\src], #8
+	str	x1, [\dst], #8
+	sub	\n, \n, #1
+	b	1002b
+1003:
+	.endm
+
 // _opclomake: X0 = the vector, X1 = hdr, X2 = 1: its own block (a copy
 // of the region now), X4 the owners -> X0 = the closure (0: none)
 _opclomake:
@@ -806,11 +858,7 @@ _opclomake:
 	add	x10, x19, x9, lsl #3
 	ubfx	x11, x1, #8, #8
 	add	x12, x0, #8
-4:	cbz	x11, 3f
-	ldr	x9, [x10], #8
-	str	x9, [x12], #8
-	sub	x11, x11, #1
-	b	4b
+4:	CLOCPY	x10, x12, x11
 3:	str	x0, [sp, #32]			// the block
 	mov	x0, #4				// the closure: 2 words
 	bl	_opmalloc
@@ -850,19 +898,11 @@ _opcloin:
 	add	x8, x15, #8
 1:	mov	x2, x12
 	mov	x3, x17
-2:	cbz	x3, 3f
-	ldr	x1, [x2], #8
-	str	x1, [x8], #8
-	sub	x3, x3, #1
-	b	2b
+2:	CLOCPY	x2, x8, x3
 3:	add	x2, x14, #8			// the block in
 	mov	x8, x12
 	mov	x3, x17
-4:	cbz	x3, 5f
-	ldr	x1, [x2], #8
-	str	x1, [x8], #8
-	sub	x3, x3, #1
-	b	4b
+4:	CLOCPY	x2, x8, x3
 5:	str	x14, [x13]
 	ldrsw	x15, [x11, x9, lsl #2]		// the callee's frame: kept
 	lsr	x15, x15, #3
@@ -873,11 +913,7 @@ _opcloin:
 	add	x8, x8, x17, lsl #3
 	add	x3, x16, x17
 	sub	x3, x3, x15
-6:	cbz	x3, 7f
-	ldr	x1, [x2], #8
-	str	x1, [x8], #8
-	sub	x3, x3, #1
-	b	6b
+6:	CLOCPY	x2, x8, x3
 7:	ldp	x15, x16, [sp, #16]
 	ldr	x17, [sp, #32]
 	ldp	x13, x14, [sp], #48
@@ -902,11 +938,7 @@ _oprcin:
 	add	x8, x10, #32
 	cbz	x15, 1f
 	add	x8, x15, #8
-1:	cbz	x17, 2f
-	ldr	x1, [x12], #8
-	str	x1, [x8], #8
-	sub	x17, x17, #1
-	b	1b
+1:	CLOCPY	x12, x8, x17
 2:	ldp	x15, x16, [sp, #16]
 	ldr	x17, [sp, #32]
 	ldp	x13, x14, [sp], #48
@@ -930,11 +962,7 @@ _opcloout:
 	add	x8, x14, #8			// the region to its owner
 	mov	x2, x12
 	mov	x3, x17
-1:	cbz	x3, 2f
-	ldr	x1, [x2], #8
-	str	x1, [x8], #8
-	sub	x3, x3, #1
-	b	1b
+1:	CLOCPY	x2, x8, x3
 2:	ldr	x15, [x10, #16]			// the callee's frame, as before
 	cbz	x15, 3f
 	sub	x3, x15, x16
@@ -944,21 +972,13 @@ _opcloout:
 	add	x2, x2, x17, lsl #3
 	add	x3, x16, x17
 	sub	x3, x3, x15
-4:	cbz	x3, 3f
-	ldr	x1, [x2], #8
-	str	x1, [x8], #8
-	sub	x3, x3, #1
-	b	4b
+4:	CLOCPY	x2, x8, x3
 3:	ldr	x15, [x10]			// the owner before
 	str	x15, [x13]
 	add	x2, x10, #32
 	cbz	x15, 5f
 	add	x2, x15, #8
-5:	cbz	x17, 6f
-	ldr	x1, [x2], #8
-	str	x1, [x12], #8
-	sub	x17, x17, #1
-	b	5b
+5:	CLOCPY	x2, x12, x17
 6:	ldp	x15, x16, [sp, #16]
 	ldr	x17, [sp, #32]
 	ldp	x13, x14, [sp], #48

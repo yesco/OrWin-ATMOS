@@ -12,7 +12,7 @@
 ;
 ; k = 0 .. 6: the 6502 JIT's stack (k = 7 is 64 calls deep, return
 ; addresses on the 256 byte stack). k = 10 (-67):
-; test-big-lisp-man-or-boy.l (the native ones: arm, sbcl, ecl).
+; test-big-man-or-boy.l (a benchmark: 200 times, the native ones).
 ;
 ; Expected output: k = 0 .. 6
 

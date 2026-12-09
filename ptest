@@ -82,6 +82,9 @@
 #          executable is all of SBCL: 37 MB)
 #   ecl    the same NAME.cl.lisp on ECL (via C): c:build-program.
 #          size: the executable (libecl.so not counted)
+#   node   a test-NAME.js next to the test (any language: the same
+#          program in JavaScript), node's start (~0.4 s) counted, us.
+#          size: the .js
 #   safe   a .l compiled -DSAFE (l.bnf's tagged values) on the host VM,
 #          as pc-O0, ops. Not one that is SAFE already (";; parse.x
 #          -DSAFE"), not test-big-*
@@ -147,12 +150,12 @@ exact_s = 0      # -T[=S]: native times to 3 digits, at most S s a binary
 EXACT_S = 120    # -T's default S
 EXACT_MIN = 5    # -T: at least that many runs (a std dev of 2 means little)
 NATIVE = ("arm", "arm-Or", "clang", "clang.s", "sbcl", "ecl", "sbcl-i",
-          "ecl-i")   # run here (aarch64): us, not cycles
+          "ecl-i", "node")   # run here (aarch64): us, not cycles
 
 # the summary tables' columns, in this order (as our focus changes):
 # -host shows the ones it runs (HOSTRUN), NATIVE only on aarch64
 ORDER = ["pc-O0", "asm", "zit", "zsim", "ztap", "cc65", "oscar",
-         "arm-Or", "clang.s", "clang", "sbcl", "ecl", "arm", "ivm", "fix",
+         "arm-Or", "clang.s", "clang", "sbcl", "ecl", "node", "arm", "ivm", "fix",
          "jit", "lib",
          "Csyntax", "safe", "mclisp", "sbcl-i", "ecl-i"]
 HOSTRUN = ("pc-O0", "ivm", "zsim", "arm-Or", "Csyntax")
@@ -423,6 +426,7 @@ def repro(name, t):
         "safe":  "./parse.x -DSAFE l.bnf {t}-safe.l",
         "sbcl-i": "sbcl --eval '(setf sb-ext:*evaluator-mode* :interpret)' --load {t}.cl.lisp",
         "ecl-i": "ecl --load {t}.cl.lisp",
+        "node":  "{t}.node",
     }[name].format(t=t)
 
 
@@ -918,6 +922,14 @@ def ref_cached(t, name, x, key, res, log):
     return True
 
 
+def js_src(t):
+    """test t's test-NAME.js (the same program in JavaScript), or None"""
+    n, suf = base(t), LANGS[lang(t)][1]
+    if suf and n.endswith(suf):
+        n = n[:-len(suf)]
+    return n + ".js" if os.path.exists(n + ".js") else None
+
+
 def native(t, res, io, have_ivm):
     """the native ones (here, aarch64): arm (our JIT's ELF) and clang
     (-O2 -s, the C: size and time to compare). Their time: bench, us.
@@ -985,6 +997,26 @@ def native(t, res, io, have_ivm):
         res.append((name, us, fsize(x), x, o,
                     built(x, "%s.%s.log" % (t, name),
                           "%s.%s-build.log" % (t, name))))
+
+    # node: a test-NAME.js next to the test (the same program in
+    # JavaScript), when installed: its output, its time (node starts in
+    # ~0.4 s: one run, the start counted as clang's loader is)
+    js = js_src(t)
+    if js and not host and shutil.which("node"):
+        step(t, "node")
+        x = t + ".node"
+        with open(x, "w") as f:
+            f.write('#!/bin/sh\nNO_COLOR=1 NODE_DISABLE_COLORS=1 exec node "%s"\n'
+                    % os.path.abspath(js))
+        os.chmod(x, 0o755)
+        s = run(["bash", "-c", '"$0"; c=$?; echo; echo "--- NODE: exit $c"',
+                 x], "%s.node.log" % t, limit=running())
+        code = last_int(r"^--- NODE: exit (\d+)", s)
+        o, us = None, None
+        if code is not None and code < 128:
+            o = between("--- RUN\n" + s, r"--- RUN", r"--- NODE: exit")
+            us = timed(x)
+        res.append(("node", us, fsize(js), x, o, "%s.node.log" % t))
 
     # sbcl ecl: a .l as Common Lisp (cl-prelude.lisp), when installed
     if lang(t) != "l" or host:

@@ -35,7 +35,12 @@ NEXT ---- Lisp: static lexical functions (2026-12-08) ---
     on sp, the owners after the RW end). Done (2026-12-10): the 6502 JIT
     (ivm-lib.asm _opclomake .., a record stack of its own; the sim's
     traps in C). man or boy to k = 6 (the 6502 stack: k = 7 is 64
-    calls deep), test-big-lisp-man-or-boy.l k = 10.
+    calls deep), test-big-man-or-boy.l (k = 10, 200 times: a benchmark).
+    Benchmark: test-big-man-or-boy.l (.js: ptest's node row). arm
+    54 ms, sbcl 47 ms, node ~50 ms (+ 0.4 s to start). arm's malloc
+    bumps in 1 MB chunks (it was 2 brk's a call: 291 ms), the swaps
+    copy 32 bytes a step. Two allocations a closure (block, cell): the
+    GC to come (a generic cons, a heap array object) takes them.
     TODO (maybe): the 6502's stack deeper: at a call (push time), S too
     low: copy the stack's top part out (the heap), move it up, push a
     return address to a routine that copies it back when it's returned
