@@ -1,6 +1,35 @@
 # OrWIN-ATMOS
 
 
+NEXT ---- GC (2026-12-10) ---
+    A real GC, a generic cons and a symbol / heap array object. Then a
+    closure's two allocations (its block, its cell) are its objects:
+    no leak (man or boy k = 10 needs 722 blocks: no room in a 6502
+    without it), no brk.
+
+    test-big-man-or-boy.l (man or boy, k = 0 .. 10, 200 times, 290,000
+    calls of a), us of the work (arm: a whole run, ~1 ms its start):
+      sbcl           47 ms   native, generational GC
+      node           50 ms   v8 (+ 0.4 s to start)
+      arm (ours)     54 ms   (291 ms before malloc's chunks)
+      guile 3.0.11   62-91 ms its JIT (lightening: machine code per
+                     bytecode op, as a template), its VM 175 ms
+      ecl           480 ms   via C (boxed arithmetic, ~0.2 s start)
+
+    How sbcl does it: a set captured variable (k) is a value cell (2
+    words), a closure the function and its cells (~4 words), both a
+    bump into the nursery inline (a few instructions, no call); funcall
+    loads the closure's function and jumps. Frames on the stack:
+    nothing is copied on a call.
+
+    Ours: the swaps. A call of a copies ~115 words (a region of 15: out
+    and in, the callee's frame kept), ~34M words in all (~270 MB):
+    about half our time (estimated: no perf here). Ideas:
+    - copy only a region's live part (its frames so far)
+    - a fresh call (y 43) when the region isn't running: no save
+    - sbcl's way: value cells for a captured variable that's set (which
+      ones: compile time), a closure its vector + its cells, no swap
+
 NEXT? ---- char* array --- 
     FIX: char* a[]= {"ab","cd"} is now a compile error.
     (see further down!)

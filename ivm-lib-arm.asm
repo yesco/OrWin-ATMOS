@@ -288,62 +288,46 @@ _opmemset_adr:
 
 // _opmalloc: X0 = size in bytes, X0 = zeroed block (0 if none)
 //
-// A bump in a chunk of ARM_HEAP_CHUNK bytes (brk'd, aligned to its
-// size: fresh pages, zero; nothing is freed). X18 the next byte (0: no
-// chunk yet: execve starts every register 0; nothing else uses it): its
-// chunk's end is where X18 rounds up to. A new chunk: two syscalls;
-// one bigger than a chunk: its own brk.
+// A bump in a chunk of ARM_HEAP_CHUNK bytes, aligned to its size
+// (brk'd: fresh pages are zero, nothing is freed). X18 the next byte
+// (execve starts it 0: no chunk; nothing else uses it): its chunk's end
+// is where X18 rounds up to. A new chunk (whole ones for a big block):
+// two syscalls.
 //
 // The size is x4: sizeof(word) from the compiler is still 2,
 // and a word here is 8 (the parked pointer arithmetic).
-	.equ	ARM_HEAP_CHUNK, 0x100000	// 1 MB (glibc's brk steps: 128K)
+	.equ	ARM_HEAP_CHUNK, 0x100000	// 1 MB: 20 bits (address space only)
 _opmalloc:
-	cbz	x0, 1f
+	cbz	x0, 9f
 	lsl	x9, x0, #2
 	add	x9, x9, #7
 	and	x9, x9, #~7
 	tst	x18, #ARM_HEAP_CHUNK - 1	// none yet, or used up to its end
 	b.eq	2f
-	add	x10, x18, x9
-	sub	x11, x10, #1			// its end: still in x18's chunk?
+	add	x10, x18, x9			// its end still in x18's chunk?
+	sub	x11, x10, #1
 	eor	x11, x11, x18
 	tst	x11, #~(ARM_HEAP_CHUNK - 1)
 	b.ne	2f
 	mov	x0, x18
 	mov	x18, x10
 	ret
-2:	mov	x10, #ARM_HEAP_CHUNK		// a new chunk (or a big one alone)
-	cmp	x9, x10
-	b.hi	3f
-	mov	x8, #214			// SYS_brk
+2:	mov	x8, #214			// SYS_brk: the break
 	mov	x0, #0
 	svc	#0
-	mov	x10, #ARM_HEAP_CHUNK		// aligned up
-	sub	x10, x10, #1
-	add	x10, x0, x10
-	and	x10, x10, #~(ARM_HEAP_CHUNK - 1)
-	add	x0, x10, #ARM_HEAP_CHUNK
+	orr	x10, x0, #ARM_HEAP_CHUNK - 1	// a chunk's start above it
+	add	x10, x10, #1
+	orr	x0, x9, #ARM_HEAP_CHUNK - 1	// whole chunks for x9 bytes
+	add	x0, x0, x10
+	add	x0, x0, #1
 	mov	x11, x0
 	svc	#0
 	cmp	x0, x11				// short: out of memory
-	b.lo	4f
-	add	x0, x10, x9
-	mov	x18, x0
-	mov	x0, x10
-	ret
-4:	mov	x0, #0
-	ret
-3:	mov	x8, #214		// SYS_brk
 	mov	x0, #0
-	svc	#0			// X0 = the break
-	add	x10, x0, #7
-	and	x10, x10, #~7
-	add	x0, x10, x9
-	mov	x11, x0
-	svc	#0
-	cmp	x0, x11			// short: out of memory
-	csel	x0, x10, xzr, hs
-1:	ret
+	b.lo	9f
+	add	x18, x10, x9
+	mov	x0, x10
+9:	ret
 _opfree:
 	ret
 
