@@ -89,8 +89,10 @@ NEXT ---- Lisp: SAFE, tagged values (2026-12-09) ---
       _opintern the same; symbol-name (:15) +17. ./mclisp -arm.
     - arm: its words are 64 bit: no wrap at 15 bits ((+ 32767 1) is
       32768, test-lisp-safe.l).
-    - the 6502 VMs (ivm-vm.asm ivm-fixed.asm, ivm.c on cc65): x 38..40,
-      their data at 0 mod 4, $00-$04 0s.
+    - the 6502 VMs (ivm-vm.asm ivm-fixed.asm, ivm.c on cc65): x 38..40
+      (ivm.c: under SOFT_HEAP && !__CC65__, needs a real alloc there).
+      Their data at 0 mod 4: load_blob (2026-12-09). $00-$05: not in
+      cc65's zp (sim6502.cfg). test-lisp-safe-atoms print eval fail.
     - the Atmos: readline's echo (BS: back, space, back) not tried on
       the machine yet.
     - a quoted list in a quoted list: '(f 'a) is an error (D has no ').
@@ -151,9 +153,20 @@ NEXT ---- slots past 254, the layout (2026-12-09) ---
     - closures copy a frame's region: on arm -Or a slot in a register
       isn't in mem[]. test-lisp-closure.l man-or-boy pass on arm-Or
       now: a test of a closure over a hot (register) local, to be sure
-    - packing and calls through a pointer (#'f, apply): no frame shares
-      (fexcl all). Mutual recursion: fneed only counts calls to earlier
-      functions: a test that a forward / mutual call keeps its frame
+    - packing and calls through a pointer (#'f, apply): one taken
+      function and no frame shares (fexcl all, gen_pack). Instead: a
+      function with an apply (e / f) calls every taken one: fneed over
+      that graph after the parse (forward calls too), only a cycle's
+      functions exclusive; a leaf (calls nothing) always shares. With
+      the rule off (unsafe, to measure), slots:
+        test-lisp-apply.l          76 -> 46
+        test-lisp-apply-nested.l   44 -> 33
+        test-lisp-apply-perf.l     38 -> 29
+        test-lisp-man-or-boy.l     60 -> 52
+        test-lisp-closure.l       107 -> 107
+        repl.l                    176 -> 176 (its frames straddle)
+    - mutual recursion: fneed only counts calls to earlier functions: a
+      test that a forward / mutual call keeps its frame
 
 NEXT ---- Lisp: repl.l (./mclisp), the interpreter (2026-12-09) ---
     read.l + repl.l, cat-ed (no load), -DSAFE, -O0. Runs

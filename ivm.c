@@ -3000,8 +3000,10 @@ void blob_ready(const char *path, uchar *img) {
   relocate(img);
 }
 
-// Load whole IVM image (malloc). Caller may free().
+// Load whole IVM image (malloc). Caller frees blob_raw, not the image.
 // Image = BlobHeader (magic "IVM\0", len, …) + body; one buffer, no global required.
+uchar *blob_raw;     // what load_blob malloc-ed: free() this
+
 uchar *load_blob(const char *path, int *out_len) {
   FILE *f = NULL;
   uchar *img = NULL;
@@ -3038,11 +3040,14 @@ uchar *load_blob(const char *path, int *out_len) {
     goto err;
   }
 
-  img = (uchar *)malloc((unsigned)cap);
-  if (!img) {
+  // SAFE (lisp): a symbol in the data is xxx01, so the data starts at
+  // a multiple of 4 (malloc gives any even address on cc65)
+  blob_raw = (uchar *)malloc((unsigned)cap + 3);
+  if (!blob_raw) {
     printf("malloc %d fail\n", cap);
     goto err;
   }
+  img = blob_raw + ((0u - (unsigned)(blob_raw + hdr.data)) & 3);
   memcpy(img, &hdr, sizeof(hdr));
 
   n = (int)fread(img + sizeof(hdr), 1, (unsigned)(cap - (int)sizeof(hdr)), f);
@@ -3688,7 +3693,7 @@ int run_file(char* filename) {
 #endif
   r = run_loaded_blob(img, len);
 #ifndef OSCAR64
-  free(img);
+  free(blob_raw);
 #endif
 
   #ifdef COUNTOPS
