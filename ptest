@@ -57,6 +57,11 @@
 # Per test, logs: test-NAME.{pc,ivm,asm,fix,zsim,jit,zit,cc65-build,cc65,oscar}.log
 #   outputs:      test-NAME.expect (.out or majority), test-NAME.VARIANT.got
 #
+# test-NAME.maxtime (next to its .out, its languages share it): a run's
+# limit in seconds, the first word ("1   a hang: test-lisp-apply-recurse").
+# Every variant's run, -host or not: above the slowest that runs (the
+# cc65 C VM under sim65 in ./ptest). Else RUN_TIMEOUT / TIMEOUT.
+#
 # Variants:
 #   ivm    ./ivm       cc65 C VM            size: .ivm
 #   asm    ./ivm-asm   asm VM               size: .ivm
@@ -223,6 +228,8 @@ def base(t):
 LANGS = {"c": ("pc", ""), "l": ("lc", "-l"), "p": ("tc", "-p"),
          "b": ("mc", "-b"), "panda": ("mc", "-panda")}
 LANG = {}                      # TMP stem -> its language ext (default c)
+MAXTIME = {}                   # TMP stem -> its test-NAME.maxtime (s)
+run_limit = None               # the current test's (test(): MAXTIME)
 LANG_EXT = r"\.(%s)$" % "|".join(LANGS)   # foo.c foo.panda: the ext
 
 
@@ -299,15 +306,15 @@ def run(cmd, log, mark=None, limit=None):
         p.wait()
         ran_us = int(((at or time.time()) - t0) * 1e6)
         if not timer.is_alive():
-            line(b"%%Error: TIMEOUT after %d s" % limit)
+            line(b"%%Error: TIMEOUT after %g s" % limit)
         timer.cancel()
     return unglue("\n".join(lines) + "\n")
 
 
 def running():
-    """the limit of a test's run: RUN_TIMEOUT on -host, else TIMEOUT
-    (cc65's C VM takes ~48 s on test-dispatch-loop)"""
-    return RUN_TIMEOUT if host else TIMEOUT
+    """the limit of a test's run: its test-NAME.maxtime, else RUN_TIMEOUT
+    on -host, else TIMEOUT (cc65's C VM takes ~48 s on test-dispatch-loop)"""
+    return run_limit or (RUN_TIMEOUT if host else TIMEOUT)
 
 
 def unglue(text):
@@ -477,6 +484,10 @@ def to_tmp(src):
     rm(t + ".out")      # the common test-NAME.out, one copy per language
     if os.path.exists(name + ".out"):
         shutil.copyfile(name + ".out", t + ".out")
+
+    # its run limit (seconds): the first word
+    if os.path.exists(name + ".maxtime"):
+        MAXTIME[t] = float(open(name + ".maxtime").read().split()[0])
     return t
 
 
@@ -561,9 +572,11 @@ def rax_test(d):
 
 def test(t):
     """Run all variants of test t (TMP/test-empty). Returns result list."""
+    global run_limit
     res = []  # (name, cycles, bytes, file, output-lines, log)
     steps.clear()
     took.clear()
+    run_limit = MAXTIME.get(t)
 
     say("#" * 60)
     say("=== ./ptest %s" % pretty(t))
