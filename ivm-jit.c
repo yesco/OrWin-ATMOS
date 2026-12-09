@@ -4791,6 +4791,8 @@ static const char *arm_lib(uchar op, uchar id) {
   if (op == '$') return "_opstrlen";
 #ifdef IVM_LISP
   // the lisp lib (nth nthcdr: inline, no routine)
+  if (id == XY_CLOSURE || id == XY_CLOCOPY) return "_opclomake";
+  if (id == XY_APPLY || id == XY_RCALL) return "_opcloout";
   if (id >= XY_LENGTH && id <= XY_LAST) {
     static const char *lisp[] = {
       "_oplength", "_opmember", "_opassoc", "_opequal",
@@ -4808,6 +4810,38 @@ static const BlobHeader *aj_bh;
 static const uchar *aj_blob, *aj_code, *aj_rel;
 static const unsigned long *aj_img;
 static word aj_len, aj_main, aj_ncall, aj_vec[64], aj_cidx, aj_memsz;
+
+// closures (ivm.c XY_CLOSURE): the lib's _opclomake _opcloin _oprcin
+// _opcloout. A region's hdr (base | size << 8) from its descriptor
+// here; a call's record on sp (aj_clorec bytes); X4 the owners, a word
+// per base after the RW segment's end (aj_own, ivm-image.c)
+static uchar aj_clo;                    // the program has closures
+static unsigned aj_clorec, aj_own;
+#define AR_SUBSP   0xD10003FFu            // sub sp, sp, #imm12  (| imm << 10)
+#define AR_ADDSP   0x910003FFu            // add sp, sp, #imm12  (| imm << 10)
+#define AR_MOVX10SP 0x910003EAu           // mov x10, sp
+#define AR_MOVZ    0xD2800000u            // movz xd, #imm16  (| imm << 5 | d)
+#define AR_MOVK16  0xF2A00000u            // movk xd, #imm16, lsl #16
+#define AR_ADDX4   0x8B040264u            // add x4, x19, x4
+
+// region descriptor d (vf | ve << 8) -> its hdr: its frames, in mem[]
+static unsigned arm_hdr(word d) {
+  uchar vf = (uchar)d, ve = (uchar)(d >> 8);
+  unsigned base = aj_blob[aj_bh->fp + vf];
+  unsigned end = ve < aj_ncall ? aj_blob[aj_bh->fp + ve] : aj_cidx;
+  return base | (end - base) << 8;
+}
+
+static void arm_movi(uchar d, unsigned v) {
+  arm_em(AR_MOVZ | (v & 0xffff) << 5 | d);
+  if (v >> 16) arm_em(AR_MOVK16 | ((v >> 16) & 0xffff) << 5 | d);
+}
+
+// x4 = the owners
+static void arm_owners(void) {
+  arm_movi(4, aj_own);
+  arm_em(AR_ADDX4);
+}
 
 // arm_scan's analysis: labels (file offsets), function entries (| 2:
 // it calls), jump targets, loop depth, function weights
@@ -4887,6 +4921,25 @@ static word arm_scan(void) {
     if ((op && strchr("\"PNEO.WMmRKV$xyce", op)) || op >= 0xC0)
       aj_fn[w] |= 2;
   }
+  // closures: their regions' slots in mem[] (swapped), the biggest
+  // one's record
+  aj_clo = 0; aj_clorec = 0;
+  for (i = 0; i < aj_len; i += n) {
+    uchar op = aj_code[i], id = aj_code[i + 1];
+    unsigned h, b, z;
+    if (!(n = ivm_oplen(aj_code + i))) n = 1;
+    if (!((op == 'x' && (id == XY_CLOSURE || id == XY_CLOCOPY)) ||
+          (op == 'y' && id == XY_RCALL))) {
+      if (op == 'y' && id == XY_APPLY) aj_clo = 1;
+      continue;
+    }
+    aj_clo = 1;
+    h = arm_hdr((word)aj_img[aj_code[i + (op == 'x' ? 2 : 3)]]);
+    b = h & 0xff; z = h >> 8;
+    for (k = b; k < b + z && k < 256; k++) arm_noreg[k] = 1;
+    if (32 + 16 * z > aj_clorec) aj_clorec = (32 + 16 * z + 15) & ~15u;
+  }
+
   // labels (is_label): jump targets, function entries. lc_alias: & of
   // a variable somewhere
   lc_alias = 0;
@@ -5551,6 +5604,7 @@ static void arm_nth(uchar nth) {
 // (only if used): each vector's entry (from the table), then its frame's
 // FR_ACC offset in mem[], int32 each
 static unsigned aj_apply_tab;           // 0: no e f
+
 static unsigned aj_cons;                // c's routine (after _start), 0: no c
 static uchar aj_lisp;                   // lisp ops in it: @ is nil-safe (car)
 #define AR_ADR10   0x1000000Au            // adr x10, rel  (| lo << 29, hi << 5)
@@ -5610,6 +5664,28 @@ static const unsigned arm_cons[] = {
   0xD65F03C0u,    //    ret
 };
 
+// APPLY's call (e f, y 42 43): x9 the vector -> x11 its entry, x12 its
+// frame (FR_ACC); ACC there, the earlier nn - 1 args from pv's frame
+static void arm_apply(uchar nn, uchar pfp) {
+  unsigned rel;
+  uchar v, r;
+
+  arm_em(AR_AND93F);
+  rel = aj_apply_tab - arm_at;
+  arm_em(AR_ADR10 | (rel & 3) << 29 | ((rel >> 2) & 0x7FFFF) << 5);
+  arm_em(AR_LDRSW | 10u << 5 | 11);
+  arm_em(AR_ADDR | 11u << 16 | 10u << 5 | 11);
+  arm_em(AR_ADDI | (unsigned)(4 * aj_ncall) << 10 | 10u << 5 | 10);
+  arm_em(AR_LDRSW | 10u << 5 | 12);
+  arm_em(AR_ADDR | 12u << 16 | 19u << 5 | 12);
+  arm_em(AR_STRX12);
+  for (v = 0; v + 1 < nn; v++) {
+    r = (uchar)(pfp + FR_ACC + 1 + v);
+    arm_em(AR_STRX12 | (unsigned)(v + 1) << 10 |
+           (!arm_k(r) && arm_reg[r] ? (arm_score[r] += arm_curw, arm_reg[r]) : (arm_ld(10, r), 10)));
+  }
+}
+
 static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass) {
   word i, n, v, w;
   unsigned k;
@@ -5649,7 +5725,11 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
   aj_apply_tab = 0;
   for (i = 0; i < aj_len; i += n) {
     if (!(n = ivm_oplen(aj_code + i))) n = 1;
-    if (aj_code[i] == 'e' || aj_code[i] == 'f') { aj_apply_tab = arm_at; break; }
+    if (aj_code[i] == 'e' || aj_code[i] == 'f' ||
+        (aj_code[i] == 'y' && (aj_code[i + 1] == XY_APPLY || aj_code[i + 1] == XY_RCALL))) {
+      aj_apply_tab = arm_at;
+      break;
+    }
   }
   if (aj_apply_tab) {
     for (v = 0; v < aj_ncall; v++)                 // (no code: the proxy)
@@ -5797,6 +5877,51 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
       continue;
     }
 
+    // closures: x 41 d / x 44 d: _opclomake (x0 the vector). y 42 n f:
+    // _opcloin (a vector: nothing), the call, _opcloout. y 43 n d: the
+    // same, _oprcin (a fresh one) and d's first vector. A tail one too:
+    // the call, then out, then return
+    if ((op == 'x' && (w == XY_CLOSURE || w == XY_CLOCOPY)) ||
+        (op == 'y' && (w == XY_APPLY || w == XY_RCALL))) {
+      word d;
+      unsigned h, rel, nv;
+      acc_need();
+      if (op == 'x') {
+        h = arm_hdr((word)aj_img[aj_code[i + 2]]);
+        arm_movi(1, h);
+        arm_movi(2, w == XY_CLOCOPY);
+        arm_owners();
+        arm_br(AR_BL, LIB("_opclomake"));
+        acc_ax();
+        continue;
+      }
+      nv = (unsigned)aj_img[aj_code[i + 2]];
+      if (!aj_apply_tab || !aj_clorec) { aj_bad = 1; continue; }
+      arm_em(AR_SUBSP | aj_clorec << 10);
+      arm_em(AR_MOVX10SP);
+      arm_owners();
+      if (w == XY_APPLY) {
+        LD(9, aj_code[i + 3]);
+        rel = aj_apply_tab + 4 * aj_ncall - arm_at;
+        arm_em((AR_ADR10 & ~31u) | 11 | (rel & 3) << 29 | ((rel >> 2) & 0x7FFFF) << 5);
+        arm_br(AR_BL, LIB("_opcloin"));
+      } else {
+        d = (word)aj_img[aj_code[i + 3]];
+        arm_movi(9, arm_hdr(d));
+        arm_br(AR_BL, LIB("_oprcin"));
+        arm_movi(9, d & 0xff);
+      }
+      arm_apply((uchar)(nv & 0x7f), aj_blob[aj_bh->fp + (nv >> 8)]);
+      arm_em(AR_BLR11);
+      arm_em(AR_MOVX10SP);
+      arm_owners();
+      arm_br(AR_BL, LIB("_opcloout"));
+      arm_em(AR_ADDSP | aj_clorec << 10);
+      acc_ax();
+      if (nv & Y_TAIL) RETURN();
+      continue;
+    }
+
     // x 32 a / x 33 a: (nth a ACC) (nthcdr a ACC), a loop. x 34 ..:
     // the lib's (x0 the list, x1 = a; length: no a)
     if (op == 'x' && w >= XY_LISP) {
@@ -5911,24 +6036,10 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
     // same, a tail call: br x11 (it returns to our caller)
     case 'e': case 'f': {
       uchar nn = (uchar)w, pfp = aj_blob[aj_bh->fp + aj_code[i + 2]];
-      unsigned rel;
       if (!aj_apply_tab) { aj_bad = 1; break; }
       acc_need();
       LD(9, aj_code[i + 3]);
-      arm_em(AR_AND93F);
-      rel = aj_apply_tab - arm_at;
-      arm_em(AR_ADR10 | (rel & 3) << 29 | ((rel >> 2) & 0x7FFFF) << 5);
-      arm_em(AR_LDRSW | 10u << 5 | 11);
-      arm_em(AR_ADDR | 11u << 16 | 10u << 5 | 11);
-      arm_em(AR_ADDI | (unsigned)(4 * aj_ncall) << 10 | 10u << 5 | 10);
-      arm_em(AR_LDRSW | 10u << 5 | 12);
-      arm_em(AR_ADDR | 12u << 16 | 19u << 5 | 12);
-      arm_em(AR_STRX12);
-      for (v = 0; v + 1 < nn; v++) {
-        r = (uchar)(pfp + FR_ACC + 1 + v);
-        arm_em(AR_STRX12 | (unsigned)(v + 1) << 10 |
-               (REG(r) ? (arm_score[r] += arm_curw, arm_reg[r]) : (arm_ld(10, r), 10)));
-      }
+      arm_apply(nn, pfp);
       if (op == 'e') { arm_em(AR_BLR11); acc_ax(); break; }
       if (saves) arm_pop();
       arm_em(AR_BR11);

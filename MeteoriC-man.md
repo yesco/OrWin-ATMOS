@@ -1757,7 +1757,7 @@ All forms have a value (an `if` without else, `when` that is false:
   outer one may not run again while the inner one is in use. Its code
   goes before the outer one's (a callee before its caller). TODO:
   a later function in `labels` (mutual recursion). Closures run on the
-  C VM for now (not yet the JITs).
+  C VM and the arm JIT (not yet the 6502 JIT, the asm VMs).
 
 
 ### Functions as values

@@ -919,6 +919,10 @@ int arm_host_image(uchar *blob, const char *outfile) {
   aj_rel = rel; aj_img = img;
   memcpy(aj_vec, vec_bc, sizeof aj_vec);
   if (!(top = arm_scan())) goto done;
+
+  // closures: the regions' owners, a word per base, after the end
+  aj_own = dmem;
+  if (aj_clo) dmem += 256 * 8u;
   floor = hl_sym("_ivmlib_exit");
   libbeg = hl_sym("_ivmlib_init");
 

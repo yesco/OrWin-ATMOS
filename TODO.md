@@ -30,8 +30,10 @@ NEXT ---- Lisp: static lexical functions (2026-12-08) ---
     function's static frames (its region). y 42 calls one (the block
     swapped in, R's record), y 43 calls the outermost one fresh. The
     block is the master copy; the callee's own frame is kept per call.
-    test-lisp-man-or-boy.l (and .js), C VM. Next: the JITs (arm, 6502),
-    the asm VM. A closure made two levels down gets its own copy (x 44:
+    test-lisp-man-or-boy.l (and .js), C VM. Done (2026-12-10): arm
+    (ivm-lib-arm.asm _opclomake _opcloin _oprcin _opcloout, the record
+    on sp, the owners after the RW end). Next: the 6502 JIT, the asm
+    VMs (ivm-vm.asm, ivm-fixed.asm). A closure made two levels down gets its own copy (x 44:
     curry); one that sets an outermost variable changes only its copy.
     Next: a later one in labels (mutual recursion). It needs:
     - its name declared before the bodies (a forward declaration: the

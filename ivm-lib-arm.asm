@@ -63,6 +63,7 @@
 	.global _opmove, _opstrlen, _opstrcmp, _opstrncmp, _opmemcmp
 	.global _oplength, _opmember, _opassoc, _opequal
 	.global _opintern, _opprin1, _opreadline
+	.global _opclomake, _opcloin, _oprcin, _opcloout
 	.global _opstrchr, _opmemchr, _opstrcpy, _opstrncpy, _opwrite
 
 	.text
@@ -766,6 +767,202 @@ _opprin1v:
 9:	ldp	x29, x30, [sp], #32
 	ret
 
+
+// =====================================================================
+// Closures (ivm.c XY_CLOSURE): a closure is two words (heap, above 255:
+// a vector is less): its vector, its block. A block: hdr (the region:
+// base | size << 8, slots of mem[] X19), then its copy of the region.
+// X13: the owners, a word per base: the block the region holds now (0:
+// none, a fresh one). A call's record: on sp (the JIT's): the owner
+// before, hdr, the callee's frame (0: a fresh call), the region's copy
+// (size), the callee's frame's (to the region's end). X0 kept.
+// =====================================================================
+
+// _opclomake: X0 = the vector, X1 = hdr, X2 = 1: its own block (a copy
+// of the region now), X4 the owners -> X0 = the closure (0: none)
+_opclomake:
+	stp	x29, x30, [sp, #-48]!
+	stp	x0, x1, [sp, #16]
+	and	x9, x1, #0xff
+	add	x12, x4, x9, lsl #3
+	str	x12, [sp, #40]
+	ldr	x0, [x12]
+	cbnz	x2, 1f
+	cbnz	x0, 3f
+1:	str	x2, [sp, #32]
+	ubfx	x0, x1, #8, #8			// size + 1 words (malloc: x4)
+	add	x0, x0, #1
+	lsl	x0, x0, #1
+	bl	_opmalloc
+	cbz	x0, 9f
+	ldp	x9, x1, [sp, #16]
+	str	x1, [x0]
+	ldr	x2, [sp, #32]
+	cbnz	x2, 2f
+	ldr	x12, [sp, #40]			// the region's owner now
+	str	x0, [x12]
+	b	3f
+2:	and	x9, x1, #0xff			// a copy: the region now
+	add	x10, x19, x9, lsl #3
+	ubfx	x11, x1, #8, #8
+	add	x12, x0, #8
+4:	cbz	x11, 3f
+	ldr	x9, [x10], #8
+	str	x9, [x12], #8
+	sub	x11, x11, #1
+	b	4b
+3:	str	x0, [sp, #32]			// the block
+	mov	x0, #4				// the closure: 2 words
+	bl	_opmalloc
+	cbz	x0, 9f
+	ldr	x9, [sp, #16]
+	ldr	x10, [sp, #32]
+	stp	x9, x10, [x0]
+9:	ldp	x29, x30, [sp], #48
+	ret
+
+// _opcloin: X9 = a closure, X10 = the record, X11 = the apply table's
+// FR_ACC offsets (x8 each, by vector), X4 the owners -> X9 = its
+// vector: the region saved (to its owner, or the record), its block in.
+// A vector (0..255): nothing (the record's hdr 0)
+_opcloin:
+	cmp	x9, #255
+	b.hi	8f
+	str	xzr, [x10, #8]
+	ret
+8:
+	stp	x13, x14, [sp, #-48]!		// the JIT's registers (-Or)
+	stp	x15, x16, [sp, #16]
+	str	x17, [sp, #32]
+	mov	x13, x4
+	ldr	x14, [x9, #8]			// the block
+	ldr	x9, [x9]			// the vector
+	ldr	x15, [x14]			// hdr
+	str	x15, [x10, #8]
+	and	x16, x15, #0xff			// base
+	ubfx	x17, x15, #8, #8		// size
+	add	x12, x19, x16, lsl #3		// the region
+	add	x13, x13, x16, lsl #3		// its owner
+	ldr	x15, [x13]
+	str	x15, [x10]
+	add	x8, x10, #32			// none: the record's copy
+	cbz	x15, 1f
+	add	x8, x15, #8
+1:	mov	x2, x12
+	mov	x3, x17
+2:	cbz	x3, 3f
+	ldr	x1, [x2], #8
+	str	x1, [x8], #8
+	sub	x3, x3, #1
+	b	2b
+3:	add	x2, x14, #8			// the block in
+	mov	x8, x12
+	mov	x3, x17
+4:	cbz	x3, 5f
+	ldr	x1, [x2], #8
+	str	x1, [x8], #8
+	sub	x3, x3, #1
+	b	4b
+5:	str	x14, [x13]
+	ldrsw	x15, [x11, x9, lsl #2]		// the callee's frame: kept
+	lsr	x15, x15, #3
+	sub	x15, x15, #3			// FR_ACC
+	str	x15, [x10, #16]
+	add	x2, x19, x15, lsl #3
+	add	x8, x10, #32
+	add	x8, x8, x17, lsl #3
+	add	x3, x16, x17
+	sub	x3, x3, x15
+6:	cbz	x3, 7f
+	ldr	x1, [x2], #8
+	str	x1, [x8], #8
+	sub	x3, x3, #1
+	b	6b
+7:	ldp	x15, x16, [sp, #16]
+	ldr	x17, [sp, #32]
+	ldp	x13, x14, [sp], #48
+	ret
+
+// _oprcin: X9 = hdr, X10 = the record, X4 the owners: a fresh one of
+// the region (saved as _opcloin does)
+_oprcin:
+	stp	x13, x14, [sp, #-48]!		// the JIT's registers (-Or)
+	stp	x15, x16, [sp, #16]
+	str	x17, [sp, #32]
+	mov	x13, x4
+	str	x9, [x10, #8]
+	str	xzr, [x10, #16]
+	and	x16, x9, #0xff
+	ubfx	x17, x9, #8, #8
+	add	x12, x19, x16, lsl #3
+	add	x13, x13, x16, lsl #3
+	ldr	x15, [x13]
+	str	x15, [x10]
+	str	xzr, [x13]
+	add	x8, x10, #32
+	cbz	x15, 1f
+	add	x8, x15, #8
+1:	cbz	x17, 2f
+	ldr	x1, [x12], #8
+	str	x1, [x8], #8
+	sub	x17, x17, #1
+	b	1b
+2:	ldp	x15, x16, [sp, #16]
+	ldr	x17, [sp, #32]
+	ldp	x13, x14, [sp], #48
+	ret
+
+// _opcloout: X10 = the record, X4 the owners: the region to its owner
+// (the callee's frame in it as before), the one before back
+_opcloout:
+	stp	x13, x14, [sp, #-48]!		// the JIT's registers (-Or)
+	stp	x15, x16, [sp, #16]
+	str	x17, [sp, #32]
+	mov	x13, x4
+	ldr	x15, [x10, #8]
+	cbz	x15, 6f				// a vector's: nothing
+	and	x16, x15, #0xff
+	ubfx	x17, x15, #8, #8
+	add	x12, x19, x16, lsl #3
+	add	x13, x13, x16, lsl #3
+	ldr	x14, [x13]
+	cbz	x14, 3f
+	add	x8, x14, #8			// the region to its owner
+	mov	x2, x12
+	mov	x3, x17
+1:	cbz	x3, 2f
+	ldr	x1, [x2], #8
+	str	x1, [x8], #8
+	sub	x3, x3, #1
+	b	1b
+2:	ldr	x15, [x10, #16]			// the callee's frame, as before
+	cbz	x15, 3f
+	sub	x3, x15, x16
+	add	x8, x14, #8
+	add	x8, x8, x3, lsl #3
+	add	x2, x10, #32
+	add	x2, x2, x17, lsl #3
+	add	x3, x16, x17
+	sub	x3, x3, x15
+4:	cbz	x3, 3f
+	ldr	x1, [x2], #8
+	str	x1, [x8], #8
+	sub	x3, x3, #1
+	b	4b
+3:	ldr	x15, [x10]			// the owner before
+	str	x15, [x13]
+	add	x2, x10, #32
+	cbz	x15, 5f
+	add	x2, x15, #8
+5:	cbz	x17, 6f
+	ldr	x1, [x2], #8
+	str	x1, [x12], #8
+	sub	x17, x17, #1
+	b	5b
+6:	ldp	x15, x16, [sp, #16]
+	ldr	x17, [sp, #32]
+	ldp	x13, x14, [sp], #48
+	ret
 
 // =====================================================================
 // Data the 6502 library exports (stubs so symbols resolve)

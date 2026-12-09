@@ -5,19 +5,25 @@
 ; runs again while it runs: each a has its own frame, each b its own
 ; k. test-lisp-man-or-boy.js: the same, to compare.
 ;
-; Values are unsigned 16 bit words: k <= 0 is 0 or above 32767 (k goes
-; below 0), the results printed + 100 (-67 is 33).
+; Values are unsigned words (16 bits, arm's 64): k <= 0 is 0 or above
+; 1000 (k goes below 0; CL: below 0; k is never above 10), -1 computed
+; (arm: not 65535),
+; the results printed + 100 (-67 is 33).
 ;
-; Expected output: k = 0 .. 10
+; k = 0 .. 8: no GC, a block per activation that makes a closure (k =
+; 10, -67: 722 of them, a 6502 has no room; arm and the host VM -O run
+; it).
+;
+; Expected output: k = 0 .. 8
 
-(defun one () 1)
-(defun mone () -1)
 (defun zero () 0)
+(defun one () 1)
+(defun mone () (- (zero) 1))   ; -1 at run time (arm's words: 64 bits)
 
 (defun a (k x1 x2 x3 x4 x5)
   (labels ((b () (setq k (- k 1)) (a k #'b x1 x2 x3 x4)))
-    (if (or (zerop k) (> k 32767)) (+ (funcall x4) (funcall x5)) (b))))
+    (if (or (zerop k) (> k 1000) (< k 0)) (+ (funcall x4) (funcall x5)) (b))))
 
 (defun main ()
-  (dotimes (k 11)
+  (dotimes (k 9)
     (print (+ 100 (a k #'one #'mone #'mone #'one #'zero)))))
