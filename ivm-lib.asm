@@ -194,7 +194,7 @@
 ;;;     _opmod               2  (_opdiv*)
 ;;;     _opdiv              68  ()
 ;;;
-;;; --- CUT 4 ---  4 B vars, 186 B code
+;;; --- CUT 4 ---  4 B vars, 561 B code
 ;;;     _opmalloc           74  (_opmemset)
 ;;;     _oppagealloc        51  (_opmemset)  and _oppagenew: not zeroed
 ;;;     _opcons             60  (_oppagenew)  self: consy consp
@@ -206,12 +206,17 @@
 ;;;     _opmember           43  ()
 ;;;     _opassoc            47  (_opmember's ll_nil*)
 ;;;     _opequal            83  (ll_nil*)
+;;;     _opintern          227  (_opmalloc)           lisp SAFE: x 38
+;;;     _opprin1            12  (pr_one)              x 39
+;;;     pr_one             136  (_opputnum _opputchar _opputs)  recursive
 ;;;     _opfree              1  ()
 ;;;       _ivmlib_heap       2  var: pagealloc's next free page (bumps up)
 ;;;       _ivmlib_heapend    2  var: malloc's top (bumps down)
 ;;;
-;;; --- CUT 5 ---  22 B code (Atmos: 19 B)
+;;; --- CUT 5 ---  134 B code (sim65)
 ;;;     _opgetchar          22  (pvio _opputchar)     Atmos: ()
+;;;     _opreadline        112  (_opgetchar)          x 40, Atmos: echoes
+;;;                              (_opputchar)
 ;;;
 ;;; --- CUT 6 ---  8 B vars, 392 B code (Atmos: 366 B code, no write)
 ;;;     sargs               33  ()
@@ -276,6 +281,7 @@
 .export _opmalloc, _opfree, _oppagealloc, _oppagenew, _opcons
 .export _opnth, _opnthy, _opnthcdr, _opnthcdry
 .export _oplength, _opmember, _opassoc, _opequal
+.export _opintern, _opprin1, _opreadline
 .export _ivmlib_consy
 .export _opmemset, _opmemset_adr
 .export _ivmlib_cut5, _ivmlib_args, _ivmlib_libv
@@ -1483,6 +1489,301 @@ LB = ptr2
 .include "ivm-lisp.asm"
 
 
+;;; intern prin1: the lisp lib's SAFE part (l.bnf SAFE: tagged values),
+;;; x 38 x 39. readline (x 40) is in cut 5, by getchar.
+;;;
+;;; A symbol: car +0 (its value), cdr +2 (the next one), len +4, its
+;;; name +5, 0 terminated. Its address is xxx01.
+
+
+;;; intern: the symbol named by a string, a new one if none.
+;;;
+;;;   AX  the name (a string)
+;;;   LK  the anchor: the data's first symbol (parse.c LISP ATOMS)
+;;;
+;;; The first call links the static symbols: their cdrs are data offsets
+;;; (the data starts at the anchor - 1), made addresses. The anchor's
+;;; len is 128 then. A new symbol goes right after the anchor.
+;;;
+;;; Returns:
+;;;   AX  the symbol
+;;;   AX  nil: no memory
+_opintern:
+        sta     LA
+        stx     LA+1
+
+        ;; linked yet? (the anchor's len)
+        ldy     #4
+        lda     (LK),y
+        bne     in_find
+        lda     #128
+        sta     (LK),y
+
+        ;; the data's start, the anchor - 1: tmp3 / tmp4
+        lda     LK
+        sec
+        sbc     #1
+        sta     tmp3
+        lda     LK+1
+        sbc     #0
+        sta     tmp4
+
+        ;; each cdr (an offset, 0: the end) += the data's start
+        lda     LK
+        ldx     LK+1
+in_link:
+        sta     LB
+        stx     LB+1
+        ldy     #2
+        lda     (LB),y
+        iny
+        ora     (LB),y
+        beq     in_find
+        dey
+        lda     (LB),y
+        clc
+        adc     tmp3
+        sta     (LB),y
+        pha
+        iny
+        lda     (LB),y
+        adc     tmp4
+        sta     (LB),y
+        tax
+        pla
+        jmp     in_link
+
+        ;; LA - 5: the same y for its name and a symbol's (+5)
+in_find:
+        lda     LA
+        sec
+        sbc     #5
+        sta     LA
+        bcs     :+
+        dec     LA+1
+:       lda     LK
+        ldx     LK+1
+
+        ;; the next symbol (LB's cdr), its name the same?
+in_next:
+        sta     LB
+        stx     LB+1
+        ldy     #3
+        lda     (LB),y
+        tax
+        dey
+        lda     (LB),y
+        cpx     #0                      ;; never in page 0: the end
+        beq     in_new
+        sta     LB
+        stx     LB+1
+        ldy     #5
+in_cmp: lda     (LB),y
+        cmp     (LA),y
+        bne     in_skip
+        cmp     #0
+        beq     in_found
+        iny
+        bne     in_cmp
+in_skip:
+        lda     LB
+        ldx     LB+1
+        jmp     in_next
+in_found:
+        lda     LB
+        ldx     LB+1
+        rts
+
+        ;; new: its length (y - 5), len + 9 bytes (xxx01: + 1 or 3)
+in_new:
+        ldy     #5
+:       lda     (LA),y
+        beq     :+
+        iny
+        bne     :-
+:       tya
+        pha
+        lda     LA                      ;; malloc: ptr1 ptr2 (LA LB)
+        pha
+        lda     LA+1
+        pha
+        tya
+        clc
+        adc     #4
+        ldx     #0
+        jsr     _opmalloc
+        sta     LB
+        stx     LB+1
+        pla
+        sta     LA+1
+        pla
+        sta     LA
+        pla
+        tay                             ;; y: 5 + its length
+        lda     LB
+        ora     LB+1
+        beq     in_none
+
+        ;; even: + 1 if 0 mod 4, + 3 if 2 mod 4
+        lda     LB
+        and     #2
+        sec
+        adc     LB
+        sta     LB
+        bcc     :+
+        inc     LB+1
+
+        ;; its len, its name (the 0 too)
+:       tya
+        sec
+        sbc     #5
+        ldy     #4
+        sta     (LB),y
+        iny
+:       lda     (LA),y
+        sta     (LB),y
+        beq     :+
+        iny
+        bne     :-
+
+        ;; after the anchor: its cdr = the anchor's, the anchor's = it
+:       ldy     #2
+        lda     (LK),y
+        sta     (LB),y
+        iny
+        lda     (LK),y
+        sta     (LB),y
+        lda     LB+1
+        sta     (LK),y
+        dey
+        lda     LB
+        sta     (LK),y
+        ldx     LB+1
+        rts
+in_none:
+        tax
+        rts
+
+
+;;; prin1: print a value.
+;;; - a number (xxxx0): n >> 1
+;;; - t (1): t
+;;; - a symbol (xxx01): its name
+;;; - a list: (a b c), (a . b)
+;;;
+;;;   AX  the value
+;;;
+;;; Returns:
+;;;   AX  the same
+;;;
+;;; Recursive: a list's cell is kept on the stack.
+_opprin1:
+        pha
+        tay
+        txa
+        pha
+        tya
+        jsr     pr_one
+        pla
+        tax
+        pla
+        rts
+
+;;; one value, AX. A, X, Y, LA, tmp: lost
+pr_one:
+        tay
+        and     #1
+        bne     pr_obj
+
+        ;; a number: AX >> 1
+        txa
+        lsr
+        tax
+        tya
+        ror
+        jmp     _opputnum
+
+        ;; t
+pr_obj: cpy     #1
+        bne     pr_sym
+        cpx     #0
+        bne     pr_sym
+        lda     #'t'
+        jmp     _opputchar
+
+        ;; a symbol: its name, at +5
+pr_sym: tya
+        and     #3
+        cmp     #1
+        bne     pr_list
+        tya
+        clc
+        adc     #5
+        bcc     :+
+        inx
+:       jmp     _opputs
+
+        ;; a list: ( then each car, a space between
+pr_list:
+        sty     LA
+        stx     LA+1
+        lda     #'('
+pr_item:
+        jsr     _opputchar
+        lda     LA+1                    ;; the cell, kept
+        pha
+        lda     LA
+        pha
+        ldy     #1
+        lda     (LA),y
+        tax
+        dey
+        lda     (LA),y
+        jsr     pr_one
+        pla
+        sta     LA
+        pla
+        sta     LA+1
+
+        ;; its cdr: a cons? the next item
+        ldy     #3
+        lda     (LA),y
+        tax
+        dey
+        lda     (LA),y
+        tay
+        and     #3
+        cmp     #3
+        bne     pr_end
+        sty     LA
+        stx     LA+1
+        lda     #' '
+        bne     pr_item
+
+        ;; nil: ), else " . x)"
+pr_end: cpy     #0
+        bne     pr_dot
+        cpx     #0
+        beq     pr_close
+pr_dot: tya
+        pha
+        txa
+        pha
+        lda     #' '
+        jsr     _opputchar
+        lda     #'.'
+        jsr     _opputchar
+        lda     #' '
+        jsr     _opputchar
+        pla
+        tax
+        pla
+        jsr     pr_one
+pr_close:
+        lda     #')'
+        jmp     _opputchar
+
+
 ;;; TODO: make it reuse, lol
 _opfree:
         rts
@@ -1528,6 +1829,119 @@ _opgetchar:
 @key:   ldx     #0
         rts
 .endif
+
+
+;;; readline: a line into a buffer, 0 terminated, no newline (x 40).
+;;;
+;;;   LK  the buffer
+;;;   AX  its size: at most AX - 1 chars (0, 256 and up: 255)
+;;;
+;;; Edits:
+;;; - BS DEL: a char back
+;;; - ^U: the line
+;;; - ^C: an empty line
+;;; - ^D (or the end) at the start: $FFFF, the end
+;;;
+;;; The Atmos echoes each key (sim65: the terminal does). The buffer is
+;;; the STA's operand (no zero page: getchar's _read may use it).
+;;;
+;;; Returns:
+;;;   AX  its length
+_opreadline:
+        cpx     #0
+        beq     :+
+        lda     #0
+:       sec
+        sbc     #1
+        sta     rl_max
+        lda     LK
+        sta     rl_buf
+        lda     LK+1
+        sta     rl_buf+1
+        ldy     #0
+
+        ;; a key
+rl_get: sty     rl_i
+        jsr     _opgetchar
+        ldy     #0
+rl_i = * - 1
+        cpx     #0
+        bne     rl_eof
+        cmp     #4                      ;; ^D
+        beq     rl_eof
+        cmp     #13
+        beq     rl_end
+        cmp     #10
+        beq     rl_end
+        cmp     #8
+        beq     rl_bs
+        cmp     #127
+        beq     rl_bs
+        cmp     #21                     ;; ^U
+        beq     rl_kill
+        cmp     #3                      ;; ^C
+        beq     rl_cc
+
+        ;; a char, if there's room
+        cpy     #0
+rl_max = * - 1
+        bcs     rl_get
+        jsr     rl_put
+.ifndef SIM
+        jsr     _opputchar
+.endif
+        iny
+        bne     rl_get
+
+        ;; a char back
+rl_bs:  cpy     #0
+        beq     rl_get
+        dey
+.ifndef SIM
+        lda     #8
+        jsr     _opputchar
+        lda     #' '
+        jsr     _opputchar
+        lda     #8
+        jsr     _opputchar
+.endif
+        jmp     rl_get
+
+        ;; the line: from the start
+rl_kill:
+        ldy     #0
+.ifndef SIM
+        lda     #10
+        jsr     _opputchar
+.endif
+        jmp     rl_get
+
+        ;; ^C: empty
+rl_cc:  ldy     #0
+        beq     rl_end
+
+        ;; the end: at the start $FFFF, else the line so far
+rl_eof: cpy     #0
+        bne     rl_end
+        lda     #$FF
+        tax
+        rts
+
+        ;; its 0, its length
+rl_end: lda     #0
+        jsr     rl_put
+.ifndef SIM
+        lda     #10
+        jsr     _opputchar
+.endif
+        tya
+        ldx     #0
+        rts
+
+        ;; buf[y] = A
+rl_put: sta     $FFFF,y
+rl_buf = * - 2
+        rts
 
 
 

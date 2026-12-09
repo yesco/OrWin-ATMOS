@@ -5,7 +5,8 @@
 ; Fails (TODO.md): -O (pc) "constants collided with frames": -O lays
 ; out every frame end to end before gen_pack, 13 functions + 47 consts
 ; don't fit (it was compiled wrong, silently, before slot_check).
-; zsim / arm: intern print (x 38 39) are ivm.c's only.
+; zsim: ok built without -z (./ivm-jit.x -tsim6502: its mem[] doesn't
+; fit in zero page). arm: no intern print (x 38 39) in its lib.
 
 (defarray :char line 256)
 (defarray :char tok 128)

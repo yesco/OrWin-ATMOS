@@ -204,8 +204,9 @@ L=\h\i$Z[\v]
 |quote $D)[]
 # (readline buf n): a line into buf (x 40), its length; the end: -1
 |readline $E[S\t]$E)[:\#21x\#28\2:\#31]
-# symbols: intern (the lisp lib, x 38), symbol-name its name (+5)
-|intern $E)[x\#26\#00]
+# symbols: intern (the lisp lib, x 38: the anchor its argument),
+# symbol-name its name (+5)
+|intern $E)\`@[x\#26\2]
 |symbol-name $E)[:\#15]
 #endif
 |and $E$n[]

@@ -84,6 +84,7 @@
 //
 // LISP:
 //   \`'        a lisp atom 'name: its static symbol, a const (l.bnf SAFE)
+//   \`@        the symbols' anchor: a const (intern's argument)
 //
 // STRINGS:
 //   \s         string const "..." → data pool + reloc pointer (capture)
@@ -2975,13 +2976,31 @@ static word data_word(word off) {
   return (word)(data_pool[off] | data_pool[off + 1] << 8);
 }
 
+// a symbol at data offset off: its const (relocated: its address), one
+// per symbol
+static uchar atom_const(word off) {
+  uchar slot = 0, i;
+
+  for (i = 0; i < (uchar)nconst; i++)
+    if (const_is_reloc[i] == 1 && const_pool[i] == off)
+      slot = (uchar)(CONST_TOP - i);
+  if (!slot) slot = add_string_reloc(off);
+  record_capture(MAKE_CAP(slot, TY_WORD));
+  return 1;
+}
+
+// \`@: the anchor's const (intern's argument: x 38)
+static uchar match_anchor(void) {
+  return atom_const(SYM_ANCHOR);
+}
+
 // \`': a lisp atom 'name: a const, the static symbol's address (nil t:
 // 0 1). Its name as written (case sensitive):
 // - |foo bar|: any chars to the next |
 // - \x: the char x (foo\ bar)
 static uchar match_atom(void) {
   char name[128];
-  uchar n = 0, slot, i, bar = 0, c;
+  uchar n = 0, i, bar = 0, c;
   word off, last;
 
   skip_ws();
@@ -3034,14 +3053,7 @@ static uchar match_atom(void) {
     }
   }
 
-  // its const: one per symbol
-  slot = 0;
-  for (i = 0; i < (uchar)nconst; i++)
-    if (const_is_reloc[i] == 1 && const_pool[i] == off)
-      slot = (uchar)(CONST_TOP - i);
-  if (!slot) slot = add_string_reloc(off);
-  record_capture(MAKE_CAP(slot, TY_WORD));
-  return 1;
+  return atom_const(off);
 }
 
 #endif // BNF_TEXT
@@ -3362,9 +3374,11 @@ int run() {
     adv = 2;
   }
 
-  // \`': a lisp atom 'name (l.bnf SAFE, see match_atom)
+  // \`': a lisp atom 'name, \`@: the symbols' anchor (l.bnf SAFE, see
+  // match_atom)
   #ifdef BNF_TEXT
     else if (c == HIBIT('`') && a[1] == '\'') { ok = match_atom(); adv = 2; }
+    else if (c == HIBIT('`') && a[1] == '@') { ok = match_anchor(); adv = 2; }
   #endif
 
   // \`: a number / 'c' for an initializer (\,): no const slot

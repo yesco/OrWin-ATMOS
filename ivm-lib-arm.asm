@@ -327,6 +327,71 @@ _opgetchar:
 	add	sp, sp, #16
 	ret
 
+// _opreadline: X1 the buffer, X0 its size -> X0 the line's length
+// (l.bnf SAFE). 0 terminated, no newline, at most X0 - 1 chars (0 or
+// over 256: 255). Edits:
+// - BS DEL: a char back
+// - ^U: the line
+// - ^C: an empty line
+// - ^D (or the end) at the start: -1, the end
+// The buffer, the most, the length: on the stack (getchar's svc)
+_opreadline:
+	stp	x29, x30, [sp, #-48]!
+	sub	x2, x0, #1
+	cmp	x2, #255
+	b.ls	1f
+	mov	x2, #255
+1:	stp	x1, x2, [sp, #16]
+	str	xzr, [sp, #32]
+2:	bl	_opgetchar
+	ldp	x1, x2, [sp, #16]
+	ldr	x3, [sp, #32]
+	cmn	x0, #1
+	b.eq	7f
+	cmp	x0, #4			// ^D
+	b.eq	7f
+	cmp	x0, #13
+	b.eq	8f
+	cmp	x0, #10
+	b.eq	8f
+	cmp	x0, #8
+	b.eq	4f
+	cmp	x0, #127
+	b.eq	4f
+	cmp	x0, #21			// ^U
+	b.eq	5f
+	cmp	x0, #3			// ^C
+	b.eq	6f
+
+	// a char, if there's room
+	cmp	x3, x2
+	b.hs	2b
+	strb	w0, [x1, x3]
+	add	x3, x3, #1
+3:	str	x3, [sp, #32]
+	b	2b
+
+	// a char back, the line
+4:	cbz	x3, 2b
+	sub	x3, x3, #1
+	b	3b
+5:	mov	x3, #0
+	b	3b
+
+	// ^C: empty. The end: at the start -1
+6:	mov	x3, #0
+	b	8f
+7:	cbnz	x3, 8f
+	mov	x0, #-1
+	ldp	x29, x30, [sp], #48
+	ret
+
+	// its 0, its length
+8:	strb	wzr, [x1, x3]
+	mov	x0, x3
+	ldp	x29, x30, [sp], #48
+	ret
+
 // ---- cut 6: ... no string / memory routines ----
 _ivmlib_cut6:
 
@@ -573,6 +638,72 @@ _opequal:
 	ret
 9:	mov	x0, #0
 	ldp	x29, x30, [sp], #16
+	ret
+
+
+// _opprin1: X0 a tagged value (l.bnf SAFE), printed. X0 kept
+// - a number (bit 0 clear): X0 >> 1
+// - t (1): t
+// - a symbol (xx01): its name at +5
+// - a list: (a b c), (a . b): a cell kept on the stack, a car by
+//   recursion
+_opprin1:
+	stp	x29, x30, [sp, #-32]!
+	str	x0, [sp, #16]
+	bl	_opprin1v
+	ldr	x0, [sp, #16]
+	ldp	x29, x30, [sp], #32
+	ret
+
+// one value, X0 (lost)
+_opprin1v:
+	stp	x29, x30, [sp, #-32]!
+	tbnz	x0, #0, 1f
+	lsr	x0, x0, #1
+	bl	_opputnum
+	b	9f
+1:	cmp	x0, #1
+	b.ne	2f
+	mov	w0, #'t'
+	bl	_opputchar
+	b	9f
+2:	and	x1, x0, #3
+	cmp	x1, #1
+	b.ne	3f
+	add	x0, x0, #5
+	bl	_opputs
+	b	9f
+
+	// a list: ( then each car, a space between
+3:	str	x0, [sp, #16]
+	mov	w0, #'('
+4:	bl	_opputchar
+	ldr	x0, [sp, #16]
+	ldr	x0, [x0]
+	bl	_opprin1v
+	ldr	x0, [sp, #16]
+	ldr	x0, [x0, #8]
+	and	x1, x0, #3
+	cmp	x1, #3
+	b.ne	5f
+	str	x0, [sp, #16]
+	mov	w0, #' '
+	b	4b
+
+	// nil: ), else " . x)"
+5:	cbz	x0, 6f
+	str	x0, [sp, #16]
+	mov	w0, #' '
+	bl	_opputchar
+	mov	w0, #'.'
+	bl	_opputchar
+	mov	w0, #' '
+	bl	_opputchar
+	ldr	x0, [sp, #16]
+	bl	_opprin1v
+6:	mov	w0, #')'
+	bl	_opputchar
+9:	ldp	x29, x30, [sp], #32
 	ret
 
 

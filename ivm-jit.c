@@ -335,6 +335,9 @@ extern void opnthy(void), opnthcdry(void);   // the same, n in Y
 extern void oplength(void);                  // AX = list -> AX
 extern void opmember(void), opassoc(void);   // JT = item / key, AX = list
 extern void opequal(void);                   // JT = a, AX = b -> t / nil
+extern void opintern(void);   // JT = the anchor, AX = name -> AX (SAFE)
+extern void opprin1(void);    // AX = a value, printed (SAFE)
+extern void opreadline(void); // JT = buf, AX = size -> AX = its length
 extern void opmemset(void);   // A = fill, X = pages, Y = rest; see 'm'
 extern uchar opmemset_adr[];  // its STA $xxxx,Y operand (self-modified)
 // strings / memory (V $ x y): arguments in ivmlib_args (a0 a1 a2), AX out
@@ -413,6 +416,7 @@ extern void   ivm_free(ivmvar p);
     SIM_opstrchr, SIM_opmemchr, SIM_opstrcpy, SIM_opstrncpy, SIM_opwrite,
     SIM_opcons, SIM_opnth, SIM_opnthy, SIM_opnthcdr, SIM_opnthcdry,
     SIM_oplength, SIM_opmember, SIM_opassoc, SIM_opequal,
+    SIM_opintern, SIM_opprin1, SIM_opreadline,
     SIM_end
   };
   #define SIM_ivmlib_args  0xFDF0        // their arguments (a0 a1 a2)
@@ -1278,6 +1282,20 @@ static int is_label(word bc);
 static int yah_is(uchar s) {
   return lc_yah == s && lc_yah_at == lc_at && !is_label(lc_bc);
 }
+// a jump lands on bc (a loop back, a branch), not only a call: every
+// function's entry is a label (is_label), this is the real join
+static uchar is_jump_to(const uchar *code, word len, word bc) {
+  word i, n, t;
+
+  for (i = 0; i < len; i += n) {
+    if (!(n = ivm_oplen(code + i))) n = 1;
+    t = IS_LOOP(code[i]) && is_loop_head(i) ? (word)(i + 4)
+        : code[i] == 'n' ? 0xffff : ivm_jump(code + i, i);
+    if (t == bc) return 1;
+  }
+  return 0;
+}
+
 static int is_label(word bc) {
   return lc_lbl != 0 && (lc_lbl[bc >> 3] & (1 << (bc & 7)));
 }
@@ -2845,6 +2863,15 @@ static word ivm_jit1(const uchar *code, word code_len,
           emit_store_slot((uchar)(lc_cur_frame + FR_ACC));
           acc_ax_slot((uchar)(lc_cur_frame + FR_ACC));
 
+          // a jump to the entry (lisp: a while first): it lands after
+          // the store, not on it (that would store AX, its last param,
+          // again each round). A join: as at a label above
+          if (is_jump_to(code, code_len, bc_pc)) {
+            if (bc_pc < lc_mapn) lc_map[bc_pc] = lc_at;
+            if (acc_free_label(bc_pc)) acc_lost();
+            else acc_label();
+          }
+
           // main starts with the global inits: fold them (main_once)
           if (i == lc_main_vec) { lc_ifold = 1; lc_ifk = 0; }
           break;
@@ -3439,6 +3466,8 @@ static word ivm_jit1(const uchar *code, word code_len,
       // x 32 a / x 33 a: (nth a ACC) (nthcdr a ACC), ivm-lib's _opnth
       // _opnthcdr: JT = a
       // x 34 .. x 37: length (a unused) member assoc equal, ivm-lisp.asm
+      // x 38 .. x 40: intern (a: the anchor) prin1 (a unused) readline
+      // (a: the buffer), ivm-lib.asm (l.bnf SAFE)
       if (op == 'x' && p[0] >= XY_LISP) {
         word r = 0;
         switch (p[0]) {
@@ -3448,11 +3477,14 @@ static word ivm_jit1(const uchar *code, word code_len,
         case XY_MEMBER: r = REF(opmember); break;
         case XY_ASSOC:  r = REF(opassoc); break;
         case XY_EQUAL:  r = REF(opequal); break;
+        case XY_INTERN: r = REF(opintern); break;
+        case XY_PRIN1:  r = REF(opprin1); break;
+        case XY_READLINE: r = REF(opreadline); break;
         default:
           printf("%%JIT: no lisp function %u\n", p[0]);
           lc_err = 1;
         }
-        if (p[0] == XY_LENGTH) {
+        if (p[0] == XY_LENGTH || p[0] == XY_PRIN1) {
           acc_need();
           if (r > lc_libtop) lc_libtop = r;
           ema(JSR, r);
@@ -4202,6 +4234,16 @@ static void mm_print(uchar n) {
 // Lib calls run in C and cost 0 cycles: cycle counts are the JIT code only.
 // ---------------------------------------------------------------------------
 static word sim_heap, sim_heapend;
+
+// malloc on cpu_mem, as ivm-lib.asm _opmalloc: n bytes, zeroed, bumped
+// down from the top, even. 0: none
+static word sim_malloc(word n) {
+  n = (word)((n + 1) & ~1);
+  if (!n || n >= 0x8000 || (unsigned)sim_heap + n > sim_heapend) return 0;
+  sim_heapend = (word)(sim_heapend - n);
+  memset(cpu_mem + sim_heapend, 0, n);
+  return sim_heapend;
+}
 static uchar sim_consp, sim_consy;      // SIM_opcons: _opcons's consp consy
 static unsigned long sim_traps;
 static unsigned long sim_t_cyc, sim_t_xp;   // at the last #TIMED
@@ -4273,13 +4315,7 @@ static int sim_trap(Cpu6502 *c) {
   // - even: the size rounded up
   // - 0, 32K+ or no room: 0
   case SIM_opmalloc:
-    t = (word)((c->a | (c->x << 8)) + 1) & ~1;
-    if (!t || t >= 0x8000 || (unsigned)sim_heap + t > sim_heapend) t = 0;
-    else {
-      sim_heapend = (word)(sim_heapend - t);
-      memset(cpu_mem + sim_heapend, 0, t);
-      t = sim_heapend;
-    }
+    t = sim_malloc(ax);
     SIM_AX(c, t);
     break;
   case SIM_opfree: break;
@@ -4328,6 +4364,16 @@ static int sim_trap(Cpu6502 *c) {
     break;
   case SIM_opequal:
     t = sim_equal(jt, ax);
+    SIM_AX(c, t);
+    break;
+  // intern prin1 readline (l.bnf SAFE): ivm-lisp-safe.c on cpu_mem
+  case SIM_opintern:
+    t = lisp_intern(cpu_mem, jt, ax, sim_malloc);
+    SIM_AX(c, t);
+    break;
+  case SIM_opprin1: lisp_prin1(cpu_mem, ax); break;           // AX kept
+  case SIM_opreadline:
+    t = lisp_readline(cpu_mem, jt, ax);
     SIM_AX(c, t);
     break;
   // strings / memory, their arguments at SIM_ivmlib_args (the JIT put
@@ -4732,7 +4778,8 @@ static const char *arm_lib(uchar op, uchar id) {
   // the lisp lib (nth nthcdr: inline, no routine)
   if (id >= XY_LENGTH && id <= XY_LAST) {
     static const char *lisp[] = {
-      "_oplength", "_opmember", "_opassoc", "_opequal" };
+      "_oplength", "_opmember", "_opassoc", "_opequal",
+      "_opintern", "_opprin1", "_opreadline" };
     return lisp[id - XY_LENGTH];
   }
 #endif

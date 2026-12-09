@@ -334,7 +334,8 @@ static word runs = 1;   // -rN
 // - 35 member: x 35 i: ACC = (member i ACC)
 // - 36 assoc:  x 36 k: ACC = (assoc k ACC)
 // - 37 equal:  x 37 a: ACC = (equal a ACC)
-// - 38 intern: x 38 a: ACC = the symbol named ACC (a string), a unused
+// - 38 intern: x 38 a: ACC = the symbol named ACC (a string), a the
+//   symbols' anchor (l.bnf SAFE)
 // - 39 prin1:  x 39 a: prints ACC (l.bnf SAFE: tagged), a unused
 // - 40 readline: x 40 b: ACC = a line into b (at most ACC - 1 chars)
 #define XY_LISP   32
@@ -390,6 +391,11 @@ static word ivm_lib(uchar *m, uchar id, word a0, word a1, word a2) {
   if (l->ptr & 0x80) return r ? (word)((uchar *)r - m) : 0;
   return (word)(int)r;                     // a compare: an int, its sign
 }
+
+// intern prin1 readline (x 38 39 40), the host's: its VM, the JIT's sim
+#if defined(IVM_LISP) && !defined(__CC65__)
+  #include "ivm-lisp-safe.c"
+#endif
 
 #ifdef JIT
   #include "ivm-jit.c"
@@ -736,104 +742,6 @@ static ivmvar ivm_equal(ivmvar a, ivmvar b) {
   return 1;
 }
 
-#ifdef SOFT_HEAP
-
-// the data's address: l.bnf SAFE's symbols' anchor is at +1 (load_ivm)
-ivmvar ivm_lisp_data;
-
-// a lisp object's cdr: its word at +2
-#define LISP_CDR(p) (*LISP_PTR((p) + sizeof(ivmvar)))
-
-// ivm_intern: the symbol named s (l.bnf SAFE, see parse.c LISP ATOMS),
-// a new one if none.
-//
-// The first one turns the static symbols' cdr offsets into addresses
-// (the anchor's len: 128 then): the oblist is the anchor's cdr chain. A
-// new symbol goes right after the anchor.
-//
-// The host only for now (SOFT_HEAP: no cc65 bytes).
-// TODO: the 6502 VMs, ivm-lisp.asm, the JITs
-static ivmvar ivm_intern(ivmvar s) {
-  uchar *m = IVM_MEM;
-  ivmvar a = ivm_lisp_data + 1, p, q;
-  word n = (word)strlen((char *)m + s);
-
-  // linked yet?
-  if (!m[a + 4]) {
-    for (p = a; (q = LISP_CDR(p)); p = q) {
-      q += ivm_lisp_data;
-      LISP_CDR(p) = q;
-    }
-    m[a + 4] = 128;
-  }
-
-  // known
-  for (p = LISP_CDR(a); p; p = LISP_CDR(p))
-    if (m[p + 4] == n && !memcmp(m + p + 5, m + s, n)) return p;
-
-  // new: at 1 mod 4 (+ up to 3), car cdr len name 0
-  if (n > 127 || !(q = ivm_zalloc((word)(n + 9)))) return 0;
-  p = (ivmvar)(q + ((1 - q) & 3));
-  m[p + 4] = (uchar)n;
-  memcpy(m + p + 5, m + s, n);
-  LISP_CDR(p) = LISP_CDR(a);
-  LISP_CDR(a) = p;
-  return p;
-}
-
-// ivm_prin1: x, a tagged value (l.bnf SAFE)
-// - a number: n (0 too: nil is 0)
-// - t: t
-// - a symbol: its name
-// - a list: (a b c), (a . b)
-static void ivm_prin1(ivmvar x) {
-  uchar *m = IVM_MEM;
-  char sep = '(';
-
-  if (!(x & 1)) printf("%u", (unsigned)(x >> 1));
-  else if (x == 1) putchar('t');
-  else if ((x & 3) == 1) {
-    if (m[x + 4] < 128) printf("%s", (char *)m + x + 5);
-    else printf("#<%u>", (unsigned)x);
-  }
-  else {
-    for (; (x & 3) == 3; x = LISP_CDR(x), sep = ' ') {
-      putchar(sep);
-      ivm_prin1(*LISP_PTR(x));
-    }
-    if (x) { printf(" . "); ivm_prin1(x); }
-    putchar(')');
-  }
-}
-
-// ivm_readline: a line from stdin into buf, 0 terminated, no newline:
-// at most n - 1 chars (n 0 or over 256: 256). Edits:
-// - BS DEL: a char back
-// - ^U: the line
-// - ^C: an empty line
-// - ^D (or the end) at the start: 0xFFFF, the end
-//
-// Returns: its length
-static ivmvar ivm_readline(ivmvar buf, word n) {
-  uchar *b = IVM_MEM + buf;
-  word i = 0;
-  int c;
-
-  if (!n || n > 256) n = 256;
-  for (;;) {
-    c = getchar();
-    if (c == EOF || c == 4) { if (!i) return 0xFFFF; break; }
-    if (c == '\n' || c == '\r') break;
-    if (c == 8 || c == 127) { if (i) i--; continue; }
-    if (c == 21) { i = 0; continue; }
-    if (c == 3) { i = 0; break; }
-    if (i + 1 < n) b[i++] = (uchar)c;
-  }
-  b[i] = 0;
-  return i;
-}
-
-#endif // SOFT_HEAP
 
 // ivm_lisp: x id a, the lisp lib (XY_LISP on, as ivm-lisp.asm)
 //   id  XY_NTH .. XY_LAST
@@ -847,10 +755,10 @@ ivmvar ivm_lisp(uchar id, ivmvar a, ivmvar l) {
   switch (id) {
   case XY_NTH: case XY_NTHCDR: return ivm_nth(id, a, l);
   case XY_EQUAL: return ivm_equal(a, l);
-  #ifdef SOFT_HEAP
-    case XY_INTERN: return ivm_intern(l);
-    case XY_PRIN1: ivm_prin1(l); return l;
-    case XY_READLINE: return ivm_readline(a, l);
+  #if defined(SOFT_HEAP) && !defined(__CC65__)
+    case XY_INTERN: return lisp_intern(IVM_MEM, a, l, ivm_zalloc);
+    case XY_PRIN1: lisp_prin1(IVM_MEM, l); return l;
+    case XY_READLINE: return lisp_readline(IVM_MEM, a, l);
   #endif
   }
 
@@ -1261,9 +1169,6 @@ Process* Nevm(uchar *loaded) {
   soft_top = SOFT_BASE;
   #ifdef IVM_LISP
     consleft = 0;         // its cons block went with the heap
-  #endif
-  #ifdef IVM_LISP
-    ivm_lisp_data = SOFT_BASE;
   #endif
   if (bh->data && bh->len > bh->data) {
     word n = (word)(bh->len - bh->data);

@@ -1909,8 +1909,10 @@ xxx11   a cons
 - `(readline buf n)`: a line into `buf`, its length; the end: -1.
 - Not in SAFE: `:char` variables (words), shifts by a variable.
 
-**NOTE:** intern, print and readline (`x 38..40`) are the host VM's
-only (`./lc`): not on the 6502 or arm yet (TODO.md, Lisp SAFE).
+**NOTE:** intern, print and readline (`x 38..40`): the host VM
+(`./lc`) and the 6502 JIT (ivm-lib.asm). arm: print and readline,
+not symbols yet (its words are 8 bytes, a symbol's car cdr 2). Not in
+the 6502 VMs yet (TODO.md, Lisp SAFE).
 
 [`./mclisp`](mclisp) is a Lisp REPL written in it:
 [`read.l`](read.l) (the reader) and [`repl.l`](repl.l) (eval and
@@ -1922,6 +1924,9 @@ apply, McCarthy's LISP 1.5 page as its header): quote cond if lambda
     fac
     > (fac 7)
     5040
+
+`./mclisp -6502` runs the same on the 6502 (the JIT's image on sim65),
+`./mclisp -atmos` writes `TMP/mclisp.tap` for the Oric.
 
 
 ### Errors

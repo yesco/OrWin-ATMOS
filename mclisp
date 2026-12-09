@@ -1,21 +1,61 @@
 #!/bin/sh
-# Usage: ./mclisp [FILE]   the MeteoriC Lisp REPL: repl.l (eval, apply)
+# Usage: ./mclisp [-6502 | -atmos] [FILE]   the MeteoriC Lisp REPL: repl.l
 #
 # Reads a line, evaluates each form in it, prints its value. FILE: the
 # lines from it, else from the terminal. ^D (the end) quits.
 #
 # read.l + repl.l into TMP/mclisp.l (no load yet: cat), compiled -DSAFE
-# (tagged values) and run on the host VM. mclisp.x: parse.x without
-# VERBOSE, -q: the program's output only. -O0: -O lays out every
-# frame before packing them, repl.l is too big for that (TODO.md).
+# (tagged values), -O0: -O lays out every frame before packing them,
+# repl.l is too big for that (TODO.md).
+#
+# Where it runs:
+# - (none)  the host VM: mclisp.x, parse.x without VERBOSE, -q (the
+#           program's output only)
+# - -6502   the 6502 JIT's image on sim65 (ivm-jit.x, ivm-lib.asm)
+# - -atmos  writes TMP/mclisp.tap for the Oric Atmos (not run)
 
 . ./deps   # stale: rebuild only when a source changed
-if stale mclisp.x $PARSE_SRC mclisp; then
-  clang -DRUN -O3 parse.c -o mclisp.x || exit 1
-fi
+
+target=host
+case "$1" in
+  -6502)  target=6502; shift;;
+  -atmos) target=atmos; shift;;
+esac
 
 cat read.l repl.l > TMP/mclisp.l || exit 1
-if [ -n "$1" ]; then
-  exec ./mclisp.x -q -DSAFE l.bnf TMP/mclisp.l < "$1"
+
+# the host VM
+if [ $target = host ]; then
+  if stale mclisp.x $PARSE_SRC mclisp; then
+    clang -DRUN -O3 parse.c -o mclisp.x || exit 1
+  fi
+  if [ -n "$1" ]; then
+    exec ./mclisp.x -q -DSAFE l.bnf TMP/mclisp.l < "$1"
+  fi
+  exec ./mclisp.x -q -DSAFE l.bnf TMP/mclisp.l
 fi
-exec ./mclisp.x -q -DSAFE l.bnf TMP/mclisp.l
+
+# the 6502: parse.x -c (the .ivm), the JIT's image
+if stale parse.x $PARSE_SRC mclisp; then
+  clang -DSYMS -DRUN -DVERBOSE -DIVM_OPS -O3 parse.c -o parse.x || exit 1
+fi
+if stale ivm-jit.x $IVM_SRC mclisp; then
+  clang -DMEMMAP -DVERBOSE -DJIT -g ivm.c -o ivm-jit.x || exit 1
+fi
+if stale ivm-lib-sim6502.bin ivm-lib.asm ivm-lisp.asm mklib; then
+  ./mklib >/dev/null || exit 1
+fi
+./parse.x -c -DSAFE l.bnf TMP/mclisp.l > TMP/mclisp.log 2>&1 ||
+  { tail -20 TMP/mclisp.log; exit 1; }
+
+if [ $target = atmos ]; then
+  ./ivm-jit.x -tatmos -oTMP/mclisp.tap TMP/mclisp.ivm | tail -1
+  exit
+fi
+
+./ivm-jit.x -tsim6502 -oTMP/mclisp.sim TMP/mclisp.ivm > TMP/mclisp-jit.log 2>&1 ||
+  { tail -20 TMP/mclisp-jit.log; exit 1; }
+if [ -n "$1" ]; then
+  exec sim65 TMP/mclisp.sim < "$1"
+fi
+exec sim65 TMP/mclisp.sim

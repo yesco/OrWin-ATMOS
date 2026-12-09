@@ -55,26 +55,26 @@ NEXT ---- Lisp: SAFE, tagged values (2026-12-09) ---
     so (car t) (cdr t) are nil, as for nil. Unsafe (today's words) stays
     the default, for speed.
 
-    - blob: a 16 bit flags slot in the image header (ivm-blob.c
-      BlobHeader). A first bit "safe lisp", so a backend can pick its
-      car / cdr guard.
-    - arm: car / cdr do cbz (nil 0 is not mapped), then the load.
-      (car t) is ldr [1]: a segfault, page 0 can't be mapped. SAFE:
-      tbz bit 0 (0 and every number: nil), then t (cmp #1). Then car /
-      cdr only work on objects: fine, a safe and an unsafe variant
-      (another name for the unsafe one, compiled as today).
-    - 6502: $00-$04 must be 0s (5 bytes: nil and t). zp03 moves up a
-      byte, CSP ($05-$06) with it (ivm-lib.asm zero page map).
-    - host ivm.c: SOFT_BASE 8. 5 bytes used (nil, t), the data at 0
-      mod 4: a static atom ('foo) is at an address xxx01.
-    - 6502 (and arm): the data must start at 0 mod 4 too (zsim:
-      (symbolp 'foo) is nil, test-lisp-safe-atoms.l).
-    - intern (x 38) is ivm.c's only (SOFT_HEAP): ivm-lisp.asm, the 6502
-      JIT (a build fails: "short branch out of range"), arm.
+    Done (2026-12-09): blob flags (BLOB_SAFE); the host, the 6502 JIT
+    (zsim) and arm (t's car / cdr: cmp #1, b.ls nil); the 6502's
+    $00-$04 0s (zp04, CSP $06); the data at 0 mod 4 (6502 image, host
+    SOFT_BASE 8); intern prin1 readline (x 38..40) in ivm.c
+    (ivm-lisp-safe.c) and ivm-lib.asm.
+
+    - arm: symbols. A symbol's car cdr are 2 bytes (the compiler's
+      static ones), arm's words 8: (car 'foo) reads 8, intern's links
+      don't fit. Waits for the cell size (2 vs 8). prin1 readline: in
+      ivm-lib-arm.asm.
+    - arm: its words are 64 bit: no wrap at 15 bits ((+ 32767 1) is
+      32768, test-lisp-safe.l).
+    - the 6502 VMs (ivm-vm.asm ivm-fixed.asm, ivm.c on cc65): x 38..40,
+      their data at 0 mod 4, $00-$04 0s.
+    - the Atmos: readline's echo (BS: back, space, back) not tried on
+      the machine yet.
+    - a quoted list in a quoted list: '(f 'a) is an error (D has no ').
     - type tests in an if / cond: a jump, not a value then ?G. consp
       has g (not a cons); : 00 oo numberpIF, : 01 oo symbolpIF (ivm_colon
       has the slots).
-    - print / prin1 / princ (x 39), readline (x 40): ivm.c's only too.
     - a defarray's size is tagged: twice the room (l.bnf SAFE notes).
     - quoted lists are consed at run time, each time: static conses
       need the data relocated (their car / cdr are addresses).
