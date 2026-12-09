@@ -5,8 +5,7 @@
 ; sensitive, |a b| and a\ b quote), intern finds it by name (or makes a
 ; new one). car: its value.
 ;
-; Fails (TODO.md, Lisp SAFE): arm, no intern (x 38) in its lib, and its
-; words are 8 bytes (a symbol's car cdr: 2).
+; Fails (TODO.md, Lisp SAFE): the 6502 VMs (./ivm), no x 38..40.
 
 ; a test's t / nil as 1 / 0 (prin1 of t: 0, it untags; TODO: print)
 (defun b (x) (prin1 (if x 1 0)))

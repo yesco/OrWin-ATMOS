@@ -814,6 +814,8 @@ int arm_host_image(uchar *blob, const char *outfile) {
   const uchar *code;
   word code_len, i, main_bc, hcall, hcon, hdata, ncall, v, w;
   word memsz, cidx, vec_bc[64], data_n, raw[256];
+  word sym_off[256], nsym = 0;   // SAFE: the static symbols' data offsets
+  unsigned sym_at[256];          // and where they go (RW offsets, xxx01)
   unsigned long img[256];
   unsigned at[256], ms, dw, bss, wide, k;
   uchar rel[256], seen0 = 0;
@@ -872,6 +874,22 @@ int arm_host_image(uchar *blob, const char *outfile) {
       wide += 8u * arm_an[v];
     } else if (rel[v] && raw[v] < bh->len)
       at[v] = ms + (unsigned)(raw[v] - hdata);
+
+  // SAFE: the static symbols (parse.c LISP ATOMS: car cdr 2 bytes, len,
+  // name; from the anchor at data offset 1, a cdr the next one's data
+  // offset) laid out again for 8 byte cells: car +0, cdr +8, len +16,
+  // name +17 (ivm-lib-arm.asm _opintern), each at 1 mod 8, linked. A
+  // const of one (an odd data offset): its new place
+  if (aj_safe && data_n > 5)
+    for (w = 1; w && w + 5u < data_n && nsym < 256; ) {
+      sym_off[nsym] = w;
+      sym_at[nsym++] = wide + 1;
+      wide += (1u + 17u + blob[hdata + w + 4] + 1u + 7u) & ~7u;
+      w = (word)(blob[hdata + w + 2] | blob[hdata + w + 3] << 8);
+    }
+  for (v = cidx; v < memsz; v++)
+    for (k = 0; rel[v] && k < nsym; k++)
+      if (raw[v] == hdata + sym_off[k]) at[v] = sym_at[k];
 
   // bss: walk its raw addresses up. A typed array: its new size, its
   // raw one skipped (2 n / n). A gap, or an untyped one: raw x4
@@ -963,6 +981,17 @@ int arm_host_image(uchar *blob, const char *outfile) {
       for (k = 0; k < arm_an[v] && raw[v] + 2u * k + 1 < bh->len; k++)
         arm_le(file + d + at[v] + 8u * k,
                blob[raw[v] + 2 * k] | blob[raw[v] + 2 * k + 1] << 8, 8);
+
+  // SAFE: the symbols (above): car, cdr the next one's address, len
+  // (the anchor's 128: linked), the name
+  for (k = 0; k < nsym; k++) {
+    uchar *y = file + d + sym_at[k];
+    const uchar *x = blob + hdata + sym_off[k];
+    arm_le(y, (unsigned long)(x[0] | x[1] << 8), 8);
+    if (k + 1 < nsym) arm_le(y + 8, ARM_DATA + d + sym_at[k + 1], 8);
+    y[16] = k ? x[4] : 128;
+    memcpy(y + 17, x + 5, (size_t)x[4] + 1);
+  }
 
   // its zeros at the end: not in the file (the loader zero fills, as bss)
   for (k = wide; k && !file[d + k - 1]; k--) ;

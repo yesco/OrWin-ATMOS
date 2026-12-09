@@ -1,5 +1,5 @@
 #!/bin/sh
-# Usage: ./mclisp [-6502 | -atmos | -v] [FOO.l ...] [FILE]
+# Usage: ./mclisp [-arm | -6502 | -atmos | -v] [FOO.l ...] [FILE]
 #   the MeteoriC Lisp REPL: repl.l
 #
 # Reads a line, evaluates each form in it, prints its value (a list goes
@@ -22,6 +22,8 @@
 # Where it runs:
 # - (none)  the host VM: mclisp.x, parse.x without VERBOSE, -q (the
 #           program's output only)
+# - -arm    the arm JIT's binary, TMP/mclisp.arm.x (jit-arm.x -Or,
+#           ivm-lib-arm.asm): native, the sieve 0.23 s (the host VM 4.2)
 # - -6502   the 6502 JIT's image on sim65 (ivm-jit.x, ivm-lib.asm)
 # - -atmos  writes TMP/mclisp.tap for the Oric Atmos (not run)
 # - -v      the host VM, its --- RUN / --- END ops= lines too (ptest)
@@ -33,6 +35,7 @@ target=host
 q=-q x=mclisp.x ops=
 case "$1" in
   -v)     q= x=mclisp-v.x ops=-DIVM_OPS; shift;;
+  -arm)   target=arm; shift;;
   -6502)  target=6502; shift;;
   -atmos) target=atmos; shift;;
 esac
@@ -92,7 +95,7 @@ if [ $target = host ]; then
   exec ./$x $q -DSAFE l.bnf TMP/mclisp.l
 fi
 
-# the 6502: parse.x -c (the .ivm), the JIT's image
+# the 6502, arm: parse.x -c (the .ivm), the JIT's image
 if stale parse.x $PARSE_SRC mclisp; then
   clang -DSYMS -DRUN -DVERBOSE -DIVM_OPS -O3 parse.c -o parse.x || exit 1
 fi
@@ -104,6 +107,21 @@ if stale ivm-lib-sim6502.bin ivm-lib.asm ivm-lisp.asm mklib; then
 fi
 ./parse.x -c -DSAFE l.bnf TMP/mclisp.l > TMP/mclisp.log 2>&1 ||
   { tail -20 TMP/mclisp.log; exit 1; }
+
+if [ $target = arm ]; then
+  if stale jit-arm.x $IVM_SRC mclisp; then
+    clang -DJIT -DHOSTSIM -O2 ivm.c -o jit-arm.x || exit 1
+  fi
+  if stale ivm-lib-arm.bin ivm-lib-arm.asm mklib; then
+    ./mklib arm >/dev/null || exit 1
+  fi
+  ./jit-arm.x -tarm -Or -oTMP/mclisp.arm.x TMP/mclisp.ivm > TMP/mclisp-jit.log 2>&1 ||
+    { tail -20 TMP/mclisp-jit.log; exit 1; }
+  if [ -n "$1" ]; then
+    exec TMP/mclisp.arm.x < "$1"
+  fi
+  exec TMP/mclisp.arm.x
+fi
 
 if [ $target = atmos ]; then
   ./ivm-jit.x -tatmos -oTMP/mclisp.tap TMP/mclisp.ivm | tail -1

@@ -73,10 +73,9 @@ NEXT ---- Lisp: SAFE, tagged values (2026-12-09) ---
     SOFT_BASE 8); intern prin1 readline (x 38..40) in ivm.c
     (ivm-lisp-safe.c) and ivm-lib.asm.
 
-    - arm: symbols. A symbol's car cdr are 2 bytes (the compiler's
-      static ones), arm's words 8: (car 'foo) reads 8, intern's links
-      don't fit. Waits for the cell size (2 vs 8). prin1 readline: in
-      ivm-lib-arm.asm.
+    - arm: symbols done (2026-12-09): the image lays the static ones out
+      for 8 byte cells (car +0 cdr +8 len +16 name +17), linked;
+      _opintern the same; symbol-name (:15) +17. ./mclisp -arm.
     - arm: its words are 64 bit: no wrap at 15 bits ((+ 32767 1) is
       32768, test-lisp-safe.l).
     - the 6502 VMs (ivm-vm.asm ivm-fixed.asm, ivm.c on cc65): x 38..40,

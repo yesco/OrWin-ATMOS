@@ -86,10 +86,12 @@
 #          as pc-O0, ops. Not one that is SAFE already (";; parse.x
 #          -DSAFE"), not test-big-*
 # Named tests only (./ptest NAME, not all), a .l, at the end:
-#   mclisp a .l in our Lisp REPL (./mclisp -v: repl.l on the host VM),
-#          interpreted: (setq *echo* nil), the test, (main). ops, as
-#          pc-O0's (the same program compiled): the tail says how many
-#          times its.  size: the .l
+#   mclisp a .l in our Lisp REPL, interpreted: repl.l JIT compiled for
+#          arm (./mclisp -arm), its input (setq *echo* nil), the test,
+#          (main). us: CPU, its start (an empty input's) less, the
+#          least of 3 runs, as sbcl-i ecl-i. The tail: how many
+#          times arm-Or's (the same program compiled). Not on arm: the
+#          host VM (./mclisp -v), ops, x pc-O0.  size: the .l
 #   sbcl-i ecl-i  NAME.cl.lisp interpreted: SBCL's sb-eval (evaluator
 #          mode :interpret), ECL's bytecodes (load of the source). us of
 #          (main), timed in it (not the start, not the load)
@@ -1072,25 +1074,64 @@ def cl_interp(name, t, res):
                 t + ".cl.lisp", o, "%s.%s.log" % (t, name)))
 
 
+mclisp_x = None  # the REPL's arm binary (./mclisp -arm), built once a run
+mclisp_0 = 0     # its start (codes, intern): CPU us, an empty input
+
+
+def cpu_us(x, inp, n):
+    """the least CPU time (user + sys, us) of n runs of x < inp"""
+    best = None
+    for _ in range(n):
+        b = resource.getrusage(resource.RUSAGE_CHILDREN)
+        with open(inp) as f:
+            subprocess.run([x], stdin=f, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=running())
+        a = resource.getrusage(resource.RUSAGE_CHILDREN)
+        us = round((a.ru_utime - b.ru_utime + a.ru_stime - b.ru_stime) * 1e6)
+        best = us if best is None else min(best, us)
+    return best
+
+
 def mclisp(t, res):
-    """mclisp: the .l in our REPL (./mclisp -v, repl.l interpreted on the
-    host VM): its input t.mclisp.in, (setq *echo* nil) (no prompt, no
-    values: the program's output), the test, (main). Its output after
-    the one prompt before that setq; ops, as pc-O0's"""
+    """mclisp: the .l in our REPL, interpreted: repl.l JIT compiled for
+    arm (./mclisp -arm: TMP/mclisp.arm.x, built once), its input
+    t.mclisp.in: (setq *echo* nil) (no prompt, no values: the program's
+    output), the test, (main). Its output after the one prompt before
+    that setq; us: CPU, the least of 3 runs less its start (an empty
+    input's), as sbcl-i ecl-i (not the start, not the load). Not on
+    arm: the host VM (./mclisp -v), ops"""
+    global mclisp_x, mclisp_0
     step(t, "mclisp")
     with open(t + ".mclisp.in", "w", encoding="latin-1") as f:
         f.write("(setq *echo* nil)\n" +
                 open(t + ".l", encoding="latin-1").read() + "\n(main)\n")
-    s = run(["bash", "-c", './mclisp -v "$0" < /dev/null', t + ".mclisp.in"],
-            t + ".mclisp.log", r"^--- RUN ---", running())
-    took["mclisp"] = ran_us
-    o = between(re.sub(r"(?<=[^\n])--- END acc=", "\n--- END acc=", s),
-                r"--- RUN ---", r"--- END acc=")
+    if ARM and mclisp_x is None:
+        run(["bash", "./mclisp", "-arm", "/dev/null"],
+            os.path.join(TMP, "mclisp-build.log"))
+        mclisp_x = os.path.join(TMP, "mclisp.arm.x")
+        with open(os.path.join(TMP, "mclisp-empty.in"), "w") as f:
+            f.write("(setq *echo* nil)\n")
+        mclisp_0 = cpu_us(mclisp_x, os.path.join(TMP, "mclisp-empty.in"), 5)
+    if ARM:
+        s = run(["bash", "-c", '"$0" < "$1"; echo; echo "--- MCLISP: exit $?"',
+                 mclisp_x, t + ".mclisp.in"], t + ".mclisp.log", None,
+                running())
+        took["mclisp"] = None
+        o = between("--- RUN\n" + s, r"--- RUN", r"--- MCLISP: exit")
+        us = (max(0, cpu_us(mclisp_x, t + ".mclisp.in", 3) - mclisp_0)
+              if o is not None and "TIMEOUT" not in s else None)
+    else:
+        s = run(["bash", "-c", './mclisp -v "$0" < /dev/null',
+                 t + ".mclisp.in"], t + ".mclisp.log", r"^--- RUN ---",
+                running())
+        took["mclisp"] = ran_us
+        o = between(re.sub(r"(?<=[^\n])--- END acc=", "\n--- END acc=", s),
+                    r"--- RUN ---", r"--- END acc=")
+        us = last_int(r"--- END acc=\d+ ops=(\d+)", s) if o else None
     if o and o[0].startswith("> "):
         o[0] = o[0][2:]
-    res.append(("mclisp", last_int(r"--- END acc=\d+ ops=(\d+)", s)
-                if o is not None else None, fsize(t + ".l"),
-                t + ".mclisp.in", o, t + ".mclisp.log"))
+    res.append(("mclisp", us, fsize(t + ".l"), t + ".mclisp.in", o,
+                t + ".mclisp.log"))
 
 
 # cl-prelude.lisp's own names (ML-SYS): a test's defun can't take them
@@ -1279,9 +1320,10 @@ def results(t, res, have_ivm):
         #   / the .ivm file (the VM it needs is not counted either)
         # - sbcl ecl: none (not from the .ivm)
         bbc = ""
-        pc_ops = next((c for n_, c, *_ in res if n_ == "pc-O0"), None)
-        if name == "mclisp" and cyc and pc_ops:
-            bbc = "%7.1f x pc-O0" % (cyc / pc_ops)
+        ref = "arm-Or" if ARM else "pc-O0"
+        ref_n = next((c for n_, c, *_ in res if n_ == ref), None)
+        if name == "mclisp" and cyc and ref_n:
+            bbc = "%7.1f x %s" % (cyc / ref_n, ref)
         elif name not in ("ivm", "asm", "fix", "pc-O0", "sbcl", "ecl",
                           "safe", "mclisp", "sbcl-i", "ecl-i") and size:
             hj = name in ("jit", "zit")
@@ -1294,8 +1336,9 @@ def results(t, res, have_ivm):
             row("norun", "" if host else "cyc", size, name, bbc)
         else:
             unit = ("ops" if (host and name == "ivm") or
-                    name in ("pc-O0", "safe", "mclisp") else
-                    "us" if name in NATIVE else "cyc")
+                    name in ("pc-O0", "safe") or
+                    (name == "mclisp" and not ARM) else
+                    "us" if name in NATIVE or name == "mclisp" else "cyc")
             num = "-" if cyc is None else "{:,}".format(cyc)
             row(num, unit, size, name, bbc + ("  " + st if st else ""))
             if st and st != "TODO":

@@ -4,8 +4,7 @@
 ;
 ; nil is 0, the number: it prints as 0, in a list too.
 ;
-; Fails (TODO.md, Lisp SAFE): arm, no print / intern (x 39 / 38) in its
-; lib.
+; Fails (TODO.md, Lisp SAFE): the 6502 VMs (./ivm), no x 38..40.
 
 (defun main ()
   (print '(a 1 (B c) nil t tree 32767))   ; (a 1 (B c) 0 t tree 32767)

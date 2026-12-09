@@ -62,6 +62,7 @@
 	.global _opmalloc, _opfree, _opmemset, _opmemset_adr
 	.global _opmove, _opstrlen, _opstrcmp, _opstrncmp, _opmemcmp
 	.global _oplength, _opmember, _opassoc, _opequal
+	.global _opintern, _opprin1, _opreadline
 	.global _opstrchr, _opmemchr, _opstrcpy, _opstrncpy, _opwrite
 
 	.text
@@ -641,10 +642,69 @@ _opequal:
 	ret
 
 
+// _opintern: X0 the name (a string), X1 the anchor -> X0 the symbol
+// (x0-x4 x8-x12 only: -Or's slots are in the others)
+// named so, a new one if none (right after the anchor), nil: no memory.
+//
+// A symbol here: car +0, cdr +8 (8 bytes each, as a cons), len +16 (0
+// .. 127), its name +17, 0 terminated; its address xxx01. The image
+// (ivm-image.c) lays the static ones out so, linked: the anchor's cdr
+// the first (its len 128)
+_opintern:
+	stp	x29, x30, [sp, #-32]!
+	stp	x0, x1, [sp, #16]
+	// n: the name's length
+	mov	x2, x0
+1:	ldrb	w3, [x2], #1
+	cbnz	w3, 1b
+	sub	x2, x2, x0
+	sub	x2, x2, #1
+
+	// each symbol after the anchor: the same len, the same name?
+	ldr	x4, [x1, #8]
+2:	cbz	x4, 5f
+	ldrb	w3, [x4, #16]
+	cmp	x3, x2
+	b.ne	4f
+	add	x10, x4, #17
+	mov	x11, x0
+3:	ldrb	w8, [x10], #1
+	ldrb	w9, [x11], #1
+	cmp	w8, w9
+	b.ne	4f
+	cbnz	w8, 3b
+	mov	x0, x4
+	b	9f
+4:	ldr	x4, [x4, #8]
+	b	2b
+
+	// new: n + 32 bytes (_opmalloc's x4: its words), at 1 mod 8
+5:	cmp	x2, #127
+	b.hi	8f
+	mov	x12, x2
+	add	x0, x2, #35
+	lsr	x0, x0, #2
+	bl	_opmalloc
+	cbz	x0, 9f
+	add	x0, x0, #1
+	strb	w12, [x0, #16]
+	ldp	x11, x1, [sp, #16]
+	add	x10, x0, #17
+6:	ldrb	w8, [x11], #1
+	strb	w8, [x10], #1
+	cbnz	w8, 6b
+	ldr	x3, [x1, #8]
+	str	x3, [x0, #8]
+	str	x0, [x1, #8]
+9:	ldp	x29, x30, [sp], #32
+	ret
+8:	mov	x0, #0
+	b	9b
+
 // _opprin1: X0 a tagged value (l.bnf SAFE), printed. X0 kept
 // - a number (bit 0 clear): X0 >> 1
 // - t (1): t
-// - a symbol (xx01): its name at +5
+// - a symbol (xx01): its name at +17 (_opintern)
 // - a list: (a b c), (a . b): a cell kept on the stack, a car by
 //   recursion
 _opprin1:
@@ -670,7 +730,7 @@ _opprin1v:
 2:	and	x1, x0, #3
 	cmp	x1, #1
 	b.ne	3f
-	add	x0, x0, #5
+	add	x0, x0, #17
 	bl	_opputs
 	b	9f
 

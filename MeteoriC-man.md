@@ -1,62 +1,3 @@
-[`./mclisp`](mclisp) is a Lisp REPL written in it:
-[`read.l`](read.l) (the reader) and [`repl.l`](repl.l) (eval and
-apply, McCarthy's LISP 1.5 page as its header).
-
-    $ ./mclisp
-    > (defun fac (n) (if (= n 0) 1 (* n (fac (- n 1)))))
-    fac
-    > (fac 7)
-    5040
-
-- Special forms: quote if lambda (closures) defun define defvar
-  defconstant defarray cond progn let let* setq setf incf decf while
-  dotimes dolist when unless and or list.
-- Primitives: car cdr cons atom eq null not + - * / mod < > <= >= =
-  /= 1+ 1- zerop numberp symbolp consp cadr cddr caar rplaca rplacd
-  length assoc member equal aref print princ prin1 terpri nl putchar
-  putz puts putn putnl getchar exit. `(oblist)`: all the symbols.
-- A list goes on over lines; `'c'` is a char's code; `"text"` reads as
-  its address, a number (no strings yet): print princ show it as text,
-  putz puts any number.
-- `./mclisp FILE`: FILE's lines as the input. A program, then its run:
-
-      (cat test-byte-sieve-array.l; echo '(main)') | ./mclisp
-
-  (the sieve: 4 s on the host VM, 27 s on sim65)
-- No GC: each closure call conses its bindings, (fib 15) runs out of
-  the host's 32K heap. A loop of primitives conses nothing.
-- Test: `./mclisp test-repl.in | diff - test-repl.out` (`-6502` too).
-
-**Compiled in:** `./mclisp foo.l bar.l` compiles foo.l and bar.l
-into the REPL (-DSAFE): each `defun` is callable from the prompt, at
-compiled speed; only the user facing level is interpreted. Their
-`main` is `(main)`.
-
-    $ ./mclisp test-fun-recurse.l
-    > (fib 15)
-    610
-    > (define sq (lambda (x) (* x x)))
-    sq
-    > (sq (fib 10))
-    3025
-
-The sieve: `echo '(main)' | ./mclisp test-byte-sieve-array.l` 0.17 s
-(interpreted 4.2 s), on sim65 2.5 s (27 s). How: ./mclisp writes
-TMP/mclisp-bind.l, `binds` gives each function's symbol a code (30200
-+ i), `callc` calls function j (up to 4 args). A name in foo.l that
-read.l / repl.l use too is an error (pos line mem ev ...). Test:
-`./mclisp test-fun-recurse.l test-repl-compiled.in | diff -
-test-repl-compiled.out`.
-
-**ptest:** a .l test's `mclisp` row is it in the REPL, interpreted
-(ops, and how many times pc-O0's: test-fun-recurse.l 94x). A named
-test (`./ptest NAME`) also gets a `safe` row: compiled -DSAFE (fib:
-+5% ops).
-
-`./mclisp -6502` runs the same on the 6502 (the JIT's image on sim65),
-`./mclisp -atmos` writes `TMP/mclisp.tap` for the Oric (22K: not run).
-
-
 # MeteoriC-65 C Manual
 
 <!-- toc -->
@@ -1977,23 +1918,72 @@ xxx11   a cons
 - Not in SAFE: `:char` variables (words), shifts by a variable.
 
 **NOTE:** intern, print and readline (`x 38..40`): the host VM
-(`./lc`) and the 6502 JIT (ivm-lib.asm). arm: print and readline,
-not symbols yet (its words are 8 bytes, a symbol's car cdr 2). Not in
+(`./lc`), the 6502 JIT (ivm-lib.asm) and arm (ivm-lib-arm.asm: its
+symbols car cdr 8 bytes, len +16, name +17, laid out by the image). Not in
 the 6502 VMs yet (TODO.md, Lisp SAFE).
 
 [`./mclisp`](mclisp) is a Lisp REPL written in it:
 [`read.l`](read.l) (the reader) and [`repl.l`](repl.l) (eval and
-apply, McCarthy's LISP 1.5 page as its header): quote cond if lambda
-(closures) define, the primitives.
+apply, McCarthy's LISP 1.5 page as its header).
 
     $ ./mclisp
-    > (define fac (lambda (n) (if (= n 0) 1 (* n (fac (- n 1))))))
+    > (defun fac (n) (if (= n 0) 1 (* n (fac (- n 1)))))
     fac
     > (fac 7)
     5040
 
-`./mclisp -6502` runs the same on the 6502 (the JIT's image on sim65),
-`./mclisp -atmos` writes `TMP/mclisp.tap` for the Oric.
+- Special forms: quote if lambda (closures) defun define defvar
+  defconstant defarray cond progn let let* setq setf incf decf while
+  dotimes dolist when unless and or list.
+- Primitives: car cdr cons atom eq null not + - * / mod < > <= >= =
+  /= 1+ 1- zerop numberp symbolp consp cadr cddr caar rplaca rplacd
+  length assoc member equal aref print princ prin1 terpri nl putchar
+  putz puts putn putnl getchar exit. `(oblist)`: all the symbols.
+- A list goes on over lines; `'c'` is a char's code; `"text"` reads as
+  its address, a number (no strings yet): print princ show it as text,
+  putz puts any number.
+- `./mclisp FILE`: FILE's lines as the input. A program, then its run:
+
+      (cat test-byte-sieve-array.l; echo '(main)') | ./mclisp
+
+  (the sieve: 4 s on the host VM, 27 s on sim65)
+- No GC: each closure call conses its bindings, (fib 15) runs out of
+  the host's 32K heap. A loop of primitives conses nothing.
+- Test: `./mclisp test-repl.in | diff - test-repl.out` (`-6502` too).
+
+**Compiled in:** `./mclisp foo.l bar.l` compiles foo.l and bar.l
+into the REPL (-DSAFE): each `defun` is callable from the prompt, at
+compiled speed; only the user facing level is interpreted. Their
+`main` is `(main)`.
+
+    $ ./mclisp test-fun-recurse.l
+    > (fib 15)
+    610
+    > (define sq (lambda (x) (* x x)))
+    sq
+    > (sq (fib 10))
+    3025
+
+The sieve: `echo '(main)' | ./mclisp test-byte-sieve-array.l` 0.17 s
+(interpreted 4.2 s), on sim65 2.5 s (27 s). How: ./mclisp writes
+TMP/mclisp-bind.l, `binds` gives each function's symbol a code (30200
++ i), `callc` calls function j (up to 4 args). A name in foo.l that
+read.l / repl.l use too is an error (pos line mem ev ...). Test:
+`./mclisp test-fun-recurse.l test-repl-compiled.in | diff -
+test-repl-compiled.out`.
+
+Where it runs: `./mclisp` the host VM; `-arm` repl.l JIT compiled for
+arm (the sieve interpreted: 0.23 s, the host VM 4.2 s); `-6502` the
+6502 JIT's image on sim65 (27 s); `-atmos` writes `TMP/mclisp.tap` for
+the Oric (22K: not run).
+
+**ptest:** a named .l test (`./ptest NAME`) ends with its
+interpreted rows: `mclisp` (our REPL, JIT compiled for arm; CPU us
+less its start, and how many times arm-Or's), `sbcl-i` (SBCL's
+sb-eval), `ecl-i` (ECL's bytecodes); and `safe`: compiled -DSAFE (fib
++5% ops, the sieve 2.2x). The sieve (test-byte-sieve-array.l):
+mclisp 227 ms, ecl-i 193 ms, sbcl-i 7.0 s; arm-Or (compiled) 1.2 ms.
+
 
 
 ### Errors
