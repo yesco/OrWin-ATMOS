@@ -36,7 +36,8 @@
 # (R, T in f itself).
 #
 # Nested functions: a defun in a defun (seen in the rest of its body, as
-# Scheme's define), (flet ((f (x) ..)) body..) (one function), (lambda
+# Scheme's define), (flet ((f (x) ..) (g ..)) body..) and labels (each
+# function sees itself and the ones before it, not yet a later one), (lambda
 # (x) ..) and #'(lambda ..) (its vector, as #'name). Static,
 # no closures: the outer function's variables are its slots, read and
 # set in place. Not re-entrant: the outer one may not run again while
@@ -50,6 +51,7 @@
 #   B body (tail)  R tail expr  U tail forms  r tail else  C tail cond
 #   E expr (ACC)  S simple (slot, no code)  b body  e else  c cond
 #   L M O Q: list forms   Z call args   v let bindings   l list
+#   F flet labels functions
 #   a + , m u -, x *, d /, p mod, k logand, o logior, w logxor,
 #   h <<, j >>, f <, g >, i <=, s >=, z =, n and, q or
 
@@ -157,15 +159,20 @@ S='()\#0000|#'\h\i\v|\d|\s|\a\i|nil\#0000|t\#0001
 # call arguments
 Z=)\e|$E\l\<
 
+# flet labels: its functions, each a nested one (as defun): it sees
+# itself and the ones before it
+F=)|(\`(\`m\f\{($A)\r$B\}\z[X]\`c\`)\<
+
 # - Control (a user function first: its name is never taken for a form)
 L=\h\i$Z[\v]
 |funcall #'\h\i$Z[\v]
 |funcall $S$Z[e\n\1]
 # a nested function: \`( \`) nest / unnest function, \`m \`c its code
 # marked, cut: it goes in before the outer one's (\`i in P). The form is
-# nil. flet: one function, seen in its body
+# nil. flet labels: the functions (F), seen in the body
 |defun \`(\`m\f\{($A)\r$B\}\z[X]\`c\`)[0]
-|flet\{((\`(\`m\f\{($A)\r$B\}\z[X]\`c\`))$b\}[]
+|flet\{($F$b\}[]
+|labels\{($F$b\}[]
 |if $E[?G\x]$E[_\x\w\y]$e[\y]
 |cond $c
 |when $E[?G\x]$b[_\x\w\y0\y]

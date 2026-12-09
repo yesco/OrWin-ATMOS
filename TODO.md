@@ -19,7 +19,16 @@ NEXT ---- Lisp: static lexical functions (2026-12-08) ---
     mark, \`c cut, \`i insert (parse.c code_mark code_cut code_insert).
     Done (2026-12-09): lambda, #'(lambda ..), a function's name alone as
     its value (l.bnf S; test-lisp-lambda.l, ";; cl" lines for sbcl/ecl).
-    Next: labels (several functions, each sees the others), closures.
+    Done (2026-12-09): flet / labels with several functions (l.bnf F):
+    each sees itself and the ones before it (test-lisp-labels.l).
+    Next: a later one in labels (mutual recursion), closures. It needs:
+    - its name declared before the bodies (a forward declaration: the
+      vector, the frame; its params, locals later)
+    - R of a function not compiled yet: its frame size (R's fsz) isn't
+      known, patch it at its \z
+    - the 6502 JIT: a JSR to a later function (one pass now: "call vec
+      before definition"), patch it when its entry is known
+    - APPLY of a running function (above): e saves it as R does
 
 ---- Lisp: a non-last form is parsed twice ---
     B=)[Q]|$R)|$E\w\< tries every form as the tail one ($R), and when no
