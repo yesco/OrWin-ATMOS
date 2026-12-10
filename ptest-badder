@@ -1,0 +1,217 @@
+#!/usr/bin/env python3
+"""List tests comparing zsim vs oscar and arm-Or vs clang.s (same run).
+
+  ./ptest-cross.py [FILE]          default: ptest.out, or stdin if piped
+  ./ptest-cross.py -q             only the test names
+  ./ptest-cross.py -s 5 -b 32     only |slower| >5% or |bigger| >32 B
+  ./ptest-cross.py --losses       only when we are bigger or slower
+  ./ptest-cross.py --wins         only when we are smaller or faster
+  ./ptest-cross.py --no-color     plain text
+
+Colors (when stdout is a TTY):
+  red    = our value when worse (zsim / arm-Or)
+  green  = our value when better
+  yellow = their value when they beat us
+  cyan   = bigger / smaller / slower / faster labels
+"""
+import re, sys, os
+from collections import defaultdict, Counter
+
+RES = re.compile(
+    r"^= +(?:(?P<cyc>[\d,]+|norun|-)"
+    r"(?: +(?P<unit>cycles|cyc|ops|native|us))? +"
+    r"\( *(?P<size>\d+|\?) (?:bytes|B)[^)]*\)"
+    r"|- FAILED) +- (?P<be>[\w.-]+) +- (?P<test>\S+)"
+)
+
+PAIRS = [("zsim", "oscar"), ("arm-Or", "clang.s")]
+
+RED    = "\033[1;31m"
+GREEN  = "\033[1;32m"
+YELLOW = "\033[1;33m"
+CYAN   = "\033[1;36m"
+BOLD   = "\033[1m"
+RESET  = "\033[0m"
+
+def use_color(force=None):
+    if force is False:
+        return False
+    if force is True:
+        return True
+    if os.environ.get("NO_COLOR"):
+        return False
+    return sys.stdout.isatty()
+
+def c(text, color, on):
+    return f"{color}{text}{RESET}" if on else text
+
+def parse(line):
+    m = RES.match(line.rstrip("\n"))
+    if not m:
+        return None
+    r = m.groupdict()
+    r["line"] = line.rstrip("\n")
+    r["failed"] = r["cyc"] is None
+    r["cyc"] = (int(r["cyc"].replace(",", ""))
+                if r["cyc"] and r["cyc"][0].isdigit() else None)
+    r["size"] = int(r["size"]) if r["size"] and r["size"].isdigit() else None
+    return r
+
+def color_line(line, *, size_us=None, cyc_us=None, size_them=None, cyc_them=None, on=True):
+    """size_us/cyc_us: 'bad' | 'good' | None  — color OUR side numbers.
+       size_them/cyc_them: 'bad' (they beat us → yellow) | None
+    """
+    if not on:
+        return line
+    out = line
+    if cyc_us in ("bad", "good") or cyc_them == "bad":
+        col = RED if cyc_us == "bad" else (GREEN if cyc_us == "good" else None)
+        # first number after '= ' is always the cycle/us field on our or their line
+        def paint(m, col=col, them=(cyc_them == "bad" and cyc_us is None)):
+            use = YELLOW if them else col
+            if not use:
+                return m.group(0)
+            return m.group(1) + c(m.group(2), use, True) + m.group(3)
+        out = re.sub(
+            r"(= +)([\d,]+)( +(?:cycles|cyc|ops|native|us))",
+            paint,
+            out,
+            count=1,
+        )
+    if size_us in ("bad", "good") or size_them == "bad":
+        col = RED if size_us == "bad" else (GREEN if size_us == "good" else None)
+        def paint(m, col=col, them=(size_them == "bad" and size_us is None)):
+            use = YELLOW if them else col
+            if not use:
+                return m.group(0)
+            return m.group(1) + c(m.group(2), use, True) + m.group(3)
+        out = re.sub(
+            r"(\( *)(\d+)( (?:bytes|B))",
+            paint,
+            out,
+            count=1,
+        )
+    return out
+
+def main():
+    slower_pct, bigger_b = 0.0, 0
+    quiet, color_force = False, None
+    mode = "all"  # all | losses | wins
+    args = []
+    a = sys.argv[1:]
+    while a:
+        x = a.pop(0)
+        if x == "-s":
+            slower_pct = float(a.pop(0))
+        elif x == "-b":
+            bigger_b = int(a.pop(0))
+        elif x == "-q":
+            quiet = True
+        elif x == "--no-color":
+            color_force = False
+        elif x == "--color":
+            color_force = True
+        elif x == "--losses":
+            mode = "losses"
+        elif x == "--wins":
+            mode = "wins"
+        elif x in ("-h", "--help"):
+            print(__doc__)
+            return 0
+        else:
+            args.append(x)
+
+    on = use_color(color_force)
+
+    if args:
+        lines = open(args[0]).read().splitlines()
+    elif not sys.stdin.isatty():
+        lines = sys.stdin.read().splitlines()
+    else:
+        lines = open("ptest.out").read().splitlines()
+
+    by = defaultdict(dict)
+    for line in lines:
+        r = parse(line)
+        if r:
+            by[r["test"]][r["be"]] = r
+
+    hits, tally = [], Counter()
+    for test, be in sorted(by.items()):
+        for us, them in PAIRS:
+            w, b = be.get(us), be.get(them)
+            if not w or not b or w["failed"] or b["failed"]:
+                continue
+            reasons = []
+            # size_us: how WE compare on size; size_them for highlighting their line
+            size_us = cyc_us = None
+            size_them = cyc_them = None  # 'bad' means they beat us → yellow
+
+            if w["size"] is not None and b["size"] is not None:
+                d = w["size"] - b["size"]
+                if d > bigger_b:
+                    reasons.append(("bigger", "%+d B (%d > %d)" % (d, w["size"], b["size"])))
+                    tally[(us, them, "bigger")] += 1
+                    size_us, size_them = "bad", "bad"
+                elif d < -bigger_b:
+                    reasons.append(("smaller", "%+d B (%d < %d)" % (d, w["size"], b["size"])))
+                    tally[(us, them, "smaller")] += 1
+                    size_us = "good"
+
+            if w["cyc"] is not None and b["cyc"] is not None and b["cyc"] > 0:
+                pct = 100.0 * (w["cyc"] - b["cyc"]) / b["cyc"]
+                unit = (w.get("unit") or b.get("unit") or "").strip()
+                if pct > slower_pct:
+                    reasons.append(("slower", "%+.1f%% (%s %s > %s)" % (
+                        pct, unit, f"{w['cyc']:,}", f"{b['cyc']:,}")))
+                    tally[(us, them, "slower")] += 1
+                    cyc_us, cyc_them = "bad", "bad"
+                elif pct < -slower_pct:
+                    reasons.append(("faster", "%+.1f%% (%s %s < %s)" % (
+                        pct, unit, f"{w['cyc']:,}", f"{b['cyc']:,}")))
+                    tally[(us, them, "faster")] += 1
+                    cyc_us = "good"
+
+            if not reasons:
+                continue
+            kinds = {r[0] for r in reasons}
+            is_loss = bool(kinds & {"bigger", "slower"})
+            is_win = bool(kinds & {"smaller", "faster"})
+            if mode == "losses" and not is_loss:
+                continue
+            if mode == "wins" and not is_win:
+                continue
+            hits.append((test, us, them, reasons, w, b,
+                         size_us, cyc_us, size_them, cyc_them))
+
+    if quiet:
+        for test, *_ in hits:
+            print(test)
+        return 0
+
+    print(c("pairs:", BOLD, on), "zsim vs oscar, arm-Or vs clang.s")
+    print("thresholds: |slower| > %.1f%%  |size| > %d B   mode: %s" % (
+        slower_pct, bigger_b, mode))
+    print("%d cases\n" % len(hits))
+
+    for test, us, them, reasons, w, b, size_us, cyc_us, size_them, cyc_them in hits:
+        print(c("==", BOLD, on), c(test, BOLD, on))
+        parts = []
+        for kind, detail in reasons:
+            parts.append("%s %s" % (c(kind, CYAN, on), detail))
+        arrow = ">" if any(k in ("bigger", "slower") for k, _ in reasons) else "<"
+        # mixed: show both directions in the header as "us vs them"
+        print("  %s vs %s: %s" % (us, them, ", ".join(parts)))
+        print("   ", color_line(w["line"], size_us=size_us, cyc_us=cyc_us, on=on))
+        print("   ", color_line(b["line"], size_them=size_them, cyc_them=cyc_them, on=on))
+        print()
+
+    print(c("summary:", BOLD, on))
+    order = ("bigger", "slower", "smaller", "faster")
+    for (u, t, kind), n in sorted(tally.items(), key=lambda x: (x[0][0], x[0][1], order.index(x[0][2]) if x[0][2] in order else 99)):
+        kind_c = c(kind, CYAN, on)
+        print("  %s vs %s %s: %d" % (u, t, kind_c, n))
+    return 0
+
+if __name__ == "__main__":
+    sys.exit(main())

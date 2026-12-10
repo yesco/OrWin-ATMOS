@@ -61,9 +61,48 @@ NEXT ---- GC (2026-12-10) ---
     - sbcl's way: value cells for a captured variable that's set (which
       ones: compile time), a closure its vector + its cells, no swap
 
-NEXT? ---- char* array --- 
-    FIX: char* a[]= {"ab","cd"} is now a compile error.
-    (see further down!)
+NEXT --- Reclaim vectors - done, allow temporary more vectors till compile
+
+    What it frees: the slots are reclaimed in the output image, not during
+    compilation. Calls are still encoded as 0xC0|vec in the bytecode
+    buffer while compiling, so a source file still can't declare more than
+    63 functions, even if most get dropped. Raising that limit would need
+    a wider internal call encoding. I can look at that next if it's what
+    you're hitting.
+
+    How it works (in ivm-gen.c, only with -O, so nothing changes in the
+    cc65 ./parse build):
+
+    • It rewrites every place a vector number appears in the code:
+      plain calls (0xC0|v), both R forms, and T. It also renumbers the
+      per-function tables, the function symbols, main_vec and
+      recurse_vec.
+
+    • It runs in two steps in build_blob:
+
+      ◦ First it only counts the survivors, because the call table has
+        to be sized before the constants are written. The loader's
+        relocation pass reads straight from the vectors into the
+        strings.
+
+      ◦ The actual renumbering happens after gen_pack, which still
+        needs the dead functions' frames to pack correctly.
+
+    • The tail proxy (recurse_vec) is always kept. It has no code, so
+      gen_drop_unused never marks it live. Losing it broke
+      test-call-nested and test-pascal in my first try.
+
+    • Programs where a function number can sit inside a constant (#'f,
+      apply, closures, i.e. the Lisp side) are left as they are today.
+
+    • Smaller changes: frame_sz moved into ivm-gen.c so it gets
+      renumbered along with the other tables, and parse-syms.c skips
+      the dropped functions.
+
+    NEXT? ---- char* array --- 
+	FIX: char* a[]= {"ab","cd"} is now a compile error.
+	(see further down!)
+
 
 NEXT ---- Lisp: static lexical functions (2026-12-08) ---
     A defun inside a defun (flet / labels, then lambda): static, no
