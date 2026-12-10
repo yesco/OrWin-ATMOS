@@ -1,6 +1,37 @@
 # OrWIN-ATMOS
 
 
+NEXT ---- GC on the 6502 VMs (2026-12-10) ---
+    The target is ivm.sim, ivm-asm, ivm-fix (cc65), not the host: the
+    host's soft heap is for debugging. Today ivm-gc.c builds only with
+    SOFT_HEAP, so the 6502 VMs have no GC and no statistics: an out of
+    memory there is just "[IVM] out of memory: what", exit 255.
+
+    The port (GC-DESIGN.md has the design):
+    - ivm-gc.c by cc65 too, gated on IVM_LISP + IVM_GC (on by default,
+      -DIVM_NO_GC off), not SOFT_HEAP. Its byte access is IVM_MEM[a]
+      (0 on cc65): GB / gw are real memory already
+    - its region: one block from cc65's heap at load (the largest,
+      256 aligned): pages down from its top, objects up from its
+      bottom, as the soft heap. soft_top / soft_pg / SOFT_HEAP_MAX
+      become gc_lo / gc_hi variables
+    - roots, by name: mem[] (frames, registers, globals, consts), the
+      image's data (the static symbols' values), ACC (zp.acc; the asm
+      VMs' ivm_acc), R's records, region_owner
+    - R records: malloc today, they compete with the GC's block (leave
+      room, or take them from the GC as raw objects)
+    - measure: cc65 CODE size (ptest's sizes), ~1.5-2 KB guessed; if
+      too much, the statistics (mark + count) first, the sweep after
+    - compare: test-big-man-or-boy.l, not SAFE, -O: its report on the
+      host (2026-12-10) to match on the 6502:
+        conses 1080 in 18 pages, 375 live, 658 garbage
+        objects 697 (11849 words), 282 live, 415 garbage
+        out of memory: a closure block
+    Then: ivm-gc.c's objects to the new layout (GC-DESIGN.md: element
+    0 at p, the type at p - 1, fixes the odd soft_top), the 6502 JIT's
+    _opcons pages (ivm-lib.asm) to the same page layout.
+
+
 NEXT ---- GC (2026-12-10) ---
     A real GC, a generic cons and a symbol / heap array object. Then a
     closure's two allocations (its block, its cell) are its objects:

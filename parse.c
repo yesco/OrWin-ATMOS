@@ -2216,6 +2216,9 @@ static uchar match_ident_decl(void) {
     } else
       slot = alloc_slot();
     set_decl_type(sym_add(id_buf, SYM_VAR, slot));
+    #ifdef SYMS
+      if (scope_depth && !static_decl) syms[nsym - 1].func = last_func_vec;
+    #endif
   }
   record_capture(MAKE_CAP(slot, cur_type));
 
@@ -4632,8 +4635,13 @@ again:
 
         #ifdef VERBOSE
           if (verbose >= 1)
-            for (i = 0; i < nvector; i++)
-              eprintf("  frame V%02x fp=%u\n", i, frame_base[i]);
+            for (i = 0; i < nvector; i++) {
+              eprintf("  frame V%02x fp=%2u", i, frame_base[i]);
+              #if defined(SYMS) && defined(IVM_OPT)
+                frame_line((uchar)i);
+              #endif
+              eprintf("\n");
+            }
         #endif
 
         // Nevm installs consts (reversed pool) + host soft_heap from data

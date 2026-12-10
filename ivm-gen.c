@@ -621,6 +621,9 @@ typedef struct {
   // FUNC: parameter count is frame_nparams[vector], their slots follow
   // from frame_base[] (func_begin / param_add / params_end / arg_slot)
 
+#ifdef SYMS
+  uchar func;          // a local: its function (vector), 0xff none (-v)
+#endif
 } Symbol;
 
 Symbol *syms;          // grows on demand
@@ -667,6 +670,9 @@ Symbol *sym_add(const char *name, SymbolType type, uchar address) {
   s->scope = scope_depth;
   s->pidx = 0;
   s->nelem = 0;
+#ifdef SYMS
+  s->func = 0xff;
+#endif
 
   return s;
 }
@@ -2251,10 +2257,103 @@ static void gen_fneed(void) {
   #undef SHARES
 }
 
+#ifdef SYMS
+// the -v frame line's counts, each frame's cells as gen_pack maps them
+// ([base, end) less the globals, less a proxy's band unless the frame
+// holds it: fexcl). Noted after gen_pack, before the remap (the symbols'
+// slots still the bump's):
+//   frame_slots   all its cells: header, params, locals, temps, a proxy
+//   frame_locals  the cells of its own locals (a let's, reused by the
+//                 next: one cell), wherever they are
+//   frame_lout    of them outside its cells: in a nested function's
+//                 (its frame after the inner one's: gen_pack's band)
+//   frame_lin     its cells an outer function's locals hold
+//   frame_proxy   its cells a proxy's band holds (fexcl)
+// Its temps: the rest, frame_line
+//   frame_inpx    its header in a proxy's band (made at its base: the
+//                 frame then the proxy's cells, none of its own)
+uchar frame_slots[MAX_VECTORS], frame_locals[MAX_VECTORS];
+uchar frame_lout[MAX_VECTORS], frame_lin[MAX_VECTORS];
+uchar frame_proxy[MAX_VECTORS], frame_inpx[MAX_VECTORS];
+
+// bit s of m: a slot of a local of function v (0xff: of any function),
+// alive or out of scope (sym_dead)
+static void frame_local_bits(uchar *m, uchar v) {
+  word i;
+  Symbol *y;
+
+  memset(m, 0, 32);
+  for (i = 0; i < nsym + nsym_dead; i++) {
+    y = i < nsym ? &syms[i] : &sym_dead[i - nsym];
+    if (y->type == SYM_VAR && y->func != 0xff && !y->nelem &&
+        (v == 0xff || y->func == v))
+      m[y->address >> 3] |= (uchar)(1 << (y->address & 7));
+  }
+}
+
+#define FBIT(m, s) ((m)[(s) >> 3] & (1 << ((s) & 7)))
+
+static void frame_slots_note(void) {
+  uchar v, b, e, hdr, any[32], own[32];
+  word s;
+
+  frame_local_bits(any, 0xff);
+  for (v = 0; v < nvector; v++) {
+    frame_slots[v] = frame_locals[v] = frame_proxy[v] = 0;
+    frame_lout[v] = frame_lin[v] = frame_inpx[v] = 0;
+    if (IS_PROXY(v)) { frame_slots[v] = 4 + MAX_PARAMS; continue; }
+    frame_local_bits(own, v);
+    b = frame_base[v];
+    e = frame_end(v);
+    hdr = (uchar)(3 + (frame_nparams[v] ? frame_nparams[v] : 1));
+    if (e < b + hdr && in_proxy(b)) {   // its header the proxy's cells
+      frame_inpx[v] = 1;
+      frame_slots[v] = hdr;
+      continue;
+    }
+
+    // its own locals, in its cells or not
+    for (s = 0; s < 256; s++)
+      if (FBIT(own, s)) {
+        frame_locals[v]++;
+        if (s < b || s >= e || IS_GLOB(s)) frame_lout[v]++;
+      }
+
+    // its cells
+    for (s = b; s < e; s++) {
+      if (IS_GLOB(s)) continue;
+      if (s - b < hdr) ;                // the header, params: its own
+      else if (in_proxy(s)) {
+        if (!fexcl[v]) continue;
+        frame_proxy[v]++;
+      } else if (FBIT(any, s) && !FBIT(own, s))
+        frame_lin[v]++;
+      frame_slots[v]++;
+    }
+  }
+}
+#endif
+
 // -O: [registers][globals][frames packed by call graph]
 // Fills map[] for the variable slots, returns the first free slot (consts).
+// proxy v's bit (gen_pack's inner, placed): 1 the tail one, 2 apply's
+#define PROXY_BIT(v) ((v) == apply_vec ? 2 : 1)
+
+// pack_band: frame (or proxy) v its own exclusive band from top, at the
+// same offsets (an R save copies the span): the new top. A proxy in a
+// frame (inner): mapped with it, nothing here
+static uchar pack_band(uchar *map, uchar v, uchar top, uchar inner) {
+  uchar s, b = frame_base[v], e = frame_end(v);
+
+  if (IS_PROXY(v) && (inner & PROXY_BIT(v))) return top;
+  for (s = b; s < e; s++)
+    if (!IS_GLOB(s)) map[s] = (uchar)(top + s - b);
+  return (uchar)(top + e - b);
+}
+
 static uchar gen_pack(uchar *map) {
-  uchar s, v, f0, b, e, top, k, p;
+  uchar s, v, f0, b, e, top, k, p, w;
+  uchar placed = 0;     // bit k: proxy k placed (after its frame)
   uchar inner = 0;      // bit k: proxy k (tail, apply) is in a frame's cells
 
   // a proxy made inside a frame stays in its cells: that frame never
@@ -2309,18 +2408,29 @@ static uchar gen_pack(uchar *map) {
     if (!IS_GLOB(s) && !in_proxy(s)) map[s] = top++;
 
   // tail proxy, straddled frames (fexcl): private cells, each its own
-  // exclusive band (see above)
-  for (v = 0; v < nvector; v++)
-    if ((recurse_vec != 0xff && v == recurse_vec) || (fexcl[v] && func_live[v])) {
-      // a proxy in a frame: mapped with it
-      if (IS_PROXY(v) && (inner & (v == apply_vec ? 2 : 1)))
+  // exclusive band (see above). The frames first, the proxies last
+  // (k 1): stored to, loaded by the VM, never by a load op, so they
+  // leave slots 0..31 (the 1 byte loads, <nn>) to the frames.
+  // But a proxy made at a frame's end follows that frame: the frame's
+  // temps can be the proxy's cells (freed before it was made), and an R
+  // save's size (counted at its call, before) reaches into them
+  for (k = 0; k < 2; k++)
+    for (v = 0; v < nvector; v++) {
+      if (!(recurse_vec != 0xff && v == recurse_vec) && !(fexcl[v] && func_live[v]))
         continue;
-      b = frame_base[v];
+      if (IS_PROXY(v) ? !k || (placed & PROXY_BIT(v)) : k)
+        continue;
+      top = pack_band(map, v, top, inner);
+      if (k) continue;
       e = frame_end(v);
-      // at the same offsets (an R save copies the span)
-      for (s = b; s < e; s++)
-        if (!IS_GLOB(s)) map[s] = top + s - b;
-      top = (uchar)(top + e - b);
+      for (w = 0; w < 2; w++) {
+        p = w ? apply_vec : recurse_vec;
+        if (p != 0xff && frame_base[p] == e && !(placed & PROXY_BIT(p)) &&
+            (p == recurse_vec || (fexcl[p] && func_live[p]))) {
+          top = pack_band(map, p, top, inner);
+          placed |= PROXY_BIT(p);
+        }
+      }
     }
 
   return top;
@@ -2473,6 +2583,9 @@ uchar *build_blob(int *out_len) {
     // vars: -O closes the gaps (gen_pack), consts right after (no gap)
 #ifdef IVM_OPT
     constidx = optimize ? gen_pack(map) : next_slot;
+  #ifdef SYMS
+    frame_slots_note();                 // after gen_pack: its fexcl
+  #endif
 #else
     constidx = next_slot;
 #endif

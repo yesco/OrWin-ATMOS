@@ -671,6 +671,27 @@ void ivm_free(ivmvar p) {
  
 #endif
 
+// IVM_GC: cons pages + a mark-sweep GC (ivm-gc.c, see its header). On
+// by default, -DIVM_NO_GC: off. The host's soft heap only, for now
+#if defined(IVM_LISP) && defined(SOFT_HEAP) && !defined(IVM_NO_GC)
+  #define GC_ON
+  #include "ivm-gc.c"
+#endif
+
+// ivm_nomem: out of memory, a hard stop, exit 255: the heap's statistics
+// first (GC_ON: gc_report), then what ran out
+//   what  conses, a closure block, an R record
+//   a, d  the values in flight (roots too)
+static void ivm_nomem(const char *what, word a, word d) {
+  #ifdef GC_ON
+    gc_report(a, d);
+  #else
+    (void)a; (void)d;
+  #endif
+  printf("\n[IVM] out of memory: %s\n", what);
+  exit(255);
+}
+
 
 #ifdef IVM_LISP
 
@@ -685,24 +706,14 @@ uchar  consleft = 0;
 // a region's block it holds now (closures, see clo_call), by its vf
 static ivmvar region_owner[256];
 
-// the host: cons pages + a mark-sweep GC (ivm-gc.c, see its header)
-#if defined(SOFT_HEAP) && !defined(IVM_NO_GC)
-  #define GC_ON
-  #include "ivm-gc.c"
-#endif
-
-// out of conses: a hard stop, exit 255 (no going on with nil for a cell)
-static void ivm_nocons(void) {
-  printf("\n[IVM] out of conses\n");
-  exit(255);
-}
-
 #ifdef GC_ON
 
+// a SAFE image: a collection first (gc_cons); still none, or the GC
+// off: the stop (ivm_nomem)
 ivmvar ivm_cons(ivmvar a, ivmvar d) {
   ivmvar c = gc_cons(a, d);
 
-  if (!c) ivm_nocons();
+  if (!c) ivm_nomem("conses", a, d);
   return c;
 }
 
@@ -713,7 +724,7 @@ ivmvar ivm_cons(ivmvar a, ivmvar d) {
   if (!consleft) {
     // allocate a block
     lastcons = ivm_zalloc(CONSBLOCKSIZE);
-    if (!lastcons) ivm_nocons();
+    if (!lastcons) ivm_nomem("conses", a, d);
     lastcons += CONSBLOCKSIZE;
     // mis-align for cons ...11
     while((lastcons & 0b11) != 0b11) lastcons--;
@@ -1464,13 +1475,13 @@ static void gc_roots(void) {
 #endif
 
 // recurse_new — push a record for R vec nn fsz: vec's frame at nfp,
-// the proxy's at pfp. 0: out of memory (said).
+// the proxy's at pfp. Out of memory: it stops (ivm_nomem).
 static ivm_rframe *recurse_new(uchar nfp, uchar nn, uchar fsz) {
   ivm_rframe *rf;
   uchar n = nn > 1 ? nn - 1 : 0;
 
   rf = (ivm_rframe *)malloc(sizeof(ivm_rframe) + (fsz + n) * sizeof(word));
-  if (!rf) { printf("\n[IVM] R: out of memory\n"); return 0; }
+  if (!rf) ivm_nomem("an R record", 0, 0);
   rf->dest = nfp;
   rf->size = fsz;
   rf->nn = nn;
@@ -1614,7 +1625,7 @@ static ivmvar clo_block(uchar n) {
 // Above any vector (CLO_MAXVEC): the host's soft heap starts lower
 static ivmvar clo_make(uchar id, word d, ivmvar vec) {
   uchar vf = (uchar)d, base, n;
-  ivmvar b = id == XY_CLOCOPY ? 0 : region_owner[vf], c;
+  ivmvar b = id == XY_CLOCOPY ? 0 : region_owner[vf];
 
   #ifdef SOFT_HEAP
     if (soft_top <= CLO_MAXVEC) soft_top = CLO_MAXVEC + 1;
@@ -1622,24 +1633,12 @@ static ivmvar clo_make(uchar id, word d, ivmvar vec) {
   if (!b) {
     region_at(d, &base, &n);
     b = clo_block(n);
-    if (!b) {
-      #ifdef SOFT_HEAP
-        ivm_bad = 1;                    // out of heap: stop (badptr)
-      #endif
-      return 0;
-    }
+    if (!b) ivm_nomem("a closure block", vec, 0);
     *LISP_PTR(b) = d;
     if (id == XY_CLOCOPY) region_io(b, base, n, 1);
     else region_owner[vf] = b;
   }
-  c = ivm_cons(vec, b);                    // b in flight: a GC root
-  if (!c) {
-    #ifdef SOFT_HEAP
-      ivm_bad = 1;
-    #endif
-    return 0;
-  }
-  return c;
+  return ivm_cons(vec, b);                 // b in flight: a GC root
 }
 
 // y 42 n f, y 43 n d (XY_APPLY, XY_RCALL): 0 a bad closure
@@ -2176,13 +2175,12 @@ void clo_op(void) {
     b = id == XY_CLOCOPY ? 0 : region_owner[d & 0xff];
     if (!b) {
       slice_at(d, &base, &sz);
-      if (!(b = clo_block(sz))) { ivm_acc = 0; return; }
+      if (!(b = clo_block(sz))) ivm_nomem("a closure block", ivm_acc, 0);
       *LISP_PTR(b) = d;
       if (id == XY_CLOCOPY) slice_io(b, base, sz, 1);
       else region_owner[d & 0xff] = b;
     }
-    if (!(c = ivm_cons(ivm_acc, b))) { ivm_acc = 0; return; }
-    ivm_acc = c;
+    ivm_acc = ivm_cons(ivm_acc, b);       // no room: it stops
     return;
   }
 
