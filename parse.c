@@ -2193,7 +2193,11 @@ static uchar match_ident(void) {
 }
 
 // \+ — read and declare ident into current scope; result = new slot
-static uchar match_ident_decl(void) {
+// \`+ — the same, but a name known in any scope is used as it is
+//   (sql.bnf: a column / select name, made untyped when first seen)
+//
+//   any  1: \`+ (any scope), 0: \+ (the current one)
+static uchar match_ident_decl(uchar any) {
   uchar slot;
   word i;
   uchar is_reg = pending_register;
@@ -2201,7 +2205,7 @@ static uchar match_ident_decl(void) {
   pending_register = 0;
   if (!read_ident()) return 0;
 
-  i = sym_find(id_buf, SYM_VAR, 1);
+  i = sym_find(id_buf, SYM_VAR, !any);
   if (i != SYM_NONE)
     slot = syms[i].address;
   else {
@@ -3624,6 +3628,12 @@ int run() {
     else if (c == HIBIT('`') && a[1] == '@') { ok = match_anchor(); adv = 2; }
   #endif
 
+  // \`+: \i if the name is known, else \+ (see match_ident_decl)
+  else if (c == HIBIT('`') && a[1] == '+') {
+    ok = match_ident_decl(1);
+    adv = 2;
+  }
+
   // \`: a number / 'c' for an initializer (\,): no const slot
   else if (c == HIBIT('`')) {
     ia_raw = 1;
@@ -3727,7 +3737,7 @@ int run() {
     ok = match_ident();
     if (ok) call_save(a);
   }
-  else if (c == HIBIT('+')) ok = match_ident_decl();
+  else if (c == HIBIT('+')) ok = match_ident_decl(0);
   else if (c == HIDIR('f')) {
     uchar n = 0, fix = a[1] == ':';
     while (isalnum(a[1 + fix + n]) || a[1 + fix + n] == '_') n++;
