@@ -366,3 +366,51 @@ flet's functions are called directly by name inside their outer one
    direct call (b -> a), or SAVE of S at the apply (in a)?
 3. One op with a mode byte for all of them, or keep T / R and the
    1 byte call apart (as drafted)?
+
+
+## Calls past 64: the 0xFF prefix (2026-12-10)
+
+The problem: vectors are given out at declaration, MAX_VECTORS 64, the
+call is 0xC0|vec (6 bits). -O drops the unreached functions
+(gen_drop_unused) and gen_vec_compact (patch, not merged yet)
+renumbers the live ones and removes their table entries and X stubs,
+but only in the image: while compiling, 64 is still the limit. So a
+library can't be compiled in and stripped when unused.
+
+The plan: like the slots (picked late: hot ones into 0..31 after
+gen_pack), a call is compiled long and shrunk in the final format.
+
+- while compiling every call is `0xFF vec`, vec the extended slot
+  operand: a byte < 0xF0 is the vec, 0xF0..0xFF: low nibble is the
+  hi byte, a lo byte follows (4096). One decoder for both
+- gen_vec_compact already visits every call and squeezes: it renumbers
+  and shrinks there, `0xFF v` -> `0xC0|new`, DEL the prefix. Only
+  deletes, which gen_squeeze does; no inserts
+- order (build_blob): drop -> count the live (sizes the call table,
+  before the consts: the loader's reloc walk runs on into them) ->
+  gen_pack + slot remap -> gen_vec_compact (renumber, shrink) ->
+  gen_optimize. The peephole only sees final calls
+- numbered by call sites: the most called get the 63 short codes
+- final format: 0xC0..0xFE short (vec 0..62), 0xFF long. 0xFF is no
+  longer vec 63. 6502: fail if more than 63 live, unless the asm VM
+  gets the long op (vec*2 in Y: 128 vectors at most). arm64 VM and
+  JIT: the long op, bigger
+- one helper, call_vec(a): the vec of a call or none, for everything
+  before compaction that looks at calls (fold_call/pe, purity,
+  gen_drop_unused, gen_pack's reach/fneed, CSE's kill at a call,
+  about 28 0xC0 tests now). ivm_oplen knows the prefix
+- R, T, e, f, closures get full byte operands (prefixed ops) when
+  reimplemented: compaction rewrites those too
+- #'f: a vector in the const pool. A flag per const (like
+  const_is_reloc) marks it, compaction remaps it. Then nothing bails
+  (today: fn_taken, apply, closures leave the vectors as they are)
+- per-vector tables (vectors, frame_base, fneed, fouter, ...: ~10)
+  can't be 4096 fixed arrays on cc65: dynamic, grown at declaration
+
+Cheaper, also on cc65, no image change: a vector given at the first
+call or reference, not the declaration. Never named functions take
+none; called only from dead code still do. func_begin sets
+frame_base[vec] at the definition: entry and frame wait on the symbol.
+
+Mostly lisp gets this big; arm should go bigger. The main reason:
+libraries compiled in, stripped when unused.
