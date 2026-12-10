@@ -80,6 +80,9 @@ uint16_t vectors[MAX_VECTORS];
 
 uchar frame_base[MAX_VECTORS];
 uchar frame_nparams[MAX_VECTORS]; // parameters of function v (set by params_end)
+#ifdef SYMS
+uchar frame_sz[MAX_VECTORS];      // .sym: frame size noted at alloc time
+#endif
 uchar nvector;
 
 // recurse_vec — the shared tail-call proxy vector.
@@ -1431,6 +1434,135 @@ static void gen_drop_unused(void) {
   gen_squeeze();
 }
 
+// gen_vec_compact - renumber the live vectors 0..n-1, drop the dead ones.
+//
+// After gen_drop_unused: a dead function still has its vector (a word in
+// the blob's call table, a byte in its fp table) and an X stub. Vectors
+// are scarce (MAX_VECTORS, a call is 0xC0|vec: 6 bits), so they go.
+//
+// Rewrites every vector operand in the code:
+// - 0xC0|vec      a call
+// - R vec nn fsz  the save
+// - R vec|0x80    the call (|0xC0 too)
+// - T nn vec      a self-tail call
+//
+// Then the per-vector tables, the FUNC symbols (a dead one: 0xff) and
+// main_vec / recurse_vec. The order of the live ones is kept.
+//
+//   doit  0: only count, 1: renumber
+//
+// Returns: the vectors there will be (nvector when it can't be done).
+//
+// Two calls in build_blob:
+// - doit 0, before the blob's call table is sized (it must sit right
+//   before the consts: the loader's reloc walk runs on into them)
+// - doit 1, after gen_pack: it needs the dead ones' frames to pack
+//
+// Not done when a vector may sit in a constant (not an operand we can
+// find): #'f (fn_taken), the apply proxy, closures (x 41 44, y 42 43),
+// e f. Nothing changes then: the dead ones keep their slots and stubs.
+static uchar gen_vec_compact(uchar doit) {
+  uchar map[MAX_VECTORS];
+  uchar v, k, n = 0, *a;
+  word pc, w, nb, t;
+  word i;
+  Symbol *s;
+
+  // live: reached (gen_drop_unused), or the tail proxy (no code: never
+  // reached, but T R stage their args on it)
+  #define VLIVE(v) (func_live[v] || (v) == recurse_vec)
+
+  // anything to do
+  for (v = 0; v < nvector; v++)
+    if (VLIVE(v)) n++;
+  if (n == nvector) return n;
+
+  // vectors as values: leave them
+  if (apply_vec != 0xff) return nvector;
+  for (v = 0; v < nvector; v++)
+    if (fn_taken[v]) return nvector;
+  for (pc = 0; pc < (word)bin_ptr; pc += w) {
+    a = bin + pc;
+    if (!(w = ivm_oplen(a))) return nvector;
+    if (*a == 'e' || *a == 'f') return nvector;
+    if (*a == 'x' && (a[1] == XY_CLOSURE || a[1] == XY_CLOCOPY)) return nvector;
+    if (*a == 'y' && (a[1] == XY_APPLY || a[1] == XY_RCALL)) return nvector;
+  }
+  if (!doit) return n;
+
+  // old -> new, in order
+  for (n = v = 0; v < nvector; v++)
+    map[v] = VLIVE(v) ? n++ : 0xff;
+
+  // the code's vector operands
+  for (pc = 0; pc < (word)bin_ptr; pc += w) {
+    a = bin + pc;
+    w = ivm_oplen(a);
+    if (*a >= 0xC0)
+      *a = (uchar)(0xC0 | map[*a & 0x3f]);
+    else if (*a == 'R' && (a[1] & 0x80))
+      a[1] = (uchar)((a[1] & 0xC0) | map[a[1] & 0x3f]);
+    else if (*a == 'R')
+      a[1] = map[a[1]];
+    else if (*a == 'T')
+      a[2] = map[a[2]];
+  }
+
+  // kept bytes: jump targets, live entries, main
+  nb = (word)((bin_ptr >> 3) + 1);
+  gen_tgt = (uchar *)calloc(nb, 2);
+  if (!gen_tgt) IVM_GEN_FAIL("out of memory (vec compact)");
+  gen_del = gen_tgt + nb;
+  for (pc = 0; pc < (word)bin_ptr; pc += w) {
+    a = bin + pc;
+    w = ivm_oplen(a);
+    t = ivm_jump(a, pc);
+    if (t < (word)bin_ptr) SETBIT(gen_tgt, t);
+  }
+  for (v = 0; v < nvector; v++)
+    if (VLIVE(v) && vectors[v] != 0xFFFF) SETBIT(gen_tgt, vectors[v]);
+  SETBIT(gen_tgt, main_offset);
+
+  // the dead ones' X stubs: unreachable now
+  // (an empty dead body shares a live entry: kept above)
+  for (v = 0; v < nvector; v++) {
+    t = vectors[v];
+    if (VLIVE(v) || t == 0xFFFF) continue;
+    if (bin[t] == 'X' && !BIT(gen_tgt, t)) DEL(t);
+  }
+
+  // the tables: map[v] <= v, so in place, upwards
+  for (v = 0; v < nvector; v++) {
+    if ((k = map[v]) == 0xff) continue;
+    vectors[k] = vectors[v];
+    frame_base[k] = frame_base[v];
+    frame_nparams[k] = frame_nparams[v];
+    fneed[k] = fneed[v];
+    fexcl[k] = fexcl[v];
+    fouter[k] = fouter[v] == 0xff ? 0xff : map[fouter[v]];
+    fregend[k] = fregend[v];
+    func_live[k] = 1;
+#ifdef SYMS
+    frame_sz[k] = frame_sz[v];
+#endif
+  }
+
+  // the names
+  for (i = 0; i < nsym; i++) {
+    s = &syms[i];
+    if (s->type == SYM_FUNC && s->address < nvector)
+      s->address = map[s->address];
+  }
+  if (main_vec != 0xff) main_vec = map[main_vec];
+  if (recurse_vec != 0xff) recurse_vec = map[recurse_vec];
+  cur_func = 0xff;
+  nvector = n;
+
+  gen_squeeze();
+  return n;
+  #undef VLIVE
+}
+
 // -O, last: a load then d (cdr) -> D xx, one op for the VMs to
 // dispatch, not two. Last: a load still there after the other patterns
 // is one nothing else wanted, the value only in its slot.
@@ -2230,14 +2362,35 @@ uchar *build_blob(int *out_len) {
   uchar *body, *p;
   word zero = 0;
   unsigned need;
-  uchar nv, entry_vec;
+  uchar nv, nl, entry_vec;
   int i;
   word v;
   uchar has0;
   uchar tramp[2];
   
+  // common subexpressions, array swaps (before the slot remap: also
+  // without -O)
+#ifdef IVM_CSE
+  if (gen_deadload()) gen_squeeze();
+  else free(gen_tgt);
+  if (gen_swap()) gen_squeeze();
+  else free(gen_tgt);
+#endif
+
+  // Drop unreachable functions before packing frames: gen_pack reads
+  // func_live[] so dead frames free their slots. Also shrinks bin[].
+#ifdef IVM_OPT
+  if (optimize) gen_drop_unused();
+  if (optimize) { if (gen_field()) gen_squeeze(); else free(gen_tgt); }
+#endif
+
+  // the vectors in the blob: -O, the live ones (renumbered after gen_pack)
+  nv = nl = nvector;
+#ifdef IVM_OPT
+  if (optimize) nv = nl = gen_vec_compact(0);
+#endif
+
   // Pascal program body has main_offset but no FUNC vector — add one for _start
-  nv = nvector;
   if (main_vec == (uchar)0xff && nv < (uchar)MAX_VECTORS)
     nv = (uchar)(nv + 1);
 
@@ -2266,22 +2419,6 @@ uchar *build_blob(int *out_len) {
   for (i = 0; i < (int)nconst; i++)
     if (!const_is_reloc[i] && const_pool[i] == 0) { has0 = 1; break; }
   if (!has0) add_const(0);
-
-  // common subexpressions, array swaps (before the slot remap: also
-  // without -O)
-#ifdef IVM_CSE
-  if (gen_deadload()) gen_squeeze();
-  else free(gen_tgt);
-  if (gen_swap()) gen_squeeze();
-  else free(gen_tgt);
-#endif
-
-  // Drop unreachable functions before packing frames: gen_pack reads
-  // func_live[] so dead frames free their slots. Also shrinks bin[].
-#ifdef IVM_OPT
-  if (optimize) gen_drop_unused();
-  if (optimize) { if (gen_field()) gen_squeeze(); else free(gen_tgt); }
-#endif
 
   // Pack const image at h.con: [string data-offs...][0000][other ints].
   // Map old slot -> new slot; rewrite only real slot *operands* in bin[]
@@ -2426,6 +2563,12 @@ uchar *build_blob(int *out_len) {
 
     free(map);
   }
+
+  // -O: the dead functions' vectors go (nv counted them out already)
+#ifdef IVM_OPT
+  if (optimize && gen_vec_compact(1) != nl)
+    IVM_GEN_FAIL("vector count changed (vec compact)");
+#endif
 
   // -O: before frame bases / code / vectors are copied into the blob
 #ifdef IVM_OPT
