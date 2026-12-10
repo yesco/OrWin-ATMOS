@@ -762,6 +762,47 @@ uchar ivm_safe;
   #define CHKLCONS(c) ((void)0)
 #endif
 
+// IVMLIB_LISP: intern prin1 readline (x 38..40) on the cc65 VMs:
+// ivm-lib.asm's, linked by ./ivm ./ivm-asm ./ivm-fix
+#if defined(__CC65__) && defined(IVM_LISP) && !defined(JIT) && !defined(NOIVM)
+  #define IVMLIB_LISP
+
+// ivm-lib.asm: _ivmlib_xlisp calls one, intern's malloc bumps down
+// [heap .. heapend[ (its floor: heap's page)
+extern uchar  ivmlib_xid;
+extern ivmvar ivmlib_xarg;
+extern word   ivmlib_heap, ivmlib_heapend;
+extern ivmvar __fastcall__ ivmlib_xlisp(ivmvar l);
+
+// intern's block, a new one when full
+#define LIB_HEAP 1024
+
+// ivm_lisplib: x 38..40, ivm-lib.asm's routine (as ivm-lisp-safe.c's)
+//   id  XY_INTERN, XY_PRIN1, XY_READLINE
+//   a   mem[a]: the symbols' anchor / unused / the buffer
+//   l   ACC: the name / the value / the buffer's size
+//
+// Returns: the new ACC (intern: nil, no memory)
+ivmvar ivm_lisplib(uchar id, ivmvar a, ivmvar l) {
+  ivmvar r;
+  word b;
+
+  ivmlib_xid = id - XY_INTERN;
+  ivmlib_xarg = a;
+
+  // intern's nil: no room, a new block and again
+  while (!(r = ivmlib_xlisp(l)) && id == XY_INTERN) {
+    if (!(b = (word)malloc(LIB_HEAP))) break;
+
+    // + 0xff: the first page all in it (only heap's page counts).
+    // Its top even, as malloc's blocks
+    ivmlib_heap = b + 0xff;
+    ivmlib_heapend = (b + LIB_HEAP) & ~1;
+  }
+  return r;
+}
+#endif
+
 #if !defined(IVMASM) && !defined(FIXED)
 
 // ivm_nth: (nth n l), (nthcdr n l): n cdrs (past the end: nil), nth its car
@@ -820,6 +861,10 @@ ivmvar ivm_lisp(uchar id, ivmvar a, ivmvar l) {
       return lisp_intern(IVM_MEM, a, l, ivm_zalloc);
     case XY_PRIN1: lisp_prin1(IVM_MEM, l); return l;
     case XY_READLINE: return lisp_readline(IVM_MEM, a, l);
+  #endif
+  #ifdef IVMLIB_LISP
+    case XY_INTERN: case XY_PRIN1: case XY_READLINE:
+      return ivm_lisplib(id, a, l);
   #endif
   }
 

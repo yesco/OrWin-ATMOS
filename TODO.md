@@ -123,10 +123,10 @@ NEXT ---- Lisp: SAFE, tagged values (2026-12-09) ---
       _opintern the same; symbol-name (:15) +17. ./mclisp -arm.
     - arm: its words are 64 bit: no wrap at 15 bits ((+ 32767 1) is
       32768, test-lisp-safe.l).
-    - the 6502 VMs (ivm-vm.asm ivm-fixed.asm, ivm.c on cc65): x 38..40
-      (ivm.c: under SOFT_HEAP && !__CC65__, needs a real alloc there).
-      Their data at 0 mod 4: load_blob (2026-12-09). $00-$05: not in
-      cc65's zp (sim6502.cfg). test-lisp-safe-atoms print eval fail.
+    - the 6502 VMs: x 38..40 done (2026-12-10): ivm.c ivm_lisplib calls
+      ivm-lib.asm's (_ivmlib_xlisp), linked into ./ivm ./ivm-asm
+      ./ivm-fix (--asm-define IVM_VM: cc65's zero page). +3.6 KB each:
+      the whole lib links (one module).
     - the Atmos: readline's echo (BS: back, space, back) not tried on
       the machine yet.
     - a quoted list in a quoted list: '(f 'a) is an error (D has no ').
@@ -240,6 +240,21 @@ NEXT ---- Lisp: repl.l (./mclisp), the interpreter (2026-12-09) ---
     - ./mclisp FOO.l: callc 4 args at most; FOO.l's globals (defvar)
       not seen by the REPL; its names clash with read.l / repl.l's
       (prefix those?); the slots: 193 + 56 consts of 254 with fib fac.
+
+---- VM sizes - minimize (2026-12-10) ---
+    The cc65 VMs link all of ivm-lib.asm for x 38..40 (intern prin1
+    readline): +3.6 KB each (ld65 takes a module whole).
+
+      ivm.sim        24,595 -> 28,317
+      ivm-asm.sim    21,260 -> 24,844
+      ivm-fixed.sim  21,004 -> 24,844
+
+    They need only cut 4's intern prin1 (pr_one, malloc, memset), cut
+    5's readline getchar, cut 1's putchar puts, putnum. Ideas:
+    - IVM_VM: assemble only those (.ifndef IVM_VM around the rest)
+    - ivm-lib as an ar65 library, a module per unit (mklib's units):
+      ld65 takes only what is referenced
+    - the VMs use the lib's mul div mod putnum too (now ivm.c's C)
 
 ---- Lisp SAFE: car / cdr of no pointer is nil (2026-12-09) ---
     A word with its low bit 0 (nil, a number) is no pointer: its car /
