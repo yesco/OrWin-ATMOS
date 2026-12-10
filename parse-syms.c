@@ -17,6 +17,42 @@ static uchar frame_size(uchar v) {
   return sz;
 }
 
+#ifdef IVM_OPT
+// frame_line: the rest of frame v's -v line: its locals' and temps'
+// cells, all its cells (the header too: ret val prev ACC), then its
+// function / params:
+//   locals=0 tmps=1 slots=5  fib/1
+// A temp: a cell not the header, a param, a local (frame_slots_note).
+// After the name, when there are:
+//   (in the tail proxy's cells)  its header and params are (no cells of
+//            its own: the proxy was made at its base)
+//   (n locals in nested)  n of its locals in a nested function's cells
+//   proxy=n  n cells the tail / apply proxy's band (in the frame: fexcl)
+//   outer=n  n cells an outer function's locals (its frame after a
+//            nested one's: gen_pack's band)
+static void frame_line(uchar v) {
+  word i;
+  uchar np = frame_nparams[v], hdr = (uchar)(3 + (np ? np : 1));
+  uchar inside = (uchar)(frame_locals[v] - frame_lout[v]);
+  const char *name;
+
+  if (IS_PROXY(v)) {
+    eprintf("  locals=0 tmps=0 slots=%u  %s", (unsigned)frame_slots[v],
+            v == recurse_vec ? "(the tail proxy)" : "(the apply proxy)");
+    return;
+  }
+  name = (i = sym_func(v)) != SYM_NONE ? syms[i].name : "?";
+  eprintf("  locals=%u tmps=%d slots=%u  %s/%u", (unsigned)frame_locals[v],
+    (int)frame_slots[v] - hdr - inside - frame_proxy[v] - frame_lin[v],
+    (unsigned)frame_slots[v], *name ? name : "(lambda)", (unsigned)np);
+  if (frame_inpx[v]) eprintf(" (in the tail proxy's cells)");
+  if (frame_lout[v])
+    eprintf(" (%u locals in nested)", (unsigned)frame_lout[v]);
+  if (frame_proxy[v]) eprintf(" proxy=%u", (unsigned)frame_proxy[v]);
+  if (frame_lin[v]) eprintf(" outer=%u", (unsigned)frame_lin[v]);
+}
+#endif
+
 // "c" "w*", an array "c[100]"
 static void sym_type_str(Symbol *s, char *buf) {
   buf[0] = (char)(s->vtype ? s->vtype : 'w');
@@ -78,6 +114,7 @@ static void sym_open(const char *path) {
   memset(sym_r, 0, sizeof(sym_r));
   memset(sym_w, 0, sizeof(sym_w));
   memset(frame_sz, 0, sizeof(frame_sz));
+  nsym_dead = 0;                         // a compile again: not twice
 
   if (sym_fp) fclose(sym_fp);            // (a compile again)
   sym_fp = fopen(out, "w");
