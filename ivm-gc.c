@@ -290,8 +290,9 @@ static void gc_sweep(void) {
   }
 }
 
-// collect. a, d: the values in flight (a cons's arguments), roots too
-static void gc_collect(word a, word d) {
+// mark all that's reachable. a, d: the values in flight (a cons's
+// arguments), roots too
+static void gc_mark(word a, word d) {
   word before;
 
   gc_depth = 0;
@@ -306,6 +307,11 @@ static void gc_collect(word a, word d) {
     gc_rescan();
     if (gc_nmarked == before) break;
   }
+}
+
+// collect. a, d: as gc_mark
+static void gc_collect(word a, word d) {
+  gc_mark(a, d);
   gc_sweep();
   gc_cur = gc_first;
   gc_ncollect++;
@@ -315,6 +321,59 @@ static void gc_collect(word a, word d) {
       (unsigned)gc_ncollect, (unsigned)gc_nlive, (unsigned)gc_nfreed,
       (unsigned)((SOFT_HEAP_MAX - soft_pg) / GC_PAGE), (unsigned)soft_top);
   #endif
+}
+
+// gc_report: the heap's statistics, printed (out of memory). A mark, the
+// counts, the marks cleared: nothing freed, nothing changed.
+//   a, d   the values in flight, as gc_mark
+//
+// Not a SAFE image (the GC off): the values aren't tagged, a number can
+// look like a pointer, "live" is at most that many
+static void gc_report(word a, word d) {
+  word pg, p, cell, npg = 0;
+  unsigned long given = 0, live = 0, nfree = 0, fresh = 0;
+  unsigned long nobj = 0, olive = 0, ofree = 0, owords = 0;
+  uchar k, n;
+
+  gc_mark(a, d);
+
+  // the pages: handed out (bump), of them live (marked), on the free
+  // list (walked: a car GC_FREE can be a number, not a SAFE image)
+  for (pg = gc_first; pg; pg = (word)(GB(pg + GC_H_NEXT) << 8)) {
+    npg++;
+    n = GB(pg + GC_H_BUMP);
+    given += n;
+    fresh += GC_NCELL - n;
+    for (k = 0; k < n; k++)
+      if (GB(pg + GC_H_BITS + (k >> 3)) & (1 << (k & 7))) live++;
+    for (cell = GB(pg + GC_H_FREE); cell; cell = GB(pg + cell + 2))
+      nfree++;
+    memset(soft_heap + pg + GC_H_BITS, 0, 8);
+  }
+
+  // the objects: live (marked), free (on the free list), the rest garbage
+  for (p = gc_ohead; p; p = gw((word)(p - 5))) {
+    uchar t = GB(p - 1);
+
+    nobj++;
+    owords += GB(p - 3);
+    if (t & 0x80) { olive++; GB(p - 1) = (uchar)(t & 0x7F); }
+    else if (!(t & 0x0F)) ofree++;
+  }
+
+  printf("\n[GC] %s, %u collections\n",
+    gc_on ? "SAFE" : "not SAFE: the GC off, live at most",
+    (unsigned)gc_ncollect);
+  printf("[GC] conses:  %lu in %u pages: %lu handed out, %lu never\n",
+    (unsigned long)npg * GC_NCELL, (unsigned)npg, given, fresh);
+  printf("[GC]          handed out: %lu live, %lu garbage, %lu free\n",
+    live, given - live - nfree, nfree);
+  printf("[GC] objects: %lu (%lu words): %lu live, %lu garbage, %lu free\n",
+    nobj, owords, olive, nobj - olive - ofree, ofree);
+  printf("[GC] heap:    %u bytes: static %u, objects %u, pages %u, between %u\n",
+    (unsigned)SOFT_HEAP_MAX, (unsigned)gc_obj_lo,
+    (unsigned)(soft_top - gc_obj_lo), (unsigned)(SOFT_HEAP_MAX - soft_pg),
+    (unsigned)(soft_pg - soft_top));
 }
 
 // ---- allocation -----------------------------------------------------------

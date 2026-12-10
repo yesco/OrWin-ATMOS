@@ -289,9 +289,29 @@ answers it exactly.
 A cons with no room after a collection: the program stops, exit 255
 (DECIDED 2026-12-10). No going on with nil or a dummy cell.
 
+Before it stops, where there's a GC (ivm-gc.c, the host): the heap's
+statistics (gc_report): a mark, the counts, the marks cleared, nothing
+freed. A SAFE image after its collection; not a SAFE one (the GC off)
+at once: then "live" is at most (a number can look like a pointer).
+E.g. test-gc1.l, not SAFE:
+
+    [GC] not SAFE: the GC off, live at most, 0 collections
+    [GC] conses:  7620 in 127 pages: 7620 handed out, 0 never
+    [GC]          handed out: 21 live, 7599 garbage, 0 free
+    [GC] objects: 0 (0 words): 0 live, 0 garbage, 0 free
+    [GC] heap:    32768 bytes: static 60, objects 0, pages 32512, between 196
+
+    [IVM] out of conses
+
+- handed out: the cells given (a page's bump), never: not yet
+- free: on a page's free list (walked: in a not SAFE image a car can
+  be the free marker's number)
+- garbage: handed out, not live, not free: what a collection frees
+
 | where                               | what it does                                      |
 | ----------------------------------- | ------------------------------------------------- |
-| ivm.c ivm_cons (host, asm, fix VMs) | `[IVM] out of conses`, exit(255)                  |
+| ivm.c ivm_cons (host)               | the statistics, `[IVM] out of conses`, exit(255)  |
+| ivm.c ivm_cons (asm, fix VMs: cc65) | `[IVM] out of conses`, exit(255) (no GC there)    |
 | ivm-lib.asm _opcons (sim65)         | exit 255                                          |
 | ivm-lib.asm _opcons (Atmos)         | the dummy cell $0103 (no clean exit to BASIC yet) |
 | ivm-jit.c arm_cons                  | exit(255) when brk fails                          |
