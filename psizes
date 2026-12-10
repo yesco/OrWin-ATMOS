@@ -33,10 +33,13 @@ CACHE = ".sizes-cache"
 TARGETS = [
     ("parse.sim",   ["parse.c"],
      "cl65 -t sim6502 -Oirs -o parse.sim parse.c"),
+    # the VMs: + ivm-lib.asm (x 38..40), older commits without it
     ("ivm.sim",     ["ivm.c"],
-     "cl65 -Oirs {cfg} -t sim6502 -o ivm.sim ivm.c"),
+     "cl65 -Oirs {cfg} -t sim6502 -o ivm.sim ivm.c"
+     " --asm-define IVM_VM ivm-lib.asm"),
     ("ivm-asm.sim", ["ivm.c", "ivm-vm.asm"],
-     "cl65 -DIVMASM -Oirs {cfg} -t sim6502 -o ivm-asm.sim ivm-vm.asm ivm.c"),
+     "cl65 -DIVMASM -Oirs {cfg} -t sim6502 -o ivm-asm.sim ivm-vm.asm ivm.c"
+     " --asm-define IVM_VM ivm-lib.asm"),
     # as cafix: the lib first
     ("ivm-jit.sim", ["ivm.c"],
      "cl65 -DVERBOSE -DJIT -Oirs {cfg} -t sim6502 -o ivm-jit.sim {lib} ivm.c"),
@@ -110,6 +113,14 @@ def build1(src, name, need, cmd, progs):
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         f = os.path.join(d, name)
         ok = p.returncode == 0 and os.path.exists(f)
+        if not ok and name in ("ivm.sim", "ivm-asm.sim"):
+            # older commits: the VM alone (no x 38..40 from ivm-lib.asm)
+            alt = re.sub(r" (--asm-define IVM_VM )?ivm-lib\.asm$", "", cmd)
+            if os.path.exists(f): os.remove(f)
+            p = subprocess.run(alt.format(cfg=cfg, lib=lib), shell=True,
+                               cwd=d, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL)
+            ok = p.returncode == 0 and os.path.exists(f)
         if not ok and name == "ivm-jit.sim":
             # older commits: built with -DNOIVM, or by their own cafix (its
             # later steps may fail: the .sim is what counts)

@@ -41,10 +41,11 @@ IVMVAR  = 2                             ; sizeof(ivmvar)
 XY_LISP   = 32
 XY_NTHCDR = 33
 XY_LENGTH = 34
-XY_LAST   = 37                          ; equal
+XY_INTERN = 38                          ;; intern prin1 readline: in C
+XY_LAST   = 40                          ;; readline
 XY_CLOSURE = 41                         ;; closures: x 41 44, y 42 43 (ivm.c
 XY_CLOCOPY = 44                         ;; clo_op, in C as R's recurse_op)
-.import         _ivm_cons, _clo_op
+.import         _ivm_cons, _clo_op, _ivm_lisplib, pusha
 .endif
 
 FR_RET  = 0
@@ -1191,10 +1192,9 @@ op_x:
 
 ;;; x 34 a .. x 37 a: length member assoc equal (ivm-lisp.asm), LK = mem[a],
 ;;; AX = ACC. pnext: past a
-x_lib:  cmp     #XY_LAST+1
-        bcc     :+
-        jmp     op_bad
-:       sbc     #XY_LENGTH-1            ;; C 0: - 1 more
+x_lib:  cmp     #XY_INTERN
+        bcs     x_safe
+        sbc     #XY_LENGTH-1            ;; C 0: - 1 more
         asl     a
         tax
         lda     x_libv,x
@@ -1225,6 +1225,27 @@ x_timed:
         NEXT
 
 .ifdef IVM_LISP
+;;; x 38 a .. x 40 a: intern prin1 readline (l.bnf SAFE), in C: ivm.c
+;;; ivm_lisplib(id, mem[a], ACC), by ivm-lib.asm's. pnext: past a
+x_safe: cmp     #XY_LAST+1
+        bcs     x_bad
+        sty     savey
+        jsr     pusha                   ;; id (Y lost)
+        ldy     savey
+        iny
+        sty     savey
+        lda     (_ivm_ipc),y
+        tay
+        lda     MEM_LO_BASE,y
+        ldx     MEM_HI_BASE,y
+        jsr     pushax                  ;; mem[a]
+        lda     _ivm_acc
+        ldx     _ivm_acc+1
+        jsr     _ivm_lisplib
+        sta     _ivm_acc
+        stx     _ivm_acc+1
+        jmp     pnext
+
 .include "ivm-lisp.asm"
 .endif
 

@@ -4,8 +4,6 @@
 ; 'foo is a static symbol (one per name, its name as written: case
 ; sensitive, |a b| and a\ b quote), intern finds it by name (or makes a
 ; new one). car: its value.
-;
-; Fails (TODO.md, Lisp SAFE): the 6502 VMs (./ivm), no x 38..40.
 
 ; a test's t / nil as 1 / 0 (prin1 of t: 0, it untags; TODO: print)
 (defun b (x) (prin1 (if x 1 0)))

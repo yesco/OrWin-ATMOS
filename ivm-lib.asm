@@ -145,11 +145,13 @@
 ;;;   sim65's sizes; the Atmos only where it differs. From the listing
 ;;;   (2026-12-06), not kept up to date by anything: re-check.
 ;;;
-;;; --- NOT IN IMAGES ---  36 B vars, 84 B code
+;;; --- NOT IN IMAGES ---  36 B vars, 84 B code (IVM_VM: 39, 133)
 ;;;     _ivmlib_load        84  (_ivmlib_start)
 ;;;     _ivmlib_seg dst     18  var: the loader's segments, where to
 ;;;     _ivmlib_spzp zplo    2  var: for ivm.c
 ;;;     _ivmlib_libv        16  var: the x / y routines' table
+;;;     _ivmlib_xlisp       49  (_opintern _opprin1 _opreadline)  IVM_VM
+;;;       _ivmlib_xid xarg   3  var: its arguments
 ;;;
 ;;; --- STARTUP ---  48 B code (Atmos 44)
 ;;;     _ivmlib_init         9  (_opmemset _ivmlib_zpclr*)
@@ -276,7 +278,13 @@
 .export _ivmlib_cut6
 .export _ivmlib_bssp, _ivmlib_bssr
 
+;;; Linked into the cc65 VMs (ivm ivm-asm ivm-fix: --asm-define IVM_VM):
+;;; the asm ones have their own, ivm.c's C ones (ACC / PAR in zero page)
+.ifndef IVM_VM
 .export _opmul, _opdiv, _opmod, _opputnum
+.else
+.export _ivmlib_xlisp, _ivmlib_xid, _ivmlib_xarg
+.endif
 .export _opputchar, _opgetchar, _opputs, _opprintstr
 .export _opmalloc, _opfree, _oppagealloc, _oppagenew, _opcons
 .export _opnth, _opnthy, _opnthcdr, _opnthcdry
@@ -335,6 +343,13 @@ zp04 = $04
         CSP = sp
 .endif
 
+.ifdef IVM_VM
+        ;; in a cc65 VM: $08.. is the VM's (an asm VM's zero page links
+        ;; first). cc65's own scratch, as on the Atmos. No -z images here
+        .include "zeropage.inc"
+        ZP_LIB  = 0
+        ZP_LIBN = 0
+.else
         ;; lib scratch: our own, after zp04+1, CSP ($06/$07; $00-$04: NULL)
         ZP_LIB  = $08
         ZP_LIBN = 6
@@ -348,6 +363,7 @@ zp04 = $04
 
         .assert CSP+2 <= ZP_LIB || CSP >= ZP_LIB+ZP_LIBN, lderror, "ivm-lib: CSP inside ZP_LIB"
         .assert CSP > zp04+1, lderror, "ivm-lib: CSP below zp04 - mklib's zp start moved?"
+.endif
 .elseif .defined(__ATMOS__)
         .include "zeropage.inc"
         ROM_PRCHR  = $0238              ;; ROM 1.1: print char in X
@@ -404,6 +420,59 @@ _ivmlib_libv:
         .word   _opwrite
 .else
         .word   0                      ; write: sim65 only for now
+.endif
+
+
+;;; xlisp: x 38 .. x 40 for the cc65 VMs (ivm.c ivm_lisplib).
+;;; Calls intern, prin1 or readline, as the JIT's code does.
+;;;
+;;;   _ivmlib_xid   which: 0 intern, 1 prin1, 2 readline (id - 38)
+;;;   _ivmlib_xarg  the argument (x id a: mem[a]), into JT (their LK)
+;;;   AX            ACC
+;;;
+;;; Returns:
+;;;   AX  the routine's
+;;;
+;;; sim65: putchar / getchar's pvio points CSP at its frame, and the
+;;; hook moves it. A VM has a C stack there: CSP is kept.
+;;;
+;;; IVM_VM only: not in the JIT's lib.
+.ifdef IVM_VM
+_ivmlib_xlisp:
+        ldy     _ivmlib_xarg
+        sty     JT
+        ldy     _ivmlib_xarg+1
+        sty     JT+1
+.ifdef SIM
+        ldy     CSP
+        sty     xl_splo
+        ldy     CSP+1
+        sty     xl_sphi
+.endif
+        jsr     xl_go
+
+        ;; CSP back (operands: saved above)
+.ifdef SIM
+xl_splo = * + 1
+        ldy     #$FF
+        sty     CSP
+xl_sphi = * + 1
+        ldy     #$FF
+        sty     CSP+1
+.endif
+        rts
+
+        ;; the routine
+xl_go:  ldy     _ivmlib_xid
+        bne     :+
+        jmp     _opintern
+:       dey
+        bne     :+
+        jmp     _opprin1
+:       jmp     _opreadline
+
+_ivmlib_xid:     .byte 0
+_ivmlib_xarg:    .word 0
 .endif
 
 
