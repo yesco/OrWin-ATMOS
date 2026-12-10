@@ -106,6 +106,9 @@ FILES
                 The 6502 parse.sim only loads c.bnf.bin; on 6502 the
                 alt tables are relocated in place (no malloc).
   c.bnf p.bnf   grammars.  ivm-gen.c  emitter / consts / symbols / blob.
+  ivm-gc.c      the lisp heap's GC (host): cons pages, mark-sweep.
+                Its design: GC-DESIGN.md. Keep that current: a design
+                change, once agreed, goes in it in the same commit.
   ivm-walk.c    opcode table.  ivm-print.c  .ivm listing.  parse-syms.c
   bnfconv.py    one-off: old grammars (A..Z rule calls) -> $X syntax.
 

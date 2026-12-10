@@ -194,10 +194,10 @@
 ;;;     _opmod               2  (_opdiv*)
 ;;;     _opdiv              68  ()
 ;;;
-;;; --- CUT 4 ---  4 B vars, 561 B code
+;;; --- CUT 4 ---  4 B vars, 562 B code
 ;;;     _opmalloc           74  (_opmemset)
 ;;;     _oppagealloc        51  (_opmemset)  and _oppagenew: not zeroed
-;;;     _opcons             60  (_oppagenew)  self: consy consp
+;;;     _opcons             61  (_oppagenew)  self: consy consp  Atmos: 60
 ;;;     _opnthy              6  (_opnth*)
 ;;;     _opnth              10  (_opnthcdr)
 ;;;     _opnthcdry           6  (_opnthcdr*)
@@ -1348,7 +1348,8 @@ pagenull:
 ;;;
 ;;; Returns:
 ;;;   AX  the cell: car at +0, cdr at +2
-;;;   AX  no memory: a dummy cell, $0103 (never 0: nobody checks a cons)
+;;;   no memory: exit 255 (sim65); the Atmos: AX a dummy cell, $0103
+;;;       (never 0: nobody checks a cons)
 ;;;
 ;;; The cells come from a page, top down: $XXFB, $XXF7 ... $XX03 (63).
 ;;; A new page only when one is needed (also at the start).
@@ -1359,7 +1360,7 @@ pagenull:
 ;;; first byte. In a new page Y starts at $FE (cdr's high byte), so the
 ;;; cell is $XXFB. Y < 6: the last cell ($03, written from 6) is done.
 ;;;
-;;; No memory: the dummy cell is the stack page's low end, $0103 (Y from
+;;; No memory (the Atmos): the dummy cell, the stack page's low end, $0103 (Y from
 ;;; 6): it gets overwritten (sim65: putnum's digits), but a program
 ;;; going on with a cons nobody checks doesn't crash. After it Y = 2,
 ;;; so the next cons tries for a page again.
@@ -1388,10 +1389,15 @@ _ivmlib_consy = consy                   ;; ivm.c: 0 for a new heap
         ldy     #$FE
         bne     conspage                ;; always
 
-        ;; no memory: the dummy cell, page 1 from Y = 6
+        ;; no memory: exit 255 (the Atmos: the dummy cell, page 1 from Y = 6)
 consfull:
+.ifdef SIM
+        lda     #$FF
+        jmp     exit
+.else
         lda     #1
         ldy     #6
+.endif
 
 conspage:
         sta     consp

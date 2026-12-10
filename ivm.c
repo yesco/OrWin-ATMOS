@@ -580,6 +580,7 @@ void REPORT_COUNTS() {
   #define SOFT_BASE 8
   uchar soft_heap[SOFT_HEAP_MAX];
   word soft_top;
+  word soft_pg = SOFT_HEAP_MAX;   // the cons pages (ivm-gc.c) bump down from the top
   #define IVM_PTR(addr) ((addr)?((ivmvar *)(soft_heap + (unsigned)(addr))):0)
   #define IVM_ADR(p)    ((ivmvar)((uchar *)(p) - soft_heap))   // the reverse
   #define IVM_MEM       soft_heap        // + address: its bytes
@@ -590,15 +591,20 @@ void REPORT_COUNTS() {
   unsigned long ivm_bad_addr;
   unsigned ivm_bad_n;
 
+  // valid: [SOFT_BASE, soft_top) (the image, objects) and [soft_pg, MAX) (cons pages)
+  #define SOFT_OK(a_, n) \
+      (((a_) >= SOFT_BASE && (a_) + (n) <= soft_top) || \
+       ((a_) >= soft_pg && (a_) + (n) <= SOFT_HEAP_MAX))
+
   #define CHKP(a, n) do { \
       unsigned long a_ = (unsigned long)(a); \
-      if (a_ < SOFT_BASE || a_ + (n) > soft_top) { \
+      if (!SOFT_OK(a_, n)) { \
         ivm_bad_addr = a_; ivm_bad_n = (n); goto badptr; } \
     } while (0)
 
   // ... the lisp ops': nil's cell [0, SOFT_BASE) is fine too
   #define LISP_BAD(a_, n) \
-      ((a_) + (n) > soft_top || ((a_) < SOFT_BASE && (a_) + (n) > SOFT_BASE))
+      (!(SOFT_OK(a_, n) || ((a_) + (n) <= SOFT_BASE)))
   #define CHKPL(a, n) do { \
       unsigned long a_ = (unsigned long)(a); \
       if (LISP_BAD(a_, n)) { ivm_bad_addr = a_; ivm_bad_n = (n); goto badptr; } \
@@ -623,7 +629,7 @@ ivmvar ivm_zalloc(word n) {
 
     return 0; // NULL
 
-  } else if (soft_top + n > SOFT_HEAP_MAX) {
+  } else if (soft_top + n > soft_pg) {
 
     printf("\n[IVM] M: out of soft heap (want %u, used %u of %u)\n",
       n, (unsigned)soft_top, (unsigned)SOFT_HEAP_MAX);
@@ -679,12 +685,35 @@ uchar  consleft = 0;
 // a region's block it holds now (closures, see clo_call), by its vf
 static ivmvar region_owner[256];
 
+// the host: cons pages + a mark-sweep GC (ivm-gc.c, see its header)
+#if defined(SOFT_HEAP) && !defined(IVM_NO_GC)
+  #define GC_ON
+  #include "ivm-gc.c"
+#endif
+
+// out of conses: a hard stop, exit 255 (no going on with nil for a cell)
+static void ivm_nocons(void) {
+  printf("\n[IVM] out of conses\n");
+  exit(255);
+}
+
+#ifdef GC_ON
+
+ivmvar ivm_cons(ivmvar a, ivmvar d) {
+  ivmvar c = gc_cons(a, d);
+
+  if (!c) ivm_nocons();
+  return c;
+}
+
+#else
+
 ivmvar ivm_cons(ivmvar a, ivmvar d) {
 
   if (!consleft) {
     // allocate a block
     lastcons = ivm_zalloc(CONSBLOCKSIZE);
-    if (!lastcons) return 0;
+    if (!lastcons) ivm_nocons();
     lastcons += CONSBLOCKSIZE;
     // mis-align for cons ...11
     while((lastcons & 0b11) != 0b11) lastcons--;
@@ -700,6 +729,8 @@ ivmvar ivm_cons(ivmvar a, ivmvar d) {
 
   return lastcons;
 }
+
+#endif // GC_ON
 
 // A lisp pointer's word, nil's too: car and cdr of nil (0) are the 0s at
 // 0..3 (the 6502's zero page $00-$03, the host's soft_heap below
@@ -782,7 +813,11 @@ ivmvar ivm_lisp(uchar id, ivmvar a, ivmvar l) {
   case XY_NTH: case XY_NTHCDR: return ivm_nth(id, a, l);
   case XY_EQUAL: return ivm_equal(a, l);
   #if defined(SOFT_HEAP) && !defined(__CC65__)
-    case XY_INTERN: return lisp_intern(IVM_MEM, a, l, ivm_zalloc);
+    case XY_INTERN:
+      #ifdef GC_ON
+        gc_anchor = a;              // the atoms' chain: roots (their values)
+      #endif
+      return lisp_intern(IVM_MEM, a, l, ivm_zalloc);
     case XY_PRIN1: lisp_prin1(IVM_MEM, l); return l;
     case XY_READLINE: return lisp_readline(IVM_MEM, a, l);
   #endif
@@ -839,6 +874,11 @@ ivmvar ivm_colon(word bits, ivmvar acc, ivmvar p) {
   case 1: // symbolpIF
   case 2: // otherpIF
   case 3: ; // conspIF
+    break;
+  #ifdef GC_ON
+  case 12: gc_collect(acc, 0); break;       // (gc): ACC kept
+  #endif
+  default: break;
 
 //       0 = numberPIF oo
 //       1 = symbolpIF oo
@@ -1289,6 +1329,12 @@ Process* Nevm(uchar *loaded) {
       //bh->con, (unsigned)pool, nc, pool[0], pool[1], pool[2], pool[3]);
   }
 
+  #ifdef GC_ON
+    // the cons pages + objects start here: what is below (image, atoms,
+    // mem[], bss) is the roots' static part
+    gc_init((uchar)(bh->flags & BLOB_SAFE));
+  #endif
+
   return p;
 }
 
@@ -1340,6 +1386,37 @@ typedef struct ivm_rframe {
 } ivm_rframe;
 
 static ivm_rframe *recurse_stack;
+
+#ifdef GC_ON
+// gc_roots: everything that can hold a lisp value, besides the arguments in
+// flight (gc_collect's):
+// - the static part of the soft heap [SOFT_BASE, gc_static_hi): the image
+//   (the atoms' values), mem[] (registers, frames, variables, consts), bss.
+//   Conservative, every byte offset (an atom's car is at xxx01)
+// - ACC
+// - recurse_stack: the frames' saved words, a closure's block
+// - region_owner: the regions' current blocks
+// - the atoms' chain (x 38 intern): their values, the runtime-interned too
+static void gc_roots(void) {
+  ivm_rframe *rf;
+  word a, i, n, p;
+
+  for (a = SOFT_BASE; (word)(a + 1) < gc_static_hi; a++) mark_word(gw(a));
+  mark_word(zp.acc);
+
+  for (rf = recurse_stack; rf; rf = rf->prev) {
+    n = (word)(rf->size + (rf->cfrom ? rf->dest + rf->size - rf->cfrom : 0) +
+               (rf->nn > 1 ? rf->nn - 1 : 0));
+    for (i = 0; i < n; i++) mark_word(rf->data[i]);
+    mark_word(rf->owner);
+  }
+  for (i = 0; i < 256; i++) mark_word(region_owner[i]);
+
+  if (gc_anchor)
+    for (p = gw((word)(gc_anchor + 2)); p; p = gw((word)(p + 2)))
+      mark_word(gw(p));
+}
+#endif
 
 // recurse_new — push a record for R vec nn fsz: vec's frame at nfp,
 // the proxy's at pfp. 0: out of memory (said).
@@ -1478,6 +1555,16 @@ static void call_enter(uchar fi, uchar nfp) {
 
 #ifdef IVM_LISP
 
+// a closure's block, n frame words + d: an object the GC walks (GC_ON), 0:
+// no room. The closure itself is a cons (vector . block)
+static ivmvar clo_block(uchar n) {
+  #ifdef GC_ON
+    return gc_obj((uchar)(n + 1), GC_K_CLO);
+  #else
+    return ivm_zalloc((word)((n + 1) * sizeof(ivmvar)));
+  #endif
+}
+
 // x 41 d: (vector . block), the region's block (a new one: its owner).
 // Above any vector (CLO_MAXVEC): the host's soft heap starts lower
 static ivmvar clo_make(uchar id, word d, ivmvar vec) {
@@ -1489,7 +1576,7 @@ static ivmvar clo_make(uchar id, word d, ivmvar vec) {
   #endif
   if (!b) {
     region_at(d, &base, &n);
-    b = ivm_zalloc((word)((n + 1) * sizeof(ivmvar)));
+    b = clo_block(n);
     if (!b) {
       #ifdef SOFT_HEAP
         ivm_bad = 1;                    // out of heap: stop (badptr)
@@ -1500,15 +1587,13 @@ static ivmvar clo_make(uchar id, word d, ivmvar vec) {
     if (id == XY_CLOCOPY) region_io(b, base, n, 1);
     else region_owner[vf] = b;
   }
-  c = ivm_zalloc(2 * sizeof(ivmvar));
+  c = ivm_cons(vec, b);                    // b in flight: a GC root
   if (!c) {
     #ifdef SOFT_HEAP
       ivm_bad = 1;
     #endif
     return 0;
   }
-  LISP_PTR(c)[0] = vec;
-  LISP_PTR(c)[1] = b;
   return c;
 }
 
@@ -2046,14 +2131,12 @@ void clo_op(void) {
     b = id == XY_CLOCOPY ? 0 : region_owner[d & 0xff];
     if (!b) {
       slice_at(d, &base, &sz);
-      if (!(b = ivm_zalloc((word)((sz + 1) * sizeof(ivmvar))))) { ivm_acc = 0; return; }
+      if (!(b = clo_block(sz))) { ivm_acc = 0; return; }
       *LISP_PTR(b) = d;
       if (id == XY_CLOCOPY) slice_io(b, base, sz, 1);
       else region_owner[d & 0xff] = b;
     }
-    if (!(c = ivm_zalloc(2 * sizeof(ivmvar)))) { ivm_acc = 0; return; }
-    LISP_PTR(c)[0] = ivm_acc;
-    LISP_PTR(c)[1] = b;
+    if (!(c = ivm_cons(ivm_acc, b))) { ivm_acc = 0; return; }
     ivm_acc = c;
     return;
   }

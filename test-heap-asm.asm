@@ -17,8 +17,8 @@
 ;;; - the two ends can meet exactly, not cross
 ;;; - cons: 63 cells a page ($XXFB down to $XX03), car / cdr stored,
 ;;;   a new page lazily on the 64th, through (zp04),Y
-;;; - cons with no memory: a dummy cell $0103, never 0; the next one
-;;;   tries for a page again
+;;; - cons with no memory: exit 255 (sim65; the Atmos: a dummy cell
+;;;   $0103, never 0)
 
         .import _opmalloc, _oppagealloc, _opcons
         .import _ivmlib_heap, _ivmlib_heapend
@@ -181,8 +181,8 @@ _main:
         MALLOC  1
         SHOW
 
-;;; no memory: the 62 cells left in page $64, then cons: the dummy 103,
-;;; its car 9999; again: 103 (it tries for a page again, not page 1 on)
+;;; no memory: the 62 cells left in page $64, then cons: exit 255,
+;;; nothing more printed
         ldy     #62
 @rest:  tya
         pha
@@ -192,12 +192,7 @@ _main:
         dey
         bne     @rest
         CONS    $9999, $AAAA
-        SHOW
-        lda     $0103
-        ldx     $0104
-        SHOW
-        CONS    7, 8
-        SHOW
+        SHOW                            ;; not reached
 
         lda     #0
         tax

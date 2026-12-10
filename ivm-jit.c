@@ -5872,8 +5872,9 @@ static const unsigned arm_cons[] = {
   0xAA0203E0u,    //    mov   x0, x2
   0xAA0303E1u,    //    mov   x1, x3
   0x17FFFFECu,    //    b     1b
-  0xD2800000u,    // 3: mov   x0, #0
-  0xD65F03C0u,    //    ret
+  0xD2801FE0u,    // 3: mov   x0, #255     (out of memory: exit 255)
+  0xD2800BA8u,    //    mov   x8, #93      (SYS_exit)
+  0xD4000001u,    //    svc   #0
 };
 
 // APPLY's call (e f, y 42 43): x9 the vector -> x11 its entry, x12 its

@@ -1,0 +1,374 @@
+// ivm-gc.c - cons pages and a mark-sweep GC (6502 profile), host soft heap
+//
+// #included by ivm.c (IVM_LISP + SOFT_HEAP, 16-bit ivmvar), before ivm_cons.
+// The 6502 / arm64 versions (ivm-lib.asm, ivm-jit.c) follow THIS design;
+// only the constants differ (see "THE PROFILE").
+//
+// DESIGN
+// ------
+// Non-moving mark-sweep. Pointers live in untyped words (registers, frames,
+// generated code), so nothing can move. Values (l.bnf SAFE, tagged):
+//
+//   xxxxxxx0   a number (never a pointer)
+//   xxxxx011   a cons: its address, car at +0, cdr at +2
+//   xxxxx001   an atom: static (in the image, never freed), or an OBJECT
+//              (closure block, vector: below). Atoms are global: never
+//              followed in marking, their value (car) is a root
+//
+// The soft heap has two ends. From the bottom: the image (strings, atoms),
+// mem[], bss, then OBJECTS bumping up (soft_top). From the top: cons PAGES
+// bumping down (soft_pg). They are never mixed, so
+//   - a cons candidate is "a page" by range alone (GC_XOR checks it, too)
+//   - an object candidate is "an object" by range alone: soft_gc_obj_lo ..
+//     soft_top (the image's atoms are below: ignored)
+//
+// A PAGE: 256 bytes, 256 aligned. 60 cells, car cdr, at $0F + 4k, k = 0..59
+// (so every cell address is ...11, the last at $FB)
+//   $00        spare
+//   $01        next page's number (0: none)
+//   $02        free list head: the low byte of the first free cell (0: none)
+//   $03        bump: cells 0..bump-1 have been handed out; the rest are
+//              untouched (no page init needed)
+//   $04-$0B    mark bits, cell k: byte $04 + k / 8, bit k % 8
+//   $0C-$0E    spare
+//   $FF        hi XOR GC_MAGIC (checked with GC_XOR)
+// A free cell: car GC_FREE, cdr the next free cell (an address), 0: last.
+//
+// An OBJECT: p ...01, 4 aligned base, p = base + 5; the body at p (no offset
+// needed to index it, as with a cons)
+//   p-5  link: the next older object (0: none), all objects are chained
+//   p-3  len: body words, 1..255
+//   p-2  hi XOR GC_MAGIC
+//   p-1  type: bit 7 mark, bits 6..4 = 110 (an object, not an atom: an atom
+//        has its name length 0..127 here, at +4), bits 3..0 the kind
+//        0 free (body[0]: the next free one), 1 vector (words, scanned),
+//        2 raw (not scanned), 3 closure block (scanned)
+// Freed objects stay in the chain (enumeration) and on the free list
+// (reused by an allocation of the same len). Memory is never given back.
+//
+// MARKING mark_word(w): the one entry, roots and children alike. Checks,
+// cheap and selective first, memory reads last:
+//   cons:  range, lo >= $0F, [GC_XOR], index < bump, not marked, car != FREE
+//   object: range, type bits, [GC_XOR], len in range, link plausible, not
+//          marked
+// Recursion on the car, a loop on the cdr, bounded (GC_DEPTH): too deep ->
+// the child is left, gc_overflow set; then marked cells' children are
+// re-marked until no new cell comes (gc_rescan).
+//
+// SWEEP: each page: the free list is rebuilt from the unmarked cells below
+// the last marked one, bump lowered to just above it, marks cleared.
+//
+// ROOTS: gc_roots() in ivm.c (needs the VM's state).
+
+#ifndef IVM_GC_C
+#define IVM_GC_C
+
+// THE PROFILE (6502: 2 byte words, 256 byte pages)
+#define GC_PAGE    256
+#define GC_NCELL   60
+#define GC_CELL0   15
+#define GC_H_NEXT  1
+#define GC_H_FREE  2
+#define GC_H_BUMP  3
+#define GC_H_BITS  4
+#define GC_H_XOR   0xFF
+#define GC_FREE    0x0005       // never a live car: an odd word in the nil/t area
+#define GC_MAGIC   ('G' ^ 'C')
+
+#define GC_OHDR    5            // object header bytes before p
+#define GC_OT_MASK 0x70
+#define GC_OT_BITS 0x60
+#define GC_K_FREE  0
+#define GC_K_VEC   1
+#define GC_K_RAW   2
+#define GC_K_CLO   3
+
+#ifndef GC_DEPTH
+  #define GC_DEPTH 100          // marking recursion bound (the 6502: tsx; cpx)
+#endif
+
+typedef char gc_assert_word16[sizeof(ivmvar) == 2 ? 1 : -1];
+
+#define GB(a) (soft_heap[(word)(a)])
+static word gw(word a) { return (word)(soft_heap[a] | soft_heap[(word)(a + 1)] << 8); }
+static void gsetw(word a, word v) {
+  soft_heap[a] = (uchar)v;
+  soft_heap[(word)(a + 1)] = (uchar)(v >> 8);
+}
+
+// state (gc_init). soft_pg, the lowest page's address (SOFT_HEAP_MAX: none): ivm.c
+static word gc_first, gc_last, gc_cur;   // pages: addresses, 0 none
+static word gc_obj_lo;           // objects start here
+static word gc_ohead, gc_ofree;  // newest object, a free one
+static uchar gc_on;              // may collect (a SAFE program)
+static word gc_ncollect;         // stats
+static word gc_nfreed;           // cells freed by the last collection
+static word gc_nlive;            // ... live
+static word gc_depth, gc_nmarked;
+static uchar gc_overflow;
+static word gc_static_hi;        // roots: soft_heap [SOFT_BASE, gc_static_hi)
+static word gc_anchor;           // the atoms' anchor (x 38 intern), 0: none
+#ifdef GC_TRACE
+static unsigned gc_trace = 1;
+#endif
+
+static void gc_roots(void);      // ivm.c
+
+static void gc_init(uchar on) {
+  soft_pg = SOFT_HEAP_MAX;
+  gc_first = gc_last = gc_cur = 0;
+  gc_ohead = gc_ofree = 0;
+  gc_obj_lo = soft_top;
+  gc_static_hi = soft_top;
+  gc_anchor = 0;
+  gc_on = on;
+  #ifdef GC_TRACE
+  fprintf(stderr, "[GC init: on=%u obj_lo=%u]\n", (unsigned)on, (unsigned)soft_top);
+  #endif
+  gc_ncollect = 0;
+}
+
+// the next page (a new one): its address, 0: no room
+static word gc_new_page(void) {
+  word pg;
+
+  if (soft_pg < GC_PAGE || (word)(soft_pg - GC_PAGE) < soft_top) return 0;
+  pg = (word)(soft_pg - GC_PAGE);
+  soft_pg = pg;
+  memset(soft_heap + pg, 0, GC_PAGE);
+  GB(pg + GC_H_XOR) = (uchar)((pg >> 8) ^ GC_MAGIC);
+  if (gc_last) GB(gc_last + GC_H_NEXT) = (uchar)(pg >> 8);
+  else gc_first = pg;
+  gc_last = pg;
+  return pg;
+}
+
+// a free cell's address, 0: none (from gc_cur on; a new page at the end)
+static word gc_take(void) {
+  word pg, cell, next;
+  uchar b;
+
+  for (;;) {
+    if (!(pg = gc_cur)) {
+      if (!(pg = gc_new_page())) return 0;
+      gc_cur = pg;
+    }
+    if (GB(pg + GC_H_FREE)) {
+      cell = (word)(pg | GB(pg + GC_H_FREE));
+      next = gw((word)(cell + 2));
+      GB(pg + GC_H_FREE) = (uchar)next;      // same page: the low byte, 0: last
+      return cell;
+    }
+    if ((b = GB(pg + GC_H_BUMP)) < GC_NCELL) {
+      GB(pg + GC_H_BUMP) = (uchar)(b + 1);
+      return (word)(pg + GC_CELL0 + 4 * b);
+    }
+    gc_cur = (word)(GB(pg + GC_H_NEXT) << 8);
+  }
+}
+
+// ---- marking --------------------------------------------------------------
+
+static void mark_word(word w);
+
+static void mark_child(word w) {
+  if (!(w & 1)) return;
+  if (gc_depth >= GC_DEPTH) { gc_overflow = 1; return; }
+  gc_depth++;
+  mark_word(w);
+  gc_depth--;
+}
+
+// the cdr loop, the car by mark_child
+static void mark_word(word w) {
+  for (;;) {
+    if (!(w & 1)) return;
+
+    // a cons
+    if ((w & 3) == 3) {
+      word pg = (word)(w & ~0xFF), car;
+      uchar lo = (uchar)w, k, bit;
+
+      if (w < soft_pg || w >= SOFT_HEAP_MAX || lo < GC_CELL0) return;
+      #ifdef GC_XOR
+        if (GB(pg + GC_H_XOR) != (uchar)((w >> 8) ^ GC_MAGIC)) return;
+      #endif
+      k = (uchar)((lo - GC_CELL0) >> 2);
+      if (k >= GB(pg + GC_H_BUMP)) return;
+      bit = (uchar)(1 << (k & 7));
+      if (GB(pg + GC_H_BITS + (k >> 3)) & bit) return;
+      car = gw(w);
+      if (car == GC_FREE) return;
+      GB(pg + GC_H_BITS + (k >> 3)) |= bit;
+      gc_nmarked++;
+      mark_child(car);
+      w = gw((word)(w + 2));
+      continue;
+    }
+
+    // an object (an atom, static: below gc_obj_lo, is ignored)
+    {
+      uchar t, len;
+      word l, i;
+
+      if (w < (word)(gc_obj_lo + GC_OHDR) || w >= soft_top) return;
+      t = GB(w - 1);
+      if ((t & GC_OT_MASK) != GC_OT_BITS || !(t & 0x0F)) return;
+      len = GB(w - 3);
+      #ifdef GC_XOR
+        if (GB(w - 2) != (uchar)((w >> 8) ^ GC_MAGIC)) return;
+      #endif
+      if (!len || (unsigned)w + 2u * len > soft_top) return;
+      l = gw((word)(w - 5));
+      if (l && (l < (word)(gc_obj_lo + GC_OHDR) || l >= soft_top || (l & 3) != 1)) return;
+      if (t & 0x80) return;
+      GB(w - 1) = (uchar)(t | 0x80);
+      gc_nmarked++;
+      if ((t & 0x0F) != GC_K_RAW)
+        for (i = 0; i < len; i++) mark_child(gw((word)(w + 2 * i)));
+      return;
+    }
+  }
+}
+
+// children of everything marked, again (after an overflow)
+static void gc_rescan(void) {
+  word pg, p, i;
+  uchar k, n;
+
+  for (pg = gc_first; pg; pg = (word)(GB(pg + GC_H_NEXT) << 8))
+    for (k = 0, n = GB(pg + GC_H_BUMP); k < n; k++)
+      if (GB(pg + GC_H_BITS + (k >> 3)) & (1 << (k & 7))) {
+        word c = (word)(pg + GC_CELL0 + 4 * k);
+        mark_child(gw(c));
+        mark_child(gw((word)(c + 2)));
+      }
+  for (p = gc_ohead; p; p = gw((word)(p - 5)))
+    if ((GB(p - 1) & 0x80) && (GB(p - 1) & 0x0F) != GC_K_RAW && (GB(p - 1) & 0x0F))
+      for (i = 0; i < GB(p - 3); i++) mark_child(gw((word)(p + 2 * i)));
+}
+
+// ---- sweep ----------------------------------------------------------------
+
+static void gc_sweep(void) {
+  word pg, p, head, cell;
+  int k, last;
+
+  gc_nfreed = gc_nlive = 0;
+
+  for (pg = gc_first; pg; pg = (word)(GB(pg + GC_H_NEXT) << 8)) {
+    last = -1;
+    for (k = 0; k < GB(pg + GC_H_BUMP); k++)
+      if (GB(pg + GC_H_BITS + (k >> 3)) & (1 << (k & 7))) { last = k; gc_nlive++; }
+
+    // the free list from the unmarked cells below the last live one
+    head = 0;
+    for (k = last; k >= 0; k--) {
+      if (GB(pg + GC_H_BITS + (k >> 3)) & (1 << (k & 7))) continue;
+      cell = (word)(pg + GC_CELL0 + 4 * k);
+      gsetw(cell, GC_FREE);
+      gsetw((word)(cell + 2), head);
+      head = cell;
+      gc_nfreed++;
+    }
+    gc_nfreed = (word)(gc_nfreed + (GB(pg + GC_H_BUMP) - (last + 1)));
+    GB(pg + GC_H_FREE) = (uchar)head;      // 0: none
+    GB(pg + GC_H_BUMP) = (uchar)(last + 1);
+    memset(soft_heap + pg + GC_H_BITS, 0, 8);
+  }
+
+  // objects: the marked stay, the unmarked go on the free list
+  for (p = gc_ohead; p; p = gw((word)(p - 5))) {
+    uchar t = GB(p - 1);
+
+    if (t & 0x80) GB(p - 1) = (uchar)(t & 0x7F);
+    else if (t & 0x0F) {
+      GB(p - 1) = GC_OT_BITS;
+      gsetw(p, gc_ofree);
+      gc_ofree = p;
+    }
+  }
+}
+
+// collect. a, d: the values in flight (a cons's arguments), roots too
+static void gc_collect(word a, word d) {
+  word before;
+
+  gc_depth = 0;
+  gc_overflow = 0;
+  gc_nmarked = 0;
+  mark_word(a);
+  mark_word(d);
+  gc_roots();
+  while (gc_overflow) {
+    before = gc_nmarked;
+    gc_overflow = 0;
+    gc_rescan();
+    if (gc_nmarked == before) break;
+  }
+  gc_sweep();
+  gc_cur = gc_first;
+  gc_ncollect++;
+  #ifdef GC_TRACE
+  if (gc_trace)
+    fprintf(stderr, "[GC %u: %u live, %u freed, pages %u, objects to %u]\n",
+      (unsigned)gc_ncollect, (unsigned)gc_nlive, (unsigned)gc_nfreed,
+      (unsigned)((SOFT_HEAP_MAX - soft_pg) / GC_PAGE), (unsigned)soft_top);
+  #endif
+}
+
+// ---- allocation -----------------------------------------------------------
+
+// ivm_cons: (car . cdr), 0: no room. A collection when out (a SAFE program)
+static ivmvar gc_cons(ivmvar a, ivmvar d) {
+  word cell = gc_take();
+
+  if (!cell && gc_on) {
+    gc_collect(a, d);
+    cell = gc_take();
+  }
+  if (!cell) return 0;
+  gsetw(cell, a);
+  gsetw((word)(cell + 2), d);
+  return cell;
+}
+
+// an object of len words (1..255), zeroed: p, 0: no room
+static ivmvar gc_obj(uchar len, uchar kind) {
+  word p, prev, base;
+  int again;
+
+  if (!len) return 0;
+  for (again = 0; again < 2; again++) {
+
+    // a free one of this len
+    for (prev = 0, p = gc_ofree; p; prev = p, p = gw(p)) {
+      if (GB(p - 3) != len) continue;
+      if (prev) gsetw(prev, gw(p)); else gc_ofree = gw(p);
+      GB(p - 1) = (uchar)(GC_OT_BITS | kind);
+      memset(soft_heap + p, 0, 2u * len);
+      return p;
+    }
+
+    // a new one, the top of the objects
+    base = (word)((soft_top + 3) & ~3);
+    if ((unsigned)base + GC_OHDR + 2u * len <= soft_pg) {
+      p = (word)(base + GC_OHDR);
+      memset(soft_heap + base, 0, GC_OHDR + 2u * len);
+      gsetw(base, gc_ohead);
+      GB(base + 2) = len;
+      GB(base + 3) = (uchar)((p >> 8) ^ GC_MAGIC);
+      GB(base + 4) = (uchar)(GC_OT_BITS | kind);
+      gc_ohead = p;
+      soft_top = (word)(p + 2 * len);
+      return p;
+    }
+
+    // out: collect once, look again
+    if (again || !gc_on) break;
+    gc_collect(0, 0);
+  }
+  return 0;
+}
+
+#endif // IVM_GC_C
