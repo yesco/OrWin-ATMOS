@@ -1,0 +1,87 @@
+# -- BNF for a limited SQL -> IVM bytecode (parse.c, as c.bnf / panda.bnf)
+#
+#   ./sql test-sql          (parse-sql.x: csv_read in its VM)
+#   ./parse-sql.x -O sql.bnf test-sql.sql
+#
+#   select a, b from 'data.csv' t(a, b, c) where a = 3 and b <> c;
+#
+# DuckDB's syntax: the file, then t(cols) names its cols (no header
+# line). One query is a loop over the file's lines:
+#   - x 18 'file' before the loop: csv_read opens it (.gz: gzip -dc,
+#     '' or '-': stdin)
+#   - t(col, ...) reads a line with csv_read (x 18): one call a col
+#   - where: AND only. A false test skips the line (continue)
+#   - select: prints the vars, a line each row
+#
+# Names: \`+ makes a name when first seen (untyped), else it is the
+# same var: a select name and a col name are one var.
+#
+# Values are csv_read's, kept as they are:
+#   - even: a number << 1
+#   - odd: a string (a zero terminated one, valid for this line)
+#   - EOL (-3), EOF (-1): >= fffd, never stored
+# A const in where is doubled at compile time (rule k), compares are
+# unsigned: numbers compare right (0..32766).
+#
+# The code of a query:
+#
+#         x 18 'file'           open (its EOL: dropped)
+#   TOP:  x 18 c1               col 1
+#         EOF: break, EOL: continue (an empty line, the first call)
+#         x 18 ck               col k, its own block (\( \))
+#         EOL / EOF: Z ck, break the block (the rest stay 0)
+#   DRAIN read to the EOL (cols past the last one)
+#   TEST  where: each false test continues
+#         select (its code, cut at select, put in here)
+#   NEXT  Z c1 .. Z cn          next line starts all 0
+#         B TOP
+#
+# Rules:
+#   P program    Q query      s select list    l , more
+#   c col 1      n cols 2..   w where          a and more
+#   e test       v value      k const
+
+#= --
+#= //
+
+P=$Q\o\<|
+
+# - A query ($s: capture 1, the file: 2)
+#   select's code is cut (\`m \`c) and put in after the where (rule n)
+Q=select \`m$s\`c from \s[x\x18\2] \`+ ([\(\m]$c[B\z\)]$o
+
+# optional ;
+o=;|
+
+# - Select: print each value, a , between, a newline at the end
+#   even: a number (>> 1), odd: a string
+s=\`+\#0001[\l1&\2G\x\l1}\2._\x\w\y\l1P\y]$l
+l=, [O,]$s|[N]
+
+# - Col 1: EOF ends the loop, EOL is an empty line (also csv_read's
+#   first call): continue. \( opens the block cols 2.. break out of
+c=\`+\#fffd\#ffff[x\x18\1S\1<\2G\x\l1=\3??G\/_\~\y\(]$n[Z\1]
+
+# - Cols 2..: EOL / EOF: this one 0, out of the block (break)
+#   ) : drain to the EOL (\1 only a dummy arg), close the block, then
+#   where, select's code, the continue target
+n=, \`+\#fffd[x\x18\1S\1<\2G\xZ\1_\/\y]$n[Z\1]
+|)\#fffd[\mx\x18\1<\1?G\xB\z\y\)]$w\`m\`i[\-]
+
+# - Where: AND only
+w=where $e$a|
+a=and $e\<|
+
+# - A test: false continues the loop (\~)
+#   <= >= <>: the opposite compare, ?? (true jumps)
+e=$v=$v[\l1=\2?G\~]
+|$v<>$v[\l1=\2??G\~]
+|$v<=$v[\l1>\2??G\~]
+|$v>=$v[\l1<\2??G\~]
+|$v<$v[\l1<\2?G\~]
+|$v>$v[\l1>\2?G\~]
+
+v=\`+|$k
+
+# - A number const: csv_read's (n << 1), folded (\=!): no code left
+k=[\m]\d[\l1+\1]\=!

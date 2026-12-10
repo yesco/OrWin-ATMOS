@@ -128,7 +128,8 @@ GRAMMAR ENCODING (parse.c, current)
   the &x warning). \` dispatches on the next char (more directives):
   \`( \`) nest / unnest function, \`m \`c \`i code mark, cut, insert
   (l.bnf: nested functions), \`v \`w \`r closure value, a name's, a
-  region call (l.bnf: closures), \` alone a raw initializer (c.bnf).
+  region call (l.bnf: closures), \`+ \i if known, else \+ (sql.bnf),
+  \` alone a raw initializer (c.bnf).
   Free directive chars: none (add to \`'s dispatch).
 
   c.bnf's own header comment tracks which $a..$z helper letters are

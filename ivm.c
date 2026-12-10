@@ -391,7 +391,8 @@ uintptr_t ivm_write(uintptr_t b, uintptr_t n) {
 
 #ifdef CSV_READ
 
-#ifdef HOST
+// (HOST is defined later on: not here)
+#ifndef __CC65__
   // normal systems minimal 64KB!
   #define CSV_LEN 4096
 #else
@@ -399,130 +400,140 @@ uintptr_t ivm_write(uintptr_t b, uintptr_t n) {
   #define CSV_LEN 1024
 #endif
 
+#define CSV_CMD 256  // gzip -dc 'NAME'
+
 #define CSV_EOF (-1)
 #define CSV_EOL (-3)
 
 FILE*  csv_file = NULL;
-// csv_buff should be even address, but +2 from allocation!
-// csv_start should only ever be odd 
+
+// the line's chars: csv_buff[1..csv_n], 0 after them. csv_buff is an
+// even address: a string's start (csv_start) is odd, its pointer too
 uchar *csv_buff;
 uchar csv_eol;
-int csv_n, csv_p, csv_to, csv_start, csv_end;
+int csv_n, csv_p, csv_to, csv_start;
 
-uintptr_t csv_read(uintptr_t dummy) {
-  uchar c, quote;
-  
+// a delimiter (0: the data's end, as a newline)
+#define CSV_DELIM(c) (!(c) || (c) == ',' || (c) == ';' || (c) == '\t' \
+                      || (c) == '\n' || (c) == '\r')
+
+// csv_read - the next field of a csv file
+//   fname  the file: only the first call's (sql.bnf: before the loop)
+//          "" or "-": stdin
+//          NAME.gz: through gzip -dc (host)
+uintptr_t csv_read(uintptr_t fname) {
+  uchar c, quote = 0;
+  int left, r;
+  ivmvar n;
+  char *f = (char *)fname, cmd[CSV_CMD];
+
+  // setup: open it
   if (csv_buff == NULL) {
-
-    // for now assume stdin, lol
     csv_file = stdin;
-    csv_buff = malloc(CSV_LEN+3)+2;
-    memset(csv_buff, 0, CSV_LEN+3);
-
-    // make sure starts at odd address
-    if(!((uintptr_t)csv_buff & 1)) ++csv_buff;
-    
-    csv_p = 0;
-    csv_eol = 1; // trigger read
-    csv_n = 0;
+    if (f && *f && strcmp(f, "-")) {
+      r = strlen(f);
+      #ifndef __CC65__
+      if (r > 3 && !strcmp(f + r - 3, ".gz") && r < CSV_CMD - 16) {
+        sprintf(cmd, "gzip -dc '%s'", f);
+        csv_file = popen(cmd, "r");
+      } else
+      #endif
+        csv_file = fopen(f, "r");
+      if (!csv_file) {
+        fprintf(stderr, "csv_read: can't open %s\n", f);
+        return CSV_EOF;
+      }
+    }
+    csv_buff = malloc(CSV_LEN + 4);
+    if (!csv_buff) return CSV_EOF;
+    if ((uintptr_t)csv_buff & 1) ++csv_buff;
+    csv_p = csv_n = 0;
+    csv_eol = 1;
   }
 
-  // for now, at end of line
-  // we shift everything back, our strings are returned inline
-  // till end of line, ptrs need to stay valid!
+  // a new line: the rest moves down (strings stay valid till its end),
+  // refill after it
   if (csv_eol) {
-    int r, left = csv_n - csv_p;
-
-    memmove(csv_buff, csv_buff + csv_p + 1, left);
-    memset(csv_buff + csv_n + 1, 0, CSV_LEN+3 - left);
-    csv_n = left;
-    
-    csv_p = 0;
-    r = fread(csv_buff + left, 1, CSV_LEN+3 - left, csv_file);
-    if (r < 0) { return CSV_EOF; }
-
+    left = csv_n - csv_p;
+    if (left < 0) left = 0;
+    memmove(csv_buff + 1, csv_buff + csv_p + 1, left);
+    memset(csv_buff + 1 + left, 0, CSV_LEN + 1 - left);
+    r = (int)fread(csv_buff + 1 + left, 1, CSV_LEN - 1 - left, csv_file);
+    if (r < 0) r = 0;
+    csv_n = left + r;
+    csv_p = csv_start = 0;
     csv_eol = 0;
+    if (!csv_n) { csv_eol = 1; return CSV_EOF; }
 
-    // first tine at a new line
+    // first time at a new line
     return CSV_EOL;
   }
 
+  // skip spaces
+  while ((c = csv_buff[++csv_p]) == ' ');
 
- cnext:
-  while((c = csv_buff[++csv_p]) == ' ');
+  // an empty line: no field, its EOL
+  if (csv_start == 0 && (c == '\n' || c == '\r')) {
+    csv_eol = 1;
+    return CSV_EOL;
+  }
 
-  // start
+  // start: odd (one before the first char may be its delimiter)
   csv_start = csv_p;
   if (!(csv_start & 1)) --csv_start;
   csv_to = csv_start;
-  
+
   // -- NUMBER
   if (isdigit(c)) {
-    ivmvar n = 0;
-    // TODO: hex? float?
-    // TODO: + - prefix
-
-    // more like ensure
-    //csv_refill(32);
+    r = csv_p;
+    n = 0;
     do {
-
       n = n * 10 + (c - '0');
       c = csv_buff[++csv_p];
+    } while (isdigit(c));
 
-    } while(isdigit(c));
-
-    // eat space or "die"
-    while(c && c == ' ') c = csv_buff[++csv_p];
-
-    // NUMBER not followed by non-digits or delim
-    csv_eol = (c == '\n' || c == '\r');
-
-    if (c == 0 || c == ',' || c == ';' || c == '\t' || c == '\n' || c == '\r')
+    // spaces after it
+    while (c == ' ') c = csv_buff[++csv_p];
+    if (CSV_DELIM(c)) {
+      csv_eol = !c || c == '\n' || c == '\r';
       return n << 1;
+    }
 
-    // if any other character fall-through to string!
+    // other chars: a string after all
+    csv_p = r;
+    c = csv_buff[csv_p];
   }
 
   // -- STRING
-
-  // if start with quote needs to end with quote
-  if (c == '\'' || c == '"') { 
+  // a quoted one ends at its quote ("" inside: one ")
+  if (c == '\'' || c == '"') {
     quote = c;
     c = csv_buff[++csv_p];
   }
-    
-  while( quote ||
-    !(c == ',' || c == ';' || c == '\t' || c == '\r' || c == '\n')) {
 
-    if (!c) {
-      printf("\n\nEND OF CSV FILE buffer, shouln't happen!\n");
-      exit(254);
-    }
+  while (quote ? c != 0 : !CSV_DELIM(c)) {
 
-    // various qquoting schemes (\n \t ?)
-    if (c == '\\')
-
-      c = csv_buff[+csv_p];
+    // \x: x as it is
+    if (c == '\\') c = csv_buff[++csv_p];
 
     else if (quote && c == quote) {
-      // common " quoting is "foo""bar" - LOL
-
-      c = csv_buff[+csv_p];
-      if (c != quote) break; // end at single quote
-
+      c = csv_buff[++csv_p];
+      if (c != quote) {
+        while (c == ' ') c = csv_buff[++csv_p];
+        break;
+      }
     }
 
-    // save (modifed) char, or if copies
-    if (csv_start != csv_p) csv_buff[csv_start] = c;
-
+    // its place (moves down)
+    csv_buff[csv_to++] = c;
     c = csv_buff[++csv_p];
   }
 
-  csv_eol = (c == '\n' || c == '\r');
+  csv_eol = !c || c == '\n' || c == '\r';
 
   // zero terminate
-  csv_buff[csv_p] = 0;
-  
+  csv_buff[csv_to] = 0;
+
   return (uintptr_t)csv_buff + csv_start;
 }
 #endif

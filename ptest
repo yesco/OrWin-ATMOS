@@ -2,9 +2,10 @@
 # ptest - compile a test-NAME.c with ./pc, run it on every backend, compare
 # the output to test-NAME.out (if any), report cycles and sizes.
 #
-#   ./ptest              all test-*.c, .l, .p, .b, .panda (each its own
+#   ./ptest              all test-*.c, .l, .p, .b, .panda, .sql (each its own
 #                        section: a test-NAME.l (Lisp: ./lc), test-NAME.p
-#                        (Pascal: ./tc), .b .panda (./mc) get their own
+#                        (Pascal: ./tc), .b .panda (./mc), .sql (./sql,
+#                        test-NAME.csv its input) get their own
 #                        .ivm, all compared with the one test-NAME.out; no
 #                        cc65/oscar/clang for them), test-*-asm.asm,
 #                        raxiss's samples
@@ -92,6 +93,16 @@
 #          size: the .js
 #   guile  a test-NAME.scm the same (Scheme): guild compile -O2, its
 #          start (~0.03 s) counted, us.  size: the .scm
+#   duckdb a .sql (sql.bnf) on DuckDB, when installed. The query is
+#          DuckDB's already (from 'file.csv' t(a, b ..)); duck_query
+#          only makes its file a read_csv as sql.bnf reads it: no
+#          header line, a missing col 0. duckdb -csv -noheader, its
+#          start counted, us.  size: that query (NAME.duck.sql)
+#
+# A .sql: only pc-O0 and ivm (./sql: parse-sql.x's VM, the one with
+# csv_read), then duckdb. No 6502 VM / JIT has csv_read yet. Its file
+# is the one the query names (the repo dir: ptest's and ./sql's cwd);
+# a test-NAME.gen makes it first (a big one, not in git)
 #   safe   a .l compiled -DSAFE (l.bnf's tagged values) on the host VM,
 #          as pc-O0, ops. Not one that is SAFE already (";; parse.x
 #          -DSAFE"), not test-big-*
@@ -157,12 +168,12 @@ exact_s = 0      # -T[=S]: native times to 3 digits, at most S s a binary
 EXACT_S = 120    # -T's default S
 EXACT_MIN = 5    # -T: at least that many runs (a std dev of 2 means little)
 NATIVE = ("arm", "arm-Or", "clang", "clang.s", "sbcl", "ecl", "sbcl-i",
-          "ecl-i", "node", "guile")   # run here (aarch64): us, not cycles
+          "ecl-i", "node", "guile", "duckdb")   # run here (aarch64): us, not cycles
 
 # the summary tables' columns, in this order (as our focus changes):
 # -host shows the ones it runs (HOSTRUN), NATIVE only on aarch64
 ORDER = ["pc-O0", "asm", "zit", "zsim", "ztap", "cc65", "oscar",
-         "arm-Or", "clang.s", "clang", "sbcl", "ecl", "node", "guile", "arm", "ivm", "fix",
+         "arm-Or", "clang.s", "clang", "sbcl", "ecl", "node", "guile", "duckdb", "arm", "ivm", "fix",
          "jit", "lib",
          "Csyntax", "safe", "mclisp", "sbcl-i", "ecl-i"]
 HOSTRUN = ("pc-O0", "ivm", "zsim", "arm-Or", "Csyntax")
@@ -226,7 +237,8 @@ def base(t):
 # (-p) so each has its own .ivm and sections (the scripts strip the ext).
 # A new language: its line here (the globs and names follow).
 LANGS = {"c": ("pc", ""), "l": ("lc", "-l"), "p": ("tc", "-p"),
-         "b": ("mc", "-b"), "panda": ("mc", "-panda")}
+         "b": ("mc", "-b"), "panda": ("mc", "-panda"),
+         "sql": ("sql", "-sql")}
 LANG = {}                      # TMP stem -> its language ext (default c)
 MAXTIME = {}                   # TMP stem -> its test-NAME.maxtime (s)
 run_limit = None               # the current test's (test(): MAXTIME)
@@ -437,6 +449,7 @@ def repro(name, t):
         "ecl-i": "ecl --load {t}.cl.lisp",
         "node":  "{t}.node",
         "guile": "{t}.guile",
+        "duckdb": "{t}.duckdb",
     }[name].format(t=t)
 
 
@@ -484,6 +497,11 @@ def to_tmp(src):
     rm(t + ".out")      # the common test-NAME.out, one copy per language
     if os.path.exists(name + ".out"):
         shutil.copyfile(name + ".out", t + ".out")
+
+    # its data: test-NAME.gen makes it (here, not in TMP: the query
+    # names it, as ./sql runs it)
+    if os.path.exists(name + ".gen"):
+        subprocess.run(["sh", name + ".gen"])
 
     # its run limit (seconds): the first word
     if os.path.exists(name + ".maxtime"):
@@ -626,13 +644,18 @@ def test(t):
         native(t, res, [], have_ivm)
         return results(t, res, have_ivm)
 
-    if have_ivm and host:
+    if have_ivm and (host or lang(t) == "sql"):
         # ivm: ./pc ran it on the host VM: its output, ops
         s = open(t + ".pc.log", encoding="latin-1").read()
         o = between(re.sub(r"(?<=[^\n])--- END acc=", "\n--- END acc=", s),
                     r"--- RUN ---", r"--- END acc=")
         res.append(("ivm", last_int(r"--- END acc=\d+ ops=(\d+)", s),
                     fsize(t + ".ivm"), t + ".ivm", o, t + ".pc.log"))
+
+    # sql: csv_read is only in parse-sql.x's VM: ivm above, then duckdb
+    if lang(t) == "sql":
+        duckdb(t, res)
+        return results(t, res, have_ivm)
 
     if have_ivm and not host:
         step(t, "ivm")
@@ -1095,6 +1118,57 @@ def native(t, res, io, have_ivm):
             cl_interp(name, t, res)
 
 
+# a .sql as DuckDB's: sql.bnf's query on a read_csv
+DUCK_RE = re.compile(r"^\s*select\s+(.+?)\s+from\s+'([^']*)'\s+(\w+)\s*"
+                     r"\(([^)]*)\)\s*(?:where\s+(.+?))?\s*;?\s*$", re.I | re.S)
+
+
+def duck_query(src):
+    """test t's .sql (src) for DuckDB, or None. Its from 'file' t(..) as
+    sql.bnf reads it: no header line, a col not in the line is 0
+    (coalesce), the cols past the last named ones read but not used"""
+    text = re.sub(r"(--|//)[^\n]*", "", open(src, encoding="latin-1").read())
+    m = DUCK_RE.match(text)
+    if not m:
+        return None
+    sel, csv, table, cols, where = m.groups()
+    cols = [c.strip() for c in cols.split(",")]
+    q = ("SELECT %s FROM (SELECT %s FROM read_csv('%s', header = false, "
+         "null_padding = true, names = [%s])) %s" %
+         (sel, ", ".join("coalesce(%s, 0) AS %s" % (c, c) for c in cols),
+          csv, ", ".join("'%s'" % c for c in cols), table))
+    if where:
+        q += " WHERE " + where
+    return q + ";\n"
+
+
+def duckdb(t, res):
+    """duckdb: a .sql's query on DuckDB (duck_query), when installed. Its
+    output, its time (bench: its start counted, as node's)"""
+    if host or not shutil.which("duckdb"):
+        return
+    step(t, "duckdb")
+    q = duck_query(t + ".sql")
+    if q is None:
+        say("%%   duckdb: %s.sql: not a select .. from 'file' t(..) [where ..]" % t)
+        return
+    x, qf = t + ".duckdb", os.path.abspath(t + ".duck.sql")
+    with open(qf, "w") as f:
+        f.write(q)
+    with open(x, "w") as f:
+        f.write('#!/bin/sh\nexec duckdb -csv -noheader < "%s"\n' % qf)
+    os.chmod(x, 0o755)
+    s = run(["bash", "-c", '"$0"; c=$?; echo; echo "--- duckdb: exit $c"', x],
+            t + ".duckdb.log", limit=running())
+    code = last_int(r"^--- duckdb: exit (\d+)", s)
+    o, us = None, None
+    if code == 0:
+        o = between("--- RUN\n" + s, r"--- RUN", r"--- duckdb: exit")
+        us = timed(x)
+    # its size: the query DuckDB runs (the .sql has our comments)
+    res.append(("duckdb", us, fsize(qf), qf, o, t + ".duckdb.log"))
+
+
 def safe(t, res):
     """safe: the .l compiled -DSAFE, run on the host VM (parse.x, as
     pc-O0): its output, ops. A copy, t-safe.l: its own .ivm"""
@@ -1282,7 +1356,8 @@ def results(t, res, have_ivm):
     if os.path.exists(t + ".out"):
         e = open(t + ".out", encoding="latin-1").read()
         ref = norm(ivm_out(e) or e.splitlines())
-        refname = re.sub(r"(-[lp])?$", ".out", base(t))
+        refname = re.sub(r"(%s)?$" % "|".join(v[1] for v in LANGS.values()
+                                              if v[1]), ".out", base(t))
     else:  # no .out: what most backends print (ties: the first, ivm);
            # no vote: a NORUN one (printed nothing), a failed one
            # (a crash's output: pc-O0 ivm alike outvoted arm-Or)
@@ -1397,7 +1472,7 @@ def results(t, res, have_ivm):
         elif st == "norun":
             row("norun", "" if host else "cyc", size, name, bbc)
         else:
-            unit = ("ops" if (host and name == "ivm") or
+            unit = ("ops" if ((host or lang(t) == "sql") and name == "ivm") or
                     name in ("pc-O0", "safe") or
                     (name == "mclisp" and not ARM) else
                     "us" if name in NATIVE or name == "mclisp" else "cyc")
@@ -1559,6 +1634,9 @@ def main():
     run(["bash", "-c", ". ./deps; "
          "if stale parse.x $PARSE_SRC pc; then "
          "clang -DSYMS -DRUN -DVERBOSE -DIVM_OPS -O3 parse.c -o parse.x || exit 1; fi; "
+         "if [ -f sql.bnf ] && stale parse-sql.x $PARSE_SRC sql.bnf sql; then "
+         "clang -DSYMS -DRUN -DVERBOSE -DIVM_OPS -DCSV_READ -O3 parse.c "
+         "-o parse-sql.x || exit 1; fi; "
          "if stale ivm-jit.x $IVM_SRC jit; then "
          "clang -DMEMMAP -DVERBOSE -DJIT -g ivm.c -o ivm-jit.x || exit 1; fi; "
          "if stale ivm-lib-sim6502.bin ivm-lib.asm mklib || "
