@@ -333,6 +333,21 @@ flet's functions are called directly by name inside their outer one
 (test-lisp-nested-defun.l): in 0..63, or a 2 byte direct call.
 
 
+## Where frames go (-O, gen_pack)
+
+- slots 0..31 have the 1 byte load (`<nn>`): the hot ones belong
+  there. The proxies (P, A) are stored to and read by the VM, never
+  by a load op: their bands go last, above the frames (2026-12-10:
+  test-big-man-or-boy 179 -> 174 bytes, SAFE 202 -> 191)
+- frames are never split, values never interleaved: a frame's cells
+  stay contiguous (fp relative, an R save copies the span)
+- an R save can reach past its frame's end: its size is counted at
+  the call (`R vec nn fsz`), and a proxy made later at the frame's end
+  can take the frame's freed temps' cells (test-lisp-safe-eval.l: ev
+  17 cells, its R saves 20). So a proxy made at a frame's end stays
+  right after that frame (gen_pack: placed)
+
+
 ## Open questions
 
 1. Re-entry through apply (case 9): how to know T is live.
