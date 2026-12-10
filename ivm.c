@@ -368,12 +368,6 @@ static word runs = 1;   // -rN
 #define Y_TAIL     0x80
 #define CLO_MAXVEC 0xff     // above: a closure (the heap is higher)
 
-// x id a / y id a b: the library by vector, id 16 on (0-15 reserved),
-// the C ones (cc65's, the host's libc), called as C does: the arguments
-// in order, the last one ACC (cc65: in AX). ptr: which arguments (bit 0
-// the first) and the result (bit 7) are pointers: m + them (the host's
-// soft heap offsets, the simulator's cpu_mem; m 0: real addresses)
-typedef struct { void *f; uchar n, ptr; } LibFn;
 
 // write(stdout, buf, n): the fd is faked (always stdout), so it's
 // (buf, n). fwrite: in order with putchar (stdio's buffer). Not
@@ -382,15 +376,187 @@ uintptr_t ivm_write(uintptr_t b, uintptr_t n) {
   return fwrite((void *)b, 1, (size_t)n, stdout);
 }
 
+
+// CSV parsing
+//
+// parses from a setup file, using a system buffer
+// TODO: handle two simul?
+// 
+// Returns:
+//   even: numper << 1
+//   -3  : at end of line
+//   -1  : end of file - no more lines
+//   odd : startptr of zero-terminated string
+//         (valid until for this line)
+
+#ifdef CSV_READ
+
+#ifdef HOST
+  // normal systems minimal 64KB!
+  #define CSV_LEN 4096
+#else
+  // basically running on 6502
+  #define CSV_LEN 1024
+#endif
+
+#define CSV_EOF (-1)
+#define CSV_EOL (-3)
+
+FILE*  csv_file = NULL;
+// csv_buff should be even address, but +2 from allocation!
+// csv_start should only ever be odd 
+uchar *csv_buff;
+uchar csv_eol;
+int csv_n, csv_p, csv_to, csv_start, csv_end;
+
+uintptr_t csv_read(uintptr_t dummy) {
+  uchar c, quote;
+  
+  if (csv_buff == NULL) {
+
+    // for now assume stdin, lol
+    csv_file = stdin;
+    csv_buff = malloc(CSV_LEN+3)+2;
+    memset(csv_buff, 0, CSV_LEN+3);
+
+    // make sure starts at odd address
+    if(!((uintptr_t)csv_buff & 1)) ++csv_buff;
+    
+    csv_p = 0;
+    csv_eol = 1; // trigger read
+    csv_n = 0;
+  }
+
+  // for now, at end of line
+  // we shift everything back, our strings are returned inline
+  // till end of line, ptrs need to stay valid!
+  if (csv_eol) {
+    int r, left = csv_n - csv_p;
+
+    memmove(csv_buff, csv_buff + csv_p + 1, left);
+    memset(csv_buff + csv_n + 1, 0, CSV_LEN+3 - left);
+    csv_n = left;
+    
+    csv_p = 0;
+    r = fread(csv_buff + left, 1, CSV_LEN+3 - left, csv_file);
+    if (r < 0) { return CSV_EOF; }
+
+    csv_eol = 0;
+
+    // first tine at a new line
+    return CSV_EOL;
+  }
+
+
+ cnext:
+  while((c = csv_buff[++csv_p]) == ' ');
+
+  // start
+  csv_start = csv_p;
+  if (!(csv_start & 1)) --csv_start;
+  csv_to = csv_start;
+  
+  // -- NUMBER
+  if (isdigit(c)) {
+    ivmvar n = 0;
+    // TODO: hex? float?
+    // TODO: + - prefix
+
+    // more like ensure
+    //csv_refill(32);
+    do {
+
+      n = n * 10 + (c - '0');
+      c = csv_buff[++csv_p];
+
+    } while(isdigit(c));
+
+    // eat space or "die"
+    while(c && c == ' ') c = csv_buff[++csv_p];
+
+    // NUMBER not followed by non-digits or delim
+    csv_eol = (c == '\n' || c == '\r');
+
+    if (c == 0 || c == ',' || c == ';' || c == '\t' || c == '\n' || c == '\r')
+      return n << 1;
+
+    // if any other character fall-through to string!
+  }
+
+  // -- STRING
+
+  // if start with quote needs to end with quote
+  if (c == '\'' || c == '"') { 
+    quote = c;
+    c = csv_buff[++csv_p];
+  }
+    
+  while( quote ||
+    !(c == ',' || c == ';' || c == '\t' || c == '\r' || c == '\n')) {
+
+    if (!c) {
+      printf("\n\nEND OF CSV FILE buffer, shouln't happen!\n");
+      exit(254);
+    }
+
+    // various qquoting schemes (\n \t ?)
+    if (c == '\\')
+
+      c = csv_buff[+csv_p];
+
+    else if (quote && c == quote) {
+      // common " quoting is "foo""bar" - LOL
+
+      c = csv_buff[+csv_p];
+      if (c != quote) break; // end at single quote
+
+    }
+
+    // save (modifed) char, or if copies
+    if (csv_start != csv_p) csv_buff[csv_start] = c;
+
+    c = csv_buff[++csv_p];
+  }
+
+  csv_eol = (c == '\n' || c == '\r');
+
+  // zero terminate
+  csv_buff[csv_p] = 0;
+  
+  return (uintptr_t)csv_buff + csv_start;
+}
+#endif
+
+
+
+// TODO: rewrite in understandble way!
+
+// x id a / y id a b: the library by vector
+// - id 16 on (0-15 reserved),
+// - the C ones (cc65's, the host's libc),
+//   called as C does: the arguments
+//   in order
+// - the last one ACC (cc65: in AX).
+// - ptr: which arguments (bit 0 the first)
+//        and the result  (bit 7) are pointers:
+//          m + them (the host's soft heap offsets,
+//          the simulator's cpu_mem;
+//        m 0: real addresses)
+typedef struct { void *f; uchar n, ptr; } LibFn;
+
+
 static const LibFn ivm_libv[] = {
-  { (void *)strcmp,  2, 0x03 },     // 16 strcmp(a, b)
-  { (void *)strncmp, 3, 0x03 },     // 17 strncmp(a, b, n)
-  { (void *)memcmp,  3, 0x03 },     // 18 memcmp(a, b, n)
-  { (void *)strchr,  2, 0x81 },     // 19 strchr(s, c)
-  { (void *)memchr,  3, 0x81 },     // 20 memchr(s, c, n)
-  { (void *)strcpy,  2, 0x83 },     // 21 strcpy(d, s)
-  { (void *)strncpy, 3, 0x83 },     // 22 strncpy(d, s, n)
-  { (void *)ivm_write, 2, 0x01 },   // 23 write(stdout, b, n): (b, n)
+  { (void *)strcmp,    2, 0x03 },     // 16 strcmp(a, b)
+  { (void *)strncmp,   3, 0x03 },     // 17 strncmp(a, b, n)
+  { (void *)memcmp,    3, 0x03 },     // 18 memcmp(a, b, n)
+  { (void *)strchr,    2, 0x81 },     // 19 strchr(s, c)
+  { (void *)memchr,    3, 0x81 },     // 20 memchr(s, c, n)
+  { (void *)strcpy,    2, 0x83 },     // 21 strcpy(d, s)
+  { (void *)strncpy,   3, 0x83 },     // 22 strncpy(d, s, n)
+  { (void *)ivm_write, 2, 0x01 },     // 23 write(stdout, b, n): (b, n)
+#ifdef CSV_READ
+  { (void *)csv_read,  3, 0x03 },     // 24 csv_read(in, b, n): 
+#endif
 };
 #define IVM_NLIB (sizeof(ivm_libv) / sizeof(ivm_libv[0]))
 
@@ -401,12 +567,20 @@ static word ivm_lib(uchar *m, uchar id, word a0, word a1, word a2) {
 
   id -= 16;
   if (id >= IVM_NLIB) return 0xffff;
+
   l = &ivm_libv[id];
   x0 = l->ptr & 1 ? (uintptr_t)(m + a0) : a0;
   x1 = l->ptr & 2 ? (uintptr_t)(m + a1) : a1;
-  if (l->n == 2) r = ((uintptr_t (*)(uintptr_t, uintptr_t))l->f)(x0, x1);
-  else r = ((uintptr_t (*)(uintptr_t, uintptr_t, uintptr_t))l->f)(x0, x1, a2);
-  if (l->ptr & 0x80) return r ? (word)((uchar *)r - m) : 0;
+
+  if (l->n == 2)
+    r = ((uintptr_t (*)(uintptr_t, uintptr_t))l->f)(x0, x1);
+  else
+    r = ((uintptr_t (*)(uintptr_t, uintptr_t, uintptr_t))l->f)(x0, x1, a2);
+
+  // 
+  if (l->ptr & 0x80)
+    return r ? (word)((uchar *)r - m) : 0;
+
   return (word)(int)r;                     // a compare: an int, its sign
 }
 
@@ -2877,6 +3051,7 @@ ZL(op_x,   'x')
                    zp.acc = ivm_lib(IVM_MEM, zp.ipc[0], zp.mem[zp.ipc[1]],
                                     zp.acc, 0);
                  zp.ipc += 2; goto xnext;
+
 ZL(op_y,   'y')
                  #ifdef IVM_LISP
                  if (zp.ipc[0] >= XY_LISP) {          // XY_APPLY XY_RCALL
@@ -2892,6 +3067,10 @@ ZL(op_y,   'y')
                  zp.acc = ivm_lib(IVM_MEM, zp.ipc[0], zp.mem[zp.ipc[1]],
                                   zp.mem[zp.ipc[2]], zp.acc);
                  zp.ipc += 3; goto xnext;
+
+ZL(op_z,   'z')  zp.acc= sys(3, zp.acc, zp.ipc); zp.ipc+= 3; goto xnext;
+
+
 // V dd ss zz: memmove, ACC = dd.  $ vv: strlen
 ZL(op_V,   'V')  zp.acc = zp.mem[zp.ipc[0]];
                  memmove(IVM_MEM + zp.acc, IVM_MEM + zp.mem[zp.ipc[1]],
@@ -2899,7 +3078,6 @@ ZL(op_V,   'V')  zp.acc = zp.mem[zp.ipc[0]];
                  zp.ipc += 3; goto xnext;
 ZL(op_dollar,'$') zp.acc = (word)strlen((char *)IVM_MEM + zp.mem[*zp.ipc]);
                  goto pnext;
-ZL(op_z,   'z')  zp.acc= sys(3, zp.acc, zp.ipc); zp.ipc+= 3; goto xnext;
 
 
 // T nn vec — tailcall.
