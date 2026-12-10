@@ -2,7 +2,7 @@
 // call graph, jump patches. #included by parse.c (needs its statics:
 // sym_r/sym_w, change_ext, last_func_vec).
 
-static uchar frame_sz[MAX_VECTORS];
+// frame_sz[]: in ivm-gen.c (gen_vec_compact renumbers it)
 
 // size of frame v: distance to the next higher frame base, else the size
 // noted at alloc time (frame_sz), at least the 4 header cells
@@ -209,6 +209,7 @@ static void sym_write_all(void) {
     s = &syms[i];
     if (s->type != SYM_FUNC) continue;
     v = s->address;
+    if (v >= nvector) continue;                // dropped (gen_vec_compact)
     fb = frame_base[v];
     sz = frame_size(v);
 

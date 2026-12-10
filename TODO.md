@@ -1613,7 +1613,8 @@ A few that fit the same “cheap because of the static DAG” spirit:
 
 ### High leverage, still simple
 
-1. **Vector table compaction (optional)**  
+1. **Vector table compaction (optional)** -- DONE: gen_vec_compact
+   (-O; not when a vector may be a value: #'f, apply, closures)  
 
    You deliberately kept dead vector slots. A second mode could
    renumber live functions only and rewrite `0xC0|v` sites. One dense

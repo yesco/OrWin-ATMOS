@@ -6,6 +6,8 @@
 //   2. Their frame slots are not reserved in the packed layout (gen_pack
 //      skips !func_live), so memsz stays close to main + the small live
 //      helpers — not inflated by fat_dead's many locals.
+//   3. Their vectors go too (gen_vec_compact): the live ones renumbered
+//      0..n-1, no X stubs, 3 bytes less in the blob per dead function.
 //
 // Live graph:  main -> used_leaf
 //              main -> used_mid -> used_leaf
