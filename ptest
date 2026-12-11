@@ -371,13 +371,14 @@ def bc_of(f):
     """the bytecode bytes in .ivm f (its code .. data, as ivm-image.c), or
     None"""
     try:
-        b = open(f, "rb").read(0x18)
+        b = open(f, "rb").read(0x1a)
     except OSError:
         return None
     w = lambda a: b[a] | b[a + 1] << 8
-    if len(b) < 0x18 or b[:3] != b"IVM":
+    if len(b) < 0x1a or b[:3] != b"IVM":
         return None
-    code, data, n = w(0x0e), w(0x16), w(0x04)
+    # code@0x10 data@0x18  (NOT main@0x0e con@0x16 — that was the 4 BC bug)
+    code, data, n = w(0x10), w(0x18), w(0x04)
     return (data if data > code else n) - code
 
 

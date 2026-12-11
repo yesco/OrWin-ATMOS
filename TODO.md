@@ -1,5 +1,62 @@
 # OrWIN-ATMOS
 
+MANUAL UPDATE: ------------
+
+    Those benchmark numbers are impressive—op R and full region-copied
+    closures (test-big-man-or-boy.l) are running cleanly across zsim,
+    jit, zit, arm, and arm-Or (even beating Guile by ~3.7x and
+    matching compiled SBCL within ~3 ms on Man-or-Boy, while compiling
+    in 13 ms vs SBCL's 1.28 s).  It is also worth noting two details
+    visible right in that ptest output:
+
+    1. MeteoriC-man.md can be updated: The manual still notes in
+    Recursion and Recursion (op R) that "The 6502 JIT doesn't do R
+    yet"—which is now completely resolved across zsim, jit, and zit.
+
+    2. mclisp on test-big-man-or-boy.l (DIFFERS 2208/2211): In the
+    interpreted REPL (mclisp), test-big-man-or-boy.l ran out of its 32
+    KB heap early (4,418 us) because each interpreted closure call
+    conses its environment bindings (whereas compiled arm-Or uses
+    compact contiguous region copies).  With op R and closures now
+    working across every native backend, the remaining low-hanging
+    fruit narrows down to language ergonomics and silent traps:
+
+    1. Eliminating Silent Traps
+
+    • Preprocessor #if NAME in c.bnf: #if FOO silently evaluates to
+      true even when #define FOO 0. Evaluating defined constants in
+      #if prevents broken conditional compilation when porting C
+      headers.
+
+    • Truncating :char Locals/Params in l.bnf: Making (let ((:char c
+      300)) c) wrap to 44 (matching C's char and :char arrays) removes
+      a silent semantic mismatch between c.bnf and l.bnf.
+
+    • Safe Indirect Re-entrancy (apply / funcall): Guarding indirect
+      calls (op e/f) when the target function's static frame is
+      already active avoids silent hangs on recursive indirect calls.
+
+    2. High-Value Ergonomics (Tiny BNF Changes)
+
+    • Mutual Recursion (Forward Declarations): Allowing a forward
+      declaration (int f(int); in C; forward defun or forward labels
+      visibility in Lisp) since call-vector slots are already assigned
+      per function.
+
+    • C Compound Assignments & Unary Ops: Adding *=, /=, &=, |=, ^=,
+      <<=, >>=, array-element a[i]++ / a[i] += n, and unary -x / ~x in
+      c.bnf.
+
+    • True Signed 16-bit Type (signed / int16_t / :sword): Opt-in
+      signed comparisons and division without affecting default
+      unsigned code.
+
+    • memset dotimes in -DSAFE (l.bnf): Reusing the existing m opcode
+      pattern match under #if SAFE (untagging count and value) so
+      -DSAFE gets the same fast array fills as default mode.
+
+
+
 
 --- ./ptest-analyze Se don't care about BIGGER/SMALLER on 
     - sbcl
