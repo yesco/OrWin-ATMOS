@@ -8,6 +8,26 @@
 #   ./sql foo            foo.sql (foo.gen first)
 #   ./sql foo -c         only compile (foo.ivm)
 
+# TODO: optimizations
+# - to several times retart targetting different parts! \`> \`<  ...
+# - order of predicates matter numbers first; = < > <= >= <>
+# - then strings: == < ... 
+
+# - make each query it's own function, use PREPARE and EXECUTE! (params)
+#
+#   1.  CREATE VIEW high_value_orders AS
+#       SELECT * FROM orders WHERE amount > 500;
+#       -- Run it by name:
+#       FROM high_value_orders;
+#
+#   2.  PREPARE get_orders AS
+#       SELECT * FROM orders WHERE customer_id = $1 AND amount > $2;
+#       -- Execute by name:
+#       EXECUTE get_orders(42, 500);
+
+
+
+
 . ./deps   # stale: rebuild only when a source changed
 
 # name: NAME, NAME.sql all ok
@@ -42,3 +62,30 @@ echo "=== $name.sql: `./wcode $name.sql` LOC ==="
 echo
 ls -ugGlf $name.sql $name.ivm 2>/dev/null
 echo
+
+
+# =======================================================================
+#
+# jsk> Great. I have to say it's kind of crazy that my compiler can this
+#      easily handle C pascal lisp BCPL and now well, a very small
+#      subset of .sql. LOL
+#
+# It really is, and it says something about the design. The SQL front
+# end is about 40 lines of grammar plus 10 lines of C for
+# \`+. Everything else was already there:
+#
+# - **Nested-loop codegen:** break and continue (`\( \~ \/ \)`) gave the
+#     SQL semantics, "a failed WHERE skips to the next line", for free.
+#
+# - **Code reordering:** \`m / \`c / \`i, built for Lisp's nested
+#     functions, moved the select's print code after the where.
+#
+# - **Compile-time folding:** `\=!`, built for C constant expressions,
+#     doubles the SQL constants.
+#
+# - **String literals:** `\s` already took `'...'` (from Pascal), so the
+#     DuckDB-style file name parsed with no changes.
+#
+# Each front end so far has added a few general mechanisms, and the next
+# language mostly just combines them. Few compilers have that.
+#
