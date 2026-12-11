@@ -19,9 +19,10 @@
 # Values are csv_read's, kept as they are:
 #   - even: a number << 1
 #   - odd: a string (a zero terminated one, valid for this line)
-#   - EOL (-3), EOF (-1): >= fffd, never stored
+#   - EOL fffd, EOF ffff: v | 2 = ffff (any word size: an arm string
+#     is a 64 bit address, a number even), its col then 0
 # A const in where is doubled at compile time (rule k), compares are
-# unsigned: numbers compare right (0..32766).
+# unsigned: numbers compare right (16 bit ivm: 0..32767).
 #
 # The code of a query:
 #
@@ -60,13 +61,13 @@ l=, [O,]$s|[N]
 
 # - Col 1: EOF ends the loop, EOL is an empty line (also csv_read's
 #   first call): continue. \( opens the block cols 2.. break out of
-c=\`+\#fffd\#ffff[x\x18\1S\1<\2G\x\l1=\3??G\/_\~\y\(]$n[Z\1]
+c=\`+\#0002\#ffff[x\x18\1S\1|\2=\3?G\x\l1=\3??G\/_\~\y\(]$n[Z\1]
 
 # - Cols 2..: EOL / EOF: this one 0, out of the block (break)
 #   ) : drain to the EOL (\1 only a dummy arg), close the block, then
 #   where, select's code, the continue target
-n=, \`+\#fffd[x\x18\1S\1<\2G\xZ\1_\/\y]$n[Z\1]
-|)\#fffd[\mx\x18\1<\1?G\xB\z\y\)]$w\`m\`i[\-]
+n=, \`+\#0002\#ffff[x\x18\1S\1|\2=\3?G\xZ\1_\/\y]$n[Z\1]
+|)\#0002\#ffff[\mx\x18\1|\1=\2G\xB\z\y\)]$w\`m\`i[\-]
 
 # - Where: AND only
 w=where $e$a|

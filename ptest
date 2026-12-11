@@ -99,8 +99,9 @@
 #          header line, a missing col 0. duckdb -csv -noheader, its
 #          start counted, us.  size: that query (NAME.duck.sql)
 #
-# A .sql: only pc-O0 and ivm (./sql: parse-sql.x's VM, the one with
-# csv_read), then duckdb. No 6502 VM / JIT has csv_read yet. Its file
+# A .sql: only pc-O0, ivm (./sql: parse-sql.x's VM, the one with
+# csv_read), arm, arm-Or (ivm-lib-arm.asm's _opcsvread), then duckdb.
+# No 6502 VM / JIT has csv_read yet. Its file
 # is the one the query names (the repo dir: ptest's and ./sql's cwd);
 # a test-NAME.gen makes it first (a big one, not in git)
 #   safe   a .l compiled -DSAFE (l.bnf's tagged values) on the host VM,
@@ -652,8 +653,10 @@ def test(t):
         res.append(("ivm", last_int(r"--- END acc=\d+ ops=(\d+)", s),
                     fsize(t + ".ivm"), t + ".ivm", o, t + ".pc.log"))
 
-    # sql: csv_read is only in parse-sql.x's VM: ivm above, then duckdb
+    # sql: csv_read is only in parse-sql.x's VM and the arm lib: ivm
+    # above, arm, then duckdb
     if lang(t) == "sql":
+        native(t, res, [], have_ivm)
         duckdb(t, res)
         return results(t, res, have_ivm)
 
@@ -1642,7 +1645,7 @@ def main():
          "if stale ivm-lib-sim6502.bin ivm-lib.asm mklib || "
          "stale ivm-lib-atmos.bin ivm-lib.asm mklib; then ./mklib; fi"
          + ("; if stale jit-arm.x $IVM_SRC; then "
-            "clang -DJIT -DHOSTSIM -O2 ivm.c -o jit-arm.x || exit 1; fi; "
+            "clang -DJIT -DHOSTSIM -DCSV_READ -O2 ivm.c -o jit-arm.x || exit 1; fi; "
             "if stale ivm-lib-arm.bin ivm-lib-arm.asm mklib; then "
             "./mklib arm; fi" if ARM else "")],
         os.path.join(TMP, "ptest-build.log"))

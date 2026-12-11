@@ -65,6 +65,7 @@
 	.global _opintern, _opprin1, _opreadline
 	.global _opclomake, _opcloin, _oprcin, _opcloout
 	.global _opstrchr, _opmemchr, _opstrcpy, _opstrncpy, _opwrite
+	.global _opcsvread
 
 	.text
 	.align 2
@@ -569,6 +570,366 @@ _opwrite:
 	mov	x8, #64			// SYS_write
 	svc	#0
 	ret
+
+// =====================================================================
+// _opcsvread: x 24 (ivm.c CSV_READ csv_read): the next field of a csv
+// file. X0 = its name (the first call only: sql.bnf's x 24 'file'
+// before the loop), "" or "-": stdin, NAME.gz: through gzip -dc.
+// X0 = the field, as ivm.c's (16 bit values, as the C's word):
+//   n << 1   a number (digits; spaces around them ok)
+//   odd      a string: its address, 0 terminated, valid for the line
+//            ('...' "...": quotes off, a doubled quote one)
+//   0xfffd   EOL: the line's end (before its first field, too)
+//   0xffff   EOF: no more lines
+//
+// A field ends at , ; TAB or the line's end (LF CR). An empty line: an
+// EOL more. The buffer: CSV_BUF bytes; a line at most CSV_LINE. Refill
+// at a line's start when less than CSV_LINE is left: its rest moves to
+// the start, read() fills the buffer.
+//
+// The state (and the buffer) is a brk'd block, its address in
+// tpidr_el0: 0 at exec, nothing else uses it. The text is R+X: no
+// variables there. Only X0-X4 X8-X12 (the JIT's rule for the lib).
+// =====================================================================
+	.equ	CSV_LINE, 0x10000		// a line's most: 64 KB
+	.equ	CSV_BUF, 2 * CSV_LINE		// the buffer (refills at its half)
+	.equ	CS_FD, 0			// the file
+	.equ	CS_P, 8				// the next char
+	.equ	CS_END, 16			// the data's end (a 0 there)
+	.equ	CS_EOL, 24			// a line ended: refill, EOL
+	.equ	CS_START, 25			// at a line's start
+	.equ	CS_DONE, 26			// read() gave 0: no refill
+	.equ	CS_BUFAT, 32			// the buffer (31: an odd string's
+						// start may take it)
+	.equ	CSV_MAP, (CS_BUFAT + CSV_BUF + 16 + 4095) & ~4095
+
+// a field's end: c (a register) a delimiter
+	.macro	CSVDELIM c, yes
+	cbz	\c, \yes
+	cmp	\c, #','
+	b.eq	\yes
+	cmp	\c, #';'
+	b.eq	\yes
+	cmp	\c, #'\t'
+	b.eq	\yes
+	cmp	\c, #'\n'
+	b.eq	\yes
+	cmp	\c, #'\r'
+	b.eq	\yes
+	.endm
+
+_opcsvread:
+	mrs	x9, tpidr_el0
+	cbz	x9, .Lcsv_open
+	ldrb	w11, [x9, #CS_EOL]
+	cbnz	w11, .Lcsv_line
+
+	// skip spaces: x10 on c (w11)
+	ldr	x10, [x9, #CS_P]
+	sub	x10, x10, #1
+1:	ldrb	w11, [x10, #1]!
+	cmp	w11, #' '
+	b.eq	1b
+
+	// an empty line: a newline at its start
+	ldrb	w12, [x9, #CS_START]
+	strb	wzr, [x9, #CS_START]
+	cbz	w12, 2f
+	cmp	w11, #'\n'
+	b.eq	.Lcsv_empty
+	cmp	w11, #'\r'
+	b.eq	.Lcsv_empty
+
+	// -- a number: digits (then spaces), then a delimiter
+2:	mov	x2, x10				// the field (a string after all)
+	sub	w12, w11, #'0'
+	cmp	w12, #9
+	b.hi	.Lcsv_str
+	mov	x0, #0
+	mov	x3, #10
+3:	madd	x0, x0, x3, x12
+	ldrb	w11, [x10, #1]!
+	sub	w12, w11, #'0'
+	cmp	w12, #9
+	b.ls	3b
+4:	cmp	w11, #' '
+	b.ne	5f
+	ldrb	w11, [x10, #1]!
+	b	4b
+5:	CSVDELIM w11, 6f
+	mov	x10, x2				// other chars: a string
+	ldrb	w11, [x10]
+	b	.Lcsv_str
+6:	lsl	x0, x0, #1
+	and	x0, x0, #0xffff			// a word, as the C's
+
+	// x10 on its delimiter w11: past it (not the data's end), its line's
+	// end: EOL next
+.Lcsv_end:
+	cbz	w11, 7f
+	add	x10, x10, #1
+	cmp	w11, #'\n'
+	b.eq	7f
+	cmp	w11, #'\r'
+	b.eq	7f
+	str	x10, [x9, #CS_P]
+	ret
+7:	str	x10, [x9, #CS_P]
+	mov	w12, #1
+	strb	w12, [x9, #CS_EOL]
+	ret
+
+	// -- a string, in place: odd, so one down when even (x3 its start,
+	// x4 the next byte written); w12 its quote
+.Lcsv_str:
+	mov	x3, x10
+	tst	x3, #1
+	b.ne	1f
+	sub	x3, x3, #1
+1:	mov	x4, x3
+	mov	w12, #0
+	cmp	w11, #'"'
+	b.eq	2f
+	cmp	w11, #'\''
+	b.ne	3f
+2:	mov	w12, w11
+	ldrb	w11, [x10, #1]!
+3:	cbnz	w12, 4f
+	CSVDELIM w11, 9f
+	b	8f
+4:	cbz	w11, 9f				// quoted: its quote ends it
+	cmp	w11, w12
+	b.ne	8f
+	ldrb	w11, [x10, #1]!
+	cmp	w11, w12			// "": one "
+	b.eq	8f
+5:	cmp	w11, #' '			// after it: spaces
+	b.ne	9f
+	ldrb	w11, [x10, #1]!
+	b	5b
+8:	strb	w11, [x4], #1
+	ldrb	w11, [x10, #1]!
+	b	3b
+9:	strb	wzr, [x4]			// (w11: the delimiter, kept)
+	mov	x0, x3
+	b	.Lcsv_end
+
+	// an empty line: past its newline, an EOL (the next call: one more)
+.Lcsv_empty:
+	add	x10, x10, #1
+	mov	x0, #0xfffd
+	b	7b
+
+	// -- a line's start: refill when less than CSV_LINE is left. EOL,
+	// EOF at the data's end
+.Lcsv_line:
+	strb	wzr, [x9, #CS_EOL]
+	mov	w12, #1
+	strb	w12, [x9, #CS_START]
+	ldr	x10, [x9, #CS_P]
+	ldr	x2, [x9, #CS_END]
+	sub	x3, x2, x10			// left
+	mov	x4, #CSV_LINE
+	cmp	x3, x4
+	b.hs	3f
+	ldrb	w4, [x9, #CS_DONE]
+	cbnz	w4, 3f
+
+	// the rest to the buffer's start
+	add	x4, x9, #CS_BUFAT
+	str	x4, [x9, #CS_P]
+	mov	x12, x4
+1:	cbz	x3, 2f
+	ldrb	w11, [x10], #1
+	strb	w11, [x12], #1
+	sub	x3, x3, #1
+	b	1b
+
+	// read() after it till the buffer is full (or 0: the end)
+2:	add	x3, x4, #CSV_BUF
+	sub	x2, x3, x12
+	cbz	x2, 4f
+	ldr	x0, [x9, #CS_FD]
+	mov	x1, x12
+	mov	x8, #63				// SYS_read
+	svc	#0
+	cmp	x0, #0
+	b.le	5f
+	add	x12, x12, x0
+	b	2b
+5:	mov	w11, #1
+	strb	w11, [x9, #CS_DONE]
+4:	strb	wzr, [x12]
+	str	x12, [x9, #CS_END]
+
+3:	ldr	x10, [x9, #CS_P]
+	ldr	x2, [x9, #CS_END]
+	mov	x0, #0xfffd			// EOL
+	cmp	x10, x2
+	b.lo	6f
+	mov	w12, #1				// EOF: stays (each call)
+	strb	w12, [x9, #CS_EOL]
+	mov	x0, #0xffff
+6:	ret
+
+	// -- the first call: the block (brk: zeros), the file open
+.Lcsv_open:
+	mov	x12, x0				// the name
+	mov	x8, #214			// SYS_brk
+	mov	x0, #0
+	svc	#0
+	add	x9, x0, #15
+	and	x9, x9, #~15
+	mov	x0, #(CSV_MAP & 0xffff)
+	movk	x0, #(CSV_MAP >> 16), lsl #16
+	add	x0, x0, x9
+	mov	x10, x0
+	svc	#0
+	cmp	x0, x10
+	b.lo	.Lcsv_fail0			// no memory: EOF
+	msr	tpidr_el0, x9
+	mov	w11, #1
+	strb	w11, [x9, #CS_EOL]		// its first call: a line's start
+	add	x10, x9, #CS_BUFAT		// no data yet
+	str	x10, [x9, #CS_P]
+	str	x10, [x9, #CS_END]
+
+	// "" "-": stdin (CS_FD 0 already)
+	cbz	x12, .Lcsv_line
+	ldrb	w11, [x12]
+	cbz	w11, .Lcsv_line
+	cmp	w11, #'-'
+	b.ne	1f
+	ldrb	w11, [x12, #1]
+	cbz	w11, .Lcsv_line
+
+	// its length: x2
+1:	mov	x2, #0
+2:	ldrb	w11, [x12, x2]
+	add	x2, x2, #1
+	cbnz	w11, 2b
+	sub	x2, x2, #1
+	cmp	x2, #3
+	b.ls	.Lcsv_file
+	add	x3, x12, x2
+	ldurb	w11, [x3, #-3]
+	cmp	w11, #'.'
+	b.ne	.Lcsv_file
+	ldurb	w11, [x3, #-2]
+	cmp	w11, #'g'
+	b.ne	.Lcsv_file
+	ldurb	w11, [x3, #-1]
+	cmp	w11, #'z'
+	b.eq	.Lcsv_gz
+
+.Lcsv_file:
+	mov	x0, #-100			// AT_FDCWD
+	mov	x1, x12
+	mov	x2, #0				// O_RDONLY
+	mov	x3, #0
+	mov	x8, #56				// SYS_openat
+	svc	#0
+	tbnz	x0, #63, .Lcsv_fail
+	str	x0, [x9, #CS_FD]
+	b	.Lcsv_line
+
+	// NAME.gz: a pipe from gzip -dc NAME (a child; its path: the first
+	// one execve takes). The fds: in the buffer (not used yet)
+.Lcsv_gz:
+	add	x0, x9, #CS_BUFAT
+	mov	x1, #0
+	mov	x8, #59				// SYS_pipe2
+	svc	#0
+	tbnz	x0, #63, .Lcsv_fail
+	mov	x0, #17				// SIGCHLD: as fork
+	mov	x1, #0
+	mov	x2, #0
+	mov	x3, #0
+	mov	x4, #0
+	mov	x8, #220			// SYS_clone
+	svc	#0
+	tbnz	x0, #63, .Lcsv_fail
+	cbz	x0, 1f
+
+	// the parent: reads the pipe
+	ldr	w0, [x9, #CS_BUFAT + 4]
+	mov	x8, #57				// SYS_close: its write end
+	svc	#0
+	ldr	w0, [x9, #CS_BUFAT]
+	str	x0, [x9, #CS_FD]
+	b	.Lcsv_line
+
+	// the child: stdout the pipe, then gzip
+1:	ldr	w0, [x9, #CS_BUFAT + 4]
+	mov	x1, #1
+	mov	x2, #0
+	mov	x8, #24				// SYS_dup3
+	svc	#0
+	ldr	w0, [x9, #CS_BUFAT]
+	mov	x8, #57
+	svc	#0
+	ldr	w0, [x9, #CS_BUFAT + 4]
+	mov	x8, #57
+	svc	#0
+	adr	x10, .Lcsv_gzip			// argv: gzip -dc NAME 0
+	adr	x11, .Lcsv_dc
+	stp	x10, x11, [x9, #CS_BUFAT + 16]
+	stp	x12, xzr, [x9, #CS_BUFAT + 32]
+	adr	x12, .Lcsv_paths
+2:	ldrb	w11, [x12]
+	cbz	w11, 4f				// none: exit 127
+	mov	x0, x12
+	add	x1, x9, #CS_BUFAT + 16
+	mov	x2, #0
+	mov	x8, #221			// SYS_execve
+	svc	#0
+3:	ldrb	w11, [x12], #1			// the next path
+	cbnz	w11, 3b
+	b	2b
+4:	mov	x0, #127
+	mov	x8, #93				// SYS_exit
+	svc	#0
+
+	// can't open: a message (stderr), then EOF
+.Lcsv_fail:
+	mov	x0, #2
+	adr	x1, .Lcsv_msg
+	mov	x2, #21
+	mov	x8, #64				// SYS_write
+	svc	#0
+	mov	x2, #0				// its name
+1:	ldrb	w11, [x12, x2]
+	add	x2, x2, #1
+	cbnz	w11, 1b
+	sub	x2, x2, #1
+	mov	x1, x12
+	mov	x0, #2
+	svc	#0
+	mov	x0, #2
+	adr	x1, .Lcsv_nl
+	mov	x2, #1
+	svc	#0
+	mov	w11, #1
+	strb	w11, [x9, #CS_DONE]
+	b	.Lcsv_line
+.Lcsv_fail0:
+	mov	x0, #0xffff
+	ret
+
+.Lcsv_msg:
+	.ascii	"csv_read: can't open "
+.Lcsv_nl:
+	.ascii	"\n"
+.Lcsv_gzip:
+	.asciz	"gzip"
+.Lcsv_dc:
+	.asciz	"-dc"
+.Lcsv_paths:
+	.asciz	"/data/data/com.termux/files/usr/bin/gzip"
+	.asciz	"/usr/bin/gzip"
+	.asciz	"/bin/gzip"
+	.byte	0
+	.align	2
 
 // ---- cut 7 ----
 _ivmlib_cut7:

@@ -1,6 +1,10 @@
 # OrWIN-ATMOS
 
 
+--- ./ptest-analyze Se don't care about BIGGER/SMALLER on 
+    - sbcl
+    - ecl
+
 NEXT ---- GC on the 6502 VMs (2026-12-10) ---
     The target is ivm.sim, ivm-asm, ivm-fix (cc65), not the host: the
     host's soft heap is for debugging. Today ivm-gc.c builds only with

@@ -3674,6 +3674,9 @@ static word ivm_jit1(const uchar *code, word code_len,
         // the routine: from ivm-lib's vector (the simulator: its traps,
         // in the same order)
         uchar i = (uchar)(p[0] - 16);
+      #ifdef CSV_READ
+        if (i == IVM_NLIB - 1) i = 0xff;  // csv_read: arm only (for now)
+      #endif
         if (i < IVM_NLIB) {
         #ifdef HOSTSIM
           r = hl_lib ? hl_vec("_ivmlib_libv", i) : (word)(SIM_opstrcmp + i);
@@ -4996,7 +4999,11 @@ static void arm_bc(unsigned op, unsigned to) {
 static const char *arm_lib(uchar op, uchar id) {
   static const char *xy[] = {
     "_opstrcmp", "_opstrncmp", "_opmemcmp", "_opstrchr", "_opmemchr",
-    "_opstrcpy", "_opstrncpy", "_opwrite" };
+    "_opstrcpy", "_opstrncpy", "_opwrite",
+#ifdef CSV_READ
+    "_opcsvread",
+#endif
+  };
   typedef char xy_as_ivm_libv[sizeof xy / sizeof xy[0] == IVM_NLIB ? 1 : -1];
   if (op == 'K') return "_opgetchar";
   if (op == 'V') return "_opmove";

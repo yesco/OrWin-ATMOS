@@ -35,9 +35,9 @@ for s in ivm.c ivm-jit.c ivm-image.c ivm-walk.c ivm-blob.c; do
   fi
 done
 if [ "$need" = 1 ]; then
-  echo "jit-arm: building $HOSTX (-DJIT -DHOSTSIM) ..."
+  echo "jit-arm: building $HOSTX (-DJIT -DHOSTSIM -DCSV_READ) ..."
   rm -f "$HOSTX"
-  if ! ( CDPATH= cd -- "$DIR" && clang -DJIT -DHOSTSIM -O2 -o jit-arm.x ivm.c ); then
+  if ! ( CDPATH= cd -- "$DIR" && clang -DJIT -DHOSTSIM -DCSV_READ -O2 -o jit-arm.x ivm.c ); then
     echo "jit-arm: host build failed" >&2
     rm -f "$HOSTX"
     exit 1
