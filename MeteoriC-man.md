@@ -1615,59 +1615,44 @@ Examples (each line's output is checked, [`./run.sh`](Tests/Compiler/run.sh) in
 
 ### "The Lisp Dialect" by Gemini
 
-The Lisp compiler (`l.bnf`) implements a **systems-oriented,
-lexically-scoped, dual-mode Lisp-1.5 hybrid**. Designed to target both
-constrained 8-bit/16-bit processors (such as the 6502) and modern RISC
-architectures (such as ARM) natively via the IVM backend, the language
-bridges the gap between high-level functional idioms and bare-metal
-systems programming.
+`l.bnf` compiles a systems-oriented, lexically-scoped Lisp-1.5 hybrid
+— closest to **Pre-Scheme**, **ThinLisp**, or **ZIL**, with Common
+Lisp syntax on top of the same static-frame IVM backend as C.
+
+How it compares to other Lisps:
+
+- **Lisp-1 / Lisp-2 hybrid (Lisp 1.5):** Common Lisp forms (`defun`,
+    `flet`, `labels`, `funcall`, `#'name`) work alongside Lisp-1
+    rules: a bare function name evaluates to its call vector, and a
+    variable in operator position (`(f x)`) applies directly without
+    `funcall`.
+- **Two runtime modes:**
+  - **raw: untagged):** values are raw 16-bit unsigned words (`0` is
+      `nil`, `1` is `t`), like Pre-Scheme or C in S-expressions. No
+      runtime tags or type predicates (`consp`, `numberp`), zero
+      overhead on arithmetic, pointers, and `aref`.
+  - **Should be default: `-DSAFE` (tagged):** low-bit tags (`xxxx0`
+      15-bit numbers, `xxx01` symbols, `xxx11` conses) restore dynamic
+      Lisp behavior — runtime type predicates, `intern`, `oblist`,
+      quoted lists, and generic `print` (see [SAFE: tagged
+      values](#safe-tagged-values--dsafe)).
+- **Lexical closures, static frames:** unlike early microcomputer
+    Lisps (dynamically scoped), `lambda`, `flet`, `labels`, and nested
+    `defun` are lexically scoped. Escaping closures copy the enclosing
+    frame region to the heap; plain calls use fixed static frames (`op
+    T` for tail loops, `op R` for recursion).
+- **No macros:** memory is static, cons from the heap, or
+    region-copied on closure capture. Instead of `defmacro`, the
+    grammar pattern-matches high-level idioms directly into single VM
+    ops (`memset` loops, `c[ad]{2,4}r` chains, constant `nth`/`nthcdr`
+    `0..15`).  - **Native C peer:** shares the IVM image, heap, and
+    calling conventions with `c.bnf` — `:char*` strings,
+    `peek`/`poke`/`deek`/`doke`, and typed C printers (`putz`, `puts`,
+    `putn`) work directly without an FFI layer.
 
 In the broader taxonomy of Lisp dialects, this language occupies a
 niche alongside historical systems Lisps such as **Lisp 1.5**, **ZIL
 (Zork Implementation Language)**, **Pre-Scheme**, and **ThinLisp**.
-
----
-
-#### 1. Core Architectural Characteristics
-
-* **Namespace Model (Lisp-1.5 Hybrid):** The language blends Common
-      Lisp and Scheme conventions. It supports Lisp-2 forms such as
-      `defun`, `flet`, `labels`, `funcall`, and `#'name`, while also
-      permitting bare function names to evaluate to their function
-      vectors and allowing variables directly in the operator position
-      (`(f args)`), as in a Lisp-1.
-
-*   **Dual Execution Modes (Untagged vs. Tagged):**
-
-    * **Default Mode (Untagged Systems Lisp):** Values are represented
-          as raw 16-bit unsigned words (`0` is `nil`, `1` is `t`). By
-          omitting runtime type tags, the compiler achieves
-          zero-overhead integer and pointer arithmetic alongside
-          direct native array indexing, comparable to Pre-Scheme or C
-          with S-expressions.
-
-    * **Safe Mode (`-DSAFE`):** Enables low-bit value tagging (`xxxx0`
-          for 15-bit integers, `xxx01` for symbols, and `xxx11` for
-          cons cells). This mode restores traditional dynamic Lisp
-          semantics, enabling runtime type predicates (`numberp`,
-          `consp`, `atom`, `symbolp`), dynamic symbol interning
-          (`intern`, `oblist`), and runtime-consed quoted lists.
-
-* **Lexical Scoping and Region-Based Closures:** Unlike early
-      microcomputer Lisps that relied on dynamic scoping, this dialect
-      enforces lexical scoping across `lambda`, `flet`, `labels`, and
-      nested `defun` forms. When a closure escapes its defining scope,
-      the runtime captures its lexical environment by copying the
-      enclosing function's frame region onto the heap.
-
-* **Static-Frame Memory Model:** Rather than allocating a dynamic call
-      frame on a hardware stack for every invocation, functions use
-      static variable slots and proxy frames for tail calls and
-      `apply`. This design trades general re-entrancy on indirect
-      calls for deterministic execution speed on register-starved
-      architectures like the 6502.
-
----
 
 #### 2. Comparison with Other Lisp Dialects
 
