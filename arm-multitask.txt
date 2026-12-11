@@ -1,0 +1,22 @@
+Yes—Go's runtime uses this exact signal-based preemption mechanism (SIGURG + rt_sigreturn) on Linux/Android to preempt tight loops.
+Starting in Go 1.14, Go introduced asynchronous preemption on Unix/Linux platforms using almost the identical pattern you just built:
+1. Dedicated Signal (SIGURG, signal 23): Instead of SIGALRM (which user code might want), Go registers a handler for SIGURG with SA_RESTART and SA_ONSTACK.
+2. Background Monitor (sysmon): A dedicated OS thread watches goroutines. If a goroutine runs on an OS thread (M) for more than 10 milliseconds without hitting a function call or channel operation, sysmon sends a directed signal (tgkill) to that specific thread.
+3. Modifying ucontext_t in the Signal Handler: Inside Go's sighandler, the runtime inspects ucontext_t (pc and sp) to verify the goroutine is at a safe point (e.g., not holding runtime allocator locks). If it is safe to preempt:
+	• Go pushes the goroutine's current pc onto the goroutine's stack (emulating a BL / CALL instruction).
+	• Go overwrites ucontext.uc_mcontext.pc with the address of runtime.asyncPreempt.
+	• When rt_sigreturn runs, the thread resumes directly inside asyncPreempt, which saves all live registers onto the goroutine's stack and calls into the Go scheduler to switch to another goroutine.
+
+Key Differences Between Your Demo and Go's Runtime
+
+
+Feature	Your Minimal Assembly Demo	Go Runtime (runtime/signal_unix.go)
+Trigger	Process-wide setitimer (SIGALRM)	Directed thread signal tgkill (SIGURG) from sysmon after ~10ms
+Multi-core	Single OS thread multiplexing N tasks	M:N scheduler (GOMAXPROCS OS threads via clone + thousands of goroutines)
+Context Switch	Swaps sp between rt_sigframes directly	Injects a call to asyncPreempt into ucontext.pc, then switches goroutine stacks in user space
+Cooperative Fast-Path	None (100% timer-driven)	Checks stack-guard register at function prologues so normal calls yield without signal overhead
+Signal Stack	Uses the task's own stack	Uses a dedicated sigaltstack (gsignal) because goroutine stacks start at just 2 KB
+
+Go combines cooperative stack-guard checks at function entry (for zero-syscall speed) with signal-based ucontext_t rewriting (to break out of tight, call-free loops like for {}).
+Would you like to see:
+How to implement Go-style ucontext.pc call injection (asyncPreempt) so tasks switch onto compact stacks without keeping a 4.5 KB rt_sigframe per taskHow to combine OS threads (clone) with your signal switcher for true multi-core M:N scheduling
