@@ -169,15 +169,19 @@ exact_s = 0      # -T[=S]: native times to 3 digits, at most S s a binary
 EXACT_S = 120    # -T's default S
 EXACT_MIN = 5    # -T: at least that many runs (a std dev of 2 means little)
 NATIVE = ("arm", "arm-Or", "clang", "clang.s", "sbcl", "ecl", "sbcl-i",
-          "ecl-i", "node", "guile", "duckdb")   # run here (aarch64): us, not cycles
+          "ecl-i", "node", "guile", "duckdb", "mclisp")   # run here (aarch64): us, not cycles
+
+# C-only backends: omit from summary tables when every test is .l
+C_ONLY = ("cc65", "oscar", "clang", "clang.s", "Csyntax")
 
 # the summary tables' columns, in this order (as our focus changes):
 # -host shows the ones it runs (HOSTRUN), NATIVE only on aarch64
-ORDER = ["pc-O0", "asm", "zit", "zsim", "ztap", "cc65", "oscar",
-         "arm-Or", "clang.s", "clang", "sbcl", "ecl", "node", "guile", "duckdb", "arm", "ivm", "fix",
-         "jit", "lib",
-         "Csyntax", "safe", "mclisp", "sbcl-i", "ecl-i"]
-HOSTRUN = ("pc-O0", "ivm", "zsim", "arm-Or", "Csyntax")
+# safe next to ivm; node last (often empty on .l runs)
+ORDER = ["pc-O0", "asm", "jit", "zit", "zsim", "ztap", "cc65", "oscar",
+         "arm-Or", "clang.s", "clang", "sbcl", "ecl", "guile", "duckdb",
+         "arm", "ivm", "safe", "fix", "lib", "Csyntax",
+         "mclisp", "sbcl-i", "ecl-i", "node"]
+HOSTRUN = ("pc-O0", "ivm", "safe", "zsim", "arm-Or", "Csyntax")
 NORUN = ("ztap", "Csyntax")   # built (checked), not run: its size only
 verbose = 0      # -v: progress, -v -v: everything
 steps = []       # this test's steps: (what, start time), for its # time line
@@ -377,7 +381,7 @@ def bc_of(f):
     w = lambda a: b[a] | b[a + 1] << 8
     if len(b) < 0x1a or b[:3] != b"IVM":
         return None
-    # code@0x10 data@0x18  (NOT main@0x0e con@0x16 — that was the 4 BC bug)
+    # BlobHeader: code@0x10 data@0x18 (not main@0x0e / con@0x16)
     code, data, n = w(0x10), w(0x18), w(0x04)
     return (data if data > code else n) - code
 
@@ -662,6 +666,11 @@ def test(t):
         return results(t, res, have_ivm)
 
     if have_ivm and not host:
+        # safe: tagged-value Lisp, right after ivm (ops on host VM)
+        if named and lang(t) == "l" and not base(t).startswith("test-big-") and \
+                "parse.x -DSAFE" not in open(t + ".l", encoding="latin-1").read():
+            safe(t, res)
+
         step(t, "ivm")
         s = run(["bash", "./ivm", t], t + ".ivm.log", limit=running())
         res.append(("ivm", last_int(r"^(\d+) cycles$", s),
@@ -1108,14 +1117,10 @@ def native(t, res, io, have_ivm):
                     built(x, "%s.%s.log" % (t, name),
                           "%s.%s-build.log" % (t, name))))
 
-    # named tests (./ptest NAME), at the end: the .l interpreted (mclisp,
-    # sbcl-i ecl-i), and compiled -DSAFE (safe: the host VM, not for
-    # test-big-*: minutes)
+    # named tests (./ptest NAME), at the end: the .l interpreted
+    # (safe already ran next to ivm above)
     if not named:
         return
-    if not base(t).startswith("test-big-") and "parse.x -DSAFE" not in \
-            open(t + ".l", encoding="latin-1").read():
-        safe(t, res)
     mclisp(t, res)
     for name in ("sbcl-i", "ecl-i"):
         if shutil.which(name[:-2]):
@@ -1505,12 +1510,39 @@ def step_times():
     print(s, flush=True)
 
 
-def rel_table(allres, names, baseline, idx, label):
-    """print one extra table: every backend's cycles (idx 1), as a
-    multiple of baseline's (the 1.000x party, default cc65 - oscar64
-    superoptimizes and makes a lopsided baseline). FAIL/- as in the
-    main table; a test whose baseline didn't run is all '-' (nothing
-    to be a multiple of)."""
+def used_names(allres, order):
+    """ORDER entries that have any result (a value, FAIL, norun, TODO)
+    across the tests. Drops empty columns (lib, node, …)."""
+    seen = set()
+    for t, (res, status) in allres:
+        for r in res:
+            seen.add(r[0])
+        for n, st in status.items():
+            if st:
+                seen.add(n)
+    return [n for n in order if n in seen]
+
+
+def table_names(allres, host_mode=False):
+    """column list for the summary tables: ORDER, host filter, NATIVE on
+    aarch64 only, no C-only columns when every test is .l, no empties."""
+    names = [n for n in ORDER if (not host_mode or n in HOSTRUN) and
+             (ARM or n not in NATIVE)]
+    if allres and all(lang(t) == "l" for t, _ in allres):
+        names = [n for n in names if n not in C_ONLY]
+    return used_names(allres, names)
+
+
+def rel_table(allres, names, baseline, idx, label, only=None, skip=None):
+    """print one extra table: every backend's metric (idx 1), as a
+    multiple of baseline's. only/skip: restrict columns (cyc vs us).
+    FAIL/- as in the main table; a test whose baseline didn't run is
+    all '-' (nothing to be a multiple of)."""
+    only = set(only) if only is not None else None
+    skip = set(skip or ())
+    names = [n for n in names if n not in skip and (only is None or n in only)]
+    if not names:
+        return
     rows = []
     for t, (res, status) in allres:
         row = {r[0]: r for r in res}
@@ -1521,13 +1553,16 @@ def rel_table(allres, names, baseline, idx, label):
             r, st = row.get(n), status.get(n)
             if st == "FAILED":
                 cells.append("FAIL")
-            elif r is None or r[idx] is None or not bv or n in NATIVE or n == "pc-O0":
+            elif (r is None or r[idx] is None or not bv or
+                  n in ("pc-O0", "safe") or  # ops, not cycles
+                  (n == "mclisp" and not ARM)):
                 cells.append("-")
             else:
                 cells.append(ratio(r[idx], bv))
         rows.append((shown(t), cells))
     tw = max([len(n) for n, _ in rows] + [len("test")])
-    w = [max(len(n), max(len(c[i]) for _, c in rows)) for i, n in enumerate(names)]
+    w = [max(len(n), max((len(c[i]) for _, c in rows), default=0))
+         for i, n in enumerate(names)]
     say("=")
     say("=")
     say("=== RELATIVE %s (%s = 1.000x)" % (label, baseline))
@@ -1665,8 +1700,7 @@ def main():
         say("=== ./ptest %s   (%d tests)" %
             (" ".join(shlex.quote(a) for a in specs), len(tests)))
         say("#" * 60)
-        names = [n for n in ORDER if (not host or n in HOSTRUN) and
-                 (ARM or n not in NATIVE)]
+        names = table_names(allres, host)
         say("= %-28s" % "test" + "".join("%15s" % n for n in names))
         for t, (res, status) in allres:
             row = {r[0]: r for r in res}
@@ -1690,11 +1724,26 @@ def main():
 
         if host:                               # ops and cycles: no ratios
             size_table(allres, names)
-        elif rel_base not in names:
-            print("%%Error: -rel=%s: not a backend (%s)" %
-                  (rel_base, ", ".join(names)))
         else:
-            rel_table(allres, names, rel_base, 1, "CYCLES")
+            # cycles relative to arm (cc65 is a poor baseline, especially .l);
+            # us relative to sbcl. -rel= still overrides the cycles baseline.
+            ops = {"pc-O0", "safe"} | (set() if ARM else {"mclisp"})
+            cyc_names = [n for n in names if n not in NATIVE and n not in ops]
+            us_names = [n for n in names if n in NATIVE]
+            if rel_base != "cc65" and rel_base in cyc_names:
+                cyc_base = rel_base
+            elif "arm" in cyc_names:
+                cyc_base = "arm"
+            elif cyc_names:
+                cyc_base = "zit" # cyc_names[0]
+            else:
+                cyc_base = None
+            if cyc_base and cyc_names:
+                rel_table(allres, cyc_names, cyc_base, 1, "CYCLES")
+            if us_names:
+                ub = "sbcl" if "sbcl" in us_names else (
+                    "arm" if "arm" in us_names else us_names[0])
+                rel_table(allres, us_names, ub, 1, "US")
             size_table(allres, names)
 
     out.close()
