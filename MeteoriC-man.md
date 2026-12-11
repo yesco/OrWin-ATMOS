@@ -1,4 +1,4 @@
-# MeteoriC-65 C Manual
+# MeteoriC-65 C / lisp Manual
 
 <!-- toc -->
 
@@ -74,29 +74,40 @@
 
 ## Introduction
 
-MeteoriC-65 is, at its core, a generic BNF syntax-driven interpreter:
-it interprets a BNF grammar against a source file, and the grammar's
-rules emit portable bytecode (`.ivm`) as they match. The language is
-whatever the grammar describes:
+MeteoriC-65 is, at its core, a generic BNF syntax-driven
+interpreter-compiler: it interprets a BNF grammar against a source
+file, and the grammar's rules emit portable bytecode (`.ivm`) as they
+match. The language is whatever the grammar describes:
 
 - `c.bnf`: a limited, but growing, subset of C (most of this manual)
 - `l.bnf`: a small, statically typed Lisp (see [Lisp](#lisp-lbnf))
 - `p.bnf`: a small Pascal (see [Pascal](#pascal-pbnf))
+- `b.bnf`: a small BCPL (TODO: document)
+- `sql.bnf`: a tiny single-table CSV SQL compiler! (TODO: grow)
+
 
 It is part of the OrWin-ATMOS project, where it's used to run several
 cooperative programs at the same time on a virtual machine (VM). This
 is similar to the `UCSD-Pascal` system, however creating smaller
 bytecode programs, and with a faster virtual machine that interprets
 them. It mainly focusses on a small virtual machine (IVM) for the 6502
-(sim65, Oric Atmos): a bytecode VM and a 6502 JIT. The compiler and
-the VM are small enough to run on the 6502 itself.
+(sim65, Oric Atmos): a bytecode VM and a 6502 JIT generating native
+code rivalling `oscar64`, and leaving `cc65` in the dust. However, the
+C language is not complete, it has many limitations, and some features
+may never be supported. Like `oscar64` it rejects standard ABI, as for
+6502 that doesn't make sense anyway, and performs some partial
+evaulation (function folding), and call-stack analysis.  In addition
+it also generates native `arm64` binaries that often beat `clang -O2`
+both in size and speed! The VM is small enough to run on the 6502
+itself, however it's growing... Limited variants of the compiler can
+be run on 6502 but it's severly memory-limited.
 
 Currently, it probably generates the smallest binaries for simple
 programs, with minimal overhead. The code generated for the supported
 C-subset is more efficient than `CC65` nearing `oscar64` in
 performance. It performs limited peep-hole optimizations on byte-code
 and has optimized fused operators for fast loops. The JIT outputs
-variants of that optimizes the generated 6502 code both in size and
+variants that optimizes the generated 6502 code both in size and
 speed.
 
 The way it functions: `parse` with the grammar `c.bnf` turns a C file
@@ -105,12 +116,12 @@ a tiny declarative grammar both *recognises* the source and *emits*
 the bytecode in the same rules, matched by an iterative backtracking
 engine. It's written iteratively, thus isn't a call-recursive descent
 parser implementation: it interprets the BNF rules. It could be said
-to be "a direct descendant of META II": no AST, no separate IR, no
-register allocator, just "match this pattern, drop these bytes". The
-grammar *is* the compiler: a new idiom (a loop form, a fused op) is
-one more line in `c.bnf`, a new language is one more `.bnf` file. The
-bytecode does not depend on the language: a `.ivm` from C, Lisp or
-Pascal runs on the same backends.
+to be "a direct descendant of META II, or TMG": no AST, no separate
+IR, no register allocator, just "match this pattern, drop these
+bytes". The grammar *is* the compiler: a new idiom (a loop form, a
+fused op) is one more line in `c.bnf`, a new language is one more
+`.bnf` file. The bytecode does not depend on the language: a `.ivm`
+from C, Lisp or Pascal runs on the same backends.
 
 The bytecode (`ivm.c`, `ivm-vm.md` implementation notes) is for an
 ACCumulator machine with ASCII readable opcodes (`L` load, `S` store,
@@ -127,13 +138,20 @@ counting loops.
 | `ivm-asm`   | the VM in 6502 assembler            | `./ivm-asm prog`      |
 | `ivm-jit`   | a 6502 JIT: bytecode to native code | `./ivm-jit prog [-z]` |
 | `jit`       | gen native code and run on a 6502   | `./jit prog ...       |
+| `jit-arm`   | gen native arm64 code and run       | `./jit-arm prog ...   |
 | `ivm-count` | virtual machine with "profiling"    | `./ivm-count prog ... |
 | `ivm-trace` | virtual machine with tracing of ops | `./ivm-trace prog ... |
 
 The same `.ivm` file runs on all of them. The JIT variants generate
-actual binary 6502 machine code that is executed directly, or can be
-saved as a stand-alone program, effectively making it a native
-compiler. It's now, working for generating .sim files for `sim65`.
+actual binary 6502 machine code that is executed directly, it is saved
+as a stand-alone program, effectively making it a native
+compiler. It's now, working for generating `.sim`-files for `sim65`,
+and `.tap`-files for `ORIC ATMOS`, as well as have `arm64` native
+compilation.  A live script `./oric -live test-byte-sieve-array.c` to
+be compiled and run interactively from the unix terminal. This relies
+on an installation of the `Phosphoric` excellent emulator. The code
+can be patched (question is asked), to allow it to take live user
+input; both CTRL and FUNC input (using ALT) works directly.
 
 
 ### Context and features
@@ -143,7 +161,6 @@ compiler. It's now, working for generating .sim files for `sim65`.
 - Small: the cc65 build of `parse` is about 38 KB; programs are bytecode
   (a statement is a few bytes), the JIT makes 6502 code at load.
 - Several Errors are reported and skipped, for the whole file in one run.
-
 - Actual execution speed comes from the specialized optimizing
   grammar: common idioms (counting loops, `memset` loops, `x++`,
   compare-and-branch, array indexing, struct fields) have their own
@@ -153,10 +170,11 @@ compiler. It's now, working for generating .sim files for `sim65`.
 ### Goals
 
 - Small code first (the compiler, the VM, the programs), then speed.
-- Rules, templates, the grammar (data) rather than C code.
-- A useful C subset for small 6502 programs: integers, chars, arrays,
+- Multi-language compilatio: Rules, templates, the grammar (data) rather than C code.
+- A useful C subset for small 6502 programs: unsigned ints, chars, arrays,
   pointers, structs, functions, the usual statements.
 - Standard compliant as much as possible. Restricted to be safe.
+- Recursion is possibly, and (self) Tail-recursion optimization is guaranteed,
 - Errors, not silent surprises: what does not compile is reported.
 - Simple optimizations as early as possible. Get's you far!
 
@@ -164,7 +182,7 @@ compiler. It's now, working for generating .sim files for `sim65`.
 ### Non-goals
 
 - NO: Full ANSI C, or compiling existing C programs unchanged.
-- NO: A call stack. Recursion works, but by copying a frame out to the
+- NO: Dynamic call stack. Recursion works, but by copying a frame out to the
   heap ([Recursion](#recursion)): slow, not reentrant.
 - NO: `long`, floating point, signed arithmetic.
 - NO: Full standard library.
@@ -482,6 +500,7 @@ levels 1 to 8, and `&&` binds before `||`:
 - `a + 1 < b ? x : y` tests the whole compare
 
 So C's precedence holds wherever the expression parses.
+
 
 #### The exception: arithmetic right of a compare
 
@@ -955,6 +974,7 @@ The loop itself: an empty `for (k = 0; k < 1000; k++)` costs 695 / 132 /
 ### Increment, assign
 
 | statement                |    BC | JIT | ivm | asm |     jit |
+|                          | bytes |bytes| cyc | cyc |     cyc |
 | ------------------------ | ----: | --: | --: | --: | ------: |
 | `x++;` (= `x = x + 1;`)  |     2 |   6 | 325 |  80 |      10 |
 | `x += 1;`                |     6 |  14 | 536 | 196 |      21 |
@@ -1591,6 +1611,101 @@ Examples (each line's output is checked, [`./run.sh`](Tests/Compiler/run.sh) in
 - [`man-lisp-apply.l`](Tests/Compiler/man-lisp-apply.l): functions as values, `mapcar` written by hand
 - [`man-lisp-quirks.l`](Tests/Compiler/man-lisp-quirks.l): the silent differences to Common Lisp
 - [`man-lisp-err.l`](Tests/Compiler/man-lisp-err.l): what is rejected (lambda, quoted lists, symbols ...)
+
+
+### "The Lisp Dialect" by Gemini
+
+The Lisp compiler (`l.bnf`) implements a **systems-oriented,
+lexically-scoped, dual-mode Lisp-1.5 hybrid**. Designed to target both
+constrained 8-bit/16-bit processors (such as the 6502) and modern RISC
+architectures (such as ARM) natively via the IVM backend, the language
+bridges the gap between high-level functional idioms and bare-metal
+systems programming.
+
+In the broader taxonomy of Lisp dialects, this language occupies a
+niche alongside historical systems Lisps such as **Lisp 1.5**, **ZIL
+(Zork Implementation Language)**, **Pre-Scheme**, and **ThinLisp**.
+
+---
+
+#### 1. Core Architectural Characteristics
+
+* **Namespace Model (Lisp-1.5 Hybrid):** The language blends Common
+      Lisp and Scheme conventions. It supports Lisp-2 forms such as
+      `defun`, `flet`, `labels`, `funcall`, and `#'name`, while also
+      permitting bare function names to evaluate to their function
+      vectors and allowing variables directly in the operator position
+      (`(f args)`), as in a Lisp-1.
+
+*   **Dual Execution Modes (Untagged vs. Tagged):**
+
+    * **Default Mode (Untagged Systems Lisp):** Values are represented
+          as raw 16-bit unsigned words (`0` is `nil`, `1` is `t`). By
+          omitting runtime type tags, the compiler achieves
+          zero-overhead integer and pointer arithmetic alongside
+          direct native array indexing, comparable to Pre-Scheme or C
+          with S-expressions.
+
+    * **Safe Mode (`-DSAFE`):** Enables low-bit value tagging (`xxxx0`
+          for 15-bit integers, `xxx01` for symbols, and `xxx11` for
+          cons cells). This mode restores traditional dynamic Lisp
+          semantics, enabling runtime type predicates (`numberp`,
+          `consp`, `atom`, `symbolp`), dynamic symbol interning
+          (`intern`, `oblist`), and runtime-consed quoted lists.
+
+* **Lexical Scoping and Region-Based Closures:** Unlike early
+      microcomputer Lisps that relied on dynamic scoping, this dialect
+      enforces lexical scoping across `lambda`, `flet`, `labels`, and
+      nested `defun` forms. When a closure escapes its defining scope,
+      the runtime captures its lexical environment by copying the
+      enclosing function's frame region onto the heap.
+
+* **Static-Frame Memory Model:** Rather than allocating a dynamic call
+      frame on a hardware stack for every invocation, functions use
+      static variable slots and proxy frames for tail calls and
+      `apply`. This design trades general re-entrancy on indirect
+      calls for deterministic execution speed on register-starved
+      architectures like the 6502.
+
+---
+
+#### 2. Comparison with Other Lisp Dialects
+
+| **Feature** | **OrWin-ATMOS Lisp (`l.bnf`)** | **Common Lisp** | **Scheme** | **Embedded Lisps (uLisp, PicoLisp)** | **Systems Lisps (Pre-Scheme, ThinLisp)** |
+|---|---|---|---|---|---|
+| **Syntax & Forms** | CL-flavored (`defun`, `dotimes`, `setf`, `c..r`) with Scheme nested `defun` | Full ANSI standard | Minimalist core | CL/Scheme subsets | Restricted CL/Scheme subsets |
+| **Type System** | Optional C-like hints (`:char`, `:char*`, `:word*`) + optional `SAFE` tags | Dynamic with optional type declarations | Strictly dynamic | Strictly dynamic | Statically typed (inferred or declared) |
+| **Low-Level Access** | First-class (`peek`, `poke`, `deek`, `doke`, `aref`, C-strings) | FFI / implementation-specific | FFI / implementation-specific | Basic `peek`/`poke` primitives | Direct C/memory mapping |
+| **Execution Model** | Ahead-of-time native compiler (`l.bnf` -> IVM -> 6502/ARM) | Native compiler / bytecode | Native compiler / bytecode | Tree-walking interpreter | Compiles directly to C or native |
+| **Tail Call Optimization** | Guaranteed in tail positions (self-calls compile to loops) | Implementation-dependent | Mandatory | Supported | Mandatory |
+| **Memory Management** | Manual / static allocation / region copy (no GC) | Generational / tracing GC | Tracing GC | Mark-and-sweep GC | Manual / region-based (no GC) |
+
+---
+
+#### 3. Design Philosophy and Trade-offs
+
+* **C Interoperability by Construction:** Because `l.bnf` targets the
+      exact same IVM intermediate representation as the C compiler
+      (`c.bnf`), Lisp code interoperates seamlessly with C functions,
+      `:char*` null-terminated strings, and raw memory buffers without
+      a foreign function interface (FFI) layer. Both typed C-style
+      output routines (`putz`, `puts`, `putn`) and generic Lisp
+      printers (`prin1`, `princ`) are provided.
+
+* **Grammar-Driven Idiom Optimization:** Instead of relying on a heavy
+      multi-pass optimizing backend, the BNF grammar directly
+      translates common high-level Lisp idioms into specialized
+      low-level instructions. For example, array-clearing `dotimes`
+      loops lower directly to `memset`, nested `c[ad]{2,4}r` chains
+      fold into single bit-encoded opcodes, and constant-index
+      `nth`/`nthcdr` calls (`0..15`) compile into direct offset
+      operations.
+
+* **Deterministic Single-Pass Compilation:** By omitting `defmacro`
+      and reader macros, the language trades arbitrary compile-time
+      metaprogramming for fast, predictable, single-pass native
+      compilation suitable for self-hosted and resource-constrained
+      environments.
 
 
 ### A program
