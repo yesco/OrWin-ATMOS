@@ -1,0 +1,3 @@
+as arm-multitask.asm -o arm-multitask.o && ld arm-multitask.o -o arm-multitask.x
+./arm-multitask.x
+
