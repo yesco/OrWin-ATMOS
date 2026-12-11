@@ -1,5 +1,9 @@
 # OrWIN-ATMOS
 
+--- SICP: try out all scheme programs?
+    http://web.archive.org/web/20100206161439/http://mitpress.mit.edu/SICP/code/index.html
+
+
 MANUAL UPDATE: ------------
 
     Those benchmark numbers are impressive—op R and full region-copied
