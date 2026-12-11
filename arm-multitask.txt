@@ -20,3 +20,35 @@ Signal Stack	Uses the task's own stack	Uses a dedicated sigaltstack (gsignal) be
 Go combines cooperative stack-guard checks at function entry (for zero-syscall speed) with signal-based ucontext_t rewriting (to break out of tight, call-free loops like for {}).
 Would you like to see:
 How to implement Go-style ucontext.pc call injection (asyncPreempt) so tasks switch onto compact stacks without keeping a 4.5 KB rt_sigframe per taskHow to combine OS threads (clone) with your signal switcher for true multi-core M:N scheduling
+
+
+
+
+No—Erlang's BEAM virtual machine does not use OS signals or hardware interrupts for preemption; it uses deterministic, cooperative "reduction counting" inside its interpreter and JIT-compiled code.
+Because Erlang executes bytecode/JIT instructions controlled entirely by the BEAM VM rather than arbitrary raw machine code, it never needs kernel rt_sigframe traps to interrupt a process.
+
+How Erlang (BEAM) Preempts Processes
+
+• Reduction Budget (4,000 reductions): Every BEAM scheduler thread (one per CPU core) assigns a newly scheduled Erlang process a budget of 4,000 reductions (where roughly 1 function call or BIF call = 1 reduction).
+• Inline Counter Checks: At every function call, loop iteration, and receive operation, BEAM decrements the process's remaining reduction counter (kept in a dedicated CPU register on ARM64/x86-64).
+• Zero-Syscall Yield: When the counter hits 0, the process immediately jumps to the BEAM scheduler loop in pure user space, saves its tiny VM state (instruction pointer, stack pointer, and live X registers—often just a few hundred bytes), and pops the next runnable process from the run queue.
+• C NIFs & BIFs Exception: Native C functions (NIFs) bypass the reduction counter; long-running C code must manually call enif_consume_timeslice() or run on a Dirty Scheduler OS thread so it doesn't stall normal BEAM schedulers.
+
+Comparing All Three Approaches
+
+
+Runtime / Approach	Preemption Mechanism	Syscall / Trap Cost per Switch	Minimum Task Stack Size	Handles Arbitrary Machine Code Loops?
+Your ARM64 Demo	Kernel SIGALRM + rt_sigreturn sp swap	1 kernel signal + 1 svc #0	~4.5 KB+ (must hold rt_sigframe)	Yes
+Go (1.14+)	Hybrid: Stack-guard check + SIGURG ucontext rewrite	0 normally; 1 signal + svc #0 on tight loops	2 KB (via sigaltstack)	Yes
+Erlang (BEAM)	Pure user-space reduction counter in VM/JIT	0 (pure user-space register jump)	~300 bytes (233 words)	No (only BEAM bytecode/JIT)
+
+
+Why Erlang's Approach Matters for a Custom Compiler
+
+If you are generating your own native ARM64 machine code (rather than running untrusted external binaries), Erlang's reduction-counting model is dramatically faster and lighter than OS signals:
+• You reserve one callee-saved register (e.g., x28) as the reduction counter.
+• At loop back-edges and function prologues, emit subs x28, x28, #1; b.le yield_stub.
+• Context switches cost nanoseconds (saving only x19–x30 and sp in user space) instead of microseconds for kernel rt_sigframe round-trips, and tasks only need a few hundred bytes of stack.
+Would you like to see:
+A minimal ARM64 assembly implementation of Erlang-style reduction-counting preemption (with a dedicated counter register and user-space yield_stub)How BEAM handles I/O polling (epoll) alongside reduction counting so blocked processes wake up automatically
+
