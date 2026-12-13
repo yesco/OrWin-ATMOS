@@ -6,14 +6,15 @@ use bytes;
 binmode(STDIN);
 binmode(STDOUT);
 binmode(STDERR);
+STDERR->autoflush(1);
 
 my $ignore_nl = grep { $_ eq '--nonl' } @ARGV;
 local $/;
 my $input = <STDIN> // '';
 
-my $ESC      = 0xFF; # 255 = escape prefix for raw byte or full multi-byte UTF-8 sequence
-my $CR_MAP   = 30;   # 0x1E = \r
-my $NL_MAP   = 31;   # 0x1F = \n
+my $ESC      = 0xFF;
+my $CR_MAP   = 30;
+my $NL_MAP   = 31;
 my $MAX_DICT = 127;
 
 sub utf8_seq_len {
@@ -25,7 +26,6 @@ sub utf8_seq_len {
     return 1;
 }
 
-# --- Exact 6502-equivalent decoder (Inclusive High-Bit Stop) ---
 sub decode_with_dict {
     my ($dict_ref, $enc_ref) = @_;
     my @out;
@@ -63,7 +63,6 @@ sub decode_with_dict {
     return @out;
 }
 
-# --- AUTO-DECODE MODE: if first byte of STDIN is 0x00, read 128-byte header & decode ---
 if (length($input) >= 128 && ord(substr($input, 0, 1)) == 0x00) {
     my @dict_in  = unpack("C*", substr($input, 1, $MAX_DICT));
     my @enc_in   = unpack("C*", substr($input, 1 + $MAX_DICT));
@@ -73,33 +72,53 @@ if (length($input) >= 128 && ord(substr($input, 0, 1)) == 0x00) {
     exit 0;
 }
 
-# --- ENCODE MODE ---
 $input =~ tr/\r\n//d if $ignore_nl;
 
 my @raw_bytes = unpack("C*", $input);
 my @prepared;
 my @esc_runs;
+my $seg_str = '';
 
 my $i = 0;
 while ($i <= $#raw_bytes) {
     my $b = $raw_bytes[$i];
     if ($b == 13) {
         push @prepared, $CR_MAP;
+        $seg_str .= chr($CR_MAP);
         $i++;
     } elsif ($b == 10) {
         push @prepared, $NL_MAP;
+        $seg_str .= chr($NL_MAP);
         $i++;
     } elsif ($b >= 0x80 || $b == 0 || $b == $CR_MAP || $b == $NL_MAP) {
         my $slen = utf8_seq_len($b);
         $slen = scalar(@raw_bytes) - $i if $i + $slen > scalar(@raw_bytes);
         push @esc_runs, [ @raw_bytes[$i .. $i + $slen - 1] ];
         push @prepared, -$#esc_runs - 1;
+        $seg_str .= "\xFF";
         $i += $slen;
     } else {
         push @prepared, $b;
+        $seg_str .= chr($b);
         $i++;
     }
 }
+
+my $full_len = length($seg_str);
+my $train_str = '';
+if ($full_len <= 65536) {
+    $train_str = $seg_str;
+} else {
+    my $slices = 32;
+    my $slice_sz = 2048;
+    my $step = int($full_len / $slices);
+    for my $s (0 .. $slices - 1) {
+        $train_str .= "\xFF" if $s > 0;
+        $train_str .= substr($seg_str, $s * $step, $slice_sz);
+    }
+}
+my $tlen = length($train_str);
+my $scale_factor = $full_len / ($tlen || 1);
 
 my @dict_bytes;
 my %tok_for_str;
@@ -147,65 +166,95 @@ sub rebuild_lookup {
     }
 }
 
-my $seg_str = '';
-for my $v (@prepared) {
-    $seg_str .= ($v < 0) ? "\xFF" : chr($v);
+sub format_c_str {
+    my (@bytes) = @_;
+    my $bs  = chr(92);
+    my $out = '';
+    my $k   = 0;
+    while ($k <= $#bytes) {
+        my $b = $bytes[$k];
+        if ($b == 10)      { $out .= $bs . 'n'; $k++; }
+        elsif ($b == 13)   { $out .= $bs . 'r'; $k++; }
+        elsif ($b == 9)    { $out .= $bs . 't'; $k++; }
+        elsif ($b == 34)   { $out .= $bs . '"'; $k++; }
+        elsif ($b == 92)   { $out .= $bs . $bs; $k++; }
+        elsif ($b >= 32 && $b <= 126) {
+            $out .= chr($b);
+            $k++;
+        } elsif ($b >= 0xC0) {
+            my $slen = utf8_seq_len($b);
+            $slen = scalar(@bytes) - $k if $k + $slen > scalar(@bytes);
+            $out .= pack("C*", @bytes[$k .. $k + $slen - 1]);
+            $k += $slen;
+        } else {
+            $out .= sprintf('%sx%02x', $bs, $b);
+            $k++;
+        }
+    }
+    return $out;
 }
 
 my %raw_freq;
-my $slen_tot = length($seg_str);
-for (my $pos = 0; $pos < $slen_tot; $pos++) {
-    next if ord(substr($seg_str, $pos, 1)) == 0xFF;
+for (my $pos = 0; $pos < $tlen; $pos++) {
+    next if ord(substr($train_str, $pos, 1)) == 0xFF;
     for my $L (2 .. 10) {
-        last if $pos + $L > $slen_tot;
-        my $sub = substr($seg_str, $pos, $L);
+        last if $pos + $L > $tlen;
+        my $sub = substr($train_str, $pos, $L);
         last if index($sub, "\xFF") >= 0;
         $raw_freq{$sub}++;
     }
 }
 
-sub score_uncovered {
+my @pool = sort {
+    ((length($b) - 1) * $raw_freq{$b}) <=> ((length($a) - 1) * $raw_freq{$a})
+} grep { $raw_freq{$_} >= 3 } keys %raw_freq;
+splice(@pool, 600) if @pool > 600;
+
+sub score_uncovered_sample {
     my ($mask_ref) = @_;
     my %freq;
-    for (my $pos = 0; $pos < $slen_tot; $pos++) {
-        next if ord(substr($seg_str, $pos, 1)) == 0xFF || ord(substr($$mask_ref, $pos, 1)) == 1;
+    for (my $pos = 0; $pos < $tlen; $pos++) {
+        next if ord(substr($train_str, $pos, 1)) == 0xFF || ord(substr($$mask_ref, $pos, 1)) == 1;
         for my $L (2 .. 10) {
-            last if $pos + $L > $slen_tot;
-            last if ord(substr($seg_str, $pos + $L - 1, 1)) == 0xFF;
+            last if $pos + $L > $tlen;
+            last if ord(substr($train_str, $pos + $L - 1, 1)) == 0xFF;
             last if ord(substr($$mask_ref, $pos + $L - 1, 1)) == 1;
-            $freq{substr($seg_str, $pos, $L)}++;
+            $freq{substr($train_str, $pos, $L)}++;
         }
     }
     return \%freq;
 }
 
-my @chosen_words;
-my $covered_mask = "\0" x $slen_tot;
+my $interrupted = 0;
+$SIG{INT} = sub {
+    $interrupted = 1;
+    print STDERR "\n[Caught ^C] Stopping search and emitting current best solution...\n";
+};
 
-while (scalar(@dict_bytes) < $MAX_DICT) {
-    my $ufreq = score_uncovered(\$covered_mask);
+my @chosen_words;
+my $covered_mask = "\0" x $tlen;
+my $cum_saved_est = 0;
+my $step = 0;
+
+printf STDERR "Training on %d B sample (full input: %d B)... Press ^C anytime to stop early.\n",
+    $tlen, scalar(@raw_bytes);
+
+while (!$interrupted && scalar(@dict_bytes) < $MAX_DICT) {
+    my $ufreq = score_uncovered_sample(\$covered_mask);
     my ($best_str, $best_gain, $replace_idx) = ('', 0, -1);
 
-    my %candidates = %$ufreq;
-    for my $k (keys %raw_freq) {
-        next if $raw_freq{$k} < 4 || exists $tok_for_str{$k};
-        next if $k =~ /^ +$/;
-        for my $w (@chosen_words) {
-            if (index($k, $w) >= 0) {
-                $candidates{$k} = $raw_freq{$k};
-                last;
-            }
-        }
-    }
-
-    for my $cand (keys %candidates) {
-        next if $candidates{$cand} < 3 || exists $tok_for_str{$cand};
+    for my $cand (@pool) {
+        next if exists $tok_for_str{$cand};
         my $clen = length($cand);
 
         my @subs;
         for my $idx (0 .. $#chosen_words) {
             push @subs, $idx if index($cand, $chosen_words[$idx]) >= 0;
         }
+        next if @subs && $cand =~ /^ +$/;
+
+        my $u_hits = $ufreq->{$cand} // 0;
+        next if !@subs && $u_hits < 3;
 
         my @trial;
         if (@subs) {
@@ -241,7 +290,7 @@ while (scalar(@dict_bytes) < $MAX_DICT) {
             my $new_savings = ($clen - 1) * $raw_freq{$cand};
             $gain = $new_savings - $old_savings - ($delta_bytes > 0 ? $delta_bytes : 1);
         } else {
-            $gain = ($clen - 1) * ($ufreq->{$cand} // 0) - $delta_bytes;
+            $gain = ($clen - 1) * $u_hits - $delta_bytes;
         }
 
         if ($gain > $best_gain) {
@@ -274,99 +323,79 @@ while (scalar(@dict_bytes) < $MAX_DICT) {
     pack_words_to_dict(@chosen_words);
     rebuild_lookup();
 
-    $covered_mask = "\0" x $slen_tot;
+    $covered_mask = "\0" x $tlen;
+    my $cov_bytes = 0;
+    my $tok_count = 0;
     my $p = 0;
-    while ($p < $slen_tot) {
-        if (ord(substr($seg_str, $p, 1)) == 0xFF) {
+    while ($p < $tlen) {
+        if (ord(substr($train_str, $p, 1)) == 0xFF) {
             $p++;
             next;
         }
         my $hit_len = 0;
-        my $max_t = ($slen_tot - $p < 10) ? ($slen_tot - $p) : 10;
+        my $max_t = ($tlen - $p < 10) ? ($tlen - $p) : 10;
         for (my $L = $max_t; $L >= 2; $L--) {
-            if (exists $tok_for_str{substr($seg_str, $p, $L)}) {
+            if (exists $tok_for_str{substr($train_str, $p, $L)}) {
                 $hit_len = $L;
                 last;
             }
         }
         if ($hit_len >= 2) {
             substr($covered_mask, $p, $hit_len, "\x01" x $hit_len);
-            $p += $hit_len;
-        } else {
-            $p++;
-        }
-    }
+            $cov_bytes += $hit_len;
+            $tok_count++;
+$p += $hit_len;
+} else {
+$p++;
 }
-
+}
+$step++;
+my $sample_saved   = $cov_bytes - $tok_count;
+my $est_full_saved = int($sample_saved * $scale_factor);
+my $step_saved     = $est_full_saved - $cum_saved_est;
+$cum_saved_est     = $est_full_saved;
+my $est_pct        = scalar(@raw_bytes)
+? 100.0 * (scalar(@raw_bytes) - $cum_saved_est + 128) / scalar(@raw_bytes)
+: 0;
+printf STDERR qq{[%2d] dict=%3d/127B  +%6dB saved (tot=%7dB)  est=%5.1f%%  %s "%s"\n},
+$step, scalar(@dict_bytes), $step_saved, $cum_saved_est, $est_pct,
+($replace_idx >= 0 ? 'UPG' : 'ADD'),
+format_c_str(unpack("C*", $best_str));
+}
 my @encoded;
 my $plen = scalar(@prepared);
 my $pos = 0;
 while ($pos < $plen) {
-    my $val = $prepared[$pos];
-    if ($val < 0) {
-        my $run = $esc_runs[-$val - 1];
-        push @encoded, $ESC, @$run;
-        $pos++;
-        next;
-    }
-
-    my $matched = 0;
-    my $max_try = ($plen - $pos < 10) ? ($plen - $pos) : 10;
-    my $avail = 0;
-    while ($avail < $max_try && $prepared[$pos + $avail] >= 0) {
-        $avail++;
-    }
-
-    for (my $L = $avail; $L >= 2; $L--) {
-        my $sub = substr($seg_str, $pos, $L);
-        if (exists $tok_for_str{$sub}) {
-            push @encoded, $tok_for_str{$sub};
-            $pos += $L;
-            $matched = 1;
-            last;
-        }
-    }
-
-    if (!$matched) {
-        push @encoded, $val;
-        $pos++;
-    }
+my $val = $prepared[$pos];
+if ($val < 0) {
+my $run = $esc_runs[-$val - 1];
+push @encoded, $ESC, @$run;
+$pos++;
+next;
 }
-
-# Pad dictionary to exact 127 bytes so header (0x00 + 127B dict) is always 128 bytes
+my $matched = 0;
+my $max_try = ($plen - $pos < 10) ? ($plen - $pos) : 10;
+my $avail = 0;
+while ($avail < $max_try && $prepared[$pos + $avail] >= 0) {
+$avail++;
+}
+for (my $L = $avail; $L >= 2; $L--) {
+my $sub = substr($seg_str, $pos, $L);
+if (exists $tok_for_str{$sub}) {
+push @encoded, $tok_for_str{$sub};
+$pos += $L;
+$matched = 1;
+last;
+}
+}
+if (!$matched) {
+push @encoded, $val;
+$pos++;
+}
+}
 my @padded_dict = @dict_bytes;
 push @padded_dict, 0 while scalar(@padded_dict) < $MAX_DICT;
-
-# Write 128-byte binary header + encoded payload to STDOUT
 print STDOUT pack("C*", 0x00, @padded_dict, @encoded);
-
-sub format_c_str {
-    my (@bytes) = @_;
-    my $bs  = chr(92);
-    my $out = '';
-    my $k   = 0;
-    while ($k <= $#bytes) {
-        my $b = $bytes[$k];
-if ($b == 10)      { $out .= $bs . 'n'; $k++; }
-elsif ($b == 13)   { $out .= $bs . 'r'; $k++; }
-elsif ($b == 9)    { $out .= $bs . 't'; $k++; }
-elsif ($b == 34)   { $out .= $bs . '"'; $k++; }
-elsif ($b == 92)   { $out .= $bs . $bs; $k++; }
-elsif ($b >= 32 && $b <= 126) {
-$out .= chr($b);
-$k++;
-} elsif ($b >= 0xC0) {
-my $slen = utf8_seq_len($b);
-$slen = scalar(@bytes) - $k if $k + $slen > scalar(@bytes);
-$out .= pack("C*", @bytes[$k .. $k + $slen - 1]);
-$k += $slen;
-} else {
-$out .= sprintf('%sx%02x', $bs, $b);
-$k++;
-}
-}
-return $out;
-}
 my %tok_hits;
 for my $b (@encoded) {
 $tok_hits{$b}++ if $b >= 0x80 && $b < $ESC;
