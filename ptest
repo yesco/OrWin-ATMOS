@@ -137,7 +137,7 @@
 # (tools/test-samples.sh).
 
 import collections, csv as csv_mod, difflib, glob, hashlib, json, os, platform, pty, re
-import shlex, shutil
+import shlex, shutil, statistics
 import resource, signal, subprocess, sys, threading, time
 
 inc = os.path.abspath("ptest-include")
@@ -1177,6 +1177,37 @@ def duck_query(src):
     return q + ";\n"
 
 
+DUCK_TIMER = re.compile(r"^Run Time \(s\): real ([\d.]+)", re.M)
+DUCK_EXEC = 5                   # EXECUTEs of it per run (its 1st: cold)
+DUCK_RUNS, DUCK_S = 3, 0.5      # at least that many runs, until that long
+
+
+def duck_times(q):
+    """DuckDB's own time of query q: (prepare, execute), us. Its .timer
+    says real seconds to 3 digits (1 ms: one reading of a fast query is
+    that coarse), so: a PREPARE and DUCK_EXEC EXECUTEs per run, the means
+    over all runs (the readings' rounding evens out), the first EXECUTE
+    of a run not counted (cold). Not the process, its start. Or (None,
+    None)"""
+    script = (".timer on\nPREPARE q AS %s" % q) + "EXECUTE q;\n" * DUCK_EXEC
+    ps, es, runs, t0 = [], [], 0, time.time()
+    while runs < DUCK_RUNS or time.time() - t0 < DUCK_S:
+        r = subprocess.run(["duckdb", "-csv", "-noheader"], input=script,
+                           capture_output=True, text=True)
+        ts = [float(x) * 1e6 for x in DUCK_TIMER.findall(r.stdout + r.stderr)]
+        if r.returncode or len(ts) < 1 + DUCK_EXEC:
+            return None, None
+        ps.append(ts[-DUCK_EXEC - 1])
+        es += ts[-DUCK_EXEC + 1:]
+        runs += 1
+        if runs >= 200:
+            break
+    p, e = int(statistics.mean(ps)), int(statistics.mean(es))
+    out.write("--- DUCK: prepare %d us, execute %d us (mean of %d runs x "
+              "%d)\n" % (p, e, runs, DUCK_EXEC - 1))
+    return p, e
+
+
 def duckdb(t, res):
     """duckdb: a .sql's query on DuckDB (duck_query), when installed. Its
     output, its time (bench: its start counted, as node's)"""
@@ -1199,7 +1230,10 @@ def duckdb(t, res):
     o, us = None, None
     if code == 0:
         o = between("--- RUN\n" + s, r"--- RUN", r"--- duckdb: exit")
-        us = timed(x)
+        # its own clock (.timer), not the process: prepare (the [ms],
+        # as our build) and execute (the us). Not its start, not ours
+        prep, us = duck_times(q)
+        took["duckdb"] = prep
     # its size: the query DuckDB runs (the .sql has our comments)
     res.append(("duckdb", us, fsize(qf), qf, o, t + ".duckdb.log"))
 
