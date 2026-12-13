@@ -4,6 +4,8 @@
 #   ./parse-sql.x -O sql.bnf test-sql.sql
 #
 #   select a, b from 'data.csv' t(a, b, c) where a = 3 and b <> c;
+#   select a + 3, length(b), 7 + length(b) * 2 from 'data.csv' t(a, b);
+#   select a, b from 'data.csv' t(a, b) where b = 'apa' and length(b) < 5;
 #
 # DuckDB's syntax: the file, then t(cols) names its cols (no header
 # line). One query is a loop over the file's lines:
@@ -24,6 +26,24 @@
 # A const in where is doubled at compile time (rule k), compares are
 # unsigned: numbers compare right (16 bit ivm: 0..32767).
 #
+# Expressions (select list and where, rule x) work on the doubled
+# values, the result is one too:
+#   + - %   as they are (2a + 2b, 2a % 2b)
+#   *       (a * b) >> 1       /   (a / b) << 1
+#   length(s)  strlen of a string, 0 for a number; length('lit') too
+# Operators: * / % bind tighter than + -, left to right, but a tighter
+# one after a looser does not parse: a + b * c needs a + (b * c) (or
+# b * c + a). ( ) are fine anywhere an operand is.
+#
+# Limits:
+#   - the loop body (where, select, next line) is under 255 bytes (a
+#     jump is one byte: "jump too far"): a long select list
+#   - not on the 6502 (csv_read, csv_print: host and arm only)
+#
+# Compares: col OP 'string' is a strcmp (a number col: false). Else
+# the values compare as numbers (also two string cols: TODO, those
+# compare their addresses).
+#
 # The code of a query:
 #
 #         x 18 'file'           open (its EOL: dropped)
@@ -40,7 +60,7 @@
 # Rules:
 #   P program    Q query      s select list    l , more
 #   c col 1      n cols 2..   w where          a and more
-#   e test       v value      k const
+#   e test       v value      k const          y col type
 
 #= --
 #= //
@@ -54,20 +74,28 @@ Q=select \`m$s\`c from \s[x\x18\2] \`+ ([\(\m]$c[B\z\)]$o
 # optional ;
 o=;|
 
-# - Select: print each value, a , between, a newline at the end
-#   even: a number (>> 1), odd: a string
-s=\`+\#0001[\l1&\2G\x\l1}\2._\x\w\y\l1P\y]$l
+# - Select: print each value (x 25: csv_print, even: a number >> 1, odd:
+#   a string), a , between, a newline at the end. A plain column (no
+#   operator or ( after it): its slot; a string literal: P; else an
+#   expression (rule x), in ACC
+s=\`+ \;+\;-\;*\;/\;%\;(\#0001[\l1x\x19\1]$l
+|\s[\l1P]$l
+|$x\#0001[x\x19\2]$l
 l=, [O,]$s|[N]
 
 # - Col 1: EOF ends the loop, EOL is an empty line (also csv_read's
 #   first call): continue. \( opens the block cols 2.. break out of
-c=\`+\#0002\#ffff[x\x18\1S\1|\2=\3?G\x\l1=\3??G\/_\~\y\(]$n[Z\1]
+c=\`+\#0002\#ffff$y[x\x18\1S\1|\2=\3?G\x\l1=\3??G\/_\~\y\(]$n[Z\1]
 
 # - Cols 2..: EOL / EOF: this one 0, out of the block (break)
 #   ) : drain to the EOL (\1 only a dummy arg), close the block, then
 #   where, select's code, the continue target
-n=, \`+\#0002\#ffff[x\x18\1S\1|\2=\3?G\xZ\1_\/\y]$n[Z\1]
+n=, \`+\#0002\#ffff$y[x\x18\1S\1|\2=\3?G\xZ\1_\/\y]$n[Z\1]
 |)\#0002\#ffff[\mx\x18\1|\1=\2G\xB\z\y\)]$w\`m\`i[\-]
+
+# - A col's type, optional (t(a text, b int)): not used here, the value
+#   says (odd: a string). DuckDB gets it (ptest)
+y=bigint|integer|smallint|int|varchar|text|string|
 
 # - Where: AND only
 w=where $e$a|
@@ -75,12 +103,55 @@ a=and $e\<|
 
 # - A test: false continues the loop (\~)
 #   <= >= <>: the opposite compare, ?? (true jumps)
-e=$v=$v[\l1=\2?G\~]
-|$v<>$v[\l1=\2??G\~]
-|$v<=$v[\l1>\2??G\~]
-|$v>=$v[\l1<\2??G\~]
-|$v<$v[\l1<\2?G\~]
-|$v>$v[\l1>\2?G\~]
+#   col OP 'str': a number col: false (& 1: odd is a string), else
+#   strcmp (x 10) its -1 0 1 (any size: compared with 0 as signed)
+e=\`+ =\s\#0001[\l1&\3?G\~\l2x\x10\1??G\~]
+|\`+ <>\s\#0001[\l1&\3?G\~\l2x\x10\1?G\~]
+|\`+ <=\s\#0001\#7ffe[\l1&\3?G\~\l2x\x10\1-\3>\4?G\~]
+|\`+ >=\s\#0001\#8000[\l1&\3?G\~\l2x\x10\1<\4?G\~]
+|\`+ <\s\#0001\#7fff[\l1&\3?G\~\l2x\x10\1>\4?G\~]
+|\`+ >\s\#0001\#7fff[\l1&\3?G\~\l2x\x10\1-\3<\4?G\~]
+# - numbers: a column / const each side, else an expression (left spilled)
+|$v=$v \;+\;-\;*\;/\;%[\l1=\2?G\~]
+|$v<>$v \;+\;-\;*\;/\;%[\l1=\2??G\~]
+|$v<=$v \;+\;-\;*\;/\;%[\l1>\2??G\~]
+|$v>=$v \;+\;-\;*\;/\;%[\l1<\2??G\~]
+|$v<$v \;+\;-\;*\;/\;%[\l1<\2?G\~]
+|$v>$v \;+\;-\;*\;/\;%[\l1>\2?G\~]
+|$x<>[S\j]$x[=\a2??G\~]
+|$x<=[S\j]$x[<\a2??G\~]
+|$x>=[S\j]$x[>\a2??G\~]
+|$x=[S\j]$x[=\a2?G\~]
+|$x<[S\j]$x[>\a2?G\~]
+|$x>[S\j]$x[<\a2?G\~]
+
+# - An expression, in ACC: a term, then + - terms
+#   x  expression   m  term: a primary / operand, then * / % (u)
+#   b  the + -      p  operand (a slot)    r  primary: length(..), ( )
+#   With an r / m right: the left is spilled (\j), it in ACC; - / %
+#   need the right in a temp. A plain operand right is left alone: a
+#   lookahead (\;) sees no tighter operator after it. Values are
+#   doubled (even: a number): * and / fix it
+x=$m$b
+m=$r$u|$p[\l1]$u
+p=\`+ \;(|$k
+r=length(\s)\#0001[$\1\{\2]
+|length($x)\#0001[S\t&\2G\x0_\x\w\y$\3\{\2\y]
+|($x)
+u=
+|\>* [S\j] $r\#0001[*\a1\}\3]\<
+|* $p\#0001[*\a1\}\2]\<
+|/ [S\j] $r\#0001[S\tL\a1/\a4\{\3]\<
+|/ $p\#0001[/\a1\{\2]\<
+|% [S\j] $r[S\tL\a1%\a3]\<
+|% $p[%\a1]\<
+|
+b=
+|\>+ $p \;*\;/\;%[+\a1]\<
+|+ [S\j] $m[+\a1]\<
+|- $p \;*\;/\;%[-\a1]\<
+|- [S\j] $m[S\tL\a1-\a3]\<
+|
 
 v=\`+|$k
 

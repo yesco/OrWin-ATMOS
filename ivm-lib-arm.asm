@@ -65,7 +65,7 @@
 	.global _opintern, _opprin1, _opreadline
 	.global _opclomake, _opcloin, _oprcin, _opcloout
 	.global _opstrchr, _opmemchr, _opstrcpy, _opstrncpy, _opwrite
-	.global _opcsvread
+	.global _opcsvread, _opcsvprint
 
 	.text
 	.align 2
@@ -930,6 +930,18 @@ _opcsvread:
 	.asciz	"/bin/gzip"
 	.byte	0
 	.align	2
+
+// _opcsvprint: print a csv value (X1 = ACC, X0 the unused slot's value)
+//
+//   even: a number, its value >> 1 (_opputnum)
+//   odd:  a string's address (_opputs)
+//
+// Each is a tail call: they return to our caller.
+_opcsvprint:
+	mov	x0, x1
+	tbnz	w0, #0, _opputs
+	lsr	x0, x0, #1
+	b	_opputnum
 
 // ---- cut 7 ----
 _ivmlib_cut7:

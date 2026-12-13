@@ -421,8 +421,22 @@ int csv_n, csv_p, csv_to, csv_start;
 //   fname  the file: only the first call's (sql.bnf: before the loop)
 //          "" or "-": stdin
 //          NAME.gz: through gzip -dc (host)
+// Host: the line buffer lives in the VM's soft heap, a string's value is
+// its offset there (16 bit: P, strcmp, $ get m + it). Else real addresses.
+#if !defined(__CC65__) && !defined(OSCAR64)    // SOFT_HEAP: defined later
+  extern uchar soft_heap[];
+  ivmvar ivm_zalloc(word n);
+  #define CSV_ALLOC(n)  (soft_heap + ivm_zalloc(n))
+  #define CSV_VALUE(p)  ((uintptr_t)((p) - soft_heap))
+  #define CSV_PTR(v)    (soft_heap + (v))
+#else
+  #define CSV_ALLOC(n)  malloc(n)
+  #define CSV_VALUE(p)  ((uintptr_t)(p))
+  #define CSV_PTR(v)    ((void *)(v))
+#endif
+
 uintptr_t csv_read(uintptr_t fname) {
-  uchar c, quote = 0;
+  uchar c, quote = 0, opened = 0;
   int left, r;
   ivmvar n;
   char *f = (char *)fname, cmd[CSV_CMD];
@@ -444,15 +458,22 @@ uintptr_t csv_read(uintptr_t fname) {
         return CSV_EOF;
       }
     }
-    csv_buff = malloc(CSV_LEN + 4);
-    if (!csv_buff) return CSV_EOF;
-    if ((uintptr_t)csv_buff & 1) ++csv_buff;
+    csv_buff = CSV_ALLOC(CSV_LEN + 4);
+    if (CSV_VALUE(csv_buff) <= 1) { csv_buff = NULL; return CSV_EOF; }
+    if (CSV_VALUE(csv_buff) & 1) ++csv_buff;
     csv_p = csv_n = 0;
-    csv_eol = 1;
+    csv_eol = 2;
+    opened = 1;
   }
 
-  // a new line: the rest moves down (strings stay valid till its end),
-  // refill after it
+  // a line's end (csv_eol 1): its EOL, nothing moves yet (the line's
+  // strings stay valid till the next call)
+  if (csv_eol == 1) {
+    csv_eol = 2;
+    return CSV_EOL;
+  }
+
+  // a new line (csv_eol 2): the rest moves down, refill after it
   if (csv_eol) {
     left = csv_n - csv_p;
     if (left < 0) left = 0;
@@ -463,10 +484,10 @@ uintptr_t csv_read(uintptr_t fname) {
     csv_n = left + r;
     csv_p = csv_start = 0;
     csv_eol = 0;
-    if (!csv_n) { csv_eol = 1; return CSV_EOF; }
+    if (!csv_n) { csv_eol = 2; return CSV_EOF; }
 
-    // first time at a new line
-    return CSV_EOL;
+    // the open call (sql.bnf drops it): an EOL
+    if (opened) return CSV_EOL;
   }
 
   // skip spaces
@@ -534,7 +555,16 @@ uintptr_t csv_read(uintptr_t fname) {
   // zero terminate
   csv_buff[csv_to] = 0;
 
-  return (uintptr_t)csv_buff + csv_start;
+  return CSV_VALUE(csv_buff) + csv_start;
+}
+
+// csv_print(_, v) - print a csv value (x 25: sql.bnf's select)
+//   _  unused (the x op wants a slot: any)
+//   v  even: a number (v >> 1), odd: a string
+uintptr_t csv_print(uintptr_t unused, uintptr_t v) {
+  if (v & 1) fputs((char *)CSV_PTR(v), stdout);
+  else       printf("%u", (unsigned)(v >> 1));
+  return v;
 }
 #endif
 
@@ -567,6 +597,7 @@ static const LibFn ivm_libv[] = {
   { (void *)ivm_write, 2, 0x01 },     // 23 write(stdout, b, n): (b, n)
 #ifdef CSV_READ
   { (void *)csv_read,  3, 0x03 },     // 24 csv_read(in, b, n): 
+  { (void *)csv_print, 2, 0x00 },     // 25 csv_print(_, v)
 #endif
 };
 #define IVM_NLIB (sizeof(ivm_libv) / sizeof(ivm_libv[0]))

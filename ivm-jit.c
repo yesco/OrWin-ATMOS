@@ -3675,7 +3675,7 @@ static word ivm_jit1(const uchar *code, word code_len,
         // in the same order)
         uchar i = (uchar)(p[0] - 16);
       #ifdef CSV_READ
-        if (i == IVM_NLIB - 1) i = 0xff;  // csv_read: arm only (for now)
+        if (i >= IVM_NLIB - 2) i = 0xff;  // csv_read csv_print: arm only (for now)
       #endif
         if (i < IVM_NLIB) {
         #ifdef HOSTSIM
@@ -5001,7 +5001,7 @@ static const char *arm_lib(uchar op, uchar id) {
     "_opstrcmp", "_opstrncmp", "_opmemcmp", "_opstrchr", "_opmemchr",
     "_opstrcpy", "_opstrncpy", "_opwrite",
 #ifdef CSV_READ
-    "_opcsvread",
+    "_opcsvread", "_opcsvprint",
 #endif
   };
   typedef char xy_as_ivm_libv[sizeof xy / sizeof xy[0] == IVM_NLIB ? 1 : -1];

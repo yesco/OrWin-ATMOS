@@ -136,7 +136,7 @@
 # (TMP/rax-io.c). The .out is what their own gcc command prints
 # (tools/test-samples.sh).
 
-import collections, difflib, glob, hashlib, json, os, platform, pty, re
+import collections, csv as csv_mod, difflib, glob, hashlib, json, os, platform, pty, re
 import shlex, shutil
 import resource, signal, subprocess, sys, threading, time
 
@@ -1132,6 +1132,21 @@ DUCK_RE = re.compile(r"^\s*select\s+(.+?)\s+from\s+'([^']*)'\s+(\w+)\s*"
                      r"\(([^)]*)\)\s*(?:where\s+(.+?))?\s*;?\s*$", re.I | re.S)
 
 
+# sql.bnf's col types (rule y) as DuckDB's
+DUCK_TYPES = dict(bigint="BIGINT", integer="INTEGER", smallint="SMALLINT",
+                  int="INTEGER", varchar="VARCHAR", text="VARCHAR",
+                  string="VARCHAR")
+
+
+def short_line(csv_file, n):
+    """has csv_file a (non empty) line with fewer than n fields?"""
+    try:
+        with open(csv_file, newline="", encoding="latin-1") as f:
+            return any(0 < len(r) < n for r in csv_mod.reader(f))
+    except (OSError, csv_mod.Error):
+        return True
+
+
 def duck_query(src):
     """test t's .sql (src) for DuckDB, or None. Its from 'file' t(..) as
     sql.bnf reads it: no header line, a col not in the line is 0
@@ -1141,11 +1156,22 @@ def duck_query(src):
     if not m:
         return None
     sel, csv, table, cols, where = m.groups()
-    cols = [c.strip() for c in cols.split(",")]
+    # a col: its name, a type (sql.bnf's rule y) when given: DuckDB's
+    cols = [c.split() for c in cols.split(",")]
+    types = {c[0]: DUCK_TYPES[c[1].lower()] for c in cols if len(c) > 1}
+    cols = [c[0] for c in cols]
+    # coalesce(.., 0) is a number: it only fits a number col, and a line
+    # that is short (a string col mixes with it: a Binder Error)
+    pad = short_line(os.path.join(os.path.dirname(src), csv), len(cols))
+    num = lambda c: types.get(c, "BIGINT") != "VARCHAR"
     q = ("SELECT %s FROM (SELECT %s FROM read_csv('%s', header = false, "
-         "null_padding = true, names = [%s])) %s" %
-         (sel, ", ".join("coalesce(%s, 0) AS %s" % (c, c) for c in cols),
-          csv, ", ".join("'%s'" % c for c in cols), table))
+         "null_padding = true, names = [%s]%s)) %s" %
+         (sel, ", ".join("coalesce(%s, 0) AS %s" % (c, c)
+                         if pad and num(c) else c for c in cols),
+          csv, ", ".join("'%s'" % c for c in cols),
+          ", types = {%s}" % ", ".join("'%s': '%s'" % t
+                                       for t in types.items())
+          if types else "", table))
     if where:
         q += " WHERE " + where
     return q + ";\n"
