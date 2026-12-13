@@ -18,13 +18,6 @@ my @col_raw_len;   # Per-column uncompressed byte totals
 my @all_stream;    # Global encoded arrayref
 my $all_raw_len = 0;
 
-my $PRIMER = join('', qw(
-    http s:/ /ww w.c om .or g .ne t
-    the and ing ion tio ent for men ter
-    ere her tha was hat his you ver all
-    wit not are com pro con per dis
-));
-
 while(<>) {
     $rows++;
 
@@ -171,37 +164,55 @@ use Encode qw(encode_utf8);
 # back-reference chain ever points earlier than $max_span bytes behind the current cursor.
 
 #sub encode_rel_bpe_bounded {
+use strict;
+use warnings;
+use Encode qw(encode_utf8);
+
+my $DEFAULT_PRIMER = join('', qw(
+    http s:/ /ww w.c om .or g .ne t
+    the and ing ion tio ent for men ter
+    ere her tha was hat his you ver all
+    wit not are com pro con per dis
+));
+
+#sub encode_rel_bpe_bounded {
 sub encode_rel_bpe {
-    my ($str, $enc_stream, $max_span) = @_;
+my ($str, $enc_stream, $max_span, $primer) = @_;
     $enc_stream //= [];
-    $max_span   //= 255; # Safe for a single 256-byte 6502 page buffer!
+    $max_span   //= 255;
+    $primer     //= $DEFAULT_PRIMER;
+
+    # Auto-seed with the static ROM primer if the stream is empty
+    if (!@$enc_stream && length($primer)) {
+        my $idx = 0;
+        for my $ch (split //, $primer) {
+            push @$enc_stream, [ ord($ch), $ch, $idx, $idx ];
+            $idx++;
+        }
+    }
 
     my $raw     = encode_utf8($str) . "\0";
     my $raw_len = length($raw);
     my $pos     = 0;
-    my @newly_emitted; # Collects ALL bytes emitted for this call (unbounded length)
+    my @newly_emitted;
 
     while ($pos < $raw_len) {
-        # Base index of element 0 in @$enc_stream (stored in $enc_stream->[0][3] if trimmed)
         my $base_idx    = @$enc_stream ? $enc_stream->[0][3] : 0;
         my $cur_abs_idx = $base_idx + scalar(@$enc_stream);
         my $rem         = substr($raw, $pos);
 
-        my $best_len    = 0;
-        my $best_offset = 0;
+        my $best_len     = 0;
+        my $best_offset  = 0;
         my $best_min_dep = $cur_abs_idx;
 
-        # Search backwards up to 127 encoded slots for any 2-token pair (j, j+1)
         my $arr_len = scalar(@$enc_stream);
         my $min_j   = ($arr_len - 127 > 0) ? ($arr_len - 127) : 0;
 
         for (my $j = $arr_len - 2; $j >= $min_j; $j--) {
-            # Skip escape prefix (255) and escaped literal byte
             next if $enc_stream->[$j][0] == 255;
             next if $j > 0 && $enc_stream->[$j - 1][0] == 255;
             next if $enc_stream->[$j + 1][0] == 255;
 
-            # Transitive dependency check: ensure entire recursive expansion stays within $max_span
             my $dep1 = $enc_stream->[$j][2];
             my $dep2 = $enc_stream->[$j + 1][2];
             my $min_dep = ($dep1 < $dep2) ? $dep1 : $dep2;
@@ -212,7 +223,7 @@ sub encode_rel_bpe {
 
             if ($plen > $best_len && $plen <= length($rem) && substr($rem, 0, $plen) eq $pair_exp) {
                 $best_len     = $plen;
-                $best_offset  = $arr_len - $j; # 2..127 encoded bytes back
+                $best_offset  = $arr_len - $j;
                 $best_min_dep = $min_dep;
             }
         }
@@ -237,13 +248,12 @@ sub encode_rel_bpe {
             $pos += 1;
         }
 
-        # Trim oldest entries beyond $max_span + 1 so memory stays strictly O(1)
         if (scalar(@$enc_stream) > $max_span + 1) {
             splice(@$enc_stream, 0, scalar(@$enc_stream) - ($max_span + 1));
         }
     }
 
-    return @newly_emitted; # Always returns ALL bytes generated for this string, even if > 128!
+    return @newly_emitted;
 }
 
 # Helper to create a stream pre-seeded with $PRIMER_84
