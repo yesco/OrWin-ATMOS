@@ -2,6 +2,7 @@
 
 
 
+$verbose = 1;
 
 
 @last = ();
@@ -16,6 +17,13 @@ my @col_streams;   # Per-column encoded arrayrefs
 my @col_raw_len;   # Per-column uncompressed byte totals
 my @all_stream;    # Global encoded arrayref
 my $all_raw_len = 0;
+
+my $PRIMER = join('', qw(
+    http s:/ /ww w.c om .or g .ne t
+    the and ing ion tio ent for men ter
+    ere her tha was hat his you ver all
+    wit not are com pro con per dis
+));
 
 while(<>) {
     $rows++;
@@ -64,7 +72,6 @@ while(<>) {
 	}
 	else {
 
-
 	    $str++;
 	    $slen    += length($c) + 1;
 	    $stotlen += length($c) + 1;
@@ -87,23 +94,21 @@ while(<>) {
 	    $all_raw_len     += $raw_bytes;
 	    $all_enc_len     += scalar(@all_new);
 
-	    printf("-- %4d => %4d %+4d %+4d (col=%d %4.1f%% all=%d %4.1f%%) --- %s\n",
-		   $raw_bytes,
-		   scalar(@c_enc),
-		   scalar(@col_enc),
-		   scalar(@all_new),
+	    if ($verbose) {
+		printf("-- %4d => %4d %+4d %+4d (col=%d %4.1f%% all=%d %4.1f%%) --- %s\n",
+		       $raw_bytes,
+		       scalar(@c_enc),
+		       scalar(@col_enc),
+		       scalar(@all_new),
 
-		   $col_enc_len[$i],
-		   100.0 * $col_enc_len[$i] / $col_raw_len[$i],
+		       $col_enc_len[$i],
+		       100.0 * $col_enc_len[$i] / $col_raw_len[$i],
 		   
-		   $all_enc_len,
-		   100.0 * $all_enc_len / $all_raw_len,
+		       $all_enc_len,
+		       100.0 * $all_enc_len / $all_raw_len,
 
-		   $c);
-
-	    # Reset the 256-byte sliding window AFTER logging stats
-	    $col_streams[$i] = [] if scalar(@{$col_streams[$i]}) > 256;
-
+		       $c);
+	    }
 	}
     }
 	
@@ -142,7 +147,6 @@ printf("===== TOT OAQ: %d rows=$rows bytes/row=%3.1f  %2.3f%% (/%d)\n",
                       $totoaq,       $totoaq/$rows,   100*$totoaq/$totbytes, $totbytes);
 
 
-
 # ----------------
 use strict;
 use warnings;
@@ -157,10 +161,107 @@ use strict;
 use warnings;
 use Encode qw(encode_utf8);
 
+use strict;
+use warnings;
+use Encode qw(encode_utf8);
+
+# Appends $str (with \0 terminator) to @$enc_stream.
+# Returns ALL newly emitted encoded bytes (0..255), even if > 128 bytes.
+# Keeps @$enc_stream bounded to $max_span entries while guaranteeing no transitive
+# back-reference chain ever points earlier than $max_span bytes behind the current cursor.
+
+#sub encode_rel_bpe_bounded {
+sub encode_rel_bpe {
+    my ($str, $enc_stream, $max_span) = @_;
+    $enc_stream //= [];
+    $max_span   //= 255; # Safe for a single 256-byte 6502 page buffer!
+
+    my $raw     = encode_utf8($str) . "\0";
+    my $raw_len = length($raw);
+    my $pos     = 0;
+    my @newly_emitted; # Collects ALL bytes emitted for this call (unbounded length)
+
+    while ($pos < $raw_len) {
+        # Base index of element 0 in @$enc_stream (stored in $enc_stream->[0][3] if trimmed)
+        my $base_idx    = @$enc_stream ? $enc_stream->[0][3] : 0;
+        my $cur_abs_idx = $base_idx + scalar(@$enc_stream);
+        my $rem         = substr($raw, $pos);
+
+        my $best_len    = 0;
+        my $best_offset = 0;
+        my $best_min_dep = $cur_abs_idx;
+
+        # Search backwards up to 127 encoded slots for any 2-token pair (j, j+1)
+        my $arr_len = scalar(@$enc_stream);
+        my $min_j   = ($arr_len - 127 > 0) ? ($arr_len - 127) : 0;
+
+        for (my $j = $arr_len - 2; $j >= $min_j; $j--) {
+            # Skip escape prefix (255) and escaped literal byte
+            next if $enc_stream->[$j][0] == 255;
+            next if $j > 0 && $enc_stream->[$j - 1][0] == 255;
+            next if $enc_stream->[$j + 1][0] == 255;
+
+            # Transitive dependency check: ensure entire recursive expansion stays within $max_span
+            my $dep1 = $enc_stream->[$j][2];
+            my $dep2 = $enc_stream->[$j + 1][2];
+            my $min_dep = ($dep1 < $dep2) ? $dep1 : $dep2;
+            next if ($cur_abs_idx - $min_dep) > $max_span;
+
+            my $pair_exp = $enc_stream->[$j][1] . $enc_stream->[$j + 1][1];
+            my $plen     = length($pair_exp);
+
+            if ($plen > $best_len && $plen <= length($rem) && substr($rem, 0, $plen) eq $pair_exp) {
+                $best_len     = $plen;
+                $best_offset  = $arr_len - $j; # 2..127 encoded bytes back
+                $best_min_dep = $min_dep;
+            }
+        }
+
+        if ($best_len >= 2) {
+            my $ref_tok     = 127 + $best_offset;
+            my $matched_str = substr($raw, $pos, $best_len);
+            push @$enc_stream, [ $ref_tok, $matched_str, $best_min_dep, $cur_abs_idx ];
+            push @newly_emitted, $ref_tok;
+            $pos += $best_len;
+        } else {
+            my $ch = substr($raw, $pos, 1);
+            my $b  = ord($ch);
+            if ($b >= 128) {
+                push @$enc_stream, [ 255, "", $cur_abs_idx, $cur_abs_idx ];
+                push @$enc_stream, [ $b, $ch, $cur_abs_idx + 1, $cur_abs_idx + 1 ];
+                push @newly_emitted, 255, $b;
+            } else {
+                push @$enc_stream, [ $b, $ch, $cur_abs_idx, $cur_abs_idx ];
+                push @newly_emitted, $b;
+            }
+            $pos += 1;
+        }
+
+        # Trim oldest entries beyond $max_span + 1 so memory stays strictly O(1)
+        if (scalar(@$enc_stream) > $max_span + 1) {
+            splice(@$enc_stream, 0, scalar(@$enc_stream) - ($max_span + 1));
+        }
+    }
+
+    return @newly_emitted; # Always returns ALL bytes generated for this string, even if > 128!
+}
+
+# Helper to create a stream pre-seeded with $PRIMER_84
+sub init_primed_stream {
+    my ($primer) = @_;
+    my @s;
+    my $idx = 0;
+    for my $ch (split //, $primer) {
+        push @s, [ ord($ch), $ch, $idx, $idx ];
+        $idx++;
+    }
+    return \@s;
+}
+
 # Appends $str (plus optional trailing \0) to @$enc_stream.
 # Each entry in @$enc_stream is [ $encoded_byte, $expanded_raw_str ].
 # Returns the newly emitted encoded bytes (0..255) for this string.
-sub encode_rel_bpe {
+sub encode_rel_bpe_exact {
     my ($str, $enc_stream) = @_;
     $enc_stream //= [];
 
@@ -216,56 +317,4 @@ sub encode_rel_bpe {
 
     # Return just the encoded byte integers for this string
     return map { $_->[0] } @$enc_stream[$start_idx .. $#$enc_stream];
-}
-
-
-# Appends $str to @$enc_stream, collapsing pairs strictly at the encoded frontier
-# so existing back-reference offsets in @$enc_stream never shift.
-
-sub wrong_encode_rel_bpe_frontier {
-    my ($str, $enc_stream) = @_;
-    $enc_stream //= [];
-
-    my $start_pos = scalar(@$enc_stream);
-    my @raw = str_to_bytes($str);
-
-    for my $b (@raw) {
-        if ($b >= 128) {
-            push @$enc_stream, 255, $b;
-        } else {
-            push @$enc_stream, $b;
-        }
-
-        # Repeatedly collapse the last 2 encoded tokens if that exact 2-token pair
-        # exists within 2..127 ENCODED positions behind the pair's start index
-        while (scalar(@$enc_stream) >= 4) {
-            my $pair_pos = scalar(@$enc_stream) - 2;
-
-            # Do not merge if either token is an escape byte (255) or an escaped literal
-            last if $enc_stream->[$pair_pos] == 255 || $enc_stream->[$pair_pos + 1] == 255;
-            last if $pair_pos > 0 && $enc_stream->[$pair_pos - 1] == 255;
-
-            my ($t1, $t2) = ($enc_stream->[$pair_pos], $enc_stream->[$pair_pos + 1]);
-            my $min_j = ($pair_pos - 127 > 0) ? ($pair_pos - 127) : 0;
-            my $found = -1;
-
-            for (my $j = $pair_pos - 2; $j >= $min_j; $j--) {
-                next if $enc_stream->[$j] == 255;
-                next if $j > 0 && $enc_stream->[$j - 1] == 255;
-                if ($enc_stream->[$j] == $t1 && $enc_stream->[$j + 1] == $t2) {
-                    $found = $j;
-                    last;
-                }
-            }
-
-            last if $found < 0;
-
-            my $offset = $pair_pos - $found; # Exact distance in ENCODED bytes (2..127)
-            pop @$enc_stream;
-            pop @$enc_stream;
-            push @$enc_stream, 127 + $offset; # Emits 129..254
-        }
-    }
-
-    return @$enc_stream[$start_pos .. $#$enc_stream];
 }
