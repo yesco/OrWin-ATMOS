@@ -10,11 +10,11 @@ binmode(STDERR);
 my $ignore_nl = grep { $_ eq '--nonl' } @ARGV;
 local $/;
 my $input = <STDIN> // '';
-$input =~ tr/\r\n//d if $ignore_nl;
 
-my $ESC    = 0xFF; # 255 = escape prefix for raw byte or full multi-byte UTF-8 sequence
-my $CR_MAP = 30;   # 0x1E = \r
-my $NL_MAP = 31;   # 0x1F = \n
+my $ESC      = 0xFF; # 255 = escape prefix for raw byte or full multi-byte UTF-8 sequence
+my $CR_MAP   = 30;   # 0x1E = \r
+my $NL_MAP   = 31;   # 0x1F = \n
+my $MAX_DICT = 127;
 
 sub utf8_seq_len {
     my ($b) = @_;
@@ -24,6 +24,57 @@ sub utf8_seq_len {
     return 4 if ($b & 0xF8) == 0xF0;
     return 1;
 }
+
+# --- Exact 6502-equivalent decoder (Inclusive High-Bit Stop) ---
+sub decode_with_dict {
+    my ($dict_ref, $enc_ref) = @_;
+    my @out;
+    my $idx = 0;
+    while ($idx <= $#$enc_ref) {
+        my $b = $enc_ref->[$idx++];
+        if ($b == $ESC) {
+            my $lead = $enc_ref->[$idx++];
+            push @out, $lead;
+            my $extra = utf8_seq_len($lead) - 1;
+            for (1 .. $extra) {
+                push @out, $enc_ref->[$idx++] if $idx <= $#$enc_ref;
+            }
+        } elsif ($b == $CR_MAP) {
+            push @out, 13;
+        } elsif ($b == $NL_MAP) {
+            push @out, 10;
+        } elsif ($b < 0x80) {
+            push @out, $b;
+        } else {
+            my $off = $b & 0x7F;
+            my $fb = $dict_ref->[$off] & 0x7F;
+            push @out, ($fb == $CR_MAP) ? 13 : ($fb == $NL_MAP) ? 10 : $fb;
+            $off++;
+            while ($off <= $#$dict_ref) {
+                my $nb = $dict_ref->[$off];
+                last if $nb == 0;
+                my $ch = $nb & 0x7F;
+                push @out, ($ch == $CR_MAP) ? 13 : ($ch == $NL_MAP) ? 10 : $ch;
+                last if $nb >= 0x80;
+                $off++;
+            }
+        }
+    }
+    return @out;
+}
+
+# --- AUTO-DECODE MODE: if first byte of STDIN is 0x00, read 128-byte header & decode ---
+if (length($input) >= 128 && ord(substr($input, 0, 1)) == 0x00) {
+    my @dict_in  = unpack("C*", substr($input, 1, $MAX_DICT));
+    my @enc_in   = unpack("C*", substr($input, 1 + $MAX_DICT));
+    my @restored = decode_with_dict(\@dict_in, \@enc_in);
+    print STDOUT pack("C*", @restored);
+    printf STDERR "Decoded %d B -> %d B\n", length($input), scalar(@restored);
+    exit 0;
+}
+
+# --- ENCODE MODE ---
+$input =~ tr/\r\n//d if $ignore_nl;
 
 my @raw_bytes = unpack("C*", $input);
 my @prepared;
@@ -50,7 +101,6 @@ while ($i <= $#raw_bytes) {
     }
 }
 
-my $MAX_DICT = 127;
 my @dict_bytes;
 my %tok_for_str;
 my @word_start_for_off;
@@ -139,7 +189,7 @@ while (scalar(@dict_bytes) < $MAX_DICT) {
     my %candidates = %$ufreq;
     for my $k (keys %raw_freq) {
         next if $raw_freq{$k} < 4 || exists $tok_for_str{$k};
-        next if $k =~ /^ +$/; # Prevent long banner space runs from evicting compact entries
+        next if $k =~ /^ +$/;
         for my $w (@chosen_words) {
             if (index($k, $w) >= 0) {
                 $candidates{$k} = $raw_freq{$k};
@@ -283,111 +333,68 @@ while ($pos < $plen) {
     }
 }
 
-sub decode_with_dict {
-    my ($dict_ref, $enc_ref) = @_;
-    my @out;
-    my $idx = 0;
-    while ($idx <= $#$enc_ref) {
-        my $b = $enc_ref->[$idx++];
-        if ($b == $ESC) {
-            my $lead = $enc_ref->[$idx++];
-            push @out, $lead;
-            my $extra = utf8_seq_len($lead) - 1;
-            for (1 .. $extra) {
-                push @out, $enc_ref->[$idx++] if $idx <= $#$enc_ref;
-            }
-        } elsif ($b == $CR_MAP) {
-            push @out, 13;
-        } elsif ($b == $NL_MAP) {
-            push @out, 10;
-        } elsif ($b < 0x80) {
-            push @out, $b;
-        } else {
-            my $off = $b & 0x7F;
-            my $fb = $dict_ref->[$off] & 0x7F;
-            push @out, ($fb == $CR_MAP) ? 13 : ($fb == $NL_MAP) ? 10 : $fb;
-            $off++;
-            while ($off <= $#$dict_ref) {
-                my $nb = $dict_ref->[$off];
-                last if $nb == 0;
-                my $ch = $nb & 0x7F;
-                push @out, ($ch == $CR_MAP) ? 13 : ($ch == $NL_MAP) ? 10 : $ch;
-                last if $nb >= 0x80;
-                $off++;
-            }
-        }
-    }
-    return @out;
-}
+# Pad dictionary to exact 127 bytes so header (0x00 + 127B dict) is always 128 bytes
+my @padded_dict = @dict_bytes;
+push @padded_dict, 0 while scalar(@padded_dict) < $MAX_DICT;
 
-my @decoded_bytes = decode_with_dict(\@dict_bytes, \@encoded);
-
-if (scalar(@decoded_bytes) != scalar(@raw_bytes) || pack("C*", @decoded_bytes) ne $input) {
-    my $min = @decoded_bytes < @raw_bytes ? @decoded_bytes : @raw_bytes;
-    for my $k (0 .. $min - 1) {
-        if ($decoded_bytes[$k] != $raw_bytes[$k]) {
-            printf STDERR "MISMATCH at byte %d: expected 0x%02X, got 0x%02X\n",
-                $k, $raw_bytes[$k], $decoded_bytes[$k];
-            last;
-        }
-    }
-    die sprintf("ROUNDTRIP MISMATCH! orig_len=%d decoded_len=%d\n", scalar(@raw_bytes), scalar(@decoded_bytes));
-}
+# Write 128-byte binary header + encoded payload to STDOUT
+print STDOUT pack("C*", 0x00, @padded_dict, @encoded);
 
 sub format_c_str {
     my (@bytes) = @_;
+    my $bs  = chr(92);
     my $out = '';
-    my $k = 0;
+    my $k   = 0;
     while ($k <= $#bytes) {
         my $b = $bytes[$k];
-        if ($b == 10)      { $out .= '\n'; $k++; }
-        elsif ($b == 13)   { $out .= '\r'; $k++; }
-        elsif ($b == 9)    { $out .= '\t'; $k++; }
-        elsif ($b == 34)   { $out .= qq{\\"}; $k++; }
-        elsif ($b == 92)   { $out .= qq{\\\\}; $k++; }
-        elsif ($b >= 32 && $b <= 126) {
-            $out .= chr($b);
-            $k++;
-	} elsif ($b >= 0xC0) {
-	    my $slen = utf8_seq_len($b);
-	    $slen = scalar(@bytes) - $k if $k + $slen > scalar(@bytes);
-	    $out .= pack("C*", @bytes[$k .. $k + $slen - 1]);
-	    $k += $slen;
-	} else {
-	    $out .= sprintf('\x%02x', $b);
-	    $k++;
-	}
-    }
-    return $out;
+if ($b == 10)      { $out .= $bs . 'n'; $k++; }
+elsif ($b == 13)   { $out .= $bs . 'r'; $k++; }
+elsif ($b == 9)    { $out .= $bs . 't'; $k++; }
+elsif ($b == 34)   { $out .= $bs . '"'; $k++; }
+elsif ($b == 92)   { $out .= $bs . $bs; $k++; }
+elsif ($b >= 32 && $b <= 126) {
+$out .= chr($b);
+$k++;
+} elsif ($b >= 0xC0) {
+my $slen = utf8_seq_len($b);
+$slen = scalar(@bytes) - $k if $k + $slen > scalar(@bytes);
+$out .= pack("C*", @bytes[$k .. $k + $slen - 1]);
+$k += $slen;
+} else {
+$out .= sprintf('%sx%02x', $bs, $b);
+$k++;
+}
+}
+return $out;
 }
 my %tok_hits;
 for my $b (@encoded) {
-    $tok_hits{$b}++ if $b >= 0x80 && $b < $ESC;
+$tok_hits{$b}++ if $b >= 0x80 && $b < $ESC;
 }
 my $dict_len      = scalar(@dict_bytes);
 my $payload_bytes = scalar(@encoded);
-my $total_bytes   = 2 + $dict_len + $payload_bytes;
+my $total_bytes   = 128 + $payload_bytes;
 my $orig_bytes    = scalar(@raw_bytes);
-printf STDERR "Orig: %d B | Dict: %d B (%d entries+suffixes) | Payload: %d B (%.1f%%) | Total: %d B (%.1f%%)\n",
-    $orig_bytes, $dict_len, scalar(keys %tok_for_str),
-    $payload_bytes, $orig_bytes ? (100.0 * $payload_bytes / $orig_bytes) : 0,
-    $total_bytes, $orig_bytes ? (100.0 * $total_bytes / $orig_bytes) : 0;
+printf STDERR "Orig: %d B | Dict: %d/127 B (%d entries+suffixes) | Payload: %d B (%.1f%%) | Total: %d B (%.1f%%)\n",
+$orig_bytes, $dict_len, scalar(keys %tok_for_str),
+$payload_bytes, $orig_bytes ? (100.0 * $payload_bytes / $orig_bytes) : 0,
+$total_bytes, $orig_bytes ? (100.0 * $total_bytes / $orig_bytes) : 0;
 print STDERR "--- Used Dictionary Offsets ---\n";
 for my $off (0 .. $#dict_bytes) {
-    my $tok = 0x80 | $off;
-    next unless $tok_hits{$tok};
-    my @exp;
-    my $fb = $dict_bytes[$off] & 0x7F;
-    push @exp, ($fb == $CR_MAP) ? 13 : ($fb == $NL_MAP) ? 10 : $fb;
-    for (my $p = $off + 1; $p <= $#dict_bytes; $p++) {
-	my $nb = $dict_bytes[$p];
-	last if $nb == 0;
-	my $ch = $nb & 0x7F;
-	push @exp, ($ch == $CR_MAP) ? 13 : ($ch == $NL_MAP) ? 10 : $ch;
-	last if $nb >= 0x80;
-    }
-    my $w_start = $word_start_for_off[$off] // $off;
-    my $indent = ' ' x ($off - $w_start);
-    printf STDERR qq{off=%3d (0x%02X) hits=%3d len=%2d : %s"%s"\n},
-	$off, $tok, $tok_hits{$tok}, scalar(@exp), $indent, format_c_str(@exp);
+my $tok = 0x80 | $off;
+next unless $tok_hits{$tok};
+my @exp;
+my $fb = $dict_bytes[$off] & 0x7F;
+push @exp, ($fb == $CR_MAP) ? 13 : ($fb == $NL_MAP) ? 10 : $fb;
+for (my $p = $off + 1; $p <= $#dict_bytes; $p++) {
+my $nb = $dict_bytes[$p];
+last if $nb == 0;
+my $ch = $nb & 0x7F;
+push @exp, ($ch == $CR_MAP) ? 13 : ($ch == $NL_MAP) ? 10 : $ch;
+last if $nb >= 0x80;
+}
+my $w_start = $word_start_for_off[$off] // $off;
+my $indent = ' ' x ($off - $w_start);
+printf STDERR qq{off=%3d (0x%02X) hits=%3d len=%2d : %s"%s"\n},
+$off, $tok, $tok_hits{$tok}, scalar(@exp), $indent, format_c_str(@exp);
 }

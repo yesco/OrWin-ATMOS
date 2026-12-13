@@ -1,0 +1,8 @@
+# problem with this is that it encodes \n
+# but f I say --nonl there is no delimiter!
+#
+
+cut -d'|' -f$1 ../CityMaxCapita_1.csv \
+| time perl pagez.pl
+
+#| cat # time perl pagez.pl --nonl
