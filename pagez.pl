@@ -28,7 +28,24 @@ sub utf8_seq_len {
     return 1;
 }
 
-# --- Exact 6502-equivalent decoder ---
+# Expand a single low byte (0x01..0x7F) into output byte(s)
+sub expand_low_byte {
+    my ($c, $bi_ref, $out_ref) = @_;
+    if ($c >= 1 && $c <= $MAX_BIGRAMS) {
+        my $bi_off = ($c - 1) * 2;
+        for my $bc ($bi_ref->[$bi_off], $bi_ref->[$bi_off + 1]) {
+            push @$out_ref, ($bc == $CR_MAP) ? 13 : ($bc == $NL_MAP) ? 10 : $bc;
+        }
+    } elsif ($c == $CR_MAP) {
+        push @$out_ref, 13;
+    } elsif ($c == $NL_MAP) {
+        push @$out_ref, 10;
+    } else {
+        push @$out_ref, $c;
+    }
+}
+
+# Exact 6502-equivalent decoder (supports bigram tokens inside dictionary entries)
 sub decode_stream {
     my ($dict_ref, $bi_ref, $enc_ref) = @_;
     my @out;
@@ -42,27 +59,16 @@ sub decode_stream {
             for (1 .. $extra) {
                 push @out, $enc_ref->[$idx++] if $idx <= $#$enc_ref;
             }
-        } elsif ($b >= 1 && $b <= $MAX_BIGRAMS) {
-            my $bi_off = ($b - 1) * 2;
-            for my $c ($bi_ref->[$bi_off], $bi_ref->[$bi_off + 1]) {
-                push @out, ($c == $CR_MAP) ? 13 : ($c == $NL_MAP) ? 10 : $c;
-            }
-        } elsif ($b == $CR_MAP) {
-            push @out, 13;
-        } elsif ($b == $NL_MAP) {
-            push @out, 10;
         } elsif ($b < 0x80) {
-            push @out, $b;
+            expand_low_byte($b, $bi_ref, \@out);
         } else {
             my $off = $b & 0x7F;
-            my $fb = $dict_ref->[$off] & 0x7F;
-            push @out, ($fb == $CR_MAP) ? 13 : ($fb == $NL_MAP) ? 10 : $fb;
+            expand_low_byte($dict_ref->[$off] & 0x7F, $bi_ref, \@out);
             $off++;
             while ($off <= $#$dict_ref) {
                 my $nb = $dict_ref->[$off];
                 last if $nb == 0;
-                my $ch = $nb & 0x7F;
-                push @out, ($ch == $CR_MAP) ? 13 : ($ch == $NL_MAP) ? 10 : $ch;
+                expand_low_byte($nb & 0x7F, $bi_ref, \@out);
                 last if $nb >= 0x80;
                 $off++;
             }
@@ -71,7 +77,7 @@ sub decode_stream {
     return @out;
 }
 
-# --- AUTO-DECODE MODE ---
+# Auto-decode mode if first byte of STDIN is 0x00
 if (length($input) >= $HDR_SIZE && ord(substr($input, 0, 1)) == 0x00) {
     my @dict_in  = unpack("C*", substr($input, 1, $MAX_DICT));
     my @bi_in    = unpack("C*", substr($input, 1 + $MAX_DICT, $MAX_BIGRAMS * 2));
@@ -82,9 +88,8 @@ if (length($input) >= $HDR_SIZE && ord(substr($input, 0, 1)) == 0x00) {
     exit 0;
 }
 
-# --- ENCODE MODE ---
+# Prepare raw input bytes
 $input =~ tr/\r\n//d if $ignore_nl;
-
 my @raw_bytes = unpack("C*", $input);
 my @prepared;
 my @esc_runs;
@@ -115,21 +120,85 @@ while ($i <= $#raw_bytes) {
     }
 }
 
-my $full_len = length($seg_str);
-my $train_str = '';
-if ($full_len <= 65536) {
-    $train_str = $seg_str;
-} else {
-    my $slices = 32;
-    my $slice_sz = 2048;
-    my $step = int($full_len / $slices);
-    for my $s (0 .. $slices - 1) {
-        $train_str .= "\xFF" if $s > 0;
-        $train_str .= substr($seg_str, $s * $step, $slice_sz);
+sub make_sample {
+    my ($s) = @_;
+    return $s if length($s) <= 65536;
+    my $out  = '';
+    my $step = int(length($s) / 32);
+    for my $k (0 .. 31) {
+        $out .= "\xFF" if $k > 0;
+        $out .= substr($s, $k * $step, 2048);
+    }
+    return $out;
+}
+
+# Stage 1: Greedily pick top 29 non-overlapping bigrams (0x01..0x1D)
+my $t0      = make_sample($seg_str);
+my $tlen0   = length($t0);
+my $bi_mask = "\0" x $tlen0;
+my @top_bigrams;
+my %bi_to_tok;
+
+for my $slot (1 .. $MAX_BIGRAMS) {
+    my %cur_bi;
+    for (my $p = 0; $p < $tlen0 - 1; $p++) {
+        next if ord(substr($bi_mask, $p, 1)) || ord(substr($bi_mask, $p + 1, 1));
+        my $c1 = ord(substr($t0, $p, 1));
+        my $c2 = ord(substr($t0, $p + 1, 1));
+        next if $c1 == 0xFF || $c2 == 0xFF;
+        $cur_bi{chr($c1) . chr($c2)}++;
+    }
+    my ($best_bi) = sort { $cur_bi{$b} <=> $cur_bi{$a} } grep { $cur_bi{$_} >= 4 } keys %cur_bi;
+    last unless defined $best_bi;
+
+    push @top_bigrams, $best_bi;
+    $bi_to_tok{$best_bi} = $slot;
+
+    my $pos = 0;
+    while ((my $hit = index($t0, $best_bi, $pos)) >= 0) {
+        if (!ord(substr($bi_mask, $hit, 1)) && !ord(substr($bi_mask, $hit + 1, 1))) {
+            substr($bi_mask, $hit, 2, "\x01\x01");
+            $pos = $hit + 2;
+        } else {
+            $pos = $hit + 1;
+        }
     }
 }
-my $tlen = length($train_str);
-my $scale_factor = $full_len / ($tlen || 1);
+
+my @bigram_bytes = map { unpack("C*", $_) } @top_bigrams;
+push @bigram_bytes, 0 while scalar(@bigram_bytes) < ($MAX_BIGRAMS * 2);
+
+# Apply Stage 1 bigrams to full stream before training Stage 2 dictionary
+my @stage1_prep;
+my $stage1_str = '';
+my $p0 = 0;
+while ($p0 <= $#prepared) {
+    my $v = $prepared[$p0];
+    if ($v < 0) {
+        push @stage1_prep, $v;
+        $stage1_str .= "\xFF";
+        $p0++;
+    } elsif ($p0 + 1 <= $#prepared && $prepared[$p0 + 1] >= 0) {
+        my $pair = chr($v) . chr($prepared[$p0 + 1]);
+        if (exists $bi_to_tok{$pair}) {
+            my $btok = $bi_to_tok{$pair};
+            push @stage1_prep, $btok;
+            $stage1_str .= chr($btok);
+            $p0 += 2;
+        } else {
+            push @stage1_prep, $v;
+            $stage1_str .= chr($v);
+            $p0++;
+        }
+    } else {
+        push @stage1_prep, $v;
+        $stage1_str .= chr($v);
+        $p0++;
+    }
+}
+my $train_s1     = make_sample($stage1_str);
+my $tlen         = length($train_s1);
+my $scale_factor = length($stage1_str) / ($tlen || 1);
 
 my @dict_bytes;
 my %tok_for_str;
@@ -164,7 +233,7 @@ sub rebuild_lookup {
     my $len = scalar(@dict_bytes);
     for my $start (0 .. $len - 1) {
         my $b0 = $dict_bytes[$start];
-        my $s = chr($b0 & 0x7F);
+        my $s  = chr($b0 & 0x7F);
         for my $p ($start + 1 .. $len - 1) {
             my $b = $dict_bytes[$p];
             last if $b == 0;
@@ -205,14 +274,14 @@ sub format_c_str {
     return $out;
 }
 
+# Stage 2: Train 127B High-Bit Dictionary over Stage-1 tokens
 my %raw_freq;
 for (my $pos = 0; $pos < $tlen; $pos++) {
-    next if ord(substr($train_str, $pos, 1)) == 0xFF;
+    next if ord(substr($train_s1, $pos, 1)) == 0xFF;
     for my $L (2 .. 10) {
         last if $pos + $L > $tlen;
-        my $sub = substr($train_str, $pos, $L);
-        last if index($sub, "\xFF") >= 0;
-        $raw_freq{$sub}++;
+        last if ord(substr($train_s1, $pos + $L - 1, 1)) == 0xFF;
+        $raw_freq{substr($train_s1, $pos, $L)}++;
     }
 }
 
@@ -221,66 +290,49 @@ my @pool = sort {
 } grep { $raw_freq{$_} >= 3 } keys %raw_freq;
 splice(@pool, 600) if @pool > 600;
 
-sub score_uncovered_sample {
-    my ($mask_ref) = @_;
-    my %freq;
-    for (my $pos = 0; $pos < $tlen; $pos++) {
-        next if ord(substr($train_str, $pos, 1)) == 0xFF || ord(substr($$mask_ref, $pos, 1)) == 1;
-        for my $L (2 .. 10) {
-            last if $pos + $L > $tlen;
-            last if ord(substr($train_str, $pos + $L - 1, 1)) == 0xFF;
-            last if ord(substr($$mask_ref, $pos + $L - 1, 1)) == 1;
-            $freq{substr($train_str, $pos, $L)}++;
-        }
-    }
-    return \%freq;
-}
+my $interrupted   = 0;
+my @chosen_words;
+my $covered_mask  = "\0" x $tlen;
+my $cum_saved_est = scalar(@raw_bytes) - scalar(@stage1_prep);
+my $step          = 0;
 
-my $interrupted = 0;
 $SIG{INT} = sub {
     $interrupted = 1;
     print STDERR "\n[Caught ^C] Stopping search and emitting current best solution...\n";
 };
 
-# --- Phase 1: Train 127B High-Bit Dictionary (0x80..0xFE) ---
-my @chosen_words;
-my $covered_mask = "\0" x $tlen;
-my $cum_saved_est = 0;
-my $step = 0;
+printf STDERR "Stage 1 (29 bigrams): %d B -> %d B (%.1f%%)\n",
+    scalar(@raw_bytes), scalar(@stage1_prep),
+    100.0 * scalar(@stage1_prep) / (scalar(@raw_bytes) || 1);
 
 while (!$interrupted && scalar(@dict_bytes) < $MAX_DICT) {
-    my $ufreq = score_uncovered_sample(\$covered_mask);
+    my %ufreq;
+    for (my $pos = 0; $pos < $tlen; $pos++) {
+        next if ord(substr($train_s1, $pos, 1)) == 0xFF || ord(substr($covered_mask, $pos, 1));
+        for my $L (2 .. 10) {
+            last if $pos + $L > $tlen;
+            last if ord(substr($train_s1, $pos + $L - 1, 1)) == 0xFF;
+            last if ord(substr($covered_mask, $pos + $L - 1, 1));
+            $ufreq{substr($train_s1, $pos, $L)}++;
+        }
+    }
+
     my ($best_str, $best_gain, $replace_idx) = ('', 0, -1);
 
     for my $cand (@pool) {
         next if exists $tok_for_str{$cand};
-        my $clen = length($cand);
-
-        my @subs;
-        for my $idx (0 .. $#chosen_words) {
-            push @subs, $idx if index($cand, $chosen_words[$idx]) >= 0;
-        }
+        my @subs = grep { index($cand, $chosen_words[$_]) >= 0 } (0 .. $#chosen_words);
         next if @subs && $cand =~ /^ +$/;
 
-        my $u_hits = $ufreq->{$cand} // 0;
+        my $u_hits = $ufreq{$cand} // 0;
         next if !@subs && $u_hits < 3;
 
-        my @trial;
-        if (@subs) {
-            my %drop = map { $_ => 1 } @subs;
-            for my $idx (0 .. $#chosen_words) {
-                if ($idx == $subs[0]) {
-                    push @trial, $cand;
-                } elsif (!$drop{$idx}) {
-                    push @trial, $chosen_words[$idx];
-                }
-            }
-        } else {
-            @trial = (@chosen_words, $cand);
-        }
+        my %drop = map { $_ => 1 } @subs;
+        my @trial = @subs
+            ? (map { $_ == $subs[0] ? $cand : $drop{$_} ? () : $chosen_words[$_] } (0 .. $#chosen_words))
+            : (@chosen_words, $cand);
 
-        my $trial_bytes = 0;
-        my $prev_last = -1;
+        my ($trial_bytes, $prev_last) = (0, -1);
         for my $w (@trial) {
             my $ov = ($prev_last >= 0 && $prev_last == ord(substr($w, 0, 1))) ? 1 : 0;
             $trial_bytes += length($w) - $ov;
@@ -288,19 +340,13 @@ while (!$interrupted && scalar(@dict_bytes) < $MAX_DICT) {
         }
         next if $trial_bytes > $MAX_DICT;
 
-        my $delta_bytes = $trial_bytes - scalar(@dict_bytes);
-        my $gain;
-        if (@subs) {
-            my $old_savings = 0;
-            for my $idx (@subs) {
-                my $sw = $chosen_words[$idx];
-                $old_savings += (length($sw) - 1) * ($raw_freq{$sw} // 0);
-            }
-            my $new_savings = ($clen - 1) * $raw_freq{$cand};
-            $gain = $new_savings - $old_savings - ($delta_bytes > 0 ? $delta_bytes : 1);
-        } else {
-            $gain = ($clen - 1) * $u_hits - $delta_bytes;
-        }
+        my $d_bytes = $trial_bytes - scalar(@dict_bytes);
+        my $old_sav = 0;
+        $old_sav += (length($chosen_words[$_]) - 1) * ($raw_freq{$chosen_words[$_]} // 0) for @subs;
+
+        my $gain = @subs
+            ? ((length($cand) - 1) * $raw_freq{$cand} - $old_sav - ($d_bytes > 0 ? $d_bytes : 1))
+            : ((length($cand) - 1) * $u_hits - $d_bytes);
 
         if ($gain > $best_gain) {
             $best_gain   = $gain;
@@ -312,159 +358,120 @@ while (!$interrupted && scalar(@dict_bytes) < $MAX_DICT) {
     last if $best_gain <= 2 || $best_str eq '';
 
     if ($replace_idx >= 0) {
-        my @next_words;
-        my $inserted = 0;
-        for my $w (@chosen_words) {
-            if (index($best_str, $w) >= 0) {
-                if (!$inserted) {
-                    push @next_words, $best_str;
-                    $inserted = 1;
-                }
-            } else {
-                push @next_words, $w;
-            }
-        }
-        @chosen_words = @next_words;
+        my $ins = 0;
+        @chosen_words = map { index($best_str, $_) >= 0 ? ($ins++ ? () : $best_str) : $_ } @chosen_words;
     } else {
-	push @chosen_words, $best_str;
+        push @chosen_words, $best_str;
     }
+
     pack_words_to_dict(@chosen_words);
     rebuild_lookup();
+
     $covered_mask = "\0" x $tlen;
-    my $cov_bytes = 0;
-    my $tok_count = 0;
-    my $p = 0;
+    my ($cov_b, $tok_c, $p) = (0, 0, 0);
     while ($p < $tlen) {
-	if (ord(substr($train_str, $p, 1)) == 0xFF) {
-	    $p++;
-	    next;
-	}
-	my $hit_len = 0;
-	my $max_t = ($tlen - $p < 10) ? ($tlen - $p) : 10;
-	for (my $L = $max_t; $L >= 2; $L--) {
-	    if (exists $tok_for_str{substr($train_str, $p, $L)}) {
-		$hit_len = $L;
-		last;
-	    }
-	}
-	if ($hit_len >= 2) {
-	    substr($covered_mask, $p, $hit_len, "\x01" x $hit_len);
-	    $cov_bytes += $hit_len;
-	    $tok_count++;
-	    $p += $hit_len;
-	} else {
-	    $p++;
-	}
+        if (ord(substr($train_s1, $p, 1)) == 0xFF) {
+            $p++;
+            next;
+        }
+        my $hlen  = 0;
+        my $max_t = ($tlen - $p < 10) ? ($tlen - $p) : 10;
+        for (my $L = $max_t; $L >= 2; $L--) {
+            if (exists $tok_for_str{substr($train_s1, $p, $L)}) {
+                $hlen = $L;
+                last;
+            }
+        }
+        if ($hlen >= 2) {
+            substr($covered_mask, $p, $hlen, "\x01" x $hlen);
+            $cov_b += $hlen;
+            $tok_c++;
+            $p += $hlen;
+        } else {
+            $p++;
+        }
     }
+
     $step++;
-    my $sample_saved   = $cov_bytes - $tok_count;
-    my $est_full_saved = int($sample_saved * $scale_factor);
-    my $step_saved     = $est_full_saved - $cum_saved_est;
-    $cum_saved_est     = $est_full_saved;
-    my $est_pct        = scalar(@raw_bytes)
-	? 100.0 * (scalar(@raw_bytes) - $cum_saved_est + $HDR_SIZE) / scalar(@raw_bytes)
-	: 0;
-    printf STDERR qq{[%2d] dict=%3d/127B  +%6dB saved (tot=%7dB)  est=%5.1f%%  %s "%s"\n},
-	$step, scalar(@dict_bytes), $step_saved, $cum_saved_est, $est_pct,
-	($replace_idx >= 0 ? 'UPG' : 'ADD'),
-	format_c_str(unpack("C*", $best_str));
+    my $est_tot  = (scalar(@raw_bytes) - scalar(@stage1_prep)) + int(($cov_b - $tok_c) * $scale_factor);
+    my $step_sav = $est_tot - $cum_saved_est;
+    $cum_saved_est = $est_tot;
+
+    my @prev_exp;
+    expand_low_byte($_, \@bigram_bytes, \@prev_exp) for unpack("C*", $best_str);
+
+    printf STDERR qq{[%2d] dict=%3d/127B  +%6dB (tot=%7dB)  est=%5.1f%%  %s "%s"\n},
+        $step, scalar(@dict_bytes), $step_sav, $cum_saved_est,
+        100.0 * (scalar(@raw_bytes) - $cum_saved_est + $HDR_SIZE) / (scalar(@raw_bytes) || 1),
+        ($replace_idx >= 0 ? 'UPG' : 'ADD'),
+        format_c_str(@prev_exp);
 }
 
-# --- Phase 2: Fill 29 Low-Control Bigram Slots (0x01..0x1D) with top remaining 2-byte pairs ---
-
-    my %rem_bi_freq;
-for (my $p = 0; $p < $tlen - 1; $p++) {
-    next if ord(substr($covered_mask, $p, 1)) == 1 || ord(substr($covered_mask, $p + 1, 1)) == 1;
-    my $b1 = ord(substr($train_str, $p, 1));
-    my $b2 = ord(substr($train_str, $p + 1, 1));
-    next if $b1 == 0xFF || $b2 == 0xFF;
-    my $pair = chr($b1) . chr($b2);
-    next if exists $tok_for_str{$pair};
-    $rem_bi_freq{$pair}++;
-}
-my @top_bigrams = sort { $rem_bi_freq{$b} <=> $rem_bi_freq{$a} }
-grep { $rem_bi_freq{$_} >= 3 } keys %rem_bi_freq;
-splice(@top_bigrams, $MAX_BIGRAMS) if @top_bigrams > $MAX_BIGRAMS;
-my @bigram_bytes;
-for my $idx (0 .. $#top_bigrams) {
-    my $pair = $top_bigrams[$idx];
-    $tok_for_str{$pair} = 1 + $idx; # Maps to control token 0x01..0x1D
-    push @bigram_bytes, unpack("C*", $pair);
-}
-push @bigram_bytes, 0 while scalar(@bigram_bytes) < ($MAX_BIGRAMS * 2);
-
-# --- Phase 3: Single linear pass over full input to encode ---
-
-    my @encoded;
-my $plen = scalar(@prepared);
+# Stage 3: Encode full Stage-1 stream with 127B dictionary
+my @encoded;
 my $pos = 0;
-while ($pos < $plen) {
-    my $val = $prepared[$pos];
+while ($pos <= $#stage1_prep) {
+    my $val = $stage1_prep[$pos];
     if ($val < 0) {
-	my $run = $esc_runs[-$val - 1];
-	push @encoded, $ESC, @$run;
-	$pos++;
-	next;
+        push @encoded, $ESC, @{$esc_runs[-$val - 1]};
+        $pos++;
+        next;
     }
+
     my $matched = 0;
-    my $max_try = ($plen - $pos < 10) ? ($plen - $pos) : 10;
-    my $avail = 0;
-    while ($avail < $max_try && $prepared[$pos + $avail] >= 0) {
-	$avail++;
-    }
+    my $avail   = 0;
+    my $max_t   = (scalar(@stage1_prep) - $pos < 10) ? (scalar(@stage1_prep) - $pos) : 10;
+    $avail++ while $avail < $max_t && $stage1_prep[$pos + $avail] >= 0;
+
     for (my $L = $avail; $L >= 2; $L--) {
-	my $sub = substr($seg_str, $pos, $L);
-	if (exists $tok_for_str{$sub}) {
-	    push @encoded, $tok_for_str{$sub};
-	    $pos += $L;
-	    $matched = 1;
-	    last;
-	}
+        my $sub = substr($stage1_str, $pos, $L);
+        if (exists $tok_for_str{$sub}) {
+            push @encoded, $tok_for_str{$sub};
+            $pos += $L;
+            $matched = 1;
+            last;
+        }
     }
+
     if (!$matched) {
-	push @encoded, $val;
-	$pos++;
+        push @encoded, $val;
+        $pos++;
     }
 }
+
 my @padded_dict = @dict_bytes;
 push @padded_dict, 0 while scalar(@padded_dict) < $MAX_DICT;
+
 print STDOUT pack("C*", 0x00, @padded_dict, @bigram_bytes, @encoded);
+
 my %tok_hits;
 for my $b (@encoded) {
     $tok_hits{$b}++ if ($b >= 0x80 && $b < $ESC) || ($b >= 1 && $b <= $MAX_BIGRAMS);
 }
-my $dict_len      = scalar(@dict_bytes);
-my $payload_bytes = scalar(@encoded);
-my $total_bytes   = $HDR_SIZE + $payload_bytes;
-my $orig_bytes    = scalar(@raw_bytes);
-printf STDERR "Orig: %d B | Hdr: %d B (127B dict + 58B bigrams) | Payload: %d B (%.1f%%) | Total: %d B (%.1f%%)\n",
-    $orig_bytes, $HDR_SIZE,
-    $payload_bytes, $orig_bytes ? (100.0 * $payload_bytes / $orig_bytes) : 0,
-    $total_bytes, $orig_bytes ? (100.0 * $total_bytes / $orig_bytes) : 0;
+
+my $orig_b = scalar(@raw_bytes);
+my $tot_b  = $HDR_SIZE + scalar(@encoded);
+
+printf STDERR "Orig: %d B | Hdr: %d B | Payload: %d B (%.1f%%) | Total: %d B (%.1f%%)\n",
+    $orig_b, $HDR_SIZE,
+    scalar(@encoded), 100.0 * scalar(@encoded) / ($orig_b || 1),
+    $tot_b, 100.0 * $tot_b / ($orig_b || 1);
+
 print STDERR "--- Used High-Bit Dictionary Offsets (0x80..0xFE) ---\n";
 for my $off (0 .. $#dict_bytes) {
     my $tok = 0x80 | $off;
     next unless $tok_hits{$tok};
+
     my @exp;
-    my $fb = $dict_bytes[$off] & 0x7F;
-    push @exp, ($fb == $CR_MAP) ? 13 : ($fb == $NL_MAP) ? 10 : $fb;
+    expand_low_byte($dict_bytes[$off] & 0x7F, \@bigram_bytes, \@exp);
     for (my $p = $off + 1; $p <= $#dict_bytes; $p++) {
-	my $nb = $dict_bytes[$p];
-	last if $nb == 0;
-	my $ch = $nb & 0x7F;
-	push @exp, ($ch == $CR_MAP) ? 13 : ($ch == $NL_MAP) ? 10 : $ch;
-	last if $nb >= 0x80;
+        my $nb = $dict_bytes[$p];
+        last if $nb == 0;
+        expand_low_byte($nb & 0x7F, \@bigram_bytes, \@exp);
+        last if $nb >= 0x80;
     }
-    my $w_start = $word_start_for_off[$off] // $off;
-    my $indent = ' ' x ($off - $w_start);
+
+    my $indent = ' ' x ($off - ($word_start_for_off[$off] // $off));
     printf STDERR qq{off=%3d (0x%02X) hits=%6d len=%2d : %s"%s"\n},
-	$off, $tok, $tok_hits{$tok}, scalar(@exp), $indent, format_c_str(@exp);
-}
-print STDERR "--- Used Low-Control Bigrams (0x01..0x1D) ---\n";
-for my $idx (0 .. $#top_bigrams) {
-    my $tok = 1 + $idx;
-    next unless $tok_hits{$tok};
-    my @exp = map { ($_ == $CR_MAP) ? 13 : ($_ == $NL_MAP) ? 10 : $_ } unpack("C*", $top_bigrams[$idx]);
-    printf STDERR qq{slot=%2d (0x%02X) hits=%6d len= 2 : "%s"\n},
-	$idx, $tok, $tok_hits{$tok}, format_c_str(@exp);
+        $off, $tok, $tok_hits{$tok}, scalar(@exp), $indent, format_c_str(@exp);
 }
