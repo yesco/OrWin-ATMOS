@@ -13,6 +13,10 @@ my $greedy     = 0; # --greedy: old longest-match parse, counted bigrams
 my $squeeze    = 0; # --squeeze: bigrams picked by DP trials on whole file (slow)
 my $swap       = 0; # --swap: with --squeeze, retry every slot afterwards
 my $reclaim    = 0; # --reclaim: 128 B dict + 64 code slots 0x01..'@' (implies --squeeze)
+my $remap      = 0; # --remap: page format 0x02, remapped literals (implies --squeeze)
+my $XD         = 0; # -xdict=N: N extra dict bytes, codes 0x01..N
+my $LIM        = 0x40; # last table slot code; -xbi: 0x7F
+my $xd_search  = 0; # -xdict / -x without N: try N = 0, 8, 16 .. and keep the best
 my $file;           # FILE argument, else stdin
 my $sample_cap = 65536; # Default 64 KB sample; pass --sample=512k, --sample=2m, or --sample=all
 
@@ -27,6 +31,14 @@ for my $arg (@ARGV) {
         $swap = 1;
     } elsif ($arg eq '--squeeze') {
         $squeeze = 1;
+    } elsif ($arg eq '--remap') {
+        $remap = 1;
+    } elsif ($arg =~ /^--?xdict(?:=(\d+))?$/) {
+        ($remap, $XD, $xd_search) = (1, $1 // 0, !defined $1);
+    } elsif ($arg =~ /^--?xbi$/) {
+        ($remap, $LIM) = (1, 0x7F);
+    } elsif ($arg =~ /^--?x(?:=(\d+))?$/) {
+        ($remap, $LIM, $XD, $xd_search) = (1, 0x7F, $1 // 0, !defined $1);
     } elsif ($arg =~ /^--sample=(.+)$/i) {
         my $v = lc($1);
         if ($v eq 'all' || $v eq '0') {
@@ -41,6 +53,48 @@ for my $arg (@ARGV) {
     } elsif ($arg !~ /^-/) {
         $file = $arg;
     }
+}
+
+$squeeze = 1 if $remap;
+die "-xdict=$XD: more than the $LIM slot codes\n" if $XD > $LIM;
+
+# -xdict search: run once per N (0, 8, 16 .. up to the last slot code),
+# keep the smallest output. Each run is an ordinary -xdict=N run.
+if ($xd_search) {
+    my $tmp = ($ENV{TMPDIR} // '/tmp') . "/pagez.$$";
+    my $in  = $file;
+    if (!defined $in) {
+        local $/;
+        open(my $fh, '>:raw', "$tmp.in") or die "$tmp.in: $!\n";
+        print $fh scalar(<STDIN>) // '';
+        close $fh;
+        $in = "$tmp.in";
+    }
+    my @pass = grep { !/^--?(xdict|x)$/ && !(defined $file && $_ eq $file) } @ARGV;
+    push @pass, '--xbi' if $LIM == 0x7F;
+    my ($best, $best_n);
+    for (my $n = 0; $n <= $LIM; $n += 8) {
+        my $cmd = join ' ', map { "'$_'" } $^X, $0, @pass, "-xdict=$n", $in;
+        system("$cmd > '$tmp.$n' 2> '$tmp.$n.err'") == 0 or die "$cmd failed\n";
+        my $sz = -s "$tmp.$n";
+        printf STDERR "[xdict %3d] %d B\n", $n, $sz;
+        if (!defined $best || $sz < $best) {
+            unlink "$tmp.$best_n", "$tmp.$best_n.err" if defined $best_n;
+            ($best, $best_n) = ($sz, $n);
+        } else {
+            unlink "$tmp.$n", "$tmp.$n.err";
+        }
+    }
+    for my $f ("$tmp.$best_n.err", "$tmp.$best_n") {
+        local $/;
+        open(my $fh, '<:raw', $f) or die "$f: $!\n";
+        print { $f =~ /err$/ ? *STDERR : *STDOUT } scalar(<$fh>);
+        close $fh;
+        unlink $f;
+    }
+    printf STDERR "best: -xdict=%d\n", $best_n;
+    unlink "$tmp.in";
+    exit 0;
 }
 
 local $/;
@@ -73,6 +127,27 @@ if ($reclaim) {
     ($CR_MAP, $NL_MAP) = (-1, -1);
 }
 
+# --remap / -xdict / -xbi format, header 0x02 X L, dict, table:
+# - 0xFF ESC, 0x80..0xFE dict offsets 0..126
+# - 0x01..X: dict offsets 128..127+X (offset 127 has no code)
+# - X+1..L: table slot (code - X - 1), 2 bytes each
+#   first byte 0: outputs the second byte (remapped literal)
+#   else a pair of atoms
+# - 0x00, L+1..0x7F: literal
+# - chars of 0x01..L either keep a slot or get ESC'd
+# Page sized by default: L = '@', 3 + (128 + X) + 2 * (L - X) B.
+my $RM_DICT = 128;
+if ($remap) {
+    ($MAX_DICT, $MAX_BIGRAMS) = ($RM_DICT + $XD, $LIM);
+    $HDR_SIZE = 3 + $RM_DICT + $XD + 2 * ($LIM - $XD);
+    ($CR_MAP, $NL_MAP) = (-1, -1);
+}
+
+# Dict offset <-> token code: 0x80..0xFE, then 0x01..X past 127.
+sub tok_code { $_[0] < 127 ? 0x80 | $_[0] : $_[0] == 127 ? 0 : $_[0] - 127 }
+sub tok_off  { $_[0] >= 0x80 ? $_[0] & 0x7F : $_[0] + 127 }
+sub is_ext   { $_[0] >= 1 && $_[0] <= $XD }
+
 sub utf8_seq_len {
     my ($b) = @_;
     return 1 if $b < 0x80;
@@ -89,10 +164,10 @@ sub expand_atom {
         push @$out_ref, 13;
     } elsif ($b == $NL_MAP) {
         push @$out_ref, 10;
-    } elsif ($b < 0x80) {
+    } elsif ($b < 0x80 && !is_ext($b)) {
         push @$out_ref, $b;
     } else {
-        my $off = $b & 0x7F;
+        my $off = tok_off($b);
         my $fb  = $dict_ref->[$off] & 0x7F;
         push @$out_ref, ($fb == $CR_MAP) ? 13 : ($fb == $NL_MAP) ? 10 : $fb;
         $off++;
@@ -154,6 +229,48 @@ sub decode_reclaim {
     return @out;
 }
 
+# --remap decoder: X and L come from the header.
+sub decode_remap {
+    my ($dict_ref, $tab_ref, $enc_ref) = @_;
+    my @out;
+    my $idx = 0;
+    while ($idx <= $#$enc_ref) {
+        my $b = $enc_ref->[$idx++];
+        if ($b == $ESC) {
+            my $lead = $enc_ref->[$idx++];
+            push @out, $lead;
+            for (2 .. utf8_seq_len($lead)) {
+                push @out, $enc_ref->[$idx++] if $idx <= $#$enc_ref;
+            }
+        } elsif ($b > $XD && $b <= $LIM) {
+            my ($x, $y) = @$tab_ref[($b - $XD - 1) * 2, ($b - $XD - 1) * 2 + 1];
+            if ($x) {
+                expand_atom($x, $dict_ref, \@out);
+                expand_atom($y, $dict_ref, \@out);
+            } else {
+                push @out, $y;
+            }
+        } else {
+            expand_atom($b, $dict_ref, \@out);
+        }
+    }
+    return @out;
+}
+
+if (length($input) >= 3 && ord(substr($input, 0, 1)) == 0x02) {
+    ($CR_MAP, $NL_MAP) = (-1, -1);
+    ($XD, $LIM) = unpack("C2", substr($input, 1, 2));
+    my $nd       = $RM_DICT + $XD;
+    my $nt       = 2 * ($LIM - $XD);
+    my @dict_in  = unpack("C*", substr($input, 3, $nd));
+    my @tab_in   = unpack("C*", substr($input, 3 + $nd, $nt));
+    my @enc_in   = unpack("C*", substr($input, 3 + $nd + $nt));
+    my @restored = decode_remap(\@dict_in, \@tab_in, \@enc_in);
+    print STDOUT pack("C*", @restored);
+    printf STDERR "Decoded %d B -> %d B\n", length($input), scalar(@restored);
+    exit 0;
+}
+
 if (length($input) >= $RC_HDR && ord(substr($input, 0, 1)) == 0x01) {
     ($CR_MAP, $NL_MAP) = (-1, -1);
     my @dict_in  = unpack("C*", substr($input, 1, $RC_DICT));
@@ -184,15 +301,15 @@ my $seg_str = '';
 my $i = 0;
 while ($i <= $#raw_bytes) {
     my $b = $raw_bytes[$i];
-    if (!$reclaim && $b == 13) {
+    if (!$reclaim && !$remap && $b == 13) {
         push @prepared, $CR_MAP;
         $seg_str .= chr($CR_MAP);
         $i++;
-    } elsif (!$reclaim && $b == 10) {
+    } elsif (!$reclaim && !$remap && $b == 10) {
         push @prepared, $NL_MAP;
         $seg_str .= chr($NL_MAP);
         $i++;
-    } elsif ($b >= 0x80 || (!$reclaim && $b <= $NL_MAP)) {
+    } elsif ($b >= 0x80 || (!$reclaim && !$remap && $b <= $NL_MAP)) {
         my $slen = utf8_seq_len($b);
         $slen = scalar(@raw_bytes) - $i if $i + $slen > scalar(@raw_bytes);
         push @esc_runs, [ @raw_bytes[$i .. $i + $slen - 1] ];
@@ -263,8 +380,8 @@ sub rebuild_lookup {
             $s .= chr($b & 0x7F);
             last if $b >= 0x80;
         }
-        if (length($s) >= 2) {
-            $tok_for_str{$s} //= (0x80 | $start);
+        if (length($s) >= 2 && tok_code($start)) { # offset 127: no code
+            $tok_for_str{$s} //= tok_code($start);
         }
     }
 }
@@ -511,7 +628,10 @@ my @top_codes; # output code per pair
 my %pair_to_slot;
 my %str_for_tok = reverse %tok_for_str;
 
-sub atom_str { $_[0] < 0x80 ? chr($_[0]) : $str_for_tok{$_[0]} }
+sub atom_str { $_[0] < 0x80 && !is_ext($_[0]) ? chr($_[0]) : $str_for_tok{$_[0]} }
+
+# Emit byte of a pair: --remap pairs use ids X+1..L, else codes < 0x80.
+sub is_pair { $remap ? ($_[0] > $XD && $_[0] <= $LIM) : ($_[0] && $_[0] < 0x80) }
 
 # --squeeze: DP-aware bigram pick on the whole file. Every slot is
 # the candidate pair that really saves the most bytes under the
@@ -528,6 +648,7 @@ my $BI_CANDS  = 24;
 my $SWAP_MAX  = $swap && !$reclaim ? 3 : 0; # swap pass rounds (--swap: slow, ~0.05%)
 
 my (@sq_cost, $sq_step, $sq_emit, $dmask, $win);
+my (%rm_code_of_char, %rm_char_at, %rm_fin, @rm_tab); # --remap codes and table
 my @sq_lit = (1) x 256; # literal cost per char, 2 = ESC'd (--reclaim)
 
 # Best choice at $p for bigram set $by_first; costs right of $p come
@@ -622,7 +743,7 @@ sub sq_cands {
     for (my $p = 0; $p < $plen; $p += vec($sq_step, $p, 8)) {
         my $e = vec($sq_emit, $p, 8);
         my $ch = ord(substr($seg_str, $p, 1));
-        my $a = ($ch == 0xFF || ($e && $e < 0x80)) ? -1 : $e ? $e : $ch;
+        my $a = ($ch == 0xFF || is_pair($e)) ? -1 : $e ? $e : is_ext($ch) ? -1 : $ch;
         $pf{"$prev,$a"}++ if $prev >= 0 && $a >= 0;
         $prev = $a;
     }
@@ -700,7 +821,80 @@ if ($squeeze && !$greedy) {
         }
     }
 
-    for my $slot ($reclaim ? () : (1 .. $MAX_BIGRAMS)) {
+    # --remap: the chars of 0x01..L that occur each need a slot (any
+    # slot: remapped), or get ESC'd. Pairs take the free slots. Then,
+    # rarest char first: ESC it + best pair in its slot, while that
+    # saves bytes. Pairs get ids X+1.. now, their codes at the end.
+    if ($remap) {
+        my @cnt = (0) x 256;
+        $cnt[$_]++ for @raw_bytes;
+        my @kept = sort { $cnt[$a] <=> $cnt[$b] || $a <=> $b } grep { $cnt[$_] } 1 .. $LIM;
+        my $nfree = ($LIM - $XD) - @kept;
+        my $id = $XD + 1;
+
+        # Too many chars for the slots: ESC the rarest
+        while ($nfree < 0) {
+            my $ch = shift @kept;
+            $sq_lit[$ch] = 2;
+            sq_apply(\@bis, sq_matches(chr($ch)));
+            $nfree++;
+            printf STDERR qq{[esc  %02X %-4s] count %6d (total %7dB) no slot\n},
+                $ch, format_c_str($ch), $cnt[$ch], $sq_cost[0];
+        }
+
+        # Pairs: a free slot, else the rarest char's slot
+        while (!$interrupted) {
+            my $ch;
+            if ($nfree <= 0) {
+                last unless @kept;
+                $ch = $kept[0];
+            }
+            my ($cands, $pf) = sq_cands({ map { $_ => 1 } @pks });
+            $sq_lit[$ch] = 2 if defined $ch;
+            my @esc = defined $ch ? (chr($ch)) : ();
+            my ($best_g, $best_pk, $best_bi) = (0);
+            for my $pk (grep { !/^0,/ } @$cands) { # first byte 0 = literal
+                my $bi = sq_bi($pk, $id);
+                my $g = sq_trial([ @bis, $bi ], sq_matches($bi->[0], @esc));
+                ($best_g, $best_pk, $best_bi) = ($g, $pk, $bi) if $g > $best_g;
+            }
+            if (!$best_pk) {
+                $sq_lit[$ch] = 1 if defined $ch;
+                printf STDERR "[pair %02X] %s: no pair saves, stop (%ds)\n", $id,
+                    defined $ch ? sprintf('char %02X count %d', $ch, $cnt[$ch]) : 'free slot', time - $t0;
+                last;
+            }
+            push @bis, $best_bi;
+            push @pks, $best_pk;
+            sq_apply(\@bis, sq_matches($best_bi->[0], @esc));
+            printf STDERR qq{[pair %02X] %-16s -%6dB (total %7dB) "%s" (%ds)\n}, $id,
+                defined $ch ? sprintf('esc %02X x%d', $ch, $cnt[$ch]) : 'free slot',
+                $best_g, $sq_cost[0], format_c_str(unpack("C*", $best_bi->[0])), time - $t0;
+            if (defined $ch) { shift @kept } else { $nfree-- }
+            $id++;
+        }
+
+        # Codes: kept chars keep their own code when it is a slot, the
+        # others (in 0x01..X) and then the pairs take free codes in order.
+        my %used;
+        my $next = $XD + 1;
+        my $take = sub { $next++ while $used{$next}; $used{$next} = 1; $next };
+        for my $ch (grep { $_ > $XD } sort { $a <=> $b } @kept) {
+            $rm_code_of_char{$ch} = $ch;
+            $used{$ch} = 1;
+        }
+        $rm_code_of_char{$_} = $take->() for grep { $_ <= $XD } sort { $a <=> $b } @kept;
+        $rm_fin{$_->[2]} = $take->() for @bis;
+        $_->[2] = $rm_fin{$_->[2]} for @bis;
+        @rm_tab = map { (0, $_) } $XD + 1 .. $LIM; # unused: the code itself
+        @rm_tab[($rm_code_of_char{$_} - $XD - 1) * 2 + 1] = $_ for keys %rm_code_of_char;
+        %rm_char_at = reverse %rm_code_of_char;
+        for my $k (0 .. $#bis) {
+            @rm_tab[($bis[$k][2] - $XD - 1) * 2, ($bis[$k][2] - $XD - 1) * 2 + 1] = split /,/, $pks[$k];
+        }
+    }
+
+    for my $slot ($reclaim || $remap ? () : (1 .. $MAX_BIGRAMS)) {
         last if $interrupted;
         my ($cands, $pf) = sq_cands({ map { $_ => 1 } @pks });
         my ($best_g, $best_pk, $best_bi) = (0);
@@ -784,7 +978,19 @@ for my $k (0 .. $#top_pair_keys) {
 my @encoded;
 my $e_idx = 0;
 
-if ($reclaim) {
+if ($remap) {
+    # Emit the --squeeze parse: pair ids -> codes, kept chars -> their
+    # slot code, ESC'd chars get ESC.
+    for (my $p = 0; $p < $plen; $p += vec($sq_step, $p, 8)) {
+        my ($e, $v) = (vec($sq_emit, $p, 8), $prepared[$p]);
+        if (is_pair($e))         { push @encoded, $rm_fin{$e}; }
+        elsif ($e)               { push @encoded, $e; }
+        elsif ($v < 0)           { push @encoded, $ESC, @{$esc_runs[-$v - 1]}; }
+        elsif ($sq_lit[$v] == 2) { push @encoded, $ESC, $v; }
+        else                     { push @encoded, $rm_code_of_char{$v} // $v; }
+    }
+    $e_idx = scalar(@stage1_enc); # skip the greedy pairing below
+} elsif ($reclaim) {
     # Emit the --squeeze parse as is; reclaimed codes as literal get ESC.
     for (my $p = 0; $p < $plen; $p += vec($sq_step, $p, 8)) {
         my ($e, $v) = (vec($sq_emit, $p, 8), $prepared[$p]);
@@ -862,19 +1068,23 @@ while ($e_idx <= $#stage1_enc) {
 
 my @padded_dict = @dict_bytes;
 push @padded_dict, 0 while scalar(@padded_dict) < $MAX_DICT;
-print STDOUT pack("C*", ($reclaim ? 0x01 : 0x00), @padded_dict, @bigram_bytes, @encoded);
+if ($remap) {
+    print STDOUT pack("C*", 0x02, $XD, $LIM, @padded_dict, @rm_tab, @encoded);
+} else {
+    print STDOUT pack("C*", ($reclaim ? 0x01 : 0x00), @padded_dict, @bigram_bytes, @encoded);
+}
 
 my %direct_hits;
 my %total_dict_hits;
 for my $b (@encoded) {
-    if ($b >= 0x80 && $b < $ESC) {
+    if (($b >= 0x80 && $b < $ESC) || is_ext($b)) {
         $direct_hits{$b}++;
         $total_dict_hits{$b}++;
     } elsif ($b >= 1 && $b <= $MAX_BIGRAMS) {
         $direct_hits{$b}++;
         my $bi_off = ($b - 1) * 2;
         for my $sub_tok ($bigram_bytes[$bi_off], $bigram_bytes[$bi_off + 1]) {
-            $total_dict_hits{$sub_tok}++ if $sub_tok >= 0x80 && $sub_tok < $ESC;
+            $total_dict_hits{$sub_tok}++ if ($sub_tok >= 0x80 && $sub_tok < $ESC) || is_ext($sub_tok);
         }
     }
 }
@@ -884,8 +1094,8 @@ my $tot_b  = $HDR_SIZE + scalar(@encoded);
 
 print STDERR "--- Used High-Bit Dictionary Offsets (0x80..0xFE, aligned suffixes) ---\n";
 for my $off (0 .. $#dict_bytes) {
-    my $tok = 0x80 | $off;
-    next unless $total_dict_hits{$tok};
+    my $tok = tok_code($off);
+    next unless $tok && $total_dict_hits{$tok};
 
     my @exp;
     expand_atom($tok, \@dict_bytes, \@exp);
@@ -930,6 +1140,7 @@ for my $idx (0 .. $#top_pair_keys) {
     my $name = sub {
         my ($c) = @_;
         return 'ESC' if $c == $ESC;
+        return '=' . format_c_str($rm_char_at{$c}) if exists $rm_char_at{$c};
         my @exp;
         if (exists $pair_at{$c} && ($reclaim ? $bigram_bytes[($c - 1) * 2] : 1)) {
             my ($a, $b) = split /,/, $top_pair_keys[$pair_at{$c}];

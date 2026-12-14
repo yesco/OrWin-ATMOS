@@ -2,12 +2,31 @@
 
 Running log of pagez.pl experiments: what was tried, what it saved.
 Bench: ./pztest = sherlock-all.txt (3,544,339 B) through pagez.pl.
-Ratio = output / input, header (186 B) included.
+Ratio = output / input (output size as % of the input), header
+and tables always included: smaller is better.
+
+Data sets (tables are named by what they measure on):
+
+```
+name         bytes      what
+----------   --------   ------------------------------------------------
+SHERLOCK     3544339    PageData/sherlock-all.txt (symlink to
+                        ../../simple6502js/65lisp/Play), tab separated,
+                        no newlines
+SLICE300K     300000    PageData/slice300k.txt: first 300,000 B of
+                        SHERLOCK (made by gen-mix.py, not checked in)
+MIX            26667    PageData/mix.txt: words + NUL CR/LF tabs ctrl
+                        UTF-8 (PageData/gen-mix.py, fixed seed)
+MIX6K           6000    PageData/mix6k.txt: first 6,000 B of MIX
+DBTEXT       23 files   PageData/dbtext (symlink to ../../fsst/paper/
+                        dbtext): FSST's corpus
+FSST-PAPER   -          FSST paper Table 1 (their 8 MB dbtext sets)
+```
 
 ## Where pagez stands (2026-12-14)
 
-pagez.pl at 54.2%: byte-aligned tokens, 186 B header, tiny 6502
-decoder. Reference points on the same file:
+SHERLOCK: pagez.pl at 54.2%: byte-aligned tokens, 186 B header,
+tiny 6502 decoder. Reference points on the same file:
 
 ```
 method                                   size    ratio
@@ -34,7 +53,7 @@ order-0 entropy (ideal Huffman/arith)             54.9%
 FSST (Boncz, Neumann, Leis, PVLDB 13, 2020), Table 1, on their own
 "dbtext" corpus (each set an 8 MB file), not on sherlock. Symbol
 table: up to 255 symbols of 1..8 bytes (max 8*255+255 B, "typically
-a few hundred bytes"). Ratio = 1 / compression factor:
+a few hundred bytes"). FSST-PAPER, ratio = 1 / compression factor:
 
 ```
 FSST data set                    avg len   LZ4     FSST    FSST ratio
@@ -55,8 +74,8 @@ average, 23 sets                       -   1.70x   2.28x        43.9%
 
 FSST built from ../fsst (github.com/cwida/fsst), its fsst utility
 (16 KB sample per block, table stored per block). dbtext files from
-../fsst/paper/dbtext (smaller than the paper's 8 MB). All sizes
-include headers/tables, all round-trip checked:
+../fsst/paper/dbtext (smaller than the paper's 8 MB). SHERLOCK +
+DBTEXT, sizes include headers/tables, all round-trip checked:
 
 ```
 file                 bytes   fsst            pagez.x         pagez.x --reclaim
@@ -138,7 +157,7 @@ Differences to pagez:
 ### pagez.c (C twin of pagez.pl)
 
 ./pzparity FILE [flags]: both encode, outputs compared, both decode.
-300 KB slice, all modes byte-identical:
+SLICE300K, all modes byte-identical:
 
 ```
 mode                  total B   ratio   C        perl
@@ -155,7 +174,7 @@ default                161107   53.7%    4.4s     114s
   expansions once, then copies 8 B blind per code (dict entries are
   <= 7 B in practice): sherlock decodes in 0.02 s, like fsst -d.
 
-Decode speed, sherlock-all (3.5 MB), user CPU, 3 runs (hamlet is
+SHERLOCK decode speed, user CPU, 3 runs (hamlet is
 too small: 0.05 s each, mostly process start):
 
 ```
@@ -175,7 +194,7 @@ pagez.x encode             6.46s
 ## Experiments
 
 ```
-date        experiment                              sherlock-all     300 KB slice     notes
+date        experiment                              SHERLOCK         SLICE300K        notes
 ----------  --------------------------------------  ---------------  ---------------  --------------------------------
 2026-12-14  greedy dict + counted bigrams (d46a4fb) 1921745  54.2%   -                baseline
 2026-12-14  0x01..0x1D as more dict (Jonas)         worse            -                losing bigrams costs more
@@ -204,7 +223,7 @@ date        experiment                              sherlock-all     300 KB slic
 
 ## Payload byte stats (printed by pagez.pl since b9561ee)
 
-DP-aware bigram run, sherlock-all, payload 1,913,703 B:
+SHERLOCK, DP-aware bigram run, payload 1,913,703 B:
 
 ```
 payload byte stats                    bits/B   payload B   of payload   of orig
@@ -246,6 +265,159 @@ All tables fit in 256 bytes, for the 6502:
   the range, literal or reclaimed by frequency
 - codes above '@' stay literal: using them too would make a sparse
   table, little gain on 6502
+
+### Remap format (--remap, -xdict, -xbi, -x), 2026-12-14
+
+Header 0x02 X L, dict 128+X B, table 2*(L-X) B:
+
+- 0x80..0xFE dict offsets 0..126, 0x01..X offsets 128..127+X
+  (offset 127 has no code), 0xFF ESC
+- X+1..L table slots: (0, c) outputs c, else a pair of atoms
+- 0x00 and L+1..0x7F literal
+- chars of 0x01..L keep a slot anywhere (remap) or get ESC'd
+
+Flags:
+
+- --remap: X = 0, L = '@' (page: 259 B header)
+- -xdict=N: X = N; -xdict: try N = 0, 8, 16 .. L, keep the smallest
+- -xbi: L = 0x7F (all low codes are slots, table 254 B)
+- -x / -x=N: both
+
+MIX (26,667 B synthetic), pagez.pl = pagez.x.
+ratio = total B / input B (output size as % of the input):
+
+```
+mode           X    L     input B   hdr B   payload B   total B   ratio
+------------   --   ----  -------   -----   ---------   -------   -----
+input           -   -       26667       -          -     26667   100.0%
+default (start) -   0x1D    26667     186      11997     12183    45.7%
+--reclaim       -   0x40    26667     257       8790      9047    33.9%
+--remap         0   0x40    26667     259       8790      9049    33.9%
+-xdict=16      16   0x40    26667     243       9796     10039    37.6%
+-xdict=40      40   0x40    26667     219      10820     11039    41.4%
+-xbi            0   0x7F    26667     385       8645      9030    33.9%
+-x=24          24   0x7F    26667     361       9419      9780    36.7%
+```
+
+- --remap X=0 has exactly --reclaim's payload: remap only moves
+  chars, it pays when codes are reserved (X > 0, or -xbi)
+- parity: all 7 modes above + the -xdict search byte-identical
+
+SHERLOCK + DBTEXT, ratio = output / input, headers included; X =
+what the -xdict / -x search picked:
+
+```
+file                 bytes   fsst    reclaim  remap   -xbi    -xdict (X)   -x (X)
+----------------   -------   -----   -------  -----   -----   ----------   ----------
+hamlet              279663   44.4%   41.6%    41.6%   40.4%   41.6% (0)    40.4% (0)
+city                133839   51.3%   53.4%    53.4%   50.8%   53.4% (0)    50.8% (0)
+street              138155   46.0%   45.7%    45.7%   43.1%   45.7% (0)    43.1% (0)
+credentials         154265   47.5%   47.8%    47.8%   45.4%   47.8% (0)    45.4% (0)
+faust               321380   55.3%   59.3%    59.3%   58.4%   59.3% (0)    58.4% (0)
+firstname           437523   53.7%   55.7%    55.7%   53.9%   55.7% (0)    53.9% (0)
+hex                 893322   54.2%   59.3%    59.3%   53.8%   59.3% (0)    53.8% (0)
+genome             1000000   34.8%   40.1%    40.1%   35.3%   40.1% (0)    35.3% (0)
+email              2217251   49.2%   48.9%    48.9%   46.4%   48.9% (0)    46.4% (0)
+wikipedia          2862830   55.1%   57.3%    57.3%   56.2%   57.3% (0)    56.2% (0)
+sherlock-all.txt   3544339   50.2%   51.0%    51.0%   49.6%   51.0% (0)    49.6% (0)
+uuid               3700000   43.1%   52.3%    52.3%   44.9%   52.3% (0)    44.9% (0)
+l_comment          2745949   36.6%   39.3%    39.3%   36.3%   39.3% (0)    36.3% (0)
+c_name             1900000   24.6%   22.7%    22.7%   18.9%   22.7% (0)    18.9% (0)
+```
+
+- -xbi (all low codes 0x01..0x7F are slots, 385 B header) beats
+  FSST on 9 of 14: SHERLOCK 49.6% vs 50.2%, hamlet, city, street,
+  credentials, hex, email, l_comment, c_name (18.9% vs 24.6%)
+- close: firstname (+0.2), genome (+0.5); FSST wins: faust (+3.1),
+  wikipedia (+1.1), uuid (+1.8)
+- X (extra dict bytes) is 0 everywhere: at the margin a code is
+  worth more as a pair than as one more dict byte. Mechanism works
+  (hamlet: X=8 uses 3 ext tokens, X=32 uses 12), it just loses:
+
+```
+hamlet, -xdict=X   dict B   ext tokens used   pairs   total B   ratio
+----------------   ------   ---------------   -----   -------   -----
+X = 0                 128                 0      52    116501   41.7%
+X = 8                 136                 3      44    117955   42.2%
+X = 16                144                 6      36    119718   42.8%
+X = 32                160                12      21    124290   44.4%
+```
+
+### Real columns: CMC (CityMaxCapita), 2026-12-14
+
+DBTEXT is deduplicated: all columns but faust/hamlet have ~100%
+distinct values (FSST is meant for a dictionary's unique strings).
+So it never tests "repeated values become tokens". CMC does:
+PageData/gen-columns.py cuts string columns out of
+PageData/CityMaxCapita_1.csv (65,536 rows, one value per line).
+
+CMC, ratio = output / input, headers included. value-dict ref =
+plain dictionary encoding of the column: each distinct value stored
+once (raw + terminator), plus each row's value index at the ideal
+order-0 entropy (perfect Huffman over value counts, row order
+ignored). A reference, not a lower bound:
+
+```
+CMC column       bytes  distinct  fsst           --reclaim      -xbi           value-dict ref
+cmc-region      590268        6   15.5%  0.05s    5.0%   1.0s    5.0%   1.0s    2.7%
+cmc-state       201674       51   26.4%  0.05s   19.0%   2.5s   19.0%   2.3s   19.6%
+cmc-source     1214046       46   27.5%  0.05s    5.7%  26.3s    5.7%  25.0s    1.2%
+cmc-place       945793     5752   51.5%  0.09s   49.1%  10.8s   47.4%  11.2s   17.5%
+cmc-name        800810    28331   58.7%  0.09s   57.8%  13.4s   56.7%  16.7s   63.4%
+```
+
+- value-dict wins on region, source, place: bits vs bytes. An index
+  costs ~1.8 bits/row (source) or ~10 bits (place, 5752 values);
+  pagez spends >= 1 byte per code, several codes per place value.
+  FSST loses there too: its paper dictionary-encodes first, then
+  compresses the unique strings. pagez is that second step.
+- pagez wins on state, name: the ref stores distinct values raw
+  (28,331 names), pagez compresses inside them; it also gets row
+  order (partly the row-crossing effect below).
+- whole values do become single codes: cmc-source is 1.06 B/row,
+  " for iPhone\n"-like pairs; cmc-region 0.45 B/row
+- tokens cross row ends ("east\nso", "d\nTwitt"), so a row can't
+  be decoded alone. The fsst utility does the same: it compresses
+  ~4 MB blocks as one stream ("apples-to-apples with lz4", fsst.cpp),
+  not each value. So these comparisons are fair: both block mode.
+- per value (random access): to do, --rows: the delimiter (\n, or
+  \0) only as the LAST char of a token or pair, every row starts on
+  a code boundary; FSST then needs its per-string API to compare.
+- FSST's symbols are <= 8 B: a 19 B value takes >= 3 codes.
+
+CMC decode (the times above are encode = training), 10 runs avg:
+
+```
+CMC column      bytes   fsst-dec   pagez-dec   process start only
+cmc-region     590268     0.058s      0.022s       0.025s
+cmc-state      201674     0.052s      0.023s       0.025s
+cmc-source    1214046     0.038s      0.014s       0.015s
+cmc-place      945793     0.039s      0.016s       0.013s
+cmc-name       800810     0.038s      0.015s       0.015s
+```
+
+- pagez.x decode = process start: the decode itself is noise here.
+
+### Next: FSST-style training, but backwards (Jonas)
+
+FSST counts token+token and token+next byte (libfsst.cpp,
+compressCount): symbols grow to the right. For FSST direction does
+not matter, its symbols are separate strings.
+
+For a suffix dict it does: grow backwards (letter + token).
+
+- prepend: "ing" -> "sting" costs 2 B, and "ing", "ng", "ting" stay
+  tokens (suffixes of the new entry): closure for free
+- append: "ing" -> "ings" moves the end mark: token "ing" now reads
+  "ings", "ing" is gone
+
+Plan: per round, greedy-parse the sample, count:
+
+- byte before a token: "prepend c to entry e" (1 dict byte)
+- token + token: pair candidates (as FSST's count2)
+
+rebuild from the best few, a few rounds, no trial per candidate:
+training in ms instead of seconds.
 
 ### Next: remapped literals (Jonas)
 

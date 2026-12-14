@@ -39,10 +39,31 @@ static int MAX_DICT = 127, MAX_BIGRAMS = 29, HDR_SIZE = 1 + 127 + 29 * 2;
 #define BI_CANDS 24   // pair candidates tried per slot
 #define WIN      24   // longest pair string: two 12 char atoms
 #define SLICES   32   // training sample slices
-#define MAXBIS   72   // pair slots, room for 64
+#define MAXBIS   130  // pair slots, room for 127 (-xbi)
 
 // Flags
 static int ignore_nl, greedy, squeeze, swap_on, reclaim;
+
+// --remap / -xdict / -xbi format, header 0x02 X L, dict, table:
+// - 0xFF ESC, 0x80..0xFE dict offsets 0..126
+// - 0x01..X: dict offsets 128..127+X (offset 127 has no code)
+// - X+1..L: table slot (code - X - 1), 2 bytes each
+//   first byte 0: outputs the second byte (remapped literal)
+//   else a pair of atoms
+// - 0x00, L+1..0x7F: literal
+// - chars of 0x01..L either keep a slot or get ESC'd
+// Page sized by default: L = '@', 3 + (128 + X) + 2 * (L - X) B.
+#define RM_DICT 128
+static int remap, xd_search;
+static int XD = 0, LIM = 0x40;
+
+// Dict offset <-> token code: 0x80..0xFE, then 0x01..X past 127.
+static int tok_code(int off) { return off < 127 ? 0x80 | off : off == 127 ? 0 : off - 127; }
+static int tok_off(int c) { return c >= 0x80 ? c & 0x7F : c + 127; }
+static int is_ext(int c) { return c >= 1 && c <= XD; }
+
+// Emit byte of a pair: --remap pairs use ids X+1..L, else codes < 0x80.
+static int is_pair(int e) { return remap ? (e > XD && e <= LIM) : (e && e < 0x80); }
 static long sample_cap = 65536;
 static volatile sig_atomic_t interrupted;
 
@@ -161,9 +182,9 @@ static void expand_atom(int b, const u8 *dict, int ndict, Bytes *out) {
     int off, fb, nb, ch;
     if (b == CR_MAP) { bput(out, 13); return; }
     if (b == NL_MAP) { bput(out, 10); return; }
-    if (b < 0x80) { bput(out, b); return; }
+    if (b < 0x80 && !is_ext(b)) { bput(out, b); return; }
 
-    off = b & 0x7F;
+    off = tok_off(b);
     fb = dict[off] & 0x7F;
     bput(out, fb == CR_MAP ? 13 : fb == NL_MAP ? 10 : fb);
     for (off++; off < ndict; off++) {
@@ -207,17 +228,25 @@ static char *fmt_c(const u8 *b, int n, char *out) {
 // Fast decode: every code's expansion is made once, then each code is
 // one table lookup and a blind 8 byte copy (*BLAM*), looped for the
 // rare longer one (entries are <= 7 bytes in practice); the output
-// pointer moves on by the real length. Same bytes as decode_slow.
+// pointer moves on by the real length.
 #define CHUNK 8
 
 static void decode(const u8 *in, long n) {
     Bytes ex = {0};
     const u8 *dict, *tab, *enc;
     u8 *xs[256], *out, *o;
-    int xl[256], nd, nt, rc = in[0] == 0x01, b, maxl = 1;
+    int xl[256], nd, nt, fmt = in[0], b, maxl = 1, h = 1;
     long idx = 0, ne;
 
-    if (rc) {
+    // Header: 0x00 old, 0x01 --reclaim, 0x02 X L --remap
+    if (fmt == 0x02) {
+        CR_MAP = NL_MAP = -1;
+        XD = in[1];
+        LIM = in[2];
+        h = 3;
+        nd = RM_DICT + XD;
+        nt = 2 * (LIM - XD);
+    } else if (fmt == 0x01) {
         CR_MAP = NL_MAP = -1;
         nd = RC_DICT;
         nt = 2 * RC_CODES;
@@ -225,19 +254,24 @@ static void decode(const u8 *in, long n) {
         nd = MAX_DICT;
         nt = 2 * MAX_BIGRAMS;
     }
-    dict = in + 1;
-    tab = in + 1 + nd;
-    enc = in + 1 + nd + nt;
-    ne = n - (1 + nd + nt);
+    dict = in + h;
+    tab = in + h + nd;
+    enc = in + h + nd + nt;
+    ne = n - (h + nd + nt);
 
     // Expansion of every code, padded to whole chunks
     for (b = 0; b < 256; b++) {
+        const u8 *e = 0;
         ex.n = 0;
+        if (fmt == 0x02 && b > XD && b <= LIM) e = tab + (b - XD - 1) * 2;
+        else if (fmt == 0x01 && b >= 1 && b <= RC_CODES && tab[(b - 1) * 2]) e = tab + (b - 1) * 2;
+        else if (fmt == 0x00 && b >= 1 && b <= MAX_BIGRAMS) e = tab + (b - 1) * 2;
+
         if (b == ESC) bput(&ex, 0);
-        else if (rc ? (b >= 1 && b <= RC_CODES && tab[(b - 1) * 2])
-                    : (b >= 1 && b <= MAX_BIGRAMS)) {
-            expand_atom(tab[(b - 1) * 2], dict, nd, &ex);
-            expand_atom(tab[(b - 1) * 2 + 1], dict, nd, &ex);
+        else if (e && fmt == 0x02 && !e[0]) bput(&ex, e[1]);
+        else if (e) {
+            expand_atom(e[0], dict, nd, &ex);
+            expand_atom(e[1], dict, nd, &ex);
         } else {
             expand_atom(b, dict, nd, &ex);
         }
@@ -268,48 +302,6 @@ static void decode(const u8 *in, long n) {
     }
     fwrite(out, 1, o - out, stdout);
     fprintf(stderr, "Decoded %ld B -> %ld B\n", n, (long)(o - out));
-}
-
-// Plain decoder, one byte at a time like pagez.pl (kept for reference).
-static void decode_slow(const u8 *in, long n) {
-    Bytes out = {0};
-    const u8 *dict, *tab, *enc;
-    long idx = 0, ne;
-    int nd, nt, rc = in[0] == 0x01;
-
-    if (rc) {
-        CR_MAP = NL_MAP = -1;
-        nd = RC_DICT;
-        nt = 2 * RC_CODES;
-    } else {
-        nd = MAX_DICT;
-        nt = 2 * MAX_BIGRAMS;
-    }
-    dict = in + 1;
-    tab = in + 1 + nd;
-    enc = in + 1 + nd + nt;
-    ne = n - (1 + nd + nt);
-
-    while (idx < ne) {
-        int b = enc[idx++];
-        if (b == ESC) {
-            int lead = idx < ne ? enc[idx] : 0, k;
-            idx++;
-            bput(&out, lead);
-            for (k = 1; k < utf8_seq_len(lead); k++) {
-                if (idx < ne) bput(&out, enc[idx]);
-                idx++;
-            }
-        } else if (rc ? (b >= 1 && b <= RC_CODES && tab[(b - 1) * 2])
-                      : (b >= 1 && b <= MAX_BIGRAMS)) {
-            expand_atom(tab[(b - 1) * 2], dict, nd, &out);
-            expand_atom(tab[(b - 1) * 2 + 1], dict, nd, &out);
-        } else {
-            expand_atom(b, dict, nd, &out);
-        }
-    }
-    fwrite(out.a, 1, out.n, stdout);
-    fprintf(stderr, "Decoded %ld B -> %ld B\n", n, out.n);
 }
 
 
@@ -393,8 +385,8 @@ static void rebuild_lookup(void) {
             if (dict[p] >= 0x80) break;
         }
         toklen[start] = len;
-        if (len >= 2 && !map_get(&tokmap, tokstr[start], len))
-            map_put(&tokmap, tokstr[start], len)->val = 0x80 | start;
+        if (len >= 2 && tok_code(start) && !map_get(&tokmap, tokstr[start], len))
+            map_put(&tokmap, tokstr[start], len)->val = tok_code(start); // offset 127: no code
     }
 }
 
@@ -410,15 +402,15 @@ static void prepare(void) {
 
     while (i < rawn) {
         int b = raw[i];
-        if (!reclaim && b == 13) {
+        if (!reclaim && !remap && b == 13) {
             prep[plen] = CR_MAP;
             seg[plen++] = (u8)CR_MAP;
             i++;
-        } else if (!reclaim && b == 10) {
+        } else if (!reclaim && !remap && b == 10) {
             prep[plen] = NL_MAP;
             seg[plen++] = (u8)NL_MAP;
             i++;
-        } else if (b >= 0x80 || (!reclaim && b <= NL_MAP)) {
+        } else if (b >= 0x80 || (!reclaim && !remap && b <= NL_MAP)) {
             int slen = utf8_seq_len(b);
             if (i + slen > rawn) slen = (int)(rawn - i);
             esc_at[nesc] = i;
@@ -723,9 +715,9 @@ static int top_codes[MAXBIS];
 static int ntop;
 
 static int atom_str(int t, u8 *out) {
-    if (t < 0x80) { out[0] = (u8)t; return 1; }
-    memcpy(out, str_for_tok[t & 0x7F], len_for_tok[t & 0x7F]);
-    return len_for_tok[t & 0x7F];
+    if (t < 0x80 && !is_ext(t)) { out[0] = (u8)t; return 1; }
+    memcpy(out, str_for_tok[tok_off(t)], len_for_tok[tok_off(t)]);
+    return len_for_tok[tok_off(t)];
 }
 
 static Bi make_bi(Pk pk, int code) {
@@ -786,6 +778,10 @@ static int *sq_cost;
 static u8 *sq_step, *sq_emit;
 static unsigned short *dmask;
 static int sq_lit[256];
+
+// --remap codes and table
+static int rm_code_of_char[256], rm_char_at[256], rm_fin[256];
+static u8 rm_tab[256];
 
 // Trial scratch, valid where ncgen[p] == gen
 static int *ncv;
@@ -929,7 +925,7 @@ static void sq_count(void) {
     memset(pf, 0, sizeof pf);
     for (p = 0; p < plen; p += sq_step[p]) {
         int e = sq_emit[p], ch = seg[p];
-        int a = (ch == 0xFF || (e && e < 0x80)) ? -1 : e ? e : ch;
+        int a = (ch == 0xFF || is_pair(e)) ? -1 : e ? e : is_ext(ch) ? -1 : ch;
         if (prev >= 0 && a >= 0) pf[prev][a]++;
         prev = a;
     }
@@ -1023,8 +1019,118 @@ static void squeeze_pairs(void) {
         }
     }
 
+    // --remap: the chars of 0x01..L that occur each need a slot (any
+    // slot: remapped), or get ESC'd. Pairs take the free slots. Then,
+    // rarest char first: ESC it + best pair in its slot, while that
+    // saves bytes. Pairs get ids X+1.. now, their codes at the end.
+    if (remap) {
+        long cnt[256] = {0};
+        int kept[256], nkept = 0, kh = 0, nfree, id = XD + 1, j, ch;
+        int used[256] = {0}, next = XD + 1;
+
+        for (p = 0; p < rawn; p++) cnt[raw[p]]++;
+        for (ch = 1; ch <= LIM; ch++)
+            if (cnt[ch]) kept[nkept++] = ch;
+        for (i = 1; i < nkept; i++)
+            for (j = i; j > 0 && (cnt[kept[j - 1]] > cnt[kept[j]]
+                    || (cnt[kept[j - 1]] == cnt[kept[j]] && kept[j - 1] > kept[j])); j--) {
+                int tt = kept[j]; kept[j] = kept[j - 1]; kept[j - 1] = tt;
+            }
+        nfree = (LIM - XD) - nkept;
+
+        // Too many chars for the slots: ESC the rarest
+        while (nfree < 0) {
+            u8 cc;
+            ch = kept[kh++];
+            cc = (u8)ch;
+            sq_lit[ch] = 2;
+            sq_matches(&cc, 1, 0, 0);
+            sq_apply(bis, nb);
+            nfree++;
+            fprintf(stderr, "[esc  %02X %-4s] count %6ld (total %7dB) no slot\n",
+                ch, fmt_c(&cc, 1, b1), cnt[ch], sq_cost[0]);
+        }
+
+        // Pairs: a free slot, else the rarest char's slot
+        while (!interrupted) {
+            int best = -1, give = -1;
+            long best_g = 0;
+            u8 cc = 0;
+            Bi bb;
+            char what[64];
+            if (nfree <= 0) {
+                if (kh >= nkept) break;
+                give = kept[kh];
+                cc = (u8)give;
+            }
+            sq_count();
+            ncand = top_pairs(cands, BI_CANDS, pks, nb);
+            if (give >= 0) sq_lit[give] = 2;
+            for (k = 0; k < ncand; k++) {
+                long g;
+                if (cands[k].a == 0) continue;  // first byte 0 = literal
+                memcpy(trial, bis, nb * sizeof(Bi));
+                trial[nb] = make_bi(cands[k], id);
+                sq_matches(trial[nb].s, trial[nb].len, give >= 0 ? &cc : 0, 1);
+                g = sq_trial(trial, nb + 1);
+                if (g > best_g) { best_g = g; best = k; }
+            }
+            if (give >= 0) sprintf(what, "char %02X count %ld", give, cnt[give]);
+            else strcpy(what, "free slot");
+            if (best < 0) {
+                if (give >= 0) sq_lit[give] = 1;
+                fprintf(stderr, "[pair %02X] %s: no pair saves, stop (%lds)\n", id, what, (long)(time(0) - t0));
+                break;
+            }
+            bb = make_bi(cands[best], id);
+            bis[nb] = bb;
+            pks[nb++] = cands[best];
+            sq_matches(bb.s, bb.len, give >= 0 ? &cc : 0, 1);
+            sq_apply(bis, nb);
+            if (give >= 0) sprintf(what, "esc %02X x%ld", give, cnt[give]);
+            fprintf(stderr, "[pair %02X] %-16s -%6ldB (total %7dB) \"%s\" (%lds)\n", id, what,
+                best_g, sq_cost[0], fmt_c(bb.s, bb.len, b1), (long)(time(0) - t0));
+            if (give >= 0) kh++;
+            else nfree--;
+            id++;
+        }
+
+        // Codes: kept chars keep their own code when it is a slot, the
+        // others (in 0x01..X) and then the pairs take free codes in order.
+        for (i = 0; i < 256; i++) rm_code_of_char[i] = rm_char_at[i] = -1;
+        for (ch = XD + 1; ch <= LIM; ch++)
+            for (i = kh; i < nkept; i++)
+                if (kept[i] == ch) { rm_code_of_char[ch] = ch; used[ch] = 1; }
+        for (ch = 1; ch <= XD; ch++)
+            for (i = kh; i < nkept; i++)
+                if (kept[i] == ch) {
+                    while (used[next]) next++;
+                    used[next] = 1;
+                    rm_code_of_char[ch] = next;
+                }
+        for (i = 0; i < nb; i++) {
+            while (used[next]) next++;
+            used[next] = 1;
+            rm_fin[bis[i].code] = next;
+        }
+        for (i = 0; i < nb; i++) bis[i].code = rm_fin[bis[i].code];
+        for (ch = XD + 1; ch <= LIM; ch++) {
+            rm_tab[(ch - XD - 1) * 2] = 0;
+            rm_tab[(ch - XD - 1) * 2 + 1] = (u8)ch;  // unused: the code itself
+        }
+        for (ch = 0; ch < 256; ch++)
+            if (rm_code_of_char[ch] >= 0) {
+                rm_tab[(rm_code_of_char[ch] - XD - 1) * 2 + 1] = (u8)ch;
+                rm_char_at[rm_code_of_char[ch]] = ch;
+            }
+        for (i = 0; i < nb; i++) {
+            rm_tab[(bis[i].code - XD - 1) * 2] = (u8)pks[i].a;
+            rm_tab[(bis[i].code - XD - 1) * 2 + 1] = (u8)pks[i].b;
+        }
+    }
+
     // Plain --squeeze: slots 1..29
-    for (i = 1; !reclaim && i <= MAX_BIGRAMS; i++) {
+    for (i = 1; !reclaim && !remap && i <= MAX_BIGRAMS; i++) {
         int best = -1;
         long best_g = 0, cnt_best;
         Bi bb;
@@ -1051,7 +1157,7 @@ static void squeeze_pairs(void) {
     }
 
     // Swap pass: retry every slot against fresh candidates
-    for (k = 1; swap_on && !reclaim && k <= 3; k++) {
+    for (k = 1; swap_on && !reclaim && !remap && k <= 3; k++) {
         int swaps = 0, s;
         for (s = 0; s < nb; s++) {
             int best = -1, c;
@@ -1174,7 +1280,7 @@ static void counted_pairs(void) {
 // ---------------------------------------------------------------- encode
 
 static Bytes enc;
-static u8 bigram_bytes[2 * RC_CODES];
+static u8 bigram_bytes[2 * 0x80];
 
 static void emit_esc(int v) {
     long i;
@@ -1246,6 +1352,20 @@ static void greedy_pairs(void) {
     }
 }
 
+// --remap: the squeeze parse, pair ids -> codes, kept chars -> their
+// slot code, ESC'd chars get ESC.
+static void remap_emit(void) {
+    long p;
+    for (p = 0; p < plen; p += sq_step[p]) {
+        int e = sq_emit[p], v = prep[p];
+        if (is_pair(e)) bput(&enc, rm_fin[e]);
+        else if (e) bput(&enc, e);
+        else if (v < 0) emit_esc(v);
+        else if (sq_lit[v] == 2) { bput(&enc, ESC); bput(&enc, v); }
+        else bput(&enc, rm_code_of_char[v] >= 0 ? rm_code_of_char[v] : v);
+    }
+}
+
 // --reclaim: the squeeze parse as is; reclaimed codes get ESC.
 static void reclaim_emit(void) {
     long p;
@@ -1277,21 +1397,22 @@ static void stats(void) {
 
     for (i = 0; i < enc.n; i++) {
         int b = enc.a[i];
-        if (b >= 0x80 && b < ESC) {
+        if ((b >= 0x80 && b < ESC) || is_ext(b)) {
             direct[b]++;
             total[b]++;
         } else if (b >= 1 && b <= MAX_BIGRAMS) {
             int o = (b - 1) * 2, s;
             direct[b]++;
             for (s = 0; s < 2; s++)
-                if (bigram_bytes[o + s] >= 0x80 && bigram_bytes[o + s] < ESC) total[bigram_bytes[o + s]]++;
+                if ((bigram_bytes[o + s] >= 0x80 && bigram_bytes[o + s] < ESC) || is_ext(bigram_bytes[o + s]))
+                    total[bigram_bytes[o + s]]++;
         }
     }
 
     fprintf(stderr, "--- Used High-Bit Dictionary Offsets (0x80..0xFE, aligned suffixes) ---\n");
     for (off = 0; off < ndict; off++) {
-        int tok = 0x80 | off, ind;
-        if (!total[tok]) continue;
+        int tok = tok_code(off), ind;
+        if (!tok || !total[tok]) continue;
         ex.n = 0;
         expand_atom(tok, dict, ndict, &ex);
         ind = off - (wstart[off] >= 0 ? wstart[off] : off);
@@ -1342,7 +1463,10 @@ static void stats(void) {
     for (k = 0; k < nby; k++) {
         int c = by[k];
         if (c == ESC) strcpy(nm, "ESC");
-        else {
+        else if (remap && rm_char_at[c] >= 0) {
+            u8 cc = (u8)rm_char_at[c];
+            sprintf(nm, "=%s", fmt_c(&cc, 1, buf));
+        } else {
             ex.n = 0;
             if (pair_at[c] >= 0 && (reclaim ? bigram_bytes[(c - 1) * 2] : 1)) expand_pair(pair_at[c], &ex);
             else expand_atom(c, dict, ndict, &ex);
@@ -1443,6 +1567,21 @@ int main(int argc, char **argv) {
         else if (!strcmp(a, "--greedy")) greedy = 1;
         else if (!strcmp(a, "--swap")) swap_on = 1;
         else if (!strcmp(a, "--squeeze")) squeeze = 1;
+        else if (!strcmp(a, "--remap")) remap = 1;
+        else if (!strcmp(a, "-xdict") || !strcmp(a, "--xdict")) { remap = xd_search = 1; XD = 0; }
+        else if (!strncmp(a, "-xdict=", 7) || !strncmp(a, "--xdict=", 8)) {
+            remap = 1;
+            xd_search = 0;
+            XD = atoi(strchr(a, '=') + 1);
+        }
+        else if (!strcmp(a, "-xbi") || !strcmp(a, "--xbi")) { remap = 1; LIM = 0x7F; }
+        else if (!strcmp(a, "-x") || !strcmp(a, "--x")) { remap = xd_search = 1; LIM = 0x7F; XD = 0; }
+        else if (!strncmp(a, "-x=", 3) || !strncmp(a, "--x=", 4)) {
+            remap = 1;
+            xd_search = 0;
+            LIM = 0x7F;
+            XD = atoi(strchr(a, '=') + 1);
+        }
         else if (!strncasecmp(a, "--sample=", 9) && a[9]) {
             const char *v = a + 9;
             char *e;
@@ -1456,6 +1595,65 @@ int main(int argc, char **argv) {
             }
         }
         else if (a[0] != '-') file = a;
+    }
+
+    if (remap) squeeze = 1;
+    if (XD > LIM) { fprintf(stderr, "-xdict=%d: more than the %d slot codes\n", XD, LIM); return 1; }
+
+    // -xdict search: run once per N (0, 8, 16 .. up to the last slot
+    // code), keep the smallest output. Each run is an -xdict=N run.
+    if (xd_search) {
+        char tmp[512], cmd[8192], f[600], buf[1 << 16];
+        const char *in_path = file;
+        long best = -1;
+        int best_n = 0, n, j;
+        size_t got;
+        FILE *fp;
+        snprintf(tmp, sizeof tmp, "%s/pagez.%d", getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp", (int)getpid());
+        if (!in_path) {
+            snprintf(f, sizeof f, "%s.in", tmp);
+            fp = fopen(f, "wb");
+            while ((got = fread(buf, 1, sizeof buf, stdin)) > 0) fwrite(buf, 1, got, fp);
+            fclose(fp);
+            in_path = strdup(f);
+        }
+        for (n = 0; n <= LIM; n += 8) {
+            struct stat st;
+            char *o = cmd;
+            o += sprintf(o, "'%s'", argv[0]);
+            for (j = 1; j < argc; j++)
+                if (strcmp(argv[j], "-xdict") && strcmp(argv[j], "--xdict") && strcmp(argv[j], "-x")
+                        && strcmp(argv[j], "--x") && !(file && !strcmp(argv[j], file)))
+                    o += sprintf(o, " '%s'", argv[j]);
+            if (LIM == 0x7F) o += sprintf(o, " '--xbi'");
+            o += sprintf(o, " '-xdict=%d' '%s' > '%s.%d' 2> '%s.%d.err'", n, in_path, tmp, n, tmp, n);
+            if (system(cmd)) { fprintf(stderr, "%s failed\n", cmd); return 1; }
+            snprintf(f, sizeof f, "%s.%d", tmp, n);
+            stat(f, &st);
+            fprintf(stderr, "[xdict %3d] %ld B\n", n, (long)st.st_size);
+            if (best < 0 || st.st_size < best) {
+                if (best >= 0) {
+                    snprintf(f, sizeof f, "%s.%d", tmp, best_n); unlink(f);
+                    snprintf(f, sizeof f, "%s.%d.err", tmp, best_n); unlink(f);
+                }
+                best = st.st_size;
+                best_n = n;
+            } else {
+                unlink(f);
+                snprintf(f, sizeof f, "%s.%d.err", tmp, n); unlink(f);
+            }
+        }
+        for (j = 0; j < 2; j++) {
+            snprintf(f, sizeof f, j ? "%s.%d" : "%s.%d.err", tmp, best_n);
+            fp = fopen(f, "rb");
+            while ((got = fread(buf, 1, sizeof buf, fp)) > 0) fwrite(buf, 1, got, j ? stdout : stderr);
+            fclose(fp);
+            unlink(f);
+        }
+        fprintf(stderr, "best: -xdict=%d\n", best_n);
+        snprintf(f, sizeof f, "%s.in", tmp);
+        unlink(f);
+        return 0;
     }
 
     // Input: FILE argument is mmap'ed, else stdin
@@ -1480,6 +1678,13 @@ int main(int argc, char **argv) {
         HDR_SIZE = RC_HDR;
         CR_MAP = NL_MAP = -1;
     }
+    if (remap) {
+        MAX_DICT = RM_DICT + XD;
+        MAX_BIGRAMS = LIM;
+        HDR_SIZE = 3 + RM_DICT + XD + 2 * (LIM - XD);
+        CR_MAP = NL_MAP = -1;
+    }
+    if (in.n >= 3 && in.a[0] == 0x02) { decode(in.a, in.n); return 0; }
     if (in.n >= RC_HDR && in.a[0] == 0x01) { decode(in.a, in.n); return 0; }
     if (in.n >= HDR_SIZE && in.a[0] == 0x00) { decode(in.a, in.n); return 0; }
 
@@ -1504,7 +1709,7 @@ int main(int argc, char **argv) {
     make_pool();
     train_dict();
     for (i = 0; i < ndict; i++)
-        if (toklen[i] >= 2 && tok_of(tokstr[i], toklen[i]) == (0x80 | i)) {
+        if (toklen[i] >= 2 && tok_code(i) && tok_of(tokstr[i], toklen[i]) == tok_code(i)) {
             str_for_tok[i] = tokstr[i];
             len_for_tok[i] = toklen[i];
         }
@@ -1521,14 +1726,23 @@ int main(int argc, char **argv) {
     }
 
     // Encode
-    if (reclaim) reclaim_emit();
+    if (remap) remap_emit();
+    else if (reclaim) reclaim_emit();
     else if (!greedy) final_dp();
     else greedy_pairs();
 
     // Output: header, dict (padded), pair table, payload
-    putchar(reclaim ? 0x01 : 0x00);
-    for (i = 0; i < MAX_DICT; i++) putchar(i < ndict ? dict[i] : 0);
-    for (i = 0; i < MAX_BIGRAMS * 2; i++) putchar(bigram_bytes[i]);
+    if (remap) {
+        putchar(0x02);
+        putchar(XD);
+        putchar(LIM);
+        for (i = 0; i < MAX_DICT; i++) putchar(i < ndict ? dict[i] : 0);
+        for (i = 0; i < 2 * (LIM - XD); i++) putchar(rm_tab[i]);
+    } else {
+        putchar(reclaim ? 0x01 : 0x00);
+        for (i = 0; i < MAX_DICT; i++) putchar(i < ndict ? dict[i] : 0);
+        for (i = 0; i < MAX_BIGRAMS * 2; i++) putchar(bigram_bytes[i]);
+    }
     fwrite(enc.a, 1, enc.n, stdout);
     fflush(stdout);
 
