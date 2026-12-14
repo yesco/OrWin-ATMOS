@@ -9,11 +9,14 @@ binmode(STDERR);
 STDERR->autoflush(1);
 
 my $ignore_nl  = 0;
+my $greedy     = 0; # --greedy: old longest-match parse in pass 1
 my $sample_cap = 65536; # Default 64 KB sample; pass --sample=512k, --sample=2m, or --sample=all
 
 for my $arg (@ARGV) {
     if ($arg eq '--nonl') {
         $ignore_nl = 1;
+    } elsif ($arg eq '--greedy') {
+        $greedy = 1;
     } elsif ($arg =~ /^--sample=(.+)$/i) {
         my $v = lc($1);
         if ($v eq 'all' || $v eq '0') {
@@ -373,6 +376,9 @@ while (!$interrupted && scalar(@dict_bytes) < $MAX_DICT) {
 }
 
 # --- Pass 1 Encoding: apply 127B dictionary across full input ---
+# Greedy longest match is already optimal here: every suffix of a
+# dict word is a token, and suffix-closed + unit cost => greedy wins.
+# The DP that pays off is the final one, once bigrams join in.
 my @stage1_enc;
 my $plen = scalar(@prepared);
 my $pos = 0;
@@ -457,6 +463,54 @@ push @bigram_bytes, 0 while scalar(@bigram_bytes) < ($MAX_BIGRAMS * 2);
 # Apply the 29 token-pair bigrams to emit final stream
 my @encoded;
 my $e_idx = 0;
+
+if (!$greedy) {
+    # Optimal parse over the full input, all choices cost 1 byte:
+    # - literal or ESC run
+    # - dict token (2..12 chars)
+    # - bigram slot = expansion of its two atoms
+    # Backward DP: cost[p] = fewest bytes for prepared[p..end].
+    # Ties go to the longer match.
+    my %str_for_tok = reverse %tok_for_str;
+    my %bi_by_first;
+    for my $k (0 .. $#top_pair_keys) {
+        my $s = join '', map { $_ < 0x80 ? chr($_) : $str_for_tok{$_} } split /,/, $top_pair_keys[$k];
+        push @{$bi_by_first{substr($s, 0, 1)}}, [ $s, length($s), $k + 1 ];
+    }
+
+    my @cost = (0) x ($plen + 1);
+    my @step = (1) x $plen; # chars consumed
+    my @emit = (0) x $plen; # byte to emit, 0 = literal/ESC
+    for (my $p = $plen - 1; $p >= 0; $p--) {
+        my ($best, $bl, $be) = (1 + $cost[$p + 1], 1, 0);
+        if ($prepared[$p] >= 0) {
+            my $max_t = ($plen - $p < 12) ? ($plen - $p) : 12;
+            for my $L (2 .. $max_t) {
+                last if $prepared[$p + $L - 1] < 0;
+                my $t = $tok_for_str{substr($seg_str, $p, $L)} // next;
+                my $c = 1 + $cost[$p + $L];
+                ($best, $bl, $be) = ($c, $L, $t) if $c <= $best;
+            }
+            for my $bi (@{$bi_by_first{substr($seg_str, $p, 1)} // []}) {
+                my ($s, $L, $slot) = @$bi;
+                next if $p + $L > $plen || substr($seg_str, $p, $L) ne $s;
+                my $c = 1 + $cost[$p + $L];
+                ($best, $bl, $be) = ($c, $L, $slot) if $c < $best || ($c == $best && $L > $bl);
+            }
+        }
+        $cost[$p] = $best;
+        $step[$p] = $bl;
+        $emit[$p] = $be;
+    }
+    for (my $p = 0; $p < $plen; $p += $step[$p]) {
+        my $v = $prepared[$p];
+        if ($emit[$p])  { push @encoded, $emit[$p]; }
+        elsif ($v < 0)  { push @encoded, $ESC, @{$esc_runs[-$v - 1]}; }
+        else            { push @encoded, $v; }
+    }
+    $e_idx = scalar(@stage1_enc); # skip the greedy pairing below
+}
+
 while ($e_idx <= $#stage1_enc) {
     my $v = $stage1_enc[$e_idx];
     if ($v < 0) {
