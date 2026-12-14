@@ -13,6 +13,7 @@ my $greedy     = 0; # --greedy: old longest-match parse, counted bigrams
 my $squeeze    = 0; # --squeeze: bigrams picked by DP trials on whole file (slow)
 my $swap       = 0; # --swap: with --squeeze, retry every slot afterwards
 my $reclaim    = 0; # --reclaim: 128 B dict + 64 code slots 0x01..'@' (implies --squeeze)
+my $file;           # FILE argument, else stdin
 my $sample_cap = 65536; # Default 64 KB sample; pass --sample=512k, --sample=2m, or --sample=all
 
 for my $arg (@ARGV) {
@@ -37,11 +38,19 @@ for my $arg (@ARGV) {
         } elsif ($v =~ /^(\d+)$/) {
             $sample_cap = $1;
         }
+    } elsif ($arg !~ /^-/) {
+        $file = $arg;
     }
 }
 
 local $/;
-my $input = <STDIN> // '';
+my $input;
+if (defined $file) {
+    open(my $fh, '<:raw', $file) or die "$file: $!\n";
+    $input = <$fh> // '';
+} else {
+    $input = <STDIN> // '';
+}
 
 my $ESC         = 0xFF; # 255 = escape prefix for raw byte or multi-byte UTF-8 sequence
 my $CR_MAP      = 30;   # 0x1E = \r
@@ -288,20 +297,33 @@ sub format_c_str {
     return $out;
 }
 
+# Substring counts, one length at a time: a string of length L is only
+# counted when both its L-1 prefix and suffix occur >= 3 times (it
+# can't occur more often than they do). Same counts for all pool
+# candidates, but memory stays small on whole files (--sample=all).
 my %raw_freq;
-for (my $pos = 0; $pos < $tlen; $pos++) {
-    next if ord(substr($train_str, $pos, 1)) == 0xFF;
-    for my $L (2 .. 12) {
-        last if $pos + $L > $tlen;
-        last if ord(substr($train_str, $pos + $L - 1, 1)) == 0xFF;
-        $raw_freq{substr($train_str, $pos, $L)}++;
+my %prev_lvl;
+for my $L (2 .. 12) {
+    my %cnt;
+    for (my $pos = 0; $pos + $L <= $tlen; $pos++) {
+        my $s = substr($train_str, $pos, $L);
+        next if index($s, "\xFF") >= 0;
+        next if $L > 2 && !(exists $prev_lvl{substr($s, 0, -1)} && exists $prev_lvl{substr($s, 1)});
+        $cnt{$s}++;
     }
+    delete @cnt{ grep { $cnt{$_} < 3 } keys %cnt };
+    last unless %cnt;
+    @raw_freq{keys %cnt} = values %cnt;
+    %prev_lvl = %cnt;
 }
+%prev_lvl = ();
 
 my @pool = sort {
     ((length($b) - 1) * $raw_freq{$b}) <=> ((length($a) - 1) * $raw_freq{$a})
-} grep { $raw_freq{$_} >= 3 } keys %raw_freq;
+        || $a cmp $b # ties: fixed order, not hash order
+} keys %raw_freq;
 splice(@pool, 800) if @pool > 800;
+my %in_pool = map { $_ => 1 } @pool;
 
 sub eval_sample_savings {
     my $mask = "\0" x $tlen;
@@ -353,7 +375,8 @@ while (!$interrupted && scalar(@dict_bytes) < $MAX_DICT) {
             last if $pos + $L > $tlen;
             last if ord(substr($train_str, $pos + $L - 1, 1)) == 0xFF;
             last if ord(substr($covered_mask, $pos + $L - 1, 1));
-            $ufreq{substr($train_str, $pos, $L)}++;
+            my $s = substr($train_str, $pos, $L);
+            $ufreq{$s}++ if $in_pool{$s}; # only pool candidates are asked
         }
     }
 
@@ -389,7 +412,7 @@ while (!$interrupted && scalar(@dict_bytes) < $MAX_DICT) {
         push @scored_moves, [ $h_gain, $cand, \@trial, (@subs ? 1 : 0) ] if $h_gain > 2;
     }
 
-    @scored_moves = sort { $b->[0] <=> $a->[0] } @scored_moves;
+    @scored_moves = sort { $b->[0] <=> $a->[0] || $a->[1] cmp $b->[1] } @scored_moves;
     splice(@scored_moves, 8) if @scored_moves > 8;
 
     my ($best_move, $best_real_delta, $best_mask) = (undef, 0, undef);
@@ -603,7 +626,7 @@ sub sq_cands {
         $pf{"$prev,$a"}++ if $prev >= 0 && $a >= 0;
         $prev = $a;
     }
-    my @c = grep { $pf{$_} >= 4 && !$taken->{$_} } sort { $pf{$b} <=> $pf{$a} } keys %pf;
+    my @c = grep { $pf{$_} >= 4 && !$taken->{$_} } sort { $pf{$b} <=> $pf{$a} || $a cmp $b } keys %pf;
     splice(@c, $BI_CANDS) if @c > $BI_CANDS;
     return (\@c, \%pf);
 }
@@ -735,7 +758,7 @@ for my $slot ($squeeze && !$greedy ? () : (1 .. $MAX_BIGRAMS)) {
         next if $a < 0 || $b < 0;
         $pair_freq{"$a,$b"}++;
     }
-    my ($best_pk) = sort { $pair_freq{$b} <=> $pair_freq{$a} } grep { $pair_freq{$_} >= 4 } keys %pair_freq;
+    my ($best_pk) = sort { $pair_freq{$b} <=> $pair_freq{$a} || $a cmp $b } grep { $pair_freq{$_} >= 4 } keys %pair_freq;
     last unless defined $best_pk;
 
     push @top_pair_keys, $best_pk;
@@ -901,6 +924,57 @@ for my $idx (0 .. $#top_pair_keys) {
     printf STDERR "Unused: %s\n", join ' ', map { sprintf '%02X', $_ } @unused;
     printf STDERR "Order-0 entropy: %.3f bits/B -> %d B (%.1f%% of orig) with ideal entropy coding\n",
         $h, $h * $n / 8, 100.0 * ($h * $n / 8 + $HDR_SIZE) / ($orig_b || 1);
+
+    # Frequency table of the output codes, most used first.
+    my %pair_at = map { $top_codes[$_] => $_ } 0 .. $#top_codes;
+    my $name = sub {
+        my ($c) = @_;
+        return 'ESC' if $c == $ESC;
+        my @exp;
+        if (exists $pair_at{$c} && ($reclaim ? $bigram_bytes[($c - 1) * 2] : 1)) {
+            my ($a, $b) = split /,/, $top_pair_keys[$pair_at{$c}];
+            expand_atom($a, \@dict_bytes, \@exp);
+            expand_atom($b, \@dict_bytes, \@exp);
+        } else {
+            expand_atom($c, \@dict_bytes, \@exp);
+        }
+        my $s = '"' . format_c_str(@exp) . '"';
+        return length($s) > 10 ? substr($s, 0, 9) . '>' : $s;
+    };
+    print STDERR "--- Output code frequencies (code, expansion, count, %) ---\n";
+    my @by = sort { $bf[$b] <=> $bf[$a] || $a <=> $b } grep { $bf[$_] } 0 .. 255;
+    for my $k (0 .. $#by) {
+        my $c = $by[$k];
+        printf STDERR "%02X %-10s %7d %5.2f%%%s", $c, $name->($c), $bf[$c], 100.0 * $bf[$c] / $n,
+            ($k % 4 == 3 || $k == $#by) ? "\n" : "  ";
+    }
+
+    # --huff estimate: Huffman over the output codes. Table = 256
+    # code lengths as nibbles (128 B). Restarts pad to a byte boundary
+    # (avg 4 bits) so decoding can start there: every 256 codes, or
+    # every row (input NUL, else NL).
+    my @q = map { [ $bf[$_], [$_] ] } grep { $bf[$_] } 0 .. 255;
+    my @len = (0) x 256;
+    while (@q > 1) {
+        @q = sort { $a->[0] <=> $b->[0] || $a->[1][0] <=> $b->[1][0] } @q;
+        my ($x, $y) = splice(@q, 0, 2);
+        $len[$_]++ for @{$x->[1]}, @{$y->[1]};
+        push @q, [ $x->[0] + $y->[0], [ @{$x->[1]}, @{$y->[1]} ] ];
+    }
+    my $bits = 0;
+    $bits += $bf[$_] * $len[$_] for 0 .. 255;
+    my ($maxl) = sort { $b <=> $a } @len;
+    my $huff = int(($bits + 7) / 8) + 128;
+    my $rows = grep { $_ == 0 } @raw_bytes;
+    my $rsep = 'NUL';
+    ($rows, $rsep) = (scalar(grep { $_ == 10 } @raw_bytes), 'NL') unless $rows;
+    my $pct = sub { 100.0 * ($_[0] + $HDR_SIZE) / ($orig_b || 1) };
+    my $blk = int(($n + 255) / 256);
+    printf STDERR "--huff estimate: %.1f%% -> %.1f%% (restart every 256 codes: %.1f%%%s)"
+        . " %.2f bits/code, max len %d%s\n",
+        $pct->($n), $pct->($huff), $pct->($huff + $blk / 2),
+        $rows ? sprintf(', every %s: %.1f%%', $rsep, $pct->($huff + $rows / 2)) : ', no rows',
+        $bits / $n, $maxl, $maxl > 15 ? ' (needs length limit)' : '';
 }
 
 printf STDERR "Orig: %d B | Hdr: %d B | Payload: %d B (%.1f%%) | Total: %d B (%.1f%%)\n",

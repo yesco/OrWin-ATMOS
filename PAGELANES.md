@@ -31,6 +31,147 @@ order-0 entropy (ideal Huffman/arith)             54.9%
 - input: 105 distinct bytes, 12 printable never used
   (# $ + = @ \ ^ _ { | } ~), 13 more used < 50 times.
 
+FSST (Boncz, Neumann, Leis, PVLDB 13, 2020), Table 1, on their own
+"dbtext" corpus (each set an 8 MB file), not on sherlock. Symbol
+table: up to 255 symbols of 1..8 bytes (max 8*255+255 B, "typically
+a few hundred bytes"). Ratio = 1 / compression factor:
+
+```
+FSST data set                    avg len   LZ4     FSST    FSST ratio
+------------------------------   -------   -----   -----   ----------
+wikipedia (German prose)             130   1.45x   1.82x        54.9%
+faust (German verse)                  24   1.48x   1.86x        53.8%
+hamlet (English, <LINE> tags)         30   2.13x   2.42x        41.3%
+wiki (English titles)                 23   1.31x   1.65x        60.6%
+average, 23 sets                       -   1.70x   2.28x        43.9%
+```
+
+- no plain English prose set: hamlet is the closest, and its
+  repeated <LINE> tags help it a lot.
+- pagez on sherlock: 54.2% (186 B header), --reclaim 51.2% on the
+  300 KB slice (257 B header).
+
+### FSST vs pagez, measured (2026-12-14)
+
+FSST built from ../fsst (github.com/cwida/fsst), its fsst utility
+(16 KB sample per block, table stored per block). dbtext files from
+../fsst/paper/dbtext (smaller than the paper's 8 MB). All sizes
+include headers/tables, all round-trip checked:
+
+```
+file                 bytes   fsst            pagez.x         pagez.x --reclaim
+----------------   -------   -------------   -------------   -----------------
+sherlock-all.txt   3544339   50.2%   0.13s   54.1%   5.95s   51.0%   36.4s
+hex                 893322   54.2%   0.06s   63.0%   5.64s   59.3%   21.3s
+yago               1926988   64.3%   0.08s   67.0%   5.71s   64.7%   20.1s
+email              2217251   49.2%   0.07s   51.1%   3.51s   48.9%   19.0s
+wiki               2342244   63.4%   0.08s   71.5%   3.38s   68.8%   24.2s
+uuid               3700000   43.1%   0.08s   56.6%   2.19s   52.3%   42.6s
+urls2              1671154   49.7%   0.07s   56.2%   1.46s   53.8%   17.1s
+urls               6327875   42.9%   0.11s   44.6%   4.50s   41.7%   66.8s
+firstname           437523   53.7%   0.06s   58.0%   4.89s   55.7%   11.9s
+lastname           2488607   55.3%   0.08s   60.3%   5.81s   57.5%   26.7s
+city                133839   51.3%   0.05s   56.6%   3.87s   53.4%    5.9s
+credentials         154265   47.5%   0.05s   50.4%   4.03s   47.8%    6.0s
+street              138155   46.0%   0.06s   48.0%   2.92s   45.7%    4.3s
+movies             2123578   62.7%   0.08s   65.1%   5.88s   63.0%   24.8s
+faust               321380   55.3%   0.06s   60.8%   4.44s   59.3%    6.7s
+hamlet              279663   44.4%   0.06s   43.9%   2.44s   41.6%    4.4s
+chinese             763287   59.6%   0.06s  131.0%   0.34s  130.9%    0.6s
+japanese            208425   50.2%   0.05s  131.5%   0.12s  131.5%    0.1s
+wikipedia          2862830   55.1%   0.08s   59.6%   5.74s   57.3%   26.9s
+genome             1000000   34.8%   0.06s   44.8%   1.46s   40.1%   26.8s
+location           2713714   37.0%   0.07s   50.4%   2.21s   44.5%   89.2s
+c_name             1900000   24.6%   0.09s   25.3%   1.28s   22.7%   26.1s
+l_comment          2745949   36.6%   0.10s   44.4%   3.43s   39.3%   56.9s
+ps_comment         2491298   29.8%   0.11s   41.4%   2.92s   35.9%   50.1s
+```
+
+- sherlock-all, whole file, --reclaim: 51.0% (first full-file run;
+  the 300 KB slice gave 51.2%). FSST: 50.2%.
+- pagez --reclaim wins: hamlet, email, street, c_name.
+  About even: credentials, yago, movies.
+- FSST wins big on hex, uuid, genome, location, ps_comment, wiki:
+  few distinct chars carry everything (digits, hex, acgt), and FSST
+  gives all of its 255 codes to symbols, single chars included.
+- chinese/japanese: 131%, pagez ESCs every UTF-8 char (2-4 B + ESC);
+  pagez has no tokens for bytes >= 0x80.
+- FSST's table (up to 255 symbols x 8 B, per block) is in its size;
+  pagez: 186 / 257 B. FSST trains in ms, pagez in seconds.
+
+### FSST's table build (libfsst.cpp, buildSymbolTable)
+
+Bottom-up, whole table rebuilt every round, 5 rounds:
+
+- sample: 16 KB (FSST_SAMPLETARGET); the rounds use a growing part
+  of it: 8, 38, 68, 98, 128 /128
+- round: compress the sample greedily (longest match) with the
+  current table, and count:
+  - count1[sym]: each symbol used, plus its first byte alone
+  - count2[sym1][sym2]: each adjacent symbol pair, plus sym1 + the
+    next single byte
+- candidates: every symbol (gain = count * len, single bytes * 8),
+  and every pair concatenated, cut at 8 bytes (gain = count2 * len);
+  the same string from different pairs adds up; count < 5 dropped
+- new table = top 255 by gain (priority queue)
+- keep the table whose round compressed the sample best, rebuild it
+  once more from its counts, renumber the codes
+- escape: code 255 + raw byte (2 B); one rare byte is the terminator
+
+So: pair counts over a growing "alphabet" of symbols, longer grams
+come from concatenating pairs, round after round. Simple and fast:
+no trial evaluation per candidate.
+
+Differences to pagez:
+
+- FSST: all 255 codes are symbols; a literal costs 2 B unless its
+  byte earns a code. pagez: 0x00..0x7F literals reserved, 127 dict
+  starts, 29 / 64 pair slots.
+- FSST: symbols are separate strings (8 B max, 9 B per table entry).
+  pagez: overlapping dict (128 B holds many tokens via suffixes),
+  pairs cost 2 B each.
+- FSST: gain = count * len (bytes covered). pagez training: (len-1)
+  * count (bytes saved), then real trials.
+- FSST rebuilds the whole table per round; pagez adds one entry at a
+  time (greedy, tie-sensitive).
+
+### pagez.c (C twin of pagez.pl)
+
+./pzparity FILE [flags]: both encode, outputs compared, both decode.
+300 KB slice, all modes byte-identical:
+
+```
+mode                  total B   ratio   C        perl
+-------------------   -------   -----   ------   -------
+default                161107   53.7%    4.4s     114s
+--greedy               161513   53.8%    4.3s     111s
+--squeeze              160360   53.5%    6.1s     219s
+--squeeze --swap       160295   53.4%   12.0s     604s
+--reclaim              153532   51.2%    7.6s     331s
+--sample=16k --nonl    162639   54.2%    1.4s      36s
+```
+
+- pagez.x FILE mmaps the input; the decoder makes all 256 code
+  expansions once, then copies 8 B blind per code (dict entries are
+  <= 7 B in practice): sherlock decodes in 0.02 s, like fsst -d.
+
+Decode speed, sherlock-all (3.5 MB), user CPU, 3 runs (hamlet is
+too small: 0.05 s each, mostly process start):
+
+```
+decoder                    user CPU     ~speed
+------------------------   ----------   ---------
+fsst -d                    0.02-0.03s   ~120 MB/s+ (I/O bound)
+pagez.x, naive (first port)  0.17-0.22s   ~17 MB/s
+pagez.x, table + 8 B copy    0.01-0.02s   like fsst -d
+pagez.x encode             6.46s
+```
+
+- naive port: getchar per byte, expand_atom per code. Now: 256 code
+  expansions made once, mmap'ed input, 8 B blind copy per code.
+- the 6502 decoder is the real target anyway: per code one table
+  lookup, copy up to 12 (dict) or 24 (pair) bytes.
+
 ## Experiments
 
 ```
@@ -49,6 +190,8 @@ date        experiment                              sherlock-all     300 KB slic
 2026-12-14  --squeeze --swap                        not run yet      162237  54.1%    swap: -77 B more for +218 s
 2026-12-14  --reclaim: 128 B dict, codes 0x01..'@'   not run yet      155019  51.7%    -7295 B vs --squeeze; 58 codes
             as pair slots by rarity, 257 B header                                     taken, stop at '?' (267 uses); +227 s
+2026-12-14  --reclaim + 12 unused codes above '@'   -                152507  50.8%    -2512 B (incl. +24 B table);
+            (scratch only, would need sparse table)                                   70 codes taken, ~210 B each
 ```
 
 - incremental trial: a bigram change only matters where its string
@@ -103,6 +246,16 @@ All tables fit in 256 bytes, for the 6502:
   the range, literal or reclaimed by frequency
 - codes above '@' stay literal: using them too would make a sparse
   table, little gain on 6502
+
+### Next: remapped literals (Jonas)
+
+- table entry first byte 0: second byte is the char it outputs
+  (today: the code itself)
+- so a char of 0x01..'@' that stays literal can sit in any slot,
+  not only its own code
+- the slots can be laid out freely: e.g. dict offset codes 0x01..k
+  contiguous (floating line), literals and pairs in the rest, no
+  matter which chars are rare
 
 --------------------
 

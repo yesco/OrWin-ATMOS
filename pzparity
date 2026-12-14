@@ -1,0 +1,29 @@
+#!/bin/bash
+# pzparity FILE [flags...] - pagez.pl and pagez.x must give the same bytes.
+#
+# - encodes FILE with both, compares the outputs
+# - decodes with both, compares to FILE
+# - prints both summary lines and times
+#
+# Build first: cc -O2 -o pagez.x pagez.c -lm
+
+f=$1
+shift
+t=${TMPDIR:-/tmp}/pzparity.$$
+trap 'rm -f $t.*' EXIT
+
+s=$(date +%s.%N)
+./pagez.x "$@" < "$f" > $t.c 2> $t.cerr
+m=$(date +%s.%N)
+perl pagez.pl "$@" < "$f" > $t.p 2> $t.perr
+e=$(date +%s.%N)
+
+echo "C:    $(tail -1 $t.cerr) ($(echo "$m - $s" | bc | cut -c1-6)s)"
+echo "perl: $(tail -1 $t.perr) ($(echo "$e - $m" | bc | cut -c1-6)s)"
+
+ok=1
+cmp -s $t.c $t.p || { echo "FAIL: outputs differ [$*]"; cmp $t.c $t.p; ok=0; }
+./pagez.x < $t.c 2>/dev/null | cmp -s - "$f" || { echo "FAIL: C decode [$*]"; ok=0; }
+perl pagez.pl < $t.c 2>/dev/null | cmp -s - "$f" || { echo "FAIL: perl decode [$*]"; ok=0; }
+[ $ok = 1 ] && echo "PARITY OK [$*]"
+[ $ok = 1 ]
