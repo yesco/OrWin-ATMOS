@@ -9,14 +9,24 @@ binmode(STDERR);
 STDERR->autoflush(1);
 
 my $ignore_nl  = 0;
-my $greedy     = 0; # --greedy: old longest-match parse in pass 1
+my $greedy     = 0; # --greedy: old longest-match parse, counted bigrams
+my $squeeze    = 0; # --squeeze: bigrams picked by DP trials on whole file (slow)
+my $swap       = 0; # --swap: with --squeeze, retry every slot afterwards
+my $reclaim    = 0; # --reclaim: 128 B dict + 64 code slots 0x01..'@' (implies --squeeze)
+my $file;           # FILE argument, else stdin
 my $sample_cap = 65536; # Default 64 KB sample; pass --sample=512k, --sample=2m, or --sample=all
 
 for my $arg (@ARGV) {
     if ($arg eq '--nonl') {
         $ignore_nl = 1;
+    } elsif ($arg eq '--reclaim') {
+        ($reclaim, $squeeze) = (1, 1);
     } elsif ($arg eq '--greedy') {
         $greedy = 1;
+    } elsif ($arg eq '--swap') {
+        $swap = 1;
+    } elsif ($arg eq '--squeeze') {
+        $squeeze = 1;
     } elsif ($arg =~ /^--sample=(.+)$/i) {
         my $v = lc($1);
         if ($v eq 'all' || $v eq '0') {
@@ -28,11 +38,19 @@ for my $arg (@ARGV) {
         } elsif ($v =~ /^(\d+)$/) {
             $sample_cap = $1;
         }
+    } elsif ($arg !~ /^-/) {
+        $file = $arg;
     }
 }
 
 local $/;
-my $input = <STDIN> // '';
+my $input;
+if (defined $file) {
+    open(my $fh, '<:raw', $file) or die "$file: $!\n";
+    $input = <$fh> // '';
+} else {
+    $input = <STDIN> // '';
+}
 
 my $ESC         = 0xFF; # 255 = escape prefix for raw byte or multi-byte UTF-8 sequence
 my $CR_MAP      = 30;   # 0x1E = \r
@@ -40,6 +58,20 @@ my $NL_MAP      = 31;   # 0x1F = \n
 my $MAX_DICT    = 127;  # Tokens 0x80..0xFE -> offset 0..126
 my $MAX_BIGRAMS = 29;   # Tokens 0x01..0x1D -> 29 pairs of (tokA, tokB) = 58 bytes
 my $HDR_SIZE    = 1 + $MAX_DICT + ($MAX_BIGRAMS * 2); # 186 bytes total
+
+# --reclaim format, header 0x01 + 128 B dict + 128 B code table = 257 B:
+# - 0xFF ESC, 0x80..0xFE dict tokens (0xFF as token = 1 char, useless)
+# - 0x01..0x40: table slot (code - 1), 2 bytes each
+#   first byte 0: the code is just itself, else a pair of atoms
+# - 0x00, 0x41..0x7F: literal
+# - no CR/NL mapping, reclaimed codes in the text are ESC'd
+my $RC_DICT  = 128;
+my $RC_CODES = 0x40;
+my $RC_HDR   = 1 + $RC_DICT + 2 * $RC_CODES;
+if ($reclaim) {
+    ($MAX_DICT, $MAX_BIGRAMS, $HDR_SIZE) = ($RC_DICT, $RC_CODES, $RC_HDR);
+    ($CR_MAP, $NL_MAP) = (-1, -1);
+}
 
 sub utf8_seq_len {
     my ($b) = @_;
@@ -66,7 +98,6 @@ sub expand_atom {
         $off++;
         while ($off <= $#$dict_ref) {
             my $nb = $dict_ref->[$off];
-            last if $nb == 0;
             my $ch = $nb & 0x7F;
             push @$out_ref, ($ch == $CR_MAP) ? 13 : ($ch == $NL_MAP) ? 10 : $ch;
             last if $nb >= 0x80;
@@ -100,6 +131,40 @@ sub decode_stream {
     return @out;
 }
 
+# --reclaim decoder: codes 0x01..0x40 look up the table first.
+sub decode_reclaim {
+    my ($dict_ref, $tab_ref, $enc_ref) = @_;
+    my @out;
+    my $idx = 0;
+    while ($idx <= $#$enc_ref) {
+        my $b = $enc_ref->[$idx++];
+        if ($b == $ESC) {
+            my $lead = $enc_ref->[$idx++];
+            push @out, $lead;
+            for (2 .. utf8_seq_len($lead)) {
+                push @out, $enc_ref->[$idx++] if $idx <= $#$enc_ref;
+            }
+        } elsif ($b >= 1 && $b <= $RC_CODES && $tab_ref->[($b - 1) * 2]) {
+            expand_atom($tab_ref->[($b - 1) * 2],     $dict_ref, \@out);
+            expand_atom($tab_ref->[($b - 1) * 2 + 1], $dict_ref, \@out);
+        } else {
+            expand_atom($b, $dict_ref, \@out);
+        }
+    }
+    return @out;
+}
+
+if (length($input) >= $RC_HDR && ord(substr($input, 0, 1)) == 0x01) {
+    ($CR_MAP, $NL_MAP) = (-1, -1);
+    my @dict_in  = unpack("C*", substr($input, 1, $RC_DICT));
+    my @tab_in   = unpack("C*", substr($input, 1 + $RC_DICT, 2 * $RC_CODES));
+    my @enc_in   = unpack("C*", substr($input, $RC_HDR));
+    my @restored = decode_reclaim(\@dict_in, \@tab_in, \@enc_in);
+    print STDOUT pack("C*", @restored);
+    printf STDERR "Decoded %d B -> %d B\n", length($input), scalar(@restored);
+    exit 0;
+}
+
 if (length($input) >= $HDR_SIZE && ord(substr($input, 0, 1)) == 0x00) {
     my @dict_in  = unpack("C*", substr($input, 1, $MAX_DICT));
     my @bi_in    = unpack("C*", substr($input, 1 + $MAX_DICT, $MAX_BIGRAMS * 2));
@@ -119,15 +184,15 @@ my $seg_str = '';
 my $i = 0;
 while ($i <= $#raw_bytes) {
     my $b = $raw_bytes[$i];
-    if ($b == 13) {
+    if (!$reclaim && $b == 13) {
         push @prepared, $CR_MAP;
         $seg_str .= chr($CR_MAP);
         $i++;
-    } elsif ($b == 10) {
+    } elsif (!$reclaim && $b == 10) {
         push @prepared, $NL_MAP;
         $seg_str .= chr($NL_MAP);
         $i++;
-    } elsif ($b >= 0x80 || $b <= $NL_MAP) {
+    } elsif ($b >= 0x80 || (!$reclaim && $b <= $NL_MAP)) {
         my $slen = utf8_seq_len($b);
         $slen = scalar(@raw_bytes) - $i if $i + $slen > scalar(@raw_bytes);
         push @esc_runs, [ @raw_bytes[$i .. $i + $slen - 1] ];
@@ -195,7 +260,6 @@ sub rebuild_lookup {
         my $s  = chr($b0 & 0x7F);
         for my $p ($start + 1 .. $len - 1) {
             my $b = $dict_bytes[$p];
-            last if $b == 0;
             $s .= chr($b & 0x7F);
             last if $b >= 0x80;
         }
@@ -233,20 +297,33 @@ sub format_c_str {
     return $out;
 }
 
+# Substring counts, one length at a time: a string of length L is only
+# counted when both its L-1 prefix and suffix occur >= 3 times (it
+# can't occur more often than they do). Same counts for all pool
+# candidates, but memory stays small on whole files (--sample=all).
 my %raw_freq;
-for (my $pos = 0; $pos < $tlen; $pos++) {
-    next if ord(substr($train_str, $pos, 1)) == 0xFF;
-    for my $L (2 .. 12) {
-        last if $pos + $L > $tlen;
-        last if ord(substr($train_str, $pos + $L - 1, 1)) == 0xFF;
-        $raw_freq{substr($train_str, $pos, $L)}++;
+my %prev_lvl;
+for my $L (2 .. 12) {
+    my %cnt;
+    for (my $pos = 0; $pos + $L <= $tlen; $pos++) {
+        my $s = substr($train_str, $pos, $L);
+        next if index($s, "\xFF") >= 0;
+        next if $L > 2 && !(exists $prev_lvl{substr($s, 0, -1)} && exists $prev_lvl{substr($s, 1)});
+        $cnt{$s}++;
     }
+    delete @cnt{ grep { $cnt{$_} < 3 } keys %cnt };
+    last unless %cnt;
+    @raw_freq{keys %cnt} = values %cnt;
+    %prev_lvl = %cnt;
 }
+%prev_lvl = ();
 
 my @pool = sort {
     ((length($b) - 1) * $raw_freq{$b}) <=> ((length($a) - 1) * $raw_freq{$a})
-} grep { $raw_freq{$_} >= 3 } keys %raw_freq;
+        || $a cmp $b # ties: fixed order, not hash order
+} keys %raw_freq;
 splice(@pool, 800) if @pool > 800;
+my %in_pool = map { $_ => 1 } @pool;
 
 sub eval_sample_savings {
     my $mask = "\0" x $tlen;
@@ -298,7 +375,8 @@ while (!$interrupted && scalar(@dict_bytes) < $MAX_DICT) {
             last if $pos + $L > $tlen;
             last if ord(substr($train_str, $pos + $L - 1, 1)) == 0xFF;
             last if ord(substr($covered_mask, $pos + $L - 1, 1));
-            $ufreq{substr($train_str, $pos, $L)}++;
+            my $s = substr($train_str, $pos, $L);
+            $ufreq{$s}++ if $in_pool{$s}; # only pool candidates are asked
         }
     }
 
@@ -334,7 +412,7 @@ while (!$interrupted && scalar(@dict_bytes) < $MAX_DICT) {
         push @scored_moves, [ $h_gain, $cand, \@trial, (@subs ? 1 : 0) ] if $h_gain > 2;
     }
 
-    @scored_moves = sort { $b->[0] <=> $a->[0] } @scored_moves;
+    @scored_moves = sort { $b->[0] <=> $a->[0] || $a->[1] cmp $b->[1] } @scored_moves;
     splice(@scored_moves, 8) if @scored_moves > 8;
 
     my ($best_move, $best_real_delta, $best_mask) = (undef, 0, undef);
@@ -413,11 +491,11 @@ while ($pos < $plen) {
 
 # --- Pass 2: Pick top 29 token-pair bigrams (0x01..0x1D) over @stage1_enc (INCLUDING dict tokens!) ---
 my $s1_tot = scalar(@stage1_enc);
-my $s1_step = ($s1_tot > 65536) ? int($s1_tot / 32) : 1;
-my $s1_win  = ($s1_tot > 65536) ? 2048 : $s1_tot;
+my $s1_step = ($sample_cap && $s1_tot > 65536) ? int($s1_tot / 32) : 1;
+my $s1_win  = ($sample_cap && $s1_tot > 65536) ? 2048 : $s1_tot;
 
 my @bi_sample;
-if ($s1_tot <= 65536) {
+if (!$sample_cap || $s1_tot <= 65536) {
     @bi_sample = @stage1_enc;
 } else {
     for my $k (0 .. 31) {
@@ -429,9 +507,250 @@ if ($s1_tot <= 65536) {
 my $bs_len = scalar(@bi_sample);
 my @bs_used = (0) x $bs_len;
 my @top_pair_keys;
+my @top_codes; # output code per pair
 my %pair_to_slot;
+my %str_for_tok = reverse %tok_for_str;
 
-for my $slot (1 .. $MAX_BIGRAMS) {
+sub atom_str { $_[0] < 0x80 ? chr($_[0]) : $str_for_tok{$_[0]} }
+
+# --squeeze: DP-aware bigram pick on the whole file. Every slot is
+# the candidate pair that really saves the most bytes under the
+# optimal parse, then a swap pass retries every slot.
+#
+# - candidates: top $BI_CANDS adjacent atom pairs of the current parse
+# - trials are incremental: a bigram change only matters where its
+#   string occurs; from there the DP is redone backwards until the
+#   cost diff is the same for $win positions, beyond that every
+#   cost is just shifted by that diff
+# - parse state: @sq_cost, plus step/emit as byte vecs
+#   (emit 0 = literal/ESC, 1..29 = bigram slot, 0x80.. = dict token)
+my $BI_CANDS  = 24;
+my $SWAP_MAX  = $swap && !$reclaim ? 3 : 0; # swap pass rounds (--swap: slow, ~0.05%)
+
+my (@sq_cost, $sq_step, $sq_emit, $dmask, $win);
+my @sq_lit = (1) x 256; # literal cost per char, 2 = ESC'd (--reclaim)
+
+# Best choice at $p for bigram set $by_first; costs right of $p come
+# from %$nc, else @sq_cost shifted by $d.
+sub sq_eval {
+    my ($p, $by_first, $nc, $d) = @_;
+    my $ch = substr($seg_str, $p, 1);
+    my $nx = $p + 1;
+    my ($best, $bl, $be) = ($sq_lit[ord $ch] + ($nc->{$nx} // $sq_cost[$nx] - $d), 1, 0);
+    return ($best, $bl, $be) if ord($ch) == 0xFF;
+    my $m = vec($dmask, $p, 16);
+    for (my $L = 2; $m >> $L; $L++) {
+        next unless ($m >> $L) & 1;
+        my $x = $p + $L;
+        my $c = 1 + ($nc->{$x} // $sq_cost[$x] - $d);
+        ($best, $bl, $be) = ($c, $L, $tok_for_str{substr($seg_str, $p, $L)}) if $c <= $best;
+    }
+    for my $bi (@{$by_first->{$ch} // []}) {
+        my ($s, $L, $slot) = @$bi;
+        next if $p + $L > $plen || substr($seg_str, $p, $L) ne $s;
+        my $x = $p + $L;
+        my $c = 1 + ($nc->{$x} // $sq_cost[$x] - $d);
+        ($best, $bl, $be) = ($c, $L, $slot) if $c < $best || ($c == $best && $L > $bl);
+    }
+    return ($best, $bl, $be);
+}
+
+sub sq_by_first {
+    my %bf;
+    push @{$bf{substr($_->[0], 0, 1)}}, $_ for grep { defined } @_;
+    return \%bf;
+}
+
+sub sq_matches {
+    my @at;
+    for my $s (@_) {
+        my $i = -1;
+        push @at, $i while ($i = index($seg_str, $s, $i + 1)) >= 0;
+    }
+    my %u = map { $_ => 1 } @at;
+    return [ sort { $b <=> $a } keys %u ];
+}
+
+# Incremental trial: new bigram set, positions where it differs from
+# the current one. Returns gain, and the changed region when $keep.
+sub sq_trial {
+    my ($bis, $starts, $keep) = @_;
+    my $bf = sq_by_first(@$bis);
+    my (%nc, %ns, %ne);
+    my ($d, $low) = (0, $plen);
+    for my $q (@$starts) {
+        next if $q >= $low;
+        my ($run, $last) = (0, undef);
+        my $p = $q;
+        for (; $p >= 0; $p--) {
+            my ($c, $l, $e) = sq_eval($p, $bf, \%nc, $d);
+            $nc{$p} = $c;
+            ($ns{$p}, $ne{$p}) = ($l, $e) if $keep;
+            my $diff = $sq_cost[$p] - $c;
+            if (defined $last && $diff == $last) { $run++; } else { ($run, $last) = (1, $diff); }
+            last if $run >= $win;
+        }
+        $low = $p;
+        $d   = $last;
+    }
+    my $gain = exists $nc{0} ? $sq_cost[0] - $nc{0} : $d;
+    return $keep ? ($gain, \%nc, \%ns, \%ne) : $gain;
+}
+
+sub sq_apply {
+    my ($bis, $starts) = @_;
+    my ($gain, $nc, $ns, $ne) = sq_trial($bis, $starts, 1);
+    my $d = 0;
+    for (my $p = $plen - 1; $p >= 0; $p--) {
+        if (exists $nc->{$p}) {
+            $d = $sq_cost[$p] - $nc->{$p};
+            $sq_cost[$p] = $nc->{$p};
+            vec($sq_step, $p, 8) = $ns->{$p};
+            vec($sq_emit, $p, 8) = $ne->{$p};
+        } elsif ($d) {
+            $sq_cost[$p] -= $d;
+        }
+    }
+    return $gain;
+}
+
+# Top candidate pairs "a,b" of adjacent atoms in the current parse.
+sub sq_cands {
+    my ($taken) = @_;
+    my %pf;
+    my $prev = -1;
+    for (my $p = 0; $p < $plen; $p += vec($sq_step, $p, 8)) {
+        my $e = vec($sq_emit, $p, 8);
+        my $ch = ord(substr($seg_str, $p, 1));
+        my $a = ($ch == 0xFF || ($e && $e < 0x80)) ? -1 : $e ? $e : $ch;
+        $pf{"$prev,$a"}++ if $prev >= 0 && $a >= 0;
+        $prev = $a;
+    }
+    my @c = grep { $pf{$_} >= 4 && !$taken->{$_} } sort { $pf{$b} <=> $pf{$a} || $a cmp $b } keys %pf;
+    splice(@c, $BI_CANDS) if @c > $BI_CANDS;
+    return (\@c, \%pf);
+}
+
+sub sq_bi {
+    my ($pk, $slot) = @_;
+    my $s = join '', map { atom_str($_) } split /,/, $pk;
+    return [ $s, length($s), $slot ];
+}
+
+if ($squeeze && !$greedy) {
+    my $t0 = time;
+    $dmask = "\0" x (2 * $plen);
+    my $maxd = 1;
+    for my $p (0 .. $plen - 1) {
+        next if $prepared[$p] < 0;
+        my $max_t = ($plen - $p < 12) ? ($plen - $p) : 12;
+        my $m = 0;
+        for my $L (2 .. $max_t) {
+            last if $prepared[$p + $L - 1] < 0;
+            $m |= 1 << $L if exists $tok_for_str{substr($seg_str, $p, $L)};
+        }
+        vec($dmask, $p, 16) = $m;
+    }
+
+    @sq_cost = (0) x ($plen + 1);
+    $sq_step = "\0" x $plen;
+    $sq_emit = "\0" x $plen;
+    $win = 24; # longest bigram: two 12 char atoms
+    my %none;
+    for (my $p = $plen - 1; $p >= 0; $p--) {
+        my ($c, $l, $e) = sq_eval($p, {}, \%none, 0);
+        $sq_cost[$p] = $c;
+        vec($sq_step, $p, 8) = $l;
+        vec($sq_emit, $p, 8) = $e;
+    }
+    printf STDERR "Bigrams: --squeeze on whole file, no bigrams %d B (%ds)\n", $sq_cost[0], time - $t0;
+
+    my @bis;   # [str, len, slot] per slot-1
+    my @pks;   # "a,b" per slot-1
+
+    # --reclaim: codes 0x01..'@', least frequent in the file first.
+    # Trial = ESC every use of the code + best candidate pair in its
+    # slot. Stop at the first code where that saves nothing.
+    if ($reclaim) {
+        my @cnt = (0) x 256;
+        $cnt[$_]++ for @raw_bytes;
+        my @order = sort { $cnt[$a] <=> $cnt[$b] || $a <=> $b } 1 .. $RC_CODES;
+        for my $code (@order) {
+            last if $interrupted;
+            my ($cands, $pf) = sq_cands({ map { $_ => 1 } @pks });
+            $sq_lit[$code] = 2;
+            my ($best_g, $best_pk, $best_bi) = (0);
+            for my $pk (grep { !/^0,/ } @$cands) { # first byte 0 = literal
+                my $bi = sq_bi($pk, $code);
+                my $g = sq_trial([ @bis, $bi ], sq_matches($bi->[0], chr($code)));
+                ($best_g, $best_pk, $best_bi) = ($g, $pk, $bi) if $g > $best_g;
+            }
+            if (!$best_pk) {
+                $sq_lit[$code] = 1;
+                printf STDERR "[code %02X] count %d: no pair saves, stop (%ds)\n",
+                    $code, $cnt[$code], time - $t0;
+                last;
+            }
+            push @bis, $best_bi;
+            push @pks, $best_pk;
+            sq_apply(\@bis, sq_matches($best_bi->[0], chr($code)));
+            printf STDERR qq{[code %02X %-4s] count %6d -%6dB (total %7dB) "%s" (%ds)\n},
+                $code, format_c_str($code), $cnt[$code], $best_g, $sq_cost[0],
+                format_c_str(unpack("C*", $best_bi->[0])), time - $t0;
+        }
+    }
+
+    for my $slot ($reclaim ? () : (1 .. $MAX_BIGRAMS)) {
+        last if $interrupted;
+        my ($cands, $pf) = sq_cands({ map { $_ => 1 } @pks });
+        my ($best_g, $best_pk, $best_bi) = (0);
+        for my $pk (@$cands) {
+            my $bi = sq_bi($pk, $slot);
+            my $g = sq_trial([ @bis, $bi ], sq_matches($bi->[0]));
+            ($best_g, $best_pk, $best_bi) = ($g, $pk, $bi) if $g > $best_g;
+        }
+        last unless $best_pk;
+        push @bis, $best_bi;
+        push @pks, $best_pk;
+        sq_apply(\@bis, sq_matches($best_bi->[0]));
+        printf STDERR qq{[bi %2d] -%6dB (total %7dB, count %6d) "%s" (%ds)\n},
+            $slot, $best_g, $sq_cost[0], $pf->{$best_pk},
+            format_c_str(unpack("C*", $best_bi->[0])), time - $t0;
+    }
+
+    # Swap pass: retry every slot against fresh candidates.
+    for my $round (1 .. $SWAP_MAX) {
+        my $swaps = 0;
+        for my $i (0 .. $#bis) {
+            last if $interrupted;
+            my ($cands) = sq_cands({ map { $_ => 1 } @pks });
+            my ($best_g, $best_pk, $best_bi) = (0);
+            for my $pk (@$cands) {
+                my $bi = sq_bi($pk, $i + 1);
+                my @trial = @bis;
+                $trial[$i] = $bi;
+                my $g = sq_trial(\@trial, sq_matches($bis[$i][0], $bi->[0]));
+                ($best_g, $best_pk, $best_bi) = ($g, $pk, $bi) if $g > $best_g;
+            }
+            next unless $best_pk;
+            my $old = $bis[$i][0];
+            $bis[$i] = $best_bi;
+            $pks[$i] = $best_pk;
+            sq_apply(\@bis, sq_matches($old, $best_bi->[0]));
+            $swaps++;
+            printf STDERR qq{[swap %d] slot %2d "%s" -> "%s" -%dB (total %7dB) (%ds)\n},
+                $round, $i + 1, format_c_str(unpack("C*", $old)),
+                format_c_str(unpack("C*", $best_bi->[0])), $best_g, $sq_cost[0], time - $t0;
+        }
+        last unless $swaps;
+    }
+
+    @top_pair_keys = @pks;
+    @top_codes     = map { $_->[2] } @bis;
+    %pair_to_slot  = map { $pks[$_] => $_ + 1 } 0 .. $#pks;
+}
+
+for my $slot ($squeeze && !$greedy ? () : (1 .. $MAX_BIGRAMS)) {
     my %pair_freq;
     for (my $p = 0; $p < $bs_len - 1; $p++) {
         next if $bs_used[$p] || $bs_used[$p + 1];
@@ -439,7 +758,7 @@ for my $slot (1 .. $MAX_BIGRAMS) {
         next if $a < 0 || $b < 0;
         $pair_freq{"$a,$b"}++;
     }
-    my ($best_pk) = sort { $pair_freq{$b} <=> $pair_freq{$a} } grep { $pair_freq{$_} >= 4 } keys %pair_freq;
+    my ($best_pk) = sort { $pair_freq{$b} <=> $pair_freq{$a} || $a cmp $b } grep { $pair_freq{$_} >= 4 } keys %pair_freq;
     last unless defined $best_pk;
 
     push @top_pair_keys, $best_pk;
@@ -454,27 +773,37 @@ for my $slot (1 .. $MAX_BIGRAMS) {
     }
 }
 
-my @bigram_bytes;
-for my $pk (@top_pair_keys) {
-    push @bigram_bytes, split(/,/, $pk);
+@top_codes = (1 .. @top_pair_keys) unless @top_codes;
+
+my @bigram_bytes = (0) x ($MAX_BIGRAMS * 2);
+for my $k (0 .. $#top_pair_keys) {
+    @bigram_bytes[($top_codes[$k] - 1) * 2, ($top_codes[$k] - 1) * 2 + 1] = split /,/, $top_pair_keys[$k];
 }
-push @bigram_bytes, 0 while scalar(@bigram_bytes) < ($MAX_BIGRAMS * 2);
 
 # Apply the 29 token-pair bigrams to emit final stream
 my @encoded;
 my $e_idx = 0;
 
-if (!$greedy) {
+if ($reclaim) {
+    # Emit the --squeeze parse as is; reclaimed codes as literal get ESC.
+    for (my $p = 0; $p < $plen; $p += vec($sq_step, $p, 8)) {
+        my ($e, $v) = (vec($sq_emit, $p, 8), $prepared[$p]);
+        if ($e)                  { push @encoded, $e; }
+        elsif ($v < 0)           { push @encoded, $ESC, @{$esc_runs[-$v - 1]}; }
+        elsif ($sq_lit[$v] == 2) { push @encoded, $ESC, $v; }
+        else                     { push @encoded, $v; }
+    }
+    $e_idx = scalar(@stage1_enc); # skip the greedy pairing below
+} elsif (!$greedy) {
     # Optimal parse over the full input, all choices cost 1 byte:
     # - literal or ESC run
     # - dict token (2..12 chars)
     # - bigram slot = expansion of its two atoms
     # Backward DP: cost[p] = fewest bytes for prepared[p..end].
     # Ties go to the longer match.
-    my %str_for_tok = reverse %tok_for_str;
     my %bi_by_first;
     for my $k (0 .. $#top_pair_keys) {
-        my $s = join '', map { $_ < 0x80 ? chr($_) : $str_for_tok{$_} } split /,/, $top_pair_keys[$k];
+        my $s = join '', map { atom_str($_) } split /,/, $top_pair_keys[$k];
         push @{$bi_by_first{substr($s, 0, 1)}}, [ $s, length($s), $k + 1 ];
     }
 
@@ -533,7 +862,7 @@ while ($e_idx <= $#stage1_enc) {
 
 my @padded_dict = @dict_bytes;
 push @padded_dict, 0 while scalar(@padded_dict) < $MAX_DICT;
-print STDOUT pack("C*", 0x00, @padded_dict, @bigram_bytes, @encoded);
+print STDOUT pack("C*", ($reclaim ? 0x01 : 0x00), @padded_dict, @bigram_bytes, @encoded);
 
 my %direct_hits;
 my %total_dict_hits;
@@ -568,9 +897,9 @@ for my $off (0 .. $#dict_bytes) {
         $off, $tok, $tot_h, $dir_h, scalar(@exp), $indent, format_c_str(@exp);
 }
 
-print STDERR "--- Top Token-Pair Bigrams (0x01..0x1D) ---\n";
+printf STDERR "--- Top Token-Pair Bigrams (0x01..0x%02X) ---\n", $MAX_BIGRAMS;
 for my $idx (0 .. $#top_pair_keys) {
-    my $slot = 1 + $idx;
+    my $slot = $top_codes[$idx];
     next unless $direct_hits{$slot};
     my ($a, $b) = split /,/, $top_pair_keys[$idx];
     my @exp;
@@ -578,6 +907,74 @@ for my $idx (0 .. $#top_pair_keys) {
     expand_atom($b, \@dict_bytes, \@exp);
     printf STDERR qq{slot=%2d (0x%02X) [0x%02X+0x%02X] hits=%6d len=%2d : "%s"\n},
         $slot, $slot, $a, $b, $direct_hits{$slot}, scalar(@exp), format_c_str(@exp);
+}
+
+# Payload byte stats: what an order-0 entropy coder (Huffman) on top
+# could still get, and the byte codes the payload never uses.
+{
+    my @bf = (0) x 256;
+    $bf[$_]++ for @encoded;
+    my $n = scalar(@encoded) || 1;
+    my $h = 0;
+    $h -= $_ / $n * log($_ / $n) / log(2) for grep { $_ } @bf;
+    my @unused = grep { !$bf[$_] } 0 .. 255;
+    my @rare   = grep { $bf[$_] && $bf[$_] < 50 } 0 .. 255;
+    printf STDERR "Payload bytes: %d codes used, %d unused, %d rare (<50)\n",
+        256 - @unused, scalar(@unused), scalar(@rare);
+    printf STDERR "Unused: %s\n", join ' ', map { sprintf '%02X', $_ } @unused;
+    printf STDERR "Order-0 entropy: %.3f bits/B -> %d B (%.1f%% of orig) with ideal entropy coding\n",
+        $h, $h * $n / 8, 100.0 * ($h * $n / 8 + $HDR_SIZE) / ($orig_b || 1);
+
+    # Frequency table of the output codes, most used first.
+    my %pair_at = map { $top_codes[$_] => $_ } 0 .. $#top_codes;
+    my $name = sub {
+        my ($c) = @_;
+        return 'ESC' if $c == $ESC;
+        my @exp;
+        if (exists $pair_at{$c} && ($reclaim ? $bigram_bytes[($c - 1) * 2] : 1)) {
+            my ($a, $b) = split /,/, $top_pair_keys[$pair_at{$c}];
+            expand_atom($a, \@dict_bytes, \@exp);
+            expand_atom($b, \@dict_bytes, \@exp);
+        } else {
+            expand_atom($c, \@dict_bytes, \@exp);
+        }
+        my $s = '"' . format_c_str(@exp) . '"';
+        return length($s) > 10 ? substr($s, 0, 9) . '>' : $s;
+    };
+    print STDERR "--- Output code frequencies (code, expansion, count, %) ---\n";
+    my @by = sort { $bf[$b] <=> $bf[$a] || $a <=> $b } grep { $bf[$_] } 0 .. 255;
+    for my $k (0 .. $#by) {
+        my $c = $by[$k];
+        printf STDERR "%02X %-10s %7d %5.2f%%%s", $c, $name->($c), $bf[$c], 100.0 * $bf[$c] / $n,
+            ($k % 4 == 3 || $k == $#by) ? "\n" : "  ";
+    }
+
+    # --huff estimate: Huffman over the output codes. Table = 256
+    # code lengths as nibbles (128 B). Restarts pad to a byte boundary
+    # (avg 4 bits) so decoding can start there: every 256 codes, or
+    # every row (input NUL, else NL).
+    my @q = map { [ $bf[$_], [$_] ] } grep { $bf[$_] } 0 .. 255;
+    my @len = (0) x 256;
+    while (@q > 1) {
+        @q = sort { $a->[0] <=> $b->[0] || $a->[1][0] <=> $b->[1][0] } @q;
+        my ($x, $y) = splice(@q, 0, 2);
+        $len[$_]++ for @{$x->[1]}, @{$y->[1]};
+        push @q, [ $x->[0] + $y->[0], [ @{$x->[1]}, @{$y->[1]} ] ];
+    }
+    my $bits = 0;
+    $bits += $bf[$_] * $len[$_] for 0 .. 255;
+    my ($maxl) = sort { $b <=> $a } @len;
+    my $huff = int(($bits + 7) / 8) + 128;
+    my $rows = grep { $_ == 0 } @raw_bytes;
+    my $rsep = 'NUL';
+    ($rows, $rsep) = (scalar(grep { $_ == 10 } @raw_bytes), 'NL') unless $rows;
+    my $pct = sub { 100.0 * ($_[0] + $HDR_SIZE) / ($orig_b || 1) };
+    my $blk = int(($n + 255) / 256);
+    printf STDERR "--huff estimate: %.1f%% -> %.1f%% (restart every 256 codes: %.1f%%%s)"
+        . " %.2f bits/code, max len %d%s\n",
+        $pct->($n), $pct->($huff), $pct->($huff + $blk / 2),
+        $rows ? sprintf(', every %s: %.1f%%', $rsep, $pct->($huff + $rows / 2)) : ', no rows',
+        $bits / $n, $maxl, $maxl > 15 ? ' (needs length limit)' : '';
 }
 
 printf STDERR "Orig: %d B | Hdr: %d B | Payload: %d B (%.1f%%) | Total: %d B (%.1f%%)\n",
