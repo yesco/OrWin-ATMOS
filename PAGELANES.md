@@ -47,6 +47,8 @@ date        experiment                              sherlock-all     300 KB slic
 2026-12-14  --squeeze: DP-aware bigrams, whole      not run yet      162314  54.1%    -3216 B vs default; +117 s
             file, incremental trials (b9561ee)                                        (est. 20-25 min on full file)
 2026-12-14  --squeeze --swap                        not run yet      162237  54.1%    swap: -77 B more for +218 s
+2026-12-14  --reclaim: 128 B dict, codes 0x01..'@'   not run yet      155019  51.7%    -7295 B vs --squeeze; 58 codes
+            as pair slots by rarity, 257 B header                                     taken, stop at '?' (267 uses); +227 s
 ```
 
 - incremental trial: a bigram change only matters where its string
