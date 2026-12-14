@@ -9,7 +9,9 @@ binmode(STDERR);
 STDERR->autoflush(1);
 
 my $ignore_nl  = 0;
-my $greedy     = 0; # --greedy: old longest-match parse in pass 1
+my $greedy     = 0; # --greedy: old longest-match parse, counted bigrams
+my $squeeze    = 0; # --squeeze: bigrams picked by DP trials on whole file (slow)
+my $swap       = 0; # --swap: with --squeeze, retry every slot afterwards
 my $sample_cap = 65536; # Default 64 KB sample; pass --sample=512k, --sample=2m, or --sample=all
 
 for my $arg (@ARGV) {
@@ -17,6 +19,10 @@ for my $arg (@ARGV) {
         $ignore_nl = 1;
     } elsif ($arg eq '--greedy') {
         $greedy = 1;
+    } elsif ($arg eq '--swap') {
+        $swap = 1;
+    } elsif ($arg eq '--squeeze') {
+        $squeeze = 1;
     } elsif ($arg =~ /^--sample=(.+)$/i) {
         my $v = lc($1);
         if ($v eq 'all' || $v eq '0') {
@@ -413,11 +419,11 @@ while ($pos < $plen) {
 
 # --- Pass 2: Pick top 29 token-pair bigrams (0x01..0x1D) over @stage1_enc (INCLUDING dict tokens!) ---
 my $s1_tot = scalar(@stage1_enc);
-my $s1_step = ($s1_tot > 65536) ? int($s1_tot / 32) : 1;
-my $s1_win  = ($s1_tot > 65536) ? 2048 : $s1_tot;
+my $s1_step = ($sample_cap && $s1_tot > 65536) ? int($s1_tot / 32) : 1;
+my $s1_win  = ($sample_cap && $s1_tot > 65536) ? 2048 : $s1_tot;
 
 my @bi_sample;
-if ($s1_tot <= 65536) {
+if (!$sample_cap || $s1_tot <= 65536) {
     @bi_sample = @stage1_enc;
 } else {
     for my $k (0 .. 31) {
@@ -430,8 +436,214 @@ my $bs_len = scalar(@bi_sample);
 my @bs_used = (0) x $bs_len;
 my @top_pair_keys;
 my %pair_to_slot;
+my %str_for_tok = reverse %tok_for_str;
 
-for my $slot (1 .. $MAX_BIGRAMS) {
+sub atom_str { $_[0] < 0x80 ? chr($_[0]) : $str_for_tok{$_[0]} }
+
+# --squeeze: DP-aware bigram pick on the whole file. Every slot is
+# the candidate pair that really saves the most bytes under the
+# optimal parse, then a swap pass retries every slot.
+#
+# - candidates: top $BI_CANDS adjacent atom pairs of the current parse
+# - trials are incremental: a bigram change only matters where its
+#   string occurs; from there the DP is redone backwards until the
+#   cost diff is the same for $win positions, beyond that every
+#   cost is just shifted by that diff
+# - parse state: @sq_cost, plus step/emit as byte vecs
+#   (emit 0 = literal/ESC, 1..29 = bigram slot, 0x80.. = dict token)
+my $BI_CANDS  = 24;
+my $SWAP_MAX  = $swap ? 3 : 0; # swap pass rounds (--swap: slow, ~0.05%)
+
+my (@sq_cost, $sq_step, $sq_emit, $dmask, $win);
+
+# Best choice at $p for bigram set $by_first; costs right of $p come
+# from %$nc, else @sq_cost shifted by $d.
+sub sq_eval {
+    my ($p, $by_first, $nc, $d) = @_;
+    my $ch = substr($seg_str, $p, 1);
+    my $nx = $p + 1;
+    my ($best, $bl, $be) = (1 + ($nc->{$nx} // $sq_cost[$nx] - $d), 1, 0);
+    return ($best, $bl, $be) if ord($ch) == 0xFF;
+    my $m = vec($dmask, $p, 16);
+    for (my $L = 2; $m >> $L; $L++) {
+        next unless ($m >> $L) & 1;
+        my $x = $p + $L;
+        my $c = 1 + ($nc->{$x} // $sq_cost[$x] - $d);
+        ($best, $bl, $be) = ($c, $L, $tok_for_str{substr($seg_str, $p, $L)}) if $c <= $best;
+    }
+    for my $bi (@{$by_first->{$ch} // []}) {
+        my ($s, $L, $slot) = @$bi;
+        next if $p + $L > $plen || substr($seg_str, $p, $L) ne $s;
+        my $x = $p + $L;
+        my $c = 1 + ($nc->{$x} // $sq_cost[$x] - $d);
+        ($best, $bl, $be) = ($c, $L, $slot) if $c < $best || ($c == $best && $L > $bl);
+    }
+    return ($best, $bl, $be);
+}
+
+sub sq_by_first {
+    my %bf;
+    push @{$bf{substr($_->[0], 0, 1)}}, $_ for grep { defined } @_;
+    return \%bf;
+}
+
+sub sq_matches {
+    my @at;
+    for my $s (@_) {
+        my $i = -1;
+        push @at, $i while ($i = index($seg_str, $s, $i + 1)) >= 0;
+    }
+    my %u = map { $_ => 1 } @at;
+    return [ sort { $b <=> $a } keys %u ];
+}
+
+# Incremental trial: new bigram set, positions where it differs from
+# the current one. Returns gain, and the changed region when $keep.
+sub sq_trial {
+    my ($bis, $starts, $keep) = @_;
+    my $bf = sq_by_first(@$bis);
+    my (%nc, %ns, %ne);
+    my ($d, $low) = (0, $plen);
+    for my $q (@$starts) {
+        next if $q >= $low;
+        my ($run, $last) = (0, undef);
+        my $p = $q;
+        for (; $p >= 0; $p--) {
+            my ($c, $l, $e) = sq_eval($p, $bf, \%nc, $d);
+            $nc{$p} = $c;
+            ($ns{$p}, $ne{$p}) = ($l, $e) if $keep;
+            my $diff = $sq_cost[$p] - $c;
+            if (defined $last && $diff == $last) { $run++; } else { ($run, $last) = (1, $diff); }
+            last if $run >= $win;
+        }
+        $low = $p;
+        $d   = $last;
+    }
+    my $gain = exists $nc{0} ? $sq_cost[0] - $nc{0} : $d;
+    return $keep ? ($gain, \%nc, \%ns, \%ne) : $gain;
+}
+
+sub sq_apply {
+    my ($bis, $starts) = @_;
+    my ($gain, $nc, $ns, $ne) = sq_trial($bis, $starts, 1);
+    my $d = 0;
+    for (my $p = $plen - 1; $p >= 0; $p--) {
+        if (exists $nc->{$p}) {
+            $d = $sq_cost[$p] - $nc->{$p};
+            $sq_cost[$p] = $nc->{$p};
+            vec($sq_step, $p, 8) = $ns->{$p};
+            vec($sq_emit, $p, 8) = $ne->{$p};
+        } elsif ($d) {
+            $sq_cost[$p] -= $d;
+        }
+    }
+    return $gain;
+}
+
+# Top candidate pairs "a,b" of adjacent atoms in the current parse.
+sub sq_cands {
+    my ($taken) = @_;
+    my %pf;
+    my $prev = -1;
+    for (my $p = 0; $p < $plen; $p += vec($sq_step, $p, 8)) {
+        my $e = vec($sq_emit, $p, 8);
+        my $ch = ord(substr($seg_str, $p, 1));
+        my $a = ($ch == 0xFF || ($e && $e < 0x80)) ? -1 : $e ? $e : $ch;
+        $pf{"$prev,$a"}++ if $prev >= 0 && $a >= 0;
+        $prev = $a;
+    }
+    my @c = grep { $pf{$_} >= 4 && !$taken->{$_} } sort { $pf{$b} <=> $pf{$a} } keys %pf;
+    splice(@c, $BI_CANDS) if @c > $BI_CANDS;
+    return (\@c, \%pf);
+}
+
+sub sq_bi {
+    my ($pk, $slot) = @_;
+    my $s = join '', map { atom_str($_) } split /,/, $pk;
+    return [ $s, length($s), $slot ];
+}
+
+if ($squeeze && !$greedy) {
+    my $t0 = time;
+    $dmask = "\0" x (2 * $plen);
+    my $maxd = 1;
+    for my $p (0 .. $plen - 1) {
+        next if $prepared[$p] < 0;
+        my $max_t = ($plen - $p < 12) ? ($plen - $p) : 12;
+        my $m = 0;
+        for my $L (2 .. $max_t) {
+            last if $prepared[$p + $L - 1] < 0;
+            $m |= 1 << $L if exists $tok_for_str{substr($seg_str, $p, $L)};
+        }
+        vec($dmask, $p, 16) = $m;
+    }
+
+    @sq_cost = (0) x ($plen + 1);
+    $sq_step = "\0" x $plen;
+    $sq_emit = "\0" x $plen;
+    $win = 24; # longest bigram: two 12 char atoms
+    my %none;
+    for (my $p = $plen - 1; $p >= 0; $p--) {
+        my ($c, $l, $e) = sq_eval($p, {}, \%none, 0);
+        $sq_cost[$p] = $c;
+        vec($sq_step, $p, 8) = $l;
+        vec($sq_emit, $p, 8) = $e;
+    }
+    printf STDERR "Bigrams: --squeeze on whole file, no bigrams %d B (%ds)\n", $sq_cost[0], time - $t0;
+
+    my @bis;   # [str, len, slot] per slot-1
+    my @pks;   # "a,b" per slot-1
+
+    for my $slot (1 .. $MAX_BIGRAMS) {
+        last if $interrupted;
+        my ($cands, $pf) = sq_cands({ map { $_ => 1 } @pks });
+        my ($best_g, $best_pk, $best_bi) = (0);
+        for my $pk (@$cands) {
+            my $bi = sq_bi($pk, $slot);
+            my $g = sq_trial([ @bis, $bi ], sq_matches($bi->[0]));
+            ($best_g, $best_pk, $best_bi) = ($g, $pk, $bi) if $g > $best_g;
+        }
+        last unless $best_pk;
+        push @bis, $best_bi;
+        push @pks, $best_pk;
+        sq_apply(\@bis, sq_matches($best_bi->[0]));
+        printf STDERR qq{[bi %2d] -%6dB (total %7dB, count %6d) "%s" (%ds)\n},
+            $slot, $best_g, $sq_cost[0], $pf->{$best_pk},
+            format_c_str(unpack("C*", $best_bi->[0])), time - $t0;
+    }
+
+    # Swap pass: retry every slot against fresh candidates.
+    for my $round (1 .. $SWAP_MAX) {
+        my $swaps = 0;
+        for my $i (0 .. $#bis) {
+            last if $interrupted;
+            my ($cands) = sq_cands({ map { $_ => 1 } @pks });
+            my ($best_g, $best_pk, $best_bi) = (0);
+            for my $pk (@$cands) {
+                my $bi = sq_bi($pk, $i + 1);
+                my @trial = @bis;
+                $trial[$i] = $bi;
+                my $g = sq_trial(\@trial, sq_matches($bis[$i][0], $bi->[0]));
+                ($best_g, $best_pk, $best_bi) = ($g, $pk, $bi) if $g > $best_g;
+            }
+            next unless $best_pk;
+            my $old = $bis[$i][0];
+            $bis[$i] = $best_bi;
+            $pks[$i] = $best_pk;
+            sq_apply(\@bis, sq_matches($old, $best_bi->[0]));
+            $swaps++;
+            printf STDERR qq{[swap %d] slot %2d "%s" -> "%s" -%dB (total %7dB) (%ds)\n},
+                $round, $i + 1, format_c_str(unpack("C*", $old)),
+                format_c_str(unpack("C*", $best_bi->[0])), $best_g, $sq_cost[0], time - $t0;
+        }
+        last unless $swaps;
+    }
+
+    @top_pair_keys = @pks;
+    %pair_to_slot  = map { $pks[$_] => $_ + 1 } 0 .. $#pks;
+}
+
+for my $slot ($squeeze && !$greedy ? () : (1 .. $MAX_BIGRAMS)) {
     my %pair_freq;
     for (my $p = 0; $p < $bs_len - 1; $p++) {
         next if $bs_used[$p] || $bs_used[$p + 1];
@@ -471,10 +683,9 @@ if (!$greedy) {
     # - bigram slot = expansion of its two atoms
     # Backward DP: cost[p] = fewest bytes for prepared[p..end].
     # Ties go to the longer match.
-    my %str_for_tok = reverse %tok_for_str;
     my %bi_by_first;
     for my $k (0 .. $#top_pair_keys) {
-        my $s = join '', map { $_ < 0x80 ? chr($_) : $str_for_tok{$_} } split /,/, $top_pair_keys[$k];
+        my $s = join '', map { atom_str($_) } split /,/, $top_pair_keys[$k];
         push @{$bi_by_first{substr($s, 0, 1)}}, [ $s, length($s), $k + 1 ];
     }
 
@@ -578,6 +789,23 @@ for my $idx (0 .. $#top_pair_keys) {
     expand_atom($b, \@dict_bytes, \@exp);
     printf STDERR qq{slot=%2d (0x%02X) [0x%02X+0x%02X] hits=%6d len=%2d : "%s"\n},
         $slot, $slot, $a, $b, $direct_hits{$slot}, scalar(@exp), format_c_str(@exp);
+}
+
+# Payload byte stats: what an order-0 entropy coder (Huffman) on top
+# could still get, and the byte codes the payload never uses.
+{
+    my @bf = (0) x 256;
+    $bf[$_]++ for @encoded;
+    my $n = scalar(@encoded) || 1;
+    my $h = 0;
+    $h -= $_ / $n * log($_ / $n) / log(2) for grep { $_ } @bf;
+    my @unused = grep { !$bf[$_] } 0 .. 255;
+    my @rare   = grep { $bf[$_] && $bf[$_] < 50 } 0 .. 255;
+    printf STDERR "Payload bytes: %d codes used, %d unused, %d rare (<50)\n",
+        256 - @unused, scalar(@unused), scalar(@rare);
+    printf STDERR "Unused: %s\n", join ' ', map { sprintf '%02X', $_ } @unused;
+    printf STDERR "Order-0 entropy: %.3f bits/B -> %d B (%.1f%% of orig) with ideal entropy coding\n",
+        $h, $h * $n / 8, 100.0 * ($h * $n / 8 + $HDR_SIZE) / ($orig_b || 1);
 }
 
 printf STDERR "Orig: %d B | Hdr: %d B | Payload: %d B (%.1f%%) | Total: %d B (%.1f%%)\n",
