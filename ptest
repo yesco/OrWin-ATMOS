@@ -96,7 +96,7 @@
 #   duckdb a .sql (sql.bnf) on DuckDB, when installed. The query is
 #          DuckDB's already (from 'file.csv' t(a, b ..)); duck_query
 #          only makes its file a read_csv as sql.bnf reads it: no
-#          header line, a missing col 0. duckdb -csv -noheader, its
+#          header line, a missing col 0. duckdb .mode tabs -noheader, its
 #          start counted, us.  size: that query (NAME.duck.sql)
 #
 # A .sql: only pc-O0, ivm (./sql: parse-sql.x's VM, the one with
@@ -1132,6 +1132,11 @@ DUCK_RE = re.compile(r"^\s*select\s+(.+?)\s+from\s+'([^']*)'\s+(\w+)\s*"
                      r"\(([^)]*)\)\s*(?:where\s+(.+?))?\s*;?\s*$", re.I | re.S)
 
 
+# sql.bnf's from int(from, to[, step]) i: DuckDB's generate_series (to in)
+DUCK_INT = re.compile(r"^\s*select\s+(.+?)\s+from\s+int\s*\(([^)]*)\)\s*(\w+)"
+                      r"\s*(?:where\s+(.+?))?\s*;?\s*$", re.I | re.S)
+
+
 # sql.bnf's col types (rule y) as DuckDB's
 DUCK_TYPES = dict(bigint="BIGINT", integer="INTEGER", smallint="SMALLINT",
                   int="INTEGER", varchar="VARCHAR", text="VARCHAR",
@@ -1152,6 +1157,11 @@ def duck_query(src):
     sql.bnf reads it: no header line, a col not in the line is 0
     (coalesce), the cols past the last named ones read but not used"""
     text = re.sub(r"(--|//)[^\n]*", "", open(src, encoding="latin-1").read())
+    m = DUCK_INT.match(text)
+    if m:
+        sel, args, i, where = m.groups()
+        q = "SELECT %s FROM generate_series(%s) t(%s)" % (sel, args, i)
+        return q + (" WHERE " + where if where else "") + ";\n"
     m = DUCK_RE.match(text)
     if not m:
         return None
@@ -1192,7 +1202,8 @@ def duck_times(q):
     script = (".timer on\nPREPARE q AS %s" % q) + "EXECUTE q;\n" * DUCK_EXEC
     ps, es, runs, t0 = [], [], 0, time.time()
     while runs < DUCK_RUNS or time.time() - t0 < DUCK_S:
-        r = subprocess.run(["duckdb", "-csv", "-noheader"], input=script,
+        r = subprocess.run(["duckdb", "-noheader", "-cmd", ".mode tabs"],
+                           input=script,
                            capture_output=True, text=True)
         ts = [float(x) * 1e6 for x in DUCK_TIMER.findall(r.stdout + r.stderr)]
         if r.returncode or len(ts) < 1 + DUCK_EXEC:
@@ -1216,13 +1227,13 @@ def duckdb(t, res):
     step(t, "duckdb")
     q = duck_query(t + ".sql")
     if q is None:
-        say("%%   duckdb: %s.sql: not a select .. from 'file' t(..) [where ..]" % t)
+        say("%%   duckdb: %s.sql: not a select .. from 'file' t(..) | int(..) i [where ..]" % t)
         return
     x, qf = t + ".duckdb", os.path.abspath(t + ".duck.sql")
     with open(qf, "w") as f:
         f.write(q)
     with open(x, "w") as f:
-        f.write('#!/bin/sh\nexec duckdb -csv -noheader < "%s"\n' % qf)
+        f.write('#!/bin/sh\nexec duckdb -noheader -cmd \'.mode tabs\' < "%s"\n' % qf)
     os.chmod(x, 0o755)
     s = run(["bash", "-c", '"$0"; c=$?; echo; echo "--- duckdb: exit $c"', x],
             t + ".duckdb.log", limit=running())

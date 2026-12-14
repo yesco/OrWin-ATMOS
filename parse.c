@@ -576,10 +576,14 @@ typedef struct {
 // a rule (K) below the loop's. Loop k (\( .. \)) owns the pending jumps
 // brk_at[loop_brk[k]..nbrk[ (the rel byte of a 0?G): \- patches its
 // continues, \) its breaks. Alt entry saves nloop / nbrk (backtracking).
+// \~N \/N: of the loop N out (sql.bnf's or / not): brk_lvl, its loop;
+// an inner \) keeps them (moved down to its loop_brk). A \) with no \-:
+// its continues pending are the outer loop's
 #define MAX_LOOP 8
 #define MAX_BRK  16
 static uchar nloop, loop_brk[MAX_LOOP];
 static uchar nbrk, brk_cont[MAX_BRK];    // 1: continue, 0: break, 2: done
+static uchar brk_lvl[MAX_BRK];           // its loop (0: the outermost)
 static word  brk_at[MAX_BRK];
 
 // stack[0..sp-1] = suspended parents; cur = active state (by value).
@@ -1685,14 +1689,17 @@ static uchar *run_production(uchar *p) {
         break;
 
       // \/ break, \~ continue: forward jump placeholder, to the loop's
-      //   \) / \-
+      //   \) / \-. \/N \~N (1-7): the loop N out
       case HIBIT('/'):
       case HIBIT('~'):
-        if (!nloop) FAIL(e == HIBIT('/') ? "break outside a loop"
-                                         : "continue outside a loop");
+        b = p[1] >= '1' && p[1] <= '7' ? p[1] - '0' : 0;
+        if (b) adv = 2;
+        if (nloop <= b) FAIL(e == HIBIT('/') ? "break outside a loop"
+                                             : "continue outside a loop");
         if (nbrk == MAX_BRK) FAIL("too many break / continue");
         emit(0);
         brk_at[nbrk] = bin_ptr - 1;
+        brk_lvl[nbrk] = nloop - 1 - b;
         brk_cont[nbrk++] = e == HIBIT('~');
         break;
 
@@ -1701,14 +1708,29 @@ static uchar *run_production(uchar *p) {
       case HIBIT(')'):
         if (!nloop) FAIL("loop end without \\(");
         for (b = loop_brk[nloop - 1]; b < nbrk; b++) {
-          if (brk_cont[b] == 1 && e == HIBIT(')'))
-            FAIL("continue: the loop has no \\-");
+          if (brk_lvl[b] != nloop - 1) continue;      // an outer one's
+          // \) with continues pending (no \-): the outer loop's now
+          if (brk_cont[b] == 1 && e == HIBIT(')')) {
+            if (nloop < 2) FAIL("continue: the loop has no \\-");
+            brk_lvl[b]--;
+            continue;
+          }
           if (brk_cont[b] == (e == HIBIT('-'))) {
             patch_here(brk_at[b]);
             brk_cont[b] = 2;
           }
         }
-        if (e == HIBIT(')')) nbrk = loop_brk[--nloop];
+        if (e == HIBIT(')')) {
+          // the outer ones' (\~N \/N) pending: down to its loop_brk
+          w = loop_brk[--nloop];
+          for (b = w; b < nbrk; b++)
+            if (brk_lvl[b] < nloop && brk_cont[b] != 2) {
+              brk_at[w] = brk_at[b];
+              brk_lvl[w] = brk_lvl[b];
+              brk_cont[w++] = brk_cont[b];
+            }
+          nbrk = w;
+        }
         break;
 
       // \w: swap the two newest placeholders

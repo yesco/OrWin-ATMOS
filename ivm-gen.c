@@ -199,6 +199,7 @@ void slot_unmark(uchar s, uchar e) {
 }
 #endif
 word main_offset;
+static uchar main_fp;  // a synthesized main's frame (no main_vec)
 uchar main_vec;           // vector index of function "main", 0xff = none
 
 // The current func_entry being compiled
@@ -2578,6 +2579,13 @@ uchar *build_blob(int *out_len) {
 #ifndef __CC65__
     if (slots_show) slots_dump();
 #endif
+    // no main (a program body: sql.bnf, panda.bnf): _start's call
+    // writes the frame below (RET VAL PREV ACC) at its base: 4 cells of
+    // its own after the vars, not slot 0 (the vars, consts there)
+    if (main_vec == (uchar)0xff) {
+      main_fp = next_slot;
+      next_slot += 4;
+    }
     sum_slots = next_slot;
 
     // vars: -O closes the gaps (gen_pack), consts right after (no gap)
@@ -2590,6 +2598,7 @@ uchar *build_blob(int *out_len) {
     constidx = next_slot;
 #endif
     if (constidx + nn > CONST_TOP + 1) IVM_GEN_FAIL("constants collided with frames");
+    main_fp = map[main_fp];
     k = 0;
     // fill map and write words straight into the blob (no new_pool copy)
     h.con = (word)(p - body);
@@ -2703,7 +2712,7 @@ uchar *build_blob(int *out_len) {
     entry_vec = nvector;
     if (entry_vec < (uchar)MAX_VECTORS) {
       vectors[entry_vec] = main_offset;
-      frame_base[entry_vec] = 0;
+      frame_base[entry_vec] = main_fp;
     } else
       entry_vec = 0;
   }
