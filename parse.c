@@ -568,6 +568,7 @@ typedef struct {
   uchar npatch;       // pending forward jumps (\x pushes, \y pops)
   word patch[4];
   word mark;          // \m loop start (for \z)
+  uchar mark_pend;    // \`m: pending_func_entry then (code_cut)
   uchar loop_save;    // nloop, nbrk at alt entry (break / continue)
   uchar brk_save;
 } State;
@@ -2544,6 +2545,7 @@ static void code_mark(void) {
   uchar v, k = 0xff;
 
   cur.mark = bin_ptr;
+  cur.mark_pend = pending_func_entry;
   for (b = 0; b < held_len; b += HELD_HEAD + held_word(b + 2))
     if (held_word(b) >= cur.save_abs) break;
   if (b == held_len) return;
@@ -2573,21 +2575,27 @@ static void code_cut(void) {
   memcpy(held + h, bin + at, len);
   held_len = h + len;
 
-  // its vectors (not an open function's: its entry may be at the mark)
+  // its vectors (not an open function's: its entry may be at the mark;
+  // nor one whose entry was pending at the mark: its first code was in
+  // the cut, its code goes on at the mark. sql.bnf: a query's select)
   for (v = 0; v < nvector; v++)
-    if (vectors[v] >= at && vectors[v] < bin_ptr && !nest_open(v))
+    if (vectors[v] >= at && vectors[v] < bin_ptr && !nest_open(v) &&
+        !(v == cur.mark_pend && vectors[v] == at))
       vectors[v] = HELD + h + vectors[v] - at;
   bin_ptr = at;
   code_forget();
 }
 
-// \`i insert
-static void code_insert(void) {
-  word at = cur.mark, b, n, h, all = 0;
+// \`i insert, \`j (last): the newest block only (sql.bnf: a select's
+//   code, the prepared functions held stay held)
+static void code_insert(uchar last) {
+  word at = cur.mark, b, n, h, all = 0, from = 0;
   uchar v;
 
   if (!held_len) return;
   for (b = 0; b < held_len; b += HELD_HEAD + held_word(b + 2))
+    if (last) from = b;
+  for (b = from; b < held_len; b += HELD_HEAD + held_word(b + 2))
     all += held_word(b + 2);
   if (bin_ptr + all >= MAX_BIN_LEN - 1) FAIL("bytecode buffer overflow");
 
@@ -2599,7 +2607,7 @@ static void code_insert(void) {
   if (main_offset >= at) main_offset += all;
 
   // each block in, its vectors
-  for (b = 0; b < held_len; b += HELD_HEAD + n) {
+  for (b = from; b < held_len; b += HELD_HEAD + n) {
     n = held_word(b + 2);
     h = HELD + b + HELD_HEAD;
     memcpy(bin + at, held + b + HELD_HEAD, n);
@@ -2608,7 +2616,7 @@ static void code_insert(void) {
         vectors[v] = at + vectors[v] - h;
     at += n;
   }
-  held_len = 0;
+  held_len = from;
   code_forget();
 }
 
@@ -3629,9 +3637,10 @@ int run() {
   else if (c == HIBIT(':')) ok = init_start();
 
   // \`( \`): nest function, unnest function (l.bnf, see nest_enter)
-  // \`m \`c \`i: code mark, cut, insert (see code_mark)
+  // \`m \`c \`i: code mark, cut, insert (see code_mark); \`j: insert the
+  //   newest cut only
   // \`v \`w \`r: closure value, a name's, a region call (see clo_value)
-  else if (c == HIBIT('`') && a[1] && strchr("()mcivwr", a[1])) {
+  else if (c == HIBIT('`') && a[1] && strchr("()mcijvwr", a[1])) {
     if (a[1] == '(') ok = nest_enter();
     else if (a[1] == 'v') clo_value(cur.func_vec);
     else if (a[1] == 'w') ok = clo_name();
@@ -3639,7 +3648,7 @@ int run() {
     else if (a[1] == ')') nest_leave();
     else if (a[1] == 'm') code_mark();
     else if (a[1] == 'c') code_cut();
-    else code_insert();
+    else code_insert(a[1] == 'j');
     adv = 2;
   }
 

@@ -10,7 +10,8 @@
 #
 # DuckDB's syntax: the file, then t(cols) names its cols (no header
 # line). One query is a loop over the file's lines:
-#   - x 18 'file' before the loop: csv_read opens it (.gz: gzip -dc,
+#   - x 26 'file' before the loop: csv_open opens it (closes the one
+#     open first: a call again starts at line 1) (.gz: gzip -dc,
 #     '' or '-': stdin)
 #   - t(col, ...) reads a line with csv_read (x 18): one call a col
 #   - where: or, and, not, ( ). A false one skips the line (continue)
@@ -49,7 +50,7 @@
 #
 # The code of a query:
 #
-#         x 18 'file'           open (its EOL: dropped)
+#         x 26 'file'           open (its EOL: dropped)
 #   TOP:  x 18 c1               col 1
 #         EOF: break, EOL: continue (an empty line, the first call)
 #         x 18 ck               col k, its own block (\( \))
@@ -73,7 +74,23 @@
 #= --
 #= //
 
-P=$Q\o\<|
+P=\f:main\`m\o\{\r$M\}\z[Q]\`i
+
+# - Main: the statements, a function (its frame: the vars, after its 4
+#   cells). The prepared functions go in before it (\`i)
+#   prepare NAME(p, ..) as select ..: a function (nested, as l.bnf's
+#     defun: \`( \`), its code cut \`m \`c), its params \p: names in
+#     the query, as cols
+#   execute NAME(args) / NAME(args): a call (\v); args (Z) as C's: each
+#     staged (S\k), the last in ACC
+#   select ..: a query, in main
+M=prepare \`(\`m\f\{($R)\r as $Q\}\z[X]\`c\`)\o\<
+|execute \i($Z)[\v]$o\o\<
+|\i($Z)[\v]$o\o\<
+|$Q\o\<
+|
+R=\p, $R|\p|
+Z=$E,[S\k]\<|$E|
 
 # - A query: select, from (rule F)
 #   select's code is cut (\`m \`c) and put in after the where (rule n)
@@ -82,15 +99,16 @@ Q=select \`m$S\`c from $F$o
 # - From: a file (its loop, rule C), or int(from, to[, step]) i: i from
 #   .. to (both in, as DuckDB's generate_series), by step (1). One parse
 #   of the select (a failed alt would leave its strings)
-F=\s[x\x18\1] \`+ ([\(\m]$C[B\z\)]
-|int($k, $k$z) \`+[\l1S\4\(\m\l4>\2??G\/]$g[\l4+\3S\4B\z\)]
+F=\s[x\x1a\1] \`+ ([\(\m]$C[B\z\)]
+|int($v, $v$z) \`+[\l1S\4\(\m\l4>\2??G\/]$g[\l4+\3S\4B\z\)]
 
-# - int's step: 1 (doubled) if none
-z=, $k|\#0002
+# - int's step: 1 (doubled) if none. Its from, to, step: a const or
+#   a name (a param)
+z=, $v|\#0002
 
 # - where, select's code, the continue target: its own rule (\`m: its
 #   mark, not the loop's \m; a \`m in the alt of the \`c drops the cut)
-g=$W\`m\`i[\-]
+g=$W\`m\`j[\-]
 
 # optional ;
 o=;|
@@ -115,7 +133,7 @@ C=\`+\#0002\#ffff$y[x\x18\1S\1|\2=\3?G\x\l1=\3??G\/_\~\y\(]$n[Z\1]
 #   ) : drain to the EOL (\1 only a dummy arg), close the block, then
 #   where, select's code, the continue target
 n=, \`+\#0002\#ffff$y[x\x18\1S\1|\2=\3?G\xZ\1_\/\y]$n[Z\1]
-|)\#0002\#ffff[\mx\x18\1|\1=\2G\xB\z\y\)]$W\`m\`i[\-]
+|)\#0002\#ffff[\mx\x18\1|\1=\2G\xB\z\y\)]$W\`m\`j[\-]
 
 # - A col's type, optional (t(a text, b int)): not used here, the value
 #   says (odd: a string). DuckDB gets it (ptest)

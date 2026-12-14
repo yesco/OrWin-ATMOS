@@ -1152,16 +1152,15 @@ def short_line(csv_file, n):
         return True
 
 
-def duck_query(src):
-    """test t's .sql (src) for DuckDB, or None. Its from 'file' t(..) as
-    sql.bnf reads it: no header line, a col not in the line is 0
+def duck_select(text, src):
+    """one select (text, no ;) for DuckDB, or None. Its from 'file' t(..)
+    as sql.bnf reads it: no header line, a col not in the line is 0
     (coalesce), the cols past the last named ones read but not used"""
-    text = re.sub(r"(--|//)[^\n]*", "", open(src, encoding="latin-1").read())
     m = DUCK_INT.match(text)
     if m:
         sel, args, i, where = m.groups()
         q = "SELECT %s FROM generate_series(%s) t(%s)" % (sel, args, i)
-        return q + (" WHERE " + where if where else "") + ";\n"
+        return q + (" WHERE " + where if where else "")
     m = DUCK_RE.match(text)
     if not m:
         return None
@@ -1184,7 +1183,54 @@ def duck_query(src):
           if types else "", table))
     if where:
         q += " WHERE " + where
-    return q + ";\n"
+    return q
+
+
+# sql.bnf's statements: prepare NAME(p, ..) as select ..; execute NAME(..)
+# or NAME(..): a call
+DUCK_PREP = re.compile(r"^\s*prepare\s+(\w+)\s*\(([^)]*)\)\s*as\s+(.+)$",
+                       re.I | re.S)
+DUCK_CALL = re.compile(r"^\s*(?:execute\s+)?(\w+)\s*\((.*)\)\s*$", re.I | re.S)
+
+
+def unquoted(text, f):
+    """text with f applied to its parts outside '..' """
+    return "".join(x if i % 2 else f(x)
+                   for i, x in enumerate(re.split(r"('[^']*')", text)))
+
+
+def duck_query(src):
+    """test t's .sql (src) for DuckDB, or None. One select: as it is (its
+    timing: a PREPARE and EXECUTEs of it). More: each statement a line
+    of its own, a prepare's params $1 .."""
+    text = re.sub(r"(--|//)[^\n]*", "", open(src, encoding="latin-1").read())
+    stmts = [x for x in unquoted(text, lambda x: x.replace(";", "\0"))
+             .split("\0") if x.strip()]
+    if len(stmts) == 1:
+        q = duck_select(stmts[0], src)
+        return q and q + ";\n"
+    out_ = []
+    for st in stmts:
+        m = DUCK_PREP.match(st)
+        if m:
+            name, params, sel = m.groups()
+            q = duck_select(sel, src)
+            if q is None:
+                return None
+            for n, prm in enumerate(x.strip() for x in params.split(",")):
+                q = unquoted(q, lambda x: re.sub(r"\b%s\b" % prm,
+                                                 "$%d" % (n + 1), x))
+            out_.append("PREPARE %s AS %s;" % (name, q))
+            continue
+        m = DUCK_CALL.match(st)
+        if m and not st.lstrip().lower().startswith("select"):
+            out_.append("EXECUTE %s(%s);" % m.groups())
+            continue
+        q = duck_select(st, src)
+        if q is None:
+            return None
+        out_.append(q + ";")
+    return "\n".join(out_) + "\n"
 
 
 DUCK_TIMER = re.compile(r"^Run Time \(s\): real ([\d.]+)", re.M)
@@ -1199,23 +1245,38 @@ def duck_times(q):
     over all runs (the readings' rounding evens out), the first EXECUTE
     of a run not counted (cold). Not the process, its start. Or (None,
     None)"""
-    script = (".timer on\nPREPARE q AS %s" % q) + "EXECUTE q;\n" * DUCK_EXEC
+    # more statements (prepare / execute, duck_query's lines): the script
+    # once a run, its PREPAREs the prepare, the rest the execute
+    lines = q.splitlines()
+    many = len(lines) > 1
+    if many:
+        script = ".timer on\n" + q
+        kind = [x.startswith("PREPARE ") for x in lines]
+    else:
+        script = ((".timer on\nPREPARE q AS %s" % q) +
+                  "EXECUTE q;\n" * DUCK_EXEC)
     ps, es, runs, t0 = [], [], 0, time.time()
     while runs < DUCK_RUNS or time.time() - t0 < DUCK_S:
         r = subprocess.run(["duckdb", "-noheader", "-cmd", ".mode tabs"],
                            input=script,
                            capture_output=True, text=True)
         ts = [float(x) * 1e6 for x in DUCK_TIMER.findall(r.stdout + r.stderr)]
-        if r.returncode or len(ts) < 1 + DUCK_EXEC:
-            return None, None
-        ps.append(ts[-DUCK_EXEC - 1])
-        es += ts[-DUCK_EXEC + 1:]
+        if many:
+            if r.returncode or len(ts) != len(lines):
+                return None, None
+            ps.append(sum(t for t, k in zip(ts, kind) if k))
+            es.append(sum(t for t, k in zip(ts, kind) if not k))
+        else:
+            if r.returncode or len(ts) < 1 + DUCK_EXEC:
+                return None, None
+            ps.append(ts[-DUCK_EXEC - 1])
+            es += ts[-DUCK_EXEC + 1:]
         runs += 1
         if runs >= 200:
             break
     p, e = int(statistics.mean(ps)), int(statistics.mean(es))
     out.write("--- DUCK: prepare %d us, execute %d us (mean of %d runs x "
-              "%d)\n" % (p, e, runs, DUCK_EXEC - 1))
+              "%d)\n" % (p, e, runs, 1 if many else DUCK_EXEC - 1))
     return p, e
 
 
@@ -1227,7 +1288,8 @@ def duckdb(t, res):
     step(t, "duckdb")
     q = duck_query(t + ".sql")
     if q is None:
-        say("%%   duckdb: %s.sql: not a select .. from 'file' t(..) | int(..) i [where ..]" % t)
+        say("%%   duckdb: %s.sql: not select .. from 'file' t(..) | int(..) "
+            "i [where ..], prepare, execute" % t)
         return
     x, qf = t + ".duckdb", os.path.abspath(t + ".duck.sql")
     with open(qf, "w") as f:

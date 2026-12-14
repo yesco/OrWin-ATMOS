@@ -13,17 +13,11 @@
 # - order of predicates matter numbers first; = < > <= >= <>
 # - then strings: == < ... 
 
-# - make each query it's own function, use PREPARE and EXECUTE! (params)
+# - CREATE VIEW high_value_orders AS SELECT * FROM orders WHERE ..;
+#   FROM high_value_orders;  (a view: a prepare without params?)
 #
-#   1.  CREATE VIEW high_value_orders AS
-#       SELECT * FROM orders WHERE amount > 500;
-#       -- Run it by name:
-#       FROM high_value_orders;
-#
-#   2.  PREPARE get_orders AS
-#       SELECT * FROM orders WHERE customer_id = $1 AND amount > $2;
-#       -- Execute by name:
-#       EXECUTE get_orders(42, 500);
+# Done: prepare NAME(params) as select ..; execute NAME(args) / NAME(args)
+# (test-sql-prepare.sql): a function, called from main
 
 
 

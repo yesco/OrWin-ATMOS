@@ -29,17 +29,13 @@ TODO: optimizations
 - to several times retart targetting different parts! \`> \`<  ...
 - order of predicates matter numbers first; = < > <= >= <>
 - then strings: == < ... 
-- make each query it's own function, use PREPARE and EXECUTE! (params)
-
-  1.  CREATE VIEW high_value_orders AS
-      SELECT * FROM orders WHERE amount > 500;
-      -- Run it by name:
-      FROM high_value_orders;
-
-  2.  PREPARE get_orders AS
-      SELECT * FROM orders WHERE customer_id = $1 AND amount > $2;
-      -- Execute by name:
-      EXECUTE get_orders(42, 500);
+- CREATE VIEW high_value_orders AS SELECT * FROM orders WHERE ..;
+  FROM high_value_orders;  (a view: a prepare without params?)
+- Done: prepare NAME(params) as select ..; execute NAME(args) or
+  NAME(args): a function each, called from main. Each call opens its
+  file again (x 26 csv_open). See test-sql-prepare.sql: ptest gives
+  DuckDB the same as PREPARE / EXECUTE ($1 ..): its PREPARE ~100 ms
+  (it sniffs the .gz), ours 12 ms; run 330 ms vs 8.7 ms (arm-Or)
 - timiing --- see below
 
 

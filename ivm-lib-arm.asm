@@ -65,7 +65,7 @@
 	.global _opintern, _opprin1, _opreadline
 	.global _opclomake, _opcloin, _oprcin, _opcloout
 	.global _opstrchr, _opmemchr, _opstrcpy, _opstrncpy, _opwrite
-	.global _opcsvread, _opcsvprint
+	.global _opcsvread, _opcsvprint, _opcsvopen
 
 	.text
 	.align 2
@@ -618,6 +618,19 @@ _opwrite:
 	b.eq	\yes
 	.endm
 
+// _opcsvopen: x 26 (ivm.c csv_open): open X0 (as _opcsvread's first
+// call), the open one closed first (its fd: not stdin; its block kept):
+// a query run again, or the next one, starts at line 1
+_opcsvopen:
+	mrs	x9, tpidr_el0
+	cbz	x9, .Lcsv_open
+	mov	x12, x0				// the name
+	ldr	x0, [x9, #CS_FD]
+	cbz	x0, .Lcsv_reopen
+	mov	x8, #57				// SYS_close
+	svc	#0
+	b	.Lcsv_reopen
+
 _opcsvread:
 	mrs	x9, tpidr_el0
 	cbz	x9, .Lcsv_open
@@ -788,6 +801,12 @@ _opcsvread:
 	cmp	x0, x10
 	b.lo	.Lcsv_fail0			// no memory: EOF
 	msr	tpidr_el0, x9
+
+	// x12 the name, x9 the block (a new one: 0s)
+.Lcsv_reopen:
+	str	xzr, [x9, #CS_FD]		// stdin, till opened
+	strb	wzr, [x9, #CS_START]
+	strb	wzr, [x9, #CS_DONE]
 	mov	w11, #1
 	strb	w11, [x9, #CS_EOL]		// its first call: a line's start
 	add	x10, x9, #CS_BUFAT		// no data yet

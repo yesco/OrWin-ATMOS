@@ -406,10 +406,11 @@ uintptr_t ivm_write(uintptr_t b, uintptr_t n) {
 #define CSV_EOL (-3)
 
 FILE*  csv_file = NULL;
+uchar  csv_pipe;            // csv_file is gzip's (pclose)
 
 // the line's chars: csv_buff[1..csv_n], 0 after them. csv_buff is an
 // even address: a string's start (csv_start) is odd, its pointer too
-uchar *csv_buff;
+uchar *csv_buff, *csv_mem;  // csv_mem: the block (once, csv_open again)
 uchar csv_eol;
 int csv_n, csv_p, csv_to, csv_start;
 
@@ -444,12 +445,14 @@ uintptr_t csv_read(uintptr_t fname) {
   // setup: open it
   if (csv_buff == NULL) {
     csv_file = stdin;
+    csv_pipe = 0;
     if (f && *f && strcmp(f, "-")) {
       r = strlen(f);
       #ifndef __CC65__
       if (r > 3 && !strcmp(f + r - 3, ".gz") && r < CSV_CMD - 16) {
         sprintf(cmd, "gzip -dc '%s'", f);
         csv_file = popen(cmd, "r");
+        csv_pipe = 1;
       } else
       #endif
         csv_file = fopen(f, "r");
@@ -458,8 +461,9 @@ uintptr_t csv_read(uintptr_t fname) {
         return CSV_EOF;
       }
     }
-    csv_buff = CSV_ALLOC(CSV_LEN + 4);
-    if (CSV_VALUE(csv_buff) <= 1) { csv_buff = NULL; return CSV_EOF; }
+    if (!csv_mem) csv_mem = CSV_ALLOC(CSV_LEN + 4);
+    csv_buff = csv_mem;
+    if (CSV_VALUE(csv_buff) <= 1) { csv_buff = csv_mem = NULL; return CSV_EOF; }
     if (CSV_VALUE(csv_buff) & 1) ++csv_buff;
     csv_p = csv_n = 0;
     csv_eol = 2;
@@ -558,6 +562,19 @@ uintptr_t csv_read(uintptr_t fname) {
   return CSV_VALUE(csv_buff) + csv_start;
 }
 
+// csv_open - open fname (x 26: sql.bnf's from 'file', before the loop),
+//   as csv_read's first call, the open one closed first: a query run
+//   again (a prepared one, a call) or the next one starts at line 1
+uintptr_t csv_open(uintptr_t fname) {
+  if (csv_file && csv_file != stdin) {
+    if (csv_pipe) pclose(csv_file);
+    else          fclose(csv_file);
+  }
+  csv_file = NULL;
+  csv_buff = NULL;
+  return csv_read(fname);
+}
+
 // csv_print(_, v) - print a csv value (x 25: sql.bnf's select)
 //   _  unused (the x op wants a slot: any)
 //   v  even: a number (v >> 1), odd: a string
@@ -598,6 +615,7 @@ static const LibFn ivm_libv[] = {
 #ifdef CSV_READ
   { (void *)csv_read,  3, 0x03 },     // 24 csv_read(in, b, n): 
   { (void *)csv_print, 2, 0x00 },     // 25 csv_print(_, v)
+  { (void *)csv_open,  3, 0x03 },     // 26 csv_open(in, b, n): as 24
 #endif
 };
 #define IVM_NLIB (sizeof(ivm_libv) / sizeof(ivm_libv[0]))
