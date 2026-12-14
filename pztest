@@ -1,0 +1,1 @@
+cat ../simple6502js/65lisp/Play/sherlock-all.txt | time perl pagez.pl > a

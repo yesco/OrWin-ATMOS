@@ -201,6 +201,7 @@ sub rebuild_lookup {
         }
     }
 }
+
 sub format_c_str {
     my (@bytes) = @_;
     my $bs  = chr(92);
@@ -480,26 +481,53 @@ my @padded_dict = @dict_bytes;
 push @padded_dict, 0 while scalar(@padded_dict) < $MAX_DICT;
 print STDOUT pack("C*", 0x00, @padded_dict, @bigram_bytes, @encoded);
 
-my %tok_hits;
+my %direct_hits;
+my %total_dict_hits;
 for my $b (@encoded) {
-    $tok_hits{$b}++ if ($b >= 0x80 && $b < $ESC) || ($b >= 1 && $b <= $MAX_BIGRAMS);
+    if ($b >= 0x80 && $b < $ESC) {
+        $direct_hits{$b}++;
+        $total_dict_hits{$b}++;
+    } elsif ($b >= 1 && $b <= $MAX_BIGRAMS) {
+        $direct_hits{$b}++;
+        my $bi_off = ($b - 1) * 2;
+        for my $sub_tok ($bigram_bytes[$bi_off], $bigram_bytes[$bi_off + 1]) {
+            $total_dict_hits{$sub_tok}++ if $sub_tok >= 0x80 && $sub_tok < $ESC;
+        }
+    }
 }
 
 my $orig_b = scalar(@raw_bytes);
 my $tot_b  = $HDR_SIZE + scalar(@encoded);
-printf STDERR "Orig: %d B | Hdr: %d B | Payload: %d B (%.1f%%) | Total: %d B (%.1f%%)\n",
-    $orig_b, $HDR_SIZE,
-    scalar(@encoded), 100.0 * scalar(@encoded) / ($orig_b || 1),
-    $tot_b, 100.0 * $tot_b / ($orig_b || 1);
 
-print STDERR "--- Top Token-Pair Bigrams (0x01..0x1D, including dict+dict pairs!) ---\n";
+print STDERR "--- Used High-Bit Dictionary Offsets (0x80..0xFE, aligned suffixes) ---\n";
+for my $off (0 .. $#dict_bytes) {
+    my $tok = 0x80 | $off;
+    next unless $total_dict_hits{$tok};
+
+    my @exp;
+    expand_atom($tok, \@dict_bytes, \@exp);
+
+    my $indent = ' ' x ($off - ($word_start_for_off[$off] // $off));
+    my $dir_h  = $direct_hits{$tok} // 0;
+    my $tot_h  = $total_dict_hits{$tok} // 0;
+    printf STDERR qq{off=%3d (0x%02X) hits=%6d (dir=%6d) len=%2d : %s"%s"\n},
+        $off, $tok, $tot_h, $dir_h, scalar(@exp), $indent, format_c_str(@exp);
+}
+
+print STDERR "--- Top Token-Pair Bigrams (0x01..0x1D) ---\n";
 for my $idx (0 .. $#top_pair_keys) {
     my $slot = 1 + $idx;
-    next unless $tok_hits{$slot};
+    next unless $direct_hits{$slot};
     my ($a, $b) = split /,/, $top_pair_keys[$idx];
     my @exp;
     expand_atom($a, \@dict_bytes, \@exp);
     expand_atom($b, \@dict_bytes, \@exp);
     printf STDERR qq{slot=%2d (0x%02X) [0x%02X+0x%02X] hits=%6d len=%2d : "%s"\n},
-        $slot, $slot, $a, $b, $tok_hits{$slot}, scalar(@exp), format_c_str(@exp);
+        $slot, $slot, $a, $b, $direct_hits{$slot}, scalar(@exp), format_c_str(@exp);
 }
+
+printf STDERR "Orig: %d B | Hdr: %d B | Payload: %d B (%.1f%%) | Total: %d B (%.1f%%)\n",
+    $orig_b, $HDR_SIZE,
+    scalar(@encoded), 100.0 * scalar(@encoded) / ($orig_b || 1),
+    $tot_b, 100.0 * $tot_b / ($orig_b || 1);
+
