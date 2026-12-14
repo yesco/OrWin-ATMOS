@@ -43,6 +43,55 @@ TODO: optimizations
 - timiing --- see below
 
 
+# US vs DUCKDB (2026-12-14, aarch64, Termux)
+
+Run: ./ptest test-sql-big (and test-sql, test-sql-expr). Its duckdb
+line is DuckDB's own .timer: EXECUTE (mean, the first, cold, not
+counted), its [ms] the PREPARE. Not its process start (about 150 ms
+here: a fresh duckdb, select 1).
+
+    ./ptest NAME          arm-Or     duckdb EXECUTE
+    test-sql (4 lines)    507 us     12,083 us    24x
+    test-sql-expr          559 us     12,333 us    22x
+    test-sql-big (30k .gz) 4,617 us   81,833 us    18x
+
+## EXECUTE sniffs the csv each time
+
+Most of DuckDB's time is not its setup (PREPARE is not counted): a
+read_csv sniffs the file (dialect, types) on each EXECUTE, also when
+names / types are given. auto_detect = false, delim = ',' and
+columns = {..} turn it off:
+
+    test-sql-big EXECUTE  sniffs: ~80 ms   not: ~25 ms (.gz), ~20 ms (csv)
+    test-sql     EXECUTE  sniffs: ~12 ms   not: ~5 ms
+    test-sql-expr EXECUTE sniffs: ~12 ms   not: ~8 ms
+
+Against that we are 4-5x on the big one, ~10x on the small. The fair
+number: TODO ptest's duck_query (both, or the not sniffing one).
+
+## Build: their PREPARE vs our compile + JIT
+
+PREPARE (parse, bind, plan, optimize) also sniffs: it binds the
+read_csv, so it reads the file. Means of 5 (.timer):
+
+    PREPARE               sniffs     not
+    test-sql              18 ms      3 ms
+    test-sql-expr         22 ms      11 ms
+    test-sql-big          69 ms      3 ms
+
+Ours: parse-sql.x -O (sql.bnf -> .ivm) and jit-arm.x -Or (.ivm -> .x)
+are each under ~1 ms of work: CPU time (200 runs) minus an empty
+main's is inside the noise (+-1 ms). A process start here is 8-12 ms,
+so the ptest [ms] (pc-O0 ~50, ivm ~40: ./sql's bash and its deps
+check; arm ~10) are mostly that. Both, wall: ~26 ms (2 processes).
+
+So: our build is under DuckDB's PREPARE without its sniffing (3 ms),
+and far under it with (18-69 ms), and it does not read the data.
+What a DuckDB-like setup is: PREPARE once in a running process; ours
+is a process each. To compare like with like: time it in the process
+(parse.c has no timer yet: TODO a -t, us of parse+codegen, of JIT).
+
+
 # TIMING of DUCKDB
 
 To measure compilation phases, execution time, and plan/memory
