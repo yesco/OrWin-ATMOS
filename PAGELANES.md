@@ -1,3 +1,109 @@
+# PAGELANES / pagez notes
+
+Running log of pagez.pl experiments: what was tried, what it saved.
+Bench: ./pztest = sherlock-all.txt (3,544,339 B) through pagez.pl.
+Ratio = output / input, header (186 B) included.
+
+## Where pagez stands (2026-12-14)
+
+pagez.pl at 54.2%: byte-aligned tokens, 186 B header, tiny 6502
+decoder. Reference points on the same file:
+
+```
+method                                   size    ratio
+--------------------------------------   ------  -----
+order-2 entropy (theoretical floor)               34.0%
+order-1 entropy (theoretical floor)               43.0%
+bzip2 -9                                 935351  26.3%
+xz -9                                    986428  27.8%
+zstd -19                                 992571  28.0%
+gzip -9                                 1311216  36.9%
+lz4 -9                                  1500121  42.3%
+pagez.pl (186 B header, byte tokens)    1921745  54.2%
+order-0 entropy (ideal Huffman/arith)             54.9%
+7-bit packing                                     87.5%
+```
+
+- pagez beats ideal order-0 Huffman on the raw text, with whole
+  bytes and no bit decoding.
+- gzip/lz4 use 32-64 KB windows and bit decoding: not comparable.
+- small-dictionary 8-bit text schemes usually land at 55-65%.
+- input: 105 distinct bytes, 12 printable never used
+  (# $ + = @ \ ^ _ { | } ~), 13 more used < 50 times.
+
+## Experiments
+
+```
+date        experiment                              sherlock-all     300 KB slice     notes
+----------  --------------------------------------  ---------------  ---------------  --------------------------------
+2026-12-14  greedy dict + counted bigrams (d46a4fb) 1921745  54.2%   -                baseline
+2026-12-14  0x01..0x1D as more dict (Jonas)         worse            -                losing bigrams costs more
+2026-12-14  blind bigrams first (Jonas)             worse            -                breaks dict suffixes
+2026-12-14  optimal parse (DP), dict stage only     1921745  54.2%   -                0 gain: dict is suffix-closed,
+                                                                                      greedy is already optimal
+2026-12-14  DP on final stage (ca91375, default)    1920754  54.2%   165530  55.2%    -991 B; tokens + bigram strings
+2026-12-14  DP-aware bigrams, 64 KB sample          1913889  54.0%   -                -7856 B vs baseline; replaced
+                                                                                      by --squeeze
+2026-12-14  --squeeze: DP-aware bigrams, whole      not run yet      162314  54.1%    -3216 B vs default; +117 s
+            file, incremental trials (b9561ee)                                        (est. 20-25 min on full file)
+2026-12-14  --squeeze --swap                        not run yet      162237  54.1%    swap: -77 B more for +218 s
+```
+
+- incremental trial: a bigram change only matters where its string
+  occurs; redo the DP backwards from each match until the cost diff
+  is constant for 24 positions (longest bigram), then everything
+  left of that is shifted by the same diff. Exact, checked against
+  the final full DP.
+- --squeeze picks longer pairs (", and " "was " "e of ") that pair
+  counting misses; gain is not count (" in ": 53 uses, saves 90 B).
+
+## Payload byte stats (printed by pagez.pl since b9561ee)
+
+DP-aware bigram run, sherlock-all, payload 1,913,703 B:
+
+```
+payload byte stats                    bits/B   payload B   of payload   of orig
+-----------------------------------   ------   ---------   ----------   -------
+as is (1 byte = 1 token)               8.000     1913703       100%      54.0%
+order-0 entropy (ideal)                7.077     1692936      88.5%      47.8%
+real Huffman (code lengths 5..21)      7.112     1701172      88.9%      48.0%
+order-1 entropy (prev byte context)    4.920     1176843      61.5%      33.2%
+```
+
+- Huffman on top: ~6 points, but loses byte alignment, 6502 gets a
+  bit reader. Kept in mind, not planned.
+- 22 byte codes unused in the payload (41 on the 300 KB slice, 15 of
+  them dict offsets into the middle of words). NL occurs once: it is
+  nearly always absorbed by tokens and bigrams.
+
+## Next
+
+- a few more experiments in perl, then rewrite pagez in C (the DP
+  loops are per-byte perl, C should make --squeeze and --sample=all
+  minutes instead of tens of minutes).
+
+### Reclaim chars (the plan)
+
+All tables fit in 256 bytes, for the 6502:
+
+- 128 B dict data, tokens 0x80..0xFE; 0xFF stays ESC (it would
+  point at the last dict byte = one char, useless as a token, but
+  that byte still ends a word starting earlier)
+- 128 B pair table for codes 0x01..'@' (0x40): 64 slots, index =
+  code - 1, 2 bytes each
+- 0x00 stays as is
+- slot first byte 0: the code is just itself (literal char)
+- else: bigram, expand both bytes
+- slots go to the codes least frequent in the whole file, the rare
+  ones get ESC'd; stop when the next code's bigram no longer saves
+  more than ESC'ing that code costs
+- CR and NL need no special mapping any more: they are just codes in
+  the range, literal or reclaimed by frequency
+- codes above '@' stay literal: using them too would make a sparse
+  table, little gain on 6502
+
+--------------------
+
 -- dictionary first 127 bytes + bigrams after (include dict entries)
 
 54% on 3.2 MB of Sherlock Holmes with a 186-byte header already beats
