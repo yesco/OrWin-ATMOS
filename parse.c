@@ -569,6 +569,8 @@ typedef struct {
   word patch[4];
   word mark;          // \m loop start (for \z)
   uchar mark_pend;    // \`m: pending_func_entry then (code_cut)
+  word mark_out;      // \`m: the mark before it, \`c puts it back (a
+  uchar pend_out;     //   function's \`m \`c around a select's: sql.bnf in)
   uchar loop_save;    // nloop, nbrk at alt entry (break / continue)
   uchar brk_save;
 } State;
@@ -2544,6 +2546,8 @@ static void code_mark(void) {
   word b;
   uchar v, k = 0xff;
 
+  cur.mark_out = cur.mark;
+  cur.pend_out = cur.mark_pend;
   cur.mark = bin_ptr;
   cur.mark_pend = pending_func_entry;
   for (b = 0; b < held_len; b += HELD_HEAD + held_word(b + 2))
@@ -2584,6 +2588,10 @@ static void code_cut(void) {
       vectors[v] = HELD + h + vectors[v] - at;
   bin_ptr = at;
   code_forget();
+
+  // the mark around it back (one level)
+  cur.mark = cur.mark_out;
+  cur.mark_pend = cur.pend_out;
 }
 
 // does held block b have a function's entry? (one cut by \`c)

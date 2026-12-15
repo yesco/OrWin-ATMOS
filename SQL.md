@@ -78,7 +78,9 @@ TODO: a query's rows to something else than a print (2026-12-16)
 - Done (2026-12-16): exists (select ..), not exists: a nested static
   function (no args, it reads the outer names in place), called
   directly. test-sql-exists.sql: the primes to 30
-- subqueries: in (select ..), a scalar (select ..). Not dependent (no outer name): hoisted, once
+- Done (2026-12-16): x in (select e ..), not in: exists (.. and e =
+  x), the same function, x read in place. test-sql-in.sql
+- subqueries: a scalar (select ..). Not dependent (no outer name): hoisted, once
   before the loop (in: a set, the dynamic array). Dependent: run each
   row, its own function, best a static lexical one (an outer name: a
   slot of the function around it, as l.bnf's lambda; e f: cheap)

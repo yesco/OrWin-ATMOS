@@ -186,6 +186,7 @@ a=and $N\<|
 #   enclosing loop: false). ( or ): grouped, else a test
 N=not [\(]$N[_\~1\-\)]
 |exists (\`(\`m\f:\{\r$X\}\z\`c\`)[\v?G\~]
+|\`+ in (\#0001\`(\`m\f:\{\r select \`m$E[=\1?G\x\l2X\y]\`c$f)[0X]\}\z\`c\`)[\v?G\~]
 |($O)
 |$T
 
@@ -195,6 +196,11 @@ N=not [\(]$N[_\~1\-\)]
 #   it). The call: 1 at its first row, 0 if none
 # - The select: *, a name or a number, no code (exists only asks for a
 #   row). Its code: return 1, cut, the loop's \`j puts it in (rule g)
+# - x in (select e ..): exists (.. where .. and e = x). The same
+#   function, its select's code: e = x (x: the outer one's slot, read in
+#   place) returns 1, else the next row (not the ? G's ACC: -O0 its not). In one alt: \1
+#   and the select's $E both seen (\`m \`c nest one level: parse.c
+#   mark_out)
 X=select\#0001 $x\`m[\l1X]\`c$f)[0X]
 x=*|\`+|\d
 
