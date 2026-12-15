@@ -1,0 +1,140 @@
+CityMaxCapita_1: FastLanes-style column report (PageData/fastlane-report.py)
+65536 rows, 31 columns; sizes in bytes for the whole column, estimates
+fls = smallest of the FastLanes-like encodings (bit-packed), 6502 = byte aligned pick
+nulls: bitmap or position list, whichever is smaller (added to both picks)
+
+  # column               type              nulls       raw  fls pick            B  6502 pick           B  duckdb
+--- -------------------- ---------------- ------ ---------  ----------- ---------  ----------- ---------  --------------
+  0 City/Admin           varchar(12)           2    349222  rle               323  rle               323  Dictionary
+  1 City/State           varchar(39)       23966    585796  dict+pzbpe     110068  dict+pzbpe     125656  Dictionary+FSST
+  2 City                 varchar(49)       21554    442186  dict+pzbpe     105484  dict+pzbpe     121977  Dictionary+FSST
+  3 Created Date/Time    double                0    524288  for            352264  for            393224  ALPRD
+  4 Date Joined          decimal(15, 10)       0    524288  for            368648  for            393224  BitPacking
+  5 FF Ratio             decimal(6, 1)         0    524288  dict            86336  for+oaq         66403  BitPacking
+  6 Favorites            integer               0    262144  for            163844  for+oaq        126312  BitPacking
+  7 First Link in Tweet  varchar(620)      55959    468780  dict+pzbpe     239728  pzbpe          240690  FSST
+  8 Followers            integer               0    262144  dict           127608  for+oaq        121977  BitPacking
+  9 Following            integer               0    262144  dict           113804  for+oaq        123636  BitPacking
+ 10 Gender               varchar(1)            0    131072  dict                2  rle                 5  Dictionary
+ 11 Influencer?          smallint              0    262144  for              8196  for              8196  BitPacking
+ 12 Keyword              varchar(9)            0    449893  rle               623  rle               623  Dictionary
+ 13 LPF                  double                0    524288  dict           158800  dict           183376  ALP
+ 14 Language             varchar(18)           0    196959  rle               861  rle               861  Dictionary
+ 15 Lat                  decimal(10, 8)    34059    251816  for            138043  for            165585  BitPacking
+ 16 Listed Number        integer               1    262140  dict            84628  for+oaq         68134  BitPacking
+ 17 Long Domain          varchar(69)       55959    131225  dict+pzbpe      29739  dict+pzbpe      35724  FSST
+ 18 Long                 decimal(11, 8)    34059    251816  for            141978  for            165585  BitPacking
+ 19 Number of Records    smallint              0    262144  constant            4  rle                 6  Constant
+ 20 Region               varchar(9)         2533    577603  rle              2943  rle              2943  Dictionary
+ 21 Short Domain         varchar(63)       55959    120320  dict+pzbpe      26553  rle             33209  FSST
+ 22 State/Country        varchar(74)           2    945783  dict+pzbpe     146943  dict+pzbpe     171518  Dictionary
+ 23 State                varchar(2)         2533    189009  rle              6683  rle              6683  Dictionary
+ 24 Tweet Text           varchar(140)          0   5486278  pzbpe         3152050  pzbpe         3152050  FSST
+ 25 Tweets               integer               0    262144  for            163844  for+oaq        147424  BitPacking
+ 26 Twitter Client       varchar(32)           0   1214046  rle             13158  rle             13158  Dictionary
+ 27 User Bio             varchar(160)      10065   3795571  dict+pzbpe    1455146  dict+pzbpe    1455146  FSST
+ 28 User Loc             varchar(102)      25096    573431  dict+pzbpe     219282  dict+pzbpe     229392  Dictionary+FSST
+ 29 Username 1           varchar(20)           0    800810  dict+pzbpe     343561  dict+pzbpe     351753  FSST
+ 30 Username             varchar(17)           0    818062  dict+pzbpe     440917  dict+pzbpe     440917  FSST
+    total                                         21711834                8202061                8345710
+
+CSV file 24035167 B. Estimates: fls-like 8202061 B (34.1%), 6502 8345710 B (34.7%)
+Paper (table_2_raw_data.csv): FastLanes 8944872 B (34.3%), next 10345233 B (39.6%), base 26114962 B
+  (their base is their own raw size, not the CSV; the estimates skip per-vector
+  headers, and pzbpe is stronger than FSST on text: expect real files to be bigger)
+
+Per column detail (all candidate sizes, B):
+
+  0 City/Admin (varchar(12)): distinct 2, runs 18, avg len 5.3, 2 nulls
+      fls:  rle 65  dict 8203  dict+pzbpe 8237  pzbpe 65587
+      6502: rle 65  dict 8203  dict+pzbpe 8237  pzbpe 65587
+  1 City/State (varchar(39)): distinct 5292, runs 26266, avg len 14.1, 23966 nulls
+      fls:  dict+pzbpe 101876  dict 144990  rle 156236  pzbpe 231718
+      6502: dict+pzbpe 117464  rle 156236  dict 160578  pzbpe 231718
+  2 City (varchar(49)): distinct 4536, runs 27745, avg len 10.1, 21554 nulls
+      fls:  dict+pzbpe 97292  dict 121181  rle 132945  pzbpe 205477
+      6502: dict+pzbpe 113785  rle 132945  dict 137674  pzbpe 205477
+  3 Created Date/Time (double): distinct 65095, runs 65434, range 43 bits, x10^10
+      fls:  for 352264  delta 360459  dict 651832  rle 654340
+      6502: for 393224  for+oaq 589704  dict 651832  rle 654340
+  4 Date Joined (decimal(15, 10)): distinct 38644, runs 50697, range 45 bits, x10^10
+      fls:  for 368648  delta 376843  dict 440224  rle 506970
+      6502: for 393224  dict 440224  rle 506970  for+oaq 589824
+  5 FF Ratio (decimal(6, 1)): distinct 552, runs 51011, range 19 bits, x10^1
+      fls:  dict 86336  for 155656  delta 155662  rle 510110
+      6502: for+oaq 66403  dict 135488  for 196616  rle 510110
+  6 Favorites (integer): distinct 17585, runs 61123, range 20 bits
+      fls:  for 163844  delta 172038  dict 193220  rle 366738
+      6502: for+oaq 126312  for 196612  dict 201412  rle 366738
+  7 First Link in Tweet (varchar(620)): distinct 8873, runs 9120, avg len 48.9, 55959 nulls
+      fls:  dict+pzbpe 231536  pzbpe 232498  dict 452941  rle 463541
+      6502: pzbpe 232498  dict+pzbpe 233930  dict 455335  rle 463541
+  8 Followers (integer): distinct 5278, runs 61239, range 21 bits
+      fls:  dict 127608  for 172036  delta 180230  rle 367434
+      6502: for+oaq 121977  dict 152184  for 196612  rle 367434
+  9 Following (integer): distinct 3875, runs 59817, range 17 bits
+      fls:  dict 113804  for 139268  delta 147462  rle 358902
+      6502: for+oaq 123636  dict 146572  for 196612  rle 358902
+ 10 Gender (varchar(1)): distinct 1, runs 1, avg len 2.0
+      fls:  dict 2  rle 5  dict+pzbpe 36  pzbpe 16424
+      6502: rle 5  dict 8194  dict+pzbpe 8228  pzbpe 16424
+ 11 Influencer? (smallint): distinct 2, runs 5514, range 1 bits
+      fls:  for 8196  dict 8200  delta 16392  rle 33084
+      6502: for 8196  dict 8200  rle 33084  for+oaq 65540
+ 12 Keyword (varchar(9)): distinct 15, runs 173, avg len 6.9
+      fls:  rle 623  dict 32872  dict+pzbpe 32899  pzbpe 73809
+      6502: rle 623  dict 32872  dict+pzbpe 32899  pzbpe 73809
+ 13 LPF (double): distinct 6538, runs 43719, not int-like (raw double)
+      fls:  dict 158800  rle 437190
+      6502: dict 183376  rle 437190
+ 14 Language (varchar(18)): distinct 21, runs 261, avg len 3.0
+      fls:  rle 861  pzbpe 33008  dict 41038  dict+pzbpe 41066
+      6502: rle 861  pzbpe 33008  dict 65614  dict+pzbpe 65642
+ 15 Lat (decimal(10, 8)): distinct 29561, runs 30421, range 33 bits, x10^8, 34059 nulls
+      fls:  for 129851  delta 133789  dict 295508  rle 304210
+      6502: for 157393  for+oaq 268665  dict 299442  rle 304210
+ 16 Listed Number (integer): distinct 613, runs 19906, range 13 bits, 1 nulls
+      fls:  dict 84371  for 106499  delta 114693  rle 119436
+      6502: for+oaq 67877  rle 119436  for 131074  dict 133522
+ 17 Long Domain (varchar(69)): distinct 1086, runs 4056, avg len 13.7, 55959 nulls
+      fls:  dict+pzbpe 21547  rle 30320  pzbpe 30708  dict 31321
+      6502: dict+pzbpe 27532  rle 30320  pzbpe 30708  dict 37306
+ 18 Long (decimal(11, 8)): distinct 29649, runs 30439, range 34 bits, x10^8, 34059 nulls
+      fls:  for 133786  delta 137724  dict 296212  rle 304390
+      6502: for 157393  for+oaq 279593  dict 300146  rle 304390
+ 19 Number of Records (smallint): distinct 1, runs 1, range 0 bits
+      fls:  constant 4  dict 4  for 4  rle 6  delta 8
+      6502: rle 6  dict 8196  for 8196  for+oaq 65540
+ 20 Region (varchar(9)): distinct 5, runs 37, avg len 9.2, 2533 nulls
+      fls:  rle 154  dict 23670  dict+pzbpe 23695  pzbpe 102692
+      6502: rle 154  dict 31545  dict+pzbpe 31570  pzbpe 102692
+ 21 Short Domain (varchar(63)): distinct 969, runs 3967, avg len 12.6, 55959 nulls
+      fls:  dict+pzbpe 18361  rle 25017  dict 25088  pzbpe 26785
+      6502: rle 25017  dict+pzbpe 25543  pzbpe 26785  dict 32270
+ 22 State/Country (varchar(74)): distinct 5751, runs 31121, avg len 14.4, 2 nulls
+      fls:  dict+pzbpe 146685  rle 180253  dict 193383  pzbpe 357367
+      6502: dict+pzbpe 171260  rle 180253  dict 217958  pzbpe 357367
+ 23 State (varchar(2)): distinct 50, runs 1248, avg len 3.0, 2533 nulls
+      fls:  rle 3894  pzbpe 32157  dict 47403  dict+pzbpe 47418
+      6502: rle 3894  pzbpe 32157  dict 63153  dict+pzbpe 63168
+ 24 Tweet Text (varchar(140)): distinct 63896, runs 65318, avg len 83.7
+      fls:  pzbpe 3152050  dict+pzbpe 3244873  dict 5548460  rle 5613342
+      6502: pzbpe 3152050  dict+pzbpe 3244873  dict 5548460  rle 5613342
+ 25 Tweets (integer): distinct 29690, runs 64888, range 20 bits
+      fls:  for 163844  delta 172038  dict 241640  rle 389328
+      6502: for+oaq 147424  for 196612  dict 249832  rle 389328
+ 26 Twitter Client (varchar(32)): distinct 46, runs 4162, avg len 18.5
+      fls:  rle 13158  dict+pzbpe 49640  dict 49824  pzbpe 192483
+      6502: rle 13158  dict+pzbpe 66024  dict 66208  pzbpe 192483
+ 27 User Bio (varchar(160)): distinct 36745, runs 44562, avg len 68.4, 10065 nulls
+      fls:  dict+pzbpe 1446954  pzbpe 2262742  dict 2350628  rle 2373372
+      6502: dict+pzbpe 1446954  pzbpe 2262742  dict 2350628  rle 2373372
+ 28 User Loc (varchar(102)): distinct 14506, runs 29595, avg len 14.2, 25096 nulls
+      fls:  dict+pzbpe 211090  dict 295202  rle 313217  pzbpe 319776
+      6502: dict+pzbpe 221200  dict 305312  rle 313217  pzbpe 319776
+ 29 Username 1 (varchar(20)): distinct 28331, runs 51010, avg len 12.2
+      fls:  dict+pzbpe 343561  pzbpe 441316  dict 520533  rle 550683
+      6502: dict+pzbpe 351753  pzbpe 441316  dict 528725  rle 550683
+ 30 Username (varchar(17)): distinct 39056, runs 50837, avg len 12.5
+      fls:  dict+pzbpe 440917  pzbpe 519490  dict 618973  rle 640412
+      6502: dict+pzbpe 440917  pzbpe 519490  dict 618973  rle 640412

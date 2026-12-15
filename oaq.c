@@ -114,6 +114,14 @@
 #include <stdint.h>
 #include <assert.h>
 
+// Bytes are unsigned everywhere: plain char is signed on x86 and the
+// range tests (<= 0x80, < 0xf1) then break (-fsigned-char: ~all fail).
+#ifndef UCHAR
+  #define UCHAR
+  typedef unsigned char uchar;
+  typedef uint16_t word;
+#endif
+
 
 /*
 
@@ -749,12 +757,12 @@ union oaq_type {
   uint32_t      u;
   int32_t       l;
 
-  char          arr[4];
+  uchar         arr[4];
   struct b {
-    char first;
-    char second;
-    char third;
-    char fourth;
+    uchar first;
+    uchar second;
+    uchar third;
+    uchar fourth;
   } b;
 } oaq_val;
 
@@ -772,9 +780,9 @@ union oaq_type {
 // 2 bytes => 14.9 bits precision
 // 3 bytes => 16   bits precision
 //
-char* OAQ(char* s, uint16_t w) {
+uchar* OAQ(uchar* s, word w) {
   // -1 and 0x7f shifted up (wraparound 16bit)!
-  if ((uint16_t)(w+1) <= 0x80 ) { *s= w;   return s+1; }
+  if ((word)(w+1) <= 0x80 ) { *s= w;   return s+1; }
   // multi-byte enoding
   if ((w>>8) == 0xff) { *s= 0xfe; *++s= w; return s+1; }
   oaq_val.w= w;
@@ -790,16 +798,16 @@ char* OAQ(char* s, uint16_t w) {
   }
 }
 
-char* QAO(char* s, uint16_t *w) {
-  char c= *s++;
-  if ((char)(c+1) <= 0x80) { *w= (signed char)c; return s; }
+uchar* QAO(uchar* s, word *w) {
+  uchar c= *s++;
+  if ((uchar)(c+1) <= 0x80) { *w= (signed char)c; return s; }
   // multi-byte decoding
   if (c == 0xfe) { *w= 0xff00 | *s; return s+1; }
   if (c+1 < 0b11110001) {
     *w= ((~c? c ^ 0x80: c) << 8) | *s++;
     return s;
   } else {
-    char n= c - 0b11110000; // 0 ==> 2, we need 2,
+    uchar n= c - 0b11110000; // 0 ==> 2, we need 2,
     c= *s++;
     *w= (c << 8) | *s++;
     // gobble up rest of n bytes
@@ -812,17 +820,17 @@ char* QAO(char* s, uint16_t *w) {
 #ifdef OAQ_SIGNED
 
 // TODO: test
-char* SOAQ(char* s, int16_t i) {
+uchar* SOAQ(uchar* s, int16_t i) {
   // Add a prefix byte with the sign to get correct sort order!
   *s++= i<0? OAQ_NEG: OAQ_POS;
-  return OAQ(s, (uint16_t)i);
+  return OAQ(s, (word)i);
 }
 
 
 // TODO: test
-char* QAOS(char* s, int16_t *i) {
+uchar* QAOS(uchar* s, int16_t *i) {
   ++s; // skip sign!
-  return QAO(s, (uint16_t*)i);
+  return QAO(s, (word*)i);
 }
 
 #endif // OAQ_SIGNED
@@ -836,7 +844,7 @@ char* QAOS(char* s, int16_t *i) {
 // TODO: not use word "L" but u32 maybe
 // TODO: make encoder for u64! (or just use sizeof(long)-1 ???
 
-char* LOAQ(char* s, uint32_t l) {
+uchar* LOAQ(uchar* s, uint32_t l) {
   if (l <= 0xffff) return OAQ(s, l);
   // TODO: verify < 0, lol
   if ((int32_t)l < 0 && -(int32_t)l <= (int32_t)0x100) return OAQ(s, l);
@@ -881,12 +889,12 @@ char* LOAQ(char* s, uint32_t l) {
   }
 }
 
-char* QAOL(char* s, uint32_t *l) {
-  char c= *s++;
+uchar* QAOL(uchar* s, uint32_t *l) {
+  uchar c= *s++;
   //  if (c < 0x80) { *w= c; return s; }
   // hi-bit set
   l= 0;
-  if ((char)(c+1) < 0b11110001) return QAO(s, (uint16_t*)l);
+  if ((uchar)(c+1) < 0b11110001) return QAO(s, (word*)l);
   // generic loop, place higher bytes at destination
   { char n= 0;
     oaq_val.l= 0;
@@ -909,14 +917,14 @@ char* QAOL(char* s, uint32_t *l) {
 #ifdef OAQ_SIGNED
 
 // TODO: test
-char* SLOAQ(char* s, int32_t l) {
+uchar* SLOAQ(uchar* s, int32_t l) {
   *s++= l<0? OAQ_NEG: OAQ_POS;
   return LOAQ(s, (uint32_t)l);
 }
 
-char* QAOLS(char* s, int16_t *i) {
+uchar* QAOLS(uchar* s, int16_t *i) {
   ++s; // skip sign!
-  return QAOL(s, (uint16_t*)i);
+  return QAOL(s, (uint32_t*)i);
 }
 
 #endif // OAQ_SIGNED
@@ -937,10 +945,10 @@ char* QAOLS(char* s, int16_t *i) {
 
 #include <string.h>
 
-char* StrOAQ(char* p, const char* s, int len) {
-  char zeroes;
+uchar* StrOAQ(uchar* p, const uchar* s, int len) {
+  uchar zeroes;
 
-  if (len==-1) len= (int)strlen(s);
+  if (len==-1) len= (int)strlen((const char*)s);
   
   while (len--) {
     if ((*p++= *s++)) continue;
@@ -955,8 +963,8 @@ char* StrOAQ(char* p, const char* s, int len) {
   return p;
 }
 
-char* QAOStr(char* p, char** ps) {
-  char c, count= 1, * s = *ps;
+uchar* QAOStr(uchar* p, uchar** ps) {
+  uchar c, count= 1, * s = *ps;
   unsigned int len= 0;
 
   do {
@@ -999,37 +1007,44 @@ int main(int argc, char** argv) {
   // for(long i=-512; i<666666; i+= i<1024 || (i>65200 && i<65536+100)? 1: 1024) {
 
   // 16 BIT
-  char last[10]= {0};
+  // Every value must decode back (compared as 16-bit words), and the
+  // encodings must sort like the words they encode (unsigned).
+  uchar last[10]= {0};
+  long nval= 0, nfail= 0, nord= 0;
   //  for(long i=-512; i<32768; i+= (i<1024 || i>=29696)? 1: 1024) {
   for(long i=-512; i<65536; i+= (i<1024 || i>=29696)? 1: 1024) {
-    char s[10];
+    uchar s[10];
 
     memset(s, 0xff, sizeof(s));
-    //char* pe= LEB128(s, i);
-    //char* pe= BEL128(s, i);
-    char* pe= OAQ(s, i);
+    //uchar* pe= LEB128(s, i);
+    //uchar* pe= BEL128(s, i);
+    uchar* pe= OAQ(s, i);
 
-    uint32_t l;
-    int16_t w;
-    //w= 0; // TODO: remove
-    //char* pd= unLEB128(s, &w);
-    //char* pd= unBEL128(s, &w);
-    char* pd= QAO(s, (uint16_t*)&w);
+    word w;
+    //uchar* pd= unLEB128(s, &w);
+    //uchar* pd= unBEL128(s, &w);
+    uchar* pd= QAO(s, &w);
 
-    int r= memcmp(last, s, sizeof(last));
-    
+    int ok= w == (word)i && pd == pe;
+    // order: -1 (0xffff) is the biggest word, so -1 -> 0 wraps
+    int r= i == 0? -1: memcmp(last, s, sizeof(last));
+
     // TODO: signed
-    
-    printf("%9ld: %ld %ld %9ld === %s .... %s"
-	   , i, pe-s, pd-s, (long)w
-	   , w==i? "   OK     ": "---FAIL---"
+
+    ++nval;
+    nfail+= !ok;
+    nord+= r >= 0;
+    printf("%9ld: %ld %ld %9u === %s .... %s"
+	   , i, pe-s, pd-s, (unsigned)w
+	   , ok? "   OK     ": "---FAIL---"
 	   , r<0? " LESS THAN ": r==0? "---ERROR:eq---": "---ERROR:gt---"
 	   );
-    printf("\tEN: "); qputsn(s, pe-s, stdout); nl();
+    printf("\tEN: "); fputqsn((char*)s, pe-s, stdout); nl();
 
     memcpy(last, s, sizeof(last));
   }
-  return 0;
+  fprintf(stderr, "oaq: %ld values, %ld decode FAILs, %ld order ERRORs\n", nval, nfail, nord);
+  return nfail || nord;
 }
 
 #endif // MAIN

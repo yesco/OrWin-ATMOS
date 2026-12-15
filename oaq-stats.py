@@ -12,13 +12,15 @@ def check_oaq_size(filename):
             if not raw_bytes: break
             val = struct.unpack("<I", raw_bytes)[0]
             
-            # Apply your exact OAQ layout boundaries
-            if val <= 127:
-                total_bytes += 1  # OAQ-7
-            elif val <= 30719:
-                total_bytes += 2  # OAQ-15 (14.9-bit range)
+            # OAQ layout boundaries, as OAQ() in oaq.c encodes them
+            if val <= 127 or val == 0xFFFF:
+                total_bytes += 1  # OAQ-7, and -1 (0xff)
+            elif val <= 28671:
+                total_bytes += 2  # OAQ-15: hi <= 0x6f, first byte 0x80..0xef
+            elif 0xFF00 <= val <= 0xFFFE:
+                total_bytes += 2  # 0xfe xx: -256 .. -2
             elif val <= 65535:
-                total_bytes += 3  # OAQ-16 bit Escape Path
+                total_bytes += 3  # 0xf0 hi lo
             else:
                 total_bytes += 5  # OAQ-32 bit Escape Path
 

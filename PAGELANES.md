@@ -450,6 +450,233 @@ CMC          5 files    PageData/cmc-*.txt: string columns of
                         gen-columns.py, not checked in)
 ```
 
+## FastLanes
+
+Overview from the local artifacts (../fastlanes-vldb2025,
+../FastLanes_Data, ../fastlanes_compression.ratio.txt) and what I
+recall of the papers; (memory) = from recall, not checked against
+the source.
+
+### Layout: decoding 100+ billion integers/s (VLDB 2023, memory)
+
+- 1024-value vectors
+- values stored in an interleaved ("transposed") order, so a plain
+  scalar loop over a 1024-bit "virtual register" (e.g. 16 x 64-bit
+  lanes) auto-vectorizes for SSE, AVX2, AVX-512, NEON: no
+  intrinsics, the same file is fast on any SIMD width
+- delta normally is a serial chain; the transposed order splits it
+  into independent lanes, so delta decodes in parallel too
+- fused kernels, e.g. FFOR = unpack bits + add base in one pass
+
+### Integer encodings
+
+- bit-packing: each value in b bits
+- FOR / FFOR (frame of reference): subtract the vector minimum,
+  then bit-pack (150,240 with base 150,000 -> 240, 8 bits)
+- delta: differences of neighbours (sorted ids, timestamps), then
+  FFOR the deltas
+- dictionary: distinct values once + a small index per row
+- RLE: run values in a small dictionary, run boundaries as
+  positions (increasing, so delta + FFOR); decode expands runs to
+  an index vector, then a dictionary lookup: no branchy "repeat n"
+  (memory)
+- patches: outliers stored apart, so they don't widen the vector
+- constant / frequency: one value, or one dominant value + exceptions
+- cast: the narrowest int type that fits
+- ALP (floats, SIGMOD 2024, memory): decimals like 12.34 become ints
+  (x100), then FFOR + patches; ALP-RD for "real doubles"
+- FSST for strings (see above)
+
+### File format: expressions (VLDB 2025)
+
+Encodings are chained per column (DICT -> FFOR; the artifacts name
+e.g. EXP_DICT_I32_FFOR_U16), the chain picked by sampling. Some go
+across columns: Equality (= another column), One-to-One Map, Cross
+RLE.
+
+What each one is worth (paper_result/expression_analyze/
+expression_table.tex: file size / decode time gained by having it):
+
+```
+expression       file size   decode time
+Dictionary        +42.4%       +44.2%
+DELTA              +5.9%        -1.9%
+Equality           +4.7%        +2.7%
+ALP                +4.4%        -7.3%
+FSST               +3.9%        +3.8%
+Patch              +2.5%        -7.1%
+FFOR               +1.3%        +4.5%
+One-to-One Map     +1.2%        +9.5%
+FSST12             +0.8%        +2.6%
+Cast               +0.8%       +10.2%
+RLE                +0.7%        +6.7%
+CROSS RLE          +0.7%       +16.3%
+ALP RD             +0.6%        -2.3%
+Frequency          +0.1%        +2.1%
+Constant           +0.0%        +2.9%
+```
+
+- dictionary encoding is by far the biggest win (as on CMC, where
+  the value-dict ref beats every string method on low-cardinality
+  columns)
+
+Their ratios on our tables (../fastlanes_compression.ratio.txt,
+output as % of input):
+
+```
+table           FastLanes   BtrBlocks   DuckDB
+USCensus           5.2%        5.5%      13.0%
+CityMaxCapita     34.3%       39.6%      47.4%
+```
+
+### Granularity: who chooses what (memory)
+
+- the encoding chain: per column per row group (a big block of rows,
+  I recall 64 vectors x 1024 = 65,536), picked by trying candidate
+  chains on a sample of it (bench_sample_size measures that)
+- the parameters (bit width, FOR base, delta start): per 1024-value
+  vector, so a column that changes halfway still gets tight widths
+- not one choice per column for the whole file: data drifts
+
+For us: format per column per block (256 / 1024 rows), width and
+base per block; a type byte, a width byte, a base per block.
+
+### Patches without testing every value
+
+FastLanes / ALP (and PFOR before them): the main loop never tests:
+
+1. decode the whole block at the narrow width as if there were no
+   outliers; outlier slots hold a filler
+2. a short second pass: a list of (position, value) overwrites them,
+   a scatter loop, no branches in the hot path
+
+Cost ~1 B position + the value per exception (1 B is enough within
+a 256-row block). On a 6502:
+
+```
+patch:  ldy pos,x     ; row within the block
+        lda val,x
+        sta out,y     ; overwrite the filler
+        dex
+        bpl patch
+```
+
+Bitmap instead (a bit per value)? N/8 B per block whatever the count
+(32 B for 256 rows) vs 1 B per exception: the position list wins
+below 32 per 256 rows; above that the encoder should pick a wider
+width instead. A bitmap is the natural form for null / not-null:
+nulls are not outliers (USCensus is full of them).
+
+### 6502 bitpacking / vector ops
+
+Pack narrow columns several values per byte: 8 x 1 bit, 4 x 2 bits,
+2 x 4 bits (no odd widths: those cost shifts across bytes).
+
+Compare all fields of a byte with one value at once (SWAR):
+
+- 8 x 1: trivial, byte != 0 (or == 0xff)
+- 4 x 2, value v (0..3):
+
+```
+x = b ^ (v * 0x55)          ; a matching field becomes 00
+y = (x | x >> 1) & 0x55     ; one bit per field: 0 = that field matched
+match = (y != 0x55)
+```
+
+- 2 x 4: y = (x | x>>1 | x>>2 | x>>3) & 0x11, match = (y != 0x11)
+
+On the 6502 the shifts are the cost; a 256 B table per width removes
+them (~12 cycles per 4 values):
+
+```
+        lda packed,y
+        eor #pattern      ; v repeated in every field
+        tax
+        lda anyzero2,x    ; table: does any 2-bit field = 0?
+        bne match
+```
+
+- worth it where columns really are that narrow: USCensus is full of
+  2..8-value columns
+
+Tags (field ids for sparse, protobuf-like records with fixed field
+order), two options:
+
+- OAQ: 0..127 one byte, more as OAQ
+- Jonas: 0..239 one byte; 240..255 = 0xf0 | hi nibble + a low byte:
+  a 12-bit tag (up to 4095) in 2 bytes. 240 one-byte tags beat
+  OAQ's 128; maybe mix, or not.
+
+### CityMaxCapita column report
+
+PageData/CityMaxCapita_1.fastlane.txt (PageData/fastlane-report.py
+TABLEDIR OUT): not FastLanes itself (its library isn't cloned here,
+and I know of no FastLanes pretty printer). Per column: nulls,
+distinct, runs, range bits, DuckDB's choice, every candidate
+encoding's size, the FastLanes-like (bit-packed) and the 6502 (byte
+aligned) pick. CityMaxCapita has 31 columns (the 519 columns full of
+nulls are USCensus).
+
+- byte alignment costs little: est. 8.20 MB bit-packed vs 8.35 MB
+  byte aligned (34.1% / 34.7% of the 24.0 MB CSV). FastLanes' real
+  file: 8.94 MB (the estimates skip per-vector headers, and pzbpe is
+  stronger than FSST on text)
+- two text columns are over half of it: Tweet Text 3.15 MB, User Bio
+  1.46 MB; all int and double columns together ~1.9 MB
+- low-cardinality strings vanish with RLE (the table is grouped):
+  Keyword 623 B, Language 861 B, Twitter Client 13 KB (of 1.2 MB),
+  Region 8 KB; DuckDB uses Dictionary there
+- medium cardinality: dict, then pzbpe on the dict (City,
+  State/Country, Usernames): DuckDB's Dictionary+FSST setup
+- ints: FOR + OAQ (byte aligned) beats bit-packed FOR on Favorites,
+  Followers, FF Ratio: mostly small values, a few large ones
+- doubles / decimals (dates, Lat/Long, LPF) are the weak spot for
+  byte alignment: 393 KB vs 352 KB; ALP and odd widths matter there
+- nulls: First Link, the domains 85% null, Lat/Long 52%. The report
+  takes the cheaper of a bitmap (rows/8) and positions (1 B per null
+  + 1 B per 256-row block): City/Admin's 2 nulls cost ~260 B, not an
+  8 KB bitmap (its column 8257 -> 323 B)
+
+Null bitmap or positions: a bitmap costs 1 bit per row whatever the
+count; positions cost 1-2 B per null. Bitmap wins above 1 null per
+8 rows (1 B positions) or per 16 (2 B); below that, positions.
+
+DuckDB's dictionary vectorizes (all indices of a vector decoded
+together); we stay serial on the 6502, one value at a time. That's
+fine there, but it is why fixed-width indices matter for them.
+
+Ideas (Jonas):
+
+- intermingle narrow columns: pack several bit-packed columns of a
+  row into one byte (e.g. 4 x 2-bit columns). Equality filters on
+  any of them is one AND + compare: (b & mask) == (value << shift),
+  several columns at once. I know of no FastLanes doing this: its
+  vectors are per column; cross-column encodings (Equality,
+  One-to-One Map, Cross RLE) relate columns but don't interleave
+  their bits.
+- dictionary RLE: some dict codes mean "value, repeated n times",
+  with the count baked into the code (or a postfix count byte):
+  runs cost one code, no separate RLE stream
+- decimals in a fixed short format (e.g. 12.34, lat/long digits):
+  BCD, 2 digits per byte, no shifts beyond nibbles; values that
+  don't fit the mold go to a patch list (index + value). If math is
+  done on them, binary may win instead.
+
+### What carries over to pagez and the 6502
+
+- dictionary + narrow indices first: for low-cardinality columns
+  worth far more than any string trick; <= 1 B index per row
+- FOR / delta: one subtract / add per value, cheap on a 6502; odd
+  bit widths cost shifts, so byte or nibble widths are the 8-bit
+  compromise
+- patches and frequency: keep the common case narrow
+- the transposed SIMD layout doesn't apply (no SIMD), the "fuse the
+  steps into one pass" idea does
+
+To check in the FastLanes source (cloned by ../fastlanes-vldb2025 on
+setup): exact row-group size, whether every chain is chosen per row
+group.
+
 ## History: where pagez stood at the start (2026-12-14)
 
 SHERLOCK: pagez.pl at 54.2%: byte-aligned tokens, 186 B header,
