@@ -6571,7 +6571,8 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
       // tagged number adds even: +5 is no number's
       case 1: if (aj_safe && m == 5) m = 17;
               arm_em(m ? AR_ADDI | (unsigned)m << 10 : AR_SUBI | 1u << 10); break;
-      case 2: if (m) arm_em(AR_LSRI | (unsigned)m << 16); break;
+      // shr#: BLOB_SIGNED (aj_signed): asr (a signed image's >> n)
+      case 2: if (m) arm_em((aj_signed ? 0x9340FC00u : AR_LSRI) | (unsigned)m << 16); break;
       case 3: if (m) arm_em(AR_LSLI | (unsigned)((64 - m) & 63) << 16 |
                             (unsigned)(63 - m) << 10); break;
       case 4: case 5:                                  // nth# nthcdr#

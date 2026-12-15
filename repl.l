@@ -101,7 +101,7 @@
     (setq k (setcodes "(car) (cdr) (aref) (cons) (atom) (eq eql) (null not)
  (+) (-) (*) (/) (mod) (<) (>) (<=) (>=) (=) (/=) (numberp) (symbolp)
  (consp)" 30100))
-    (setcodes "(print) (princ prin1) (terpri nl) (putchar) (putz) (puts)
+    (setcodes "(>>) (<<) (print) (princ prin1) (terpri nl) (putchar) (putz) (puts)
  (putn) (putnl) (1+) (1-) (zerop) (cadr) (cddr) (caar) (rplaca) (rplacd)
  (length) (assoc) (member) (equal) (getchar) (exit)" k)))
 
@@ -114,6 +114,10 @@
   (cond ((symbolp x) (putz (symbol-name x)))
         ((numberp x) (putz x))
         (t (prin1 x))))
+
+; >> << by a count y (SAFE: l.bnf shifts by a constant only)
+(defun shr (x n) (dotimes (i n) (setq x (/ x 2))) x)
+(defun shl (x n) (dotimes (i n) (setq x (* x 2))) x)
 
 ; the primitive j (codes, - 30100) on x y
 (defun prim (j x y)
@@ -138,6 +142,8 @@
         ((zerop (decf j)) (numberp x))
         ((zerop (decf j)) (symbolp x))
         ((zerop (decf j)) (consp x))
+        ((zerop (decf j)) (shr x y))
+        ((zerop (decf j)) (shl x y))
         ((zerop (decf j)) (pr x) (nl) x)                ; print
         ((zerop (decf j)) (pr x) x)                     ; princ prin1
         ((zerop (decf j)) (nl) nil)                     ; terpri nl
@@ -194,6 +200,8 @@
        (setq l (cdr e))
        (when l (setq x (ev (car l) a)) (setq l (cdr l)))
        (when l (setq y (ev (car l) a)) (setq l (cdr l)))
+       ; (- x): 0 - x (one arg)
+       (when (and (= j 8) (null (cdr (cdr e)))) (setq y x) (setq x 0))
        (setq v (prim j x y))
        (while l
          (setq y (ev (car l) a))
