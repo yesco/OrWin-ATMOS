@@ -82,7 +82,15 @@ old=$(mktemp)
 git show :ptest-host.result > "$old"
 ./ptest-analyze -q ptest-host.out "$old" >&2
 st=$?
+# fewer tests than the .result (a build that failed: none): worse too
+nnew=$(grep -c '^=== ./ptest' ptest-host.out)
+nold=$(grep -c '^=== ./ptest' "$old")
 rm -f "$old"
+if [ "$nnew" -lt "$nold" ]; then
+  echo "pre-commit: ./ptest-host ran $nnew tests, the .result has $nold" \
+       "(its build: TMP/ptest-build.log)" >&2
+  st=1
+fi
 [ $st = 0 ] && exit 0
 
 cat >&2 <<M

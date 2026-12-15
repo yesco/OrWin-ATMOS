@@ -1821,7 +1821,7 @@ def main():
             "clang -DJIT -DHOSTSIM -DCSV_READ -O2 ivm.c -o jit-arm.x || exit 1; fi; "
             "if stale ivm-lib-arm.bin ivm-lib-arm.asm mklib; then "
             "./mklib arm; fi" if ARM else "")],
-        os.path.join(TMP, "ptest-build.log"))
+        os.path.join(TMP, "ptest-build.log"), limit=900)   # 4 -O3 builds: > 30 s
     # built: a test's own script (./sql ./pc) doesn't build again (deps'
     # stale), a source changed during the run or not (its time limit)
     os.environ["PTEST_BUILT"] = "1"
