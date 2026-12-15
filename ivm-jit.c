@@ -2102,6 +2102,28 @@ static word rule_ref(uchar n) {
   return REF(opprintstr);
 }
 
+// JSR lib routine n (LIB_...): the image needs it (lc_libtop)
+static void em_lib(uchar n) {
+  word a = rule_ref(n);
+  if (a > lc_libtop) lc_libtop = a;
+  ema(JSR, a);
+}
+
+// AX = -AX (two's complement; Y lost). The \ ops
+static void emit_neg_ax(void);
+
+// op (LDA LDX LDY CMP SBC EOR, abs) on mem[s]'s lo / hi: a const as #imm
+// (the image has no consts in mem[]): the \\ ops
+static void em_slot(uchar op, uchar s, uchar hi) {
+  if (is_const(s)) em2(immop(op), (uchar)(hi ? const_val(s) >> 8 : const_val(s)));
+  else emop2(op, hi ? slothi(s) : slotlo(s));
+}
+
+static void emit_neg_ax(void) {
+  em2(EORN, 0xFF); em(CLC); em2(ADCN, 1); em(TAY);
+  em(TXA); em2(EORN, 0xFF); em2(ADCN, 0); em(TAX); em(TYA);
+}
+
 // arm (HOSTSIM): its own rules (arm_rules) and templates (arm_tpl), the
 // same matcher and guards. The 6502 build: jit_rules only
 #ifdef HOSTSIM
@@ -3191,6 +3213,104 @@ static word ivm_jit1(const uchar *code, word code_len,
     }
 
     // * / % — helpers as in ivm-vm.asm (ACC op PAR); TODO: PARAX into zp_par
+    // \x: the extended ops (ivm.c's table), signed. Inline, on the lib's
+    // * / % (unsigned): the signs around them. AX the result
+    case '\\': {
+      uchar x = *p++, s = 0, sa[1];
+      word f, g;
+      if (strchr("<>}/%*xdm]", x)) s = PAR;
+      acc_need();
+      switch (x) {
+      case '-': case 'a':                       // AX = -AX (\a: if < 0)
+        f = 0;
+        if (x == 'a') { em2(CPXN, 0x80); f = emrel(BCC); }
+        emit_neg_ax();
+        if (f) empatch(f);
+        break;
+      case '<': case '>':                       // signed: N of a - b (V)
+        if (x == '<') {                         // ACC - mem
+          em_slot(CMP, s, 0); em(TXA); em_slot(SBC, s, 1);
+        } else {                                // mem - ACC
+          em2(STAZ, 0xFE); em2(STXZ, 0xFF);
+          em_slot(LDA, s, 0); em2(CMPZ, 0xFE);
+          em_slot(LDA, s, 1); em2(SBCZ, 0xFF);
+        }
+        em2(BVC, 2); em2(EORN, 0x80);           // N: less
+        em(ASLA); em2(LDAN, 0); em(TAX); em(ROLA);
+        acc_ax(); acc_x0 = 1;
+        break;
+      case '}': case ']':                       // >> mem[s] (its lo), sign
+        em2(STAZ, 0xFE); em2(STXZ, 0xFF);
+        em_slot(LDY, s, 0);
+        f = emrel(BEQ);
+        g = lc_at;
+        em2(LDAZ, 0xFF); em2(CMPN, 0x80);       // C: the sign
+        em2(RORZ, 0xFF); em2(RORZ, 0xFE);
+        em(DEY); em2(BNE, (uchar)(g - lc_at - 2));
+        empatch(f);
+        em2(LDAZ, 0xFE); em2(LDXZ, 0xFF);
+        if (x == ']') em2(ANDN, 0xFE);
+        acc_ax();
+        break;
+      case 'x':                                 // tagged: (AX >> 1) * mem
+        em2(STAZ, 0xFE); em(TXA); em2(CMPN, 0x80); em(RORA); em(TAX);
+        em2(RORZ, 0xFE); em2(LDAZ, 0xFE);
+        /* fall through */
+      case '*':
+        acc_ax();
+        sa[0] = s;
+        if (!jit_rule_k('*', '*', sa)) jit_rule_k(MULDIV, '*', sa);
+        break;
+      case '/': case 'd': case '%': case 'm':   // |AX| op |mem|, the sign
+        em2(STAZ, 0xFE); em2(STXZ, 0xFF);       // JT = ACC
+        em(TXA);
+        if (x == '/' || x == 'd') em_slot(EOR, s, 1);
+        em(PHA);                                // the result's sign: bit 7
+        em2(LDXZ, 0xFF); em2(CPXN, 0x80);       // JT = |JT|
+        f = emrel(BCC);
+        em(SEC); em2(LDAN, 0); em2(SBCZ, 0xFE); em2(STAZ, 0xFE);
+        em2(LDAN, 0); em2(SBCZ, 0xFF); em2(STAZ, 0xFF);
+        empatch(f);
+        em_slot(LDA, s, 0); em_slot(LDX, s, 1);   // AX = |mem|
+        em2(CPXN, 0x80);
+        f = emrel(BCC);
+        emit_neg_ax();
+        empatch(f);
+        em_lib(x == '/' || x == 'd' ? LIB_DIV : LIB_MOD);
+        em(TAY); em(PLA);                       // the sign back
+        f = emrel(BPL);
+        em(TYA); emit_neg_ax(); em(TAY);
+        empatch(f);
+        em(TYA);
+        if (x == 'd') { em(ASLA); em(TAY); em(TXA); em(ROLA); em(TAX); em(TYA); }
+        break;
+      case '.': {                               // tagged: number or string
+        em(TAY); em(LSRA);
+        f = emrel(BCS);                         // odd: a string
+        em(TYA); em(TAY); em(TXA); em2(CMPN, 0x80); em(RORA); em(TAX);
+        em(TYA); em(RORA);                      // AX >> 1, signed
+        em2(CPXN, 0x80);
+        g = emrel(BCC);                         // < 0: a - first
+        em2(STAZ, 0xFE); em2(STXZ, 0xFF);
+        em2(LDAN, '-'); em_lib(LIB_PUTCHAR);
+        em2(LDAZ, 0xFE); em2(LDXZ, 0xFF);
+        emit_neg_ax();
+        empatch(g);
+        em_lib(LIB_PUTNUM);
+        em(CLC);
+        g = emrel(BCC);                         // (always)
+        empatch(f);
+        em(TYA); em_lib(LIB_PUTS);
+        empatch(g);
+        acc_lost();
+        break;
+      }
+      default: lc_err = 1;
+      }
+      if (x != '*' && x != 'x' && x != '<' && x != '>' && x != '.') acc_ax();
+      break;
+    }
+
     case '*': case '/': case '%': {
       uchar s = PAR, sa[1];
       uchar n = is_const(s) ? log2w(const_val(s)) : 0xff;

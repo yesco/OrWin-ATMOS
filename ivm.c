@@ -272,7 +272,7 @@
 //      \] vv         tagged >>: ACC >> mem & ~1 (mem: the count, raw)
 //      \.            print tagged: even ACC >> 1, odd the string there
 //      \a            abs ACC        \- ACC = -ACC
-//    (6502 VMs, its JIT: TODO)
+//    (all: ivm.c's, ivm-vm.asm ivm-fixed.asm (C: opbsl), the JITs)
 //  ] - write index byte array "] bb ii" <= ACC
 //  ^ - xor "^vv"
 //  _ - _ oo == Unconditional jump forwaard (ELSE)
@@ -2253,6 +2253,31 @@ void opmul(void)    {              ivm_acc *= ivm_par; }
 void opdiv(void)    { if (ivm_par) ivm_acc /= ivm_par; }
 void opmod(void)    { if (ivm_par) ivm_acc %= ivm_par; }
 void opputnum(void) { printf("%u", (unsigned)ivm_acc); }
+
+// \x (ASM jsr _opbsl): ivm_op is x, ivm_par its slot's value (read even
+// when x has none). As op_bsl: signed, 16 bit. The bytes after the \
+// (1; 2: x has a slot)
+uchar opbsl(void) {
+  int16_t a = (int16_t)ivm_acc, b = (int16_t)ivm_par;
+  switch (ivm_op) {
+  case 'a': if (a < 0) ivm_acc = -a;  return 1;
+  case '-': ivm_acc = -a;             return 1;
+  case '.': if (a & 1) printf("%s", (char *)ivm_acc);
+            else       printf("%d", a >> 1);
+            return 1;
+  case '<': ivm_acc = a < b; break;
+  case '>': ivm_acc = a > b; break;
+  case '}': ivm_acc = a >> b; break;
+  case '/': if (b) ivm_acc = a / b; break;
+  case '%': if (b) ivm_acc = a % b; break;
+  case '*': ivm_acc = a * b; break;
+  case 'x': ivm_acc = (a >> 1) * b; break;
+  case 'd': if (b) ivm_acc = a / b << 1; break;
+  case 'm': if (b) ivm_acc = a % b; break;
+  case ']': ivm_acc = a >> b & ~1; break;
+  }
+  return 2;
+}
 #endif // !JIT
 #endif
 

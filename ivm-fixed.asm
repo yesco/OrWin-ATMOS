@@ -26,7 +26,7 @@ TRACE=0
 .importzp       _ivm_fptab, _ivm_callv, _ivm_pvec
 .import         _recurse_op, _recurse_pop
 
-.import         _opmul, _opdiv, _opmod, _opputnum
+.import         _opmul, _opdiv, _opmod, _opputnum, _opbsl
 .import         _putchar, _getchar
 .import         _ivm_zalloc, _ivm_free
 
@@ -698,6 +698,26 @@ op_wi:
         lda     tmp_hi
         sta     MEM_HI_BASE,x
         jmp     pnext
+
+;;; \x: the extended ops (ivm.c's table) in C (opbsl): _ivm_op = x,
+;;; _ivm_par = mem[the next byte] (unused when x has no slot). opbsl: A =
+;;; the bytes after the \ (1 / 2)
+op_bslash:
+        sty     savey               ; Y at x
+        lda     (_ivm_ipc),y
+        sta     _ivm_op
+        iny
+        lda     (_ivm_ipc),y        ; its slot
+        tax
+        lda     MEM_LO_BASE,x
+        sta     _ivm_par
+        lda     MEM_HI_BASE,x
+        sta     _ivm_par+1
+        jsr     _opbsl
+        clc
+        adc     savey
+        tay
+        jmp     jnext               ; (Y >= 128: folded)
 
 op_mul:
         lda     (_ivm_ipc),y
@@ -1718,7 +1738,6 @@ op_g:
 .endif
                 ; op_R, op_T: real impl below, before op_del
 op_W:
-op_bslash:
 op_h:
 op_k:
 op_o:

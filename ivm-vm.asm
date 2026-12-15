@@ -35,7 +35,7 @@ ALTCODE=1
 .importzp       _ivm_fptab, _ivm_callv, _ivm_pvec
 .import         _recurse_op, _recurse_pop
 
-.import         _opmul, _opdiv, _opmod, _opputnum
+.import         _opmul, _opdiv, _opmod, _opputnum, _opbsl
 .import         _putchar, _getchar
 ;.import         _malloc, _free
 .import         _ivm_zalloc, _ivm_free
@@ -2247,6 +2247,28 @@ op_del:
 .endif
 
 
+;;; \x: the extended ops (ivm.c's table) in C (opbsl): _ivm_op = x,
+;;; _ivm_par = mem[the next byte] (unused when x has no slot). opbsl: A =
+;;; the bytes after the \ (1 / 2). ALTCODE=1 (Y: the offset), else bad op
+.if ALTCODE=1
+op_bslash:
+        USEY                    ; savey: at x
+        lda     (_ivm_ipc),y
+        sta     _ivm_op
+        iny
+        lda     (_ivm_ipc),y    ; its slot
+        tay
+        lda     (_ivm_memlo),y
+        sta     _ivm_par
+        lda     (_ivm_memhi),y
+        sta     _ivm_par+1
+        jsr     _opbsl
+        clc
+        adc     savey
+        tay
+        jmp     xnext
+.endif
+
 ;;; PAR ops that need C (mul/div/mod) — PAR already in _ivm_par
 op_mul: PARAX
         sta     _ivm_par
@@ -2728,8 +2750,10 @@ op_V:                                   ;; (not done: ALTCODE=1 only)
 .endif
 op_W:
 
+.if ALTCODE=0
+op_bslash:                              ;; (ALTCODE=1 only)
+.endif
 
-op_bslash:
 ;;; TODO: single opcode save local
 op_h:
 
