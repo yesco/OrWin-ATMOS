@@ -72,3 +72,6 @@ ptest*.log
 *.sym
 *.cycles
 TMP
+
+# Claude Code: personal settings (TMP dirs allowed)
+.claude/settings.local.json
