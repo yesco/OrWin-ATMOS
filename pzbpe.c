@@ -15,7 +15,7 @@
 // An experiment next to pagez (not part of its parity).
 // Build: cc -O2 -o pzbpe.x pzbpe.c
 //
-// Usage: pzbpe.x [-l N] [-d N] FILE > FILE.pb   encode
+// Usage: pzbpe.x [-l N] [-d N] [-e W] FILE > FILE.pb   encode
 //        pzbpe.x FILE.pb > FILE                  decode (starts with 0x03)
 
 #include <stdio.h>
@@ -37,7 +37,14 @@ typedef unsigned char u8;
 #define MAXLEN   8
 #define MAXDEPTH 32
 
+// Steal weight, -e W: an ESC counts W bytes when deciding to steal a
+// char (1 = size only; more = fewer ESCs, decode stays on the fast
+// path, the output may grow a little). Default 2: SHERLOCK 74% fewer
+// ESCs for +0.12 points (W = 3 adds little more).
+#define ESCW     2.0
+
 static int maxlen = MAXLEN, maxdepth = MAXDEPTH;
+static double escw = ESCW;
 
 static long pf[256][256];
 
@@ -262,7 +269,7 @@ static void encode(const u8 *in, long n) {
                         && (steal < 0 || cnt[c] < cnt[steal])) steal = c;
             if (steal < 0) break;
             f = best_pair(steal, &a, &b);
-            gain = f - 2 - cnt[steal];
+            gain = (long)(f - 2 - escw * cnt[steal]);
             if (gain <= 0) break;
             for (i = 0; i < ns; i++)
                 if (s[i] == steal) s[i] = ESCSYM + steal;
@@ -314,8 +321,8 @@ static void encode(const u8 *in, long n) {
         }
     }
     fwrite(out, 1, size, stdout);
-    fprintf(stderr, "pairs %d (stolen %d), ESC %02X, maxlen %d maxdepth %d | Orig: %ld B | Hdr: %d B | Total: %ld B (%.1f%%) (%lds)\n",
-        npairs, nsteal, esc, maxlen, maxdepth, n, HDR + 2 * npairs, size, 100.0 * size / (n ? n : 1), (long)(time(0) - t0));
+    fprintf(stderr, "pairs %d (stolen %d), ESC %02X, maxlen %d maxdepth %d escw %g | Orig: %ld B | Hdr: %d B | Total: %ld B (%.1f%%) (%lds)\n",
+        npairs, nsteal, esc, maxlen, maxdepth, escw, n, HDR + 2 * npairs, size, 100.0 * size / (n ? n : 1), (long)(time(0) - t0));
 }
 
 
@@ -328,10 +335,11 @@ int main(int argc, char **argv) {
     for (i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "-l") && i + 1 < argc) maxlen = atoi(argv[++i]);
         else if (!strcmp(argv[i], "-d") && i + 1 < argc) maxdepth = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "-e") && i + 1 < argc) escw = atof(argv[++i]);
         else file = argv[i];
     }
     if (!file) {
-        fputs("usage: pzbpe.x [-l maxlen] [-d maxdepth] FILE > OUT  (0 = no limit; decodes when FILE starts with 0x03)\n", stderr);
+        fputs("usage: pzbpe.x [-l maxlen] [-d maxdepth] [-e escweight] FILE > OUT  (0 = no limit; decodes when FILE starts with 0x03)\n", stderr);
         return 1;
     }
     in = slurp(file, &n);

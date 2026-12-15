@@ -260,6 +260,46 @@ FSST top (saved B, symbol)           pzbpe top (saved B, string)
   17,759 ESCs for it: the longer strings save more
 - net: ~0.8 points (49.4% vs 50.2%)
 
+Escape weight (pzbpe -e W, default ESCW 2.0, was 1.0): an ESC counts W bytes when
+deciding to steal a char. SHERLOCK, decode = SHERLOCK x20, best of
+3, all round-trip:
+
+```
+   W    total B     ratio    stolen   escapes   decode x20 CPU
+-----   -------    ------    ------   -------   --------------
+    1   1754088    49.49%       61     17759        0.141 s
+  1.5   1756130    49.55%       55      8284        0.131 s
+    2   1758400    49.61%       52      4636        0.133 s
+    3   1760719    49.68%       50      2915        0.131 s
+    5   1762294    49.72%       49      2452        0.139 s
+   10   1769403    49.92%       45      1393        0.130 s
+ 1000   1829125    51.61%       17        21        0.136 s
+```
+
+- flat: W=3 has fsst's escape count (2,915 vs 2,745) for +0.19
+  points, still ahead of fsst (50.2%); W=2: a quarter of the ESCs
+  for +0.12 points
+- host decode doesn't notice: ESCs are ~1% of ~1.75 M codes
+- never stealing (W=1000, 17 free steals of chars already fully
+  merged away) is clearly worse: 51.6%
+
+W=1 vs W=2 on text and a real column (avg depth = nesting per
+output code weighted by use, literal = 0; all round-trip):
+
+```
+set            W   pairs  stolen  escapes  max depth  avg depth   total B    ratio
+------------   -   -----  ------  -------  ---------  ---------   -------   ------
+sherlock-all   1    211      61    17759        4       0.96     1754088   49.49%
+sherlock-all   2    202      52     4636        4       0.94     1758400   49.61%
+cmc-name       1    204      39     3317        5       0.79      440628   55.02%
+cmc-name       2    200      35     2036        5       0.78      441316   55.11%
+```
+
+- W=2: 4-9 fewer pairs (the marginal steals), ESCs -74% / -39%,
+  +0.12 / +0.09 points
+- depth unchanged: max 4-5 (the 8 B cap keeps it shallow), < 1
+  level per code on average: cheap token by token on the 6502
+
 Timings (pzbpe default: 8 B, depth < 32), real / user CPU s:
 
 ```
