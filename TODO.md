@@ -113,6 +113,23 @@ NEXT ---- numbers: unsigned / signed / tagged, the current setup (2026-12-16) --
     - \. of an unsigned image on arm: _opcsvprint is signed (no user)
     - consts: 16 bit, no negative one on arm (-3 is \- at run time)
 
+TODO ---- the Atmos: a csv file for sql (2026-12-16) ---
+
+    ivm-lib.asm's _opcsvread / _opcsvopen: sim65 reads the file (its
+    paravirt open / read), the Atmos has no files: EOF, no rows. A .sql
+    that reads one (from 'x.csv') DIFFERS on oric.
+
+    Pipe one in (or two: a join, lol):
+    - in the .tap: -tatmos -o puts the file(s) the query names after
+      the code, _opcsvopen finds one by its name, csvline reads from
+      memory, not _read
+    - from tape: CLOAD it as data (the ROM), before the query runs
+    - from disk: Sedoric / Microdisc, later
+    - stdin ("" or "-"): the keyboard, as getchar (a demo, typed rows)
+
+    Two files at once (a join): csv_read has one state (csvfd csvpg
+    csvp ..); a second needs its own, or a handle in x 24 / x 26's arg.
+
 NEXT ---- arm lib: _opputchar returns x1 with its top byte the char (2026-12-15) ---
 
     ivm-lib-arm.asm _opputchar / _opputc: stp x0, x1, [sp, #-32]!, then
