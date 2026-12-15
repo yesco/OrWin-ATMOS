@@ -27,8 +27,23 @@
 
 TODO: optimizations
 - to several times retart targetting different parts! \`> \`<  ...
-- order of predicates matter numbers first; = < > <= >= <>
-- then strings: == < ... 
+- a mini optimizer: the order of a where's tests (each and-group; or's
+  groups too). Ours tests in the written order, the first false one
+  skips the row: cheap and selective first wins. Order:
+    1. int = const (one cmp, the most selective)
+    2. the mathy ones (* / % then a compare: test-big-sql-heavy's)
+    3. int >, int <  (>= <=)
+    4. int <> (keeps most rows: last of the ints)
+    5. strings: = then < > (strcmp), then length() / functions
+  No side effects in a test: any order is the same result. A cost per
+  test (its ops), a guess of its selectivity (= small, <> big)
+- DuckDB (2026-12-15, ./duckdb 16M rows of range()): EXPLAIN keeps the
+  written order (LIKE '%7%' only becomes contains()); at run time the
+  order doesn't matter either: a costly test costs the same first or
+  last (= and math: 0.20 s; the string one alone 1.74 s; all three,
+  either order, 1.8 s): it works on whole vectors, the string test
+  runs on (about) every row. Ours would skip it after a false = :
+  the order is ours to win
 - CREATE VIEW high_value_orders AS SELECT * FROM orders WHERE ..;
   FROM high_value_orders;  (a view: a prepare without params?)
 - Done: prepare NAME(params) as select ..; execute NAME(args) or
@@ -126,8 +141,9 @@ EXECUTE heavy(4000). Same rows (1477; 64M: 5909). Its threads: 8.
 - \ op (ivm.c, ivm-jit.c's arm): \< vv \> vv signed compares (cmp,
   b.lt / b.gt: as the unsigned ones cost), \a abs, \- negate. sql.bnf
   compares numbers with them; abs(x), -x
-- arm (not -DIVM_UNSIGNED): } is asr, / % sdiv (no 2^k shortcuts):
-  a * b >> 1 of a negative, / % truncate as C's (= DuckDB's // %)
+- \} vv \/ vv \% vv: signed >> / % (arm: asrv, sdiv, msub; by 0 ACC
+  kept, as / %): a * b >> 1 of a negative, / % truncate as C's (=
+  DuckDB's // %). } / % stay unsigned: C's, Lisp's code as it was
 - consts are 16 bit (a later design): a negative one isn't made, -3
   is \- at run time (k takes no -; \- isn't folded)
 - the 16 bit VM: compares signed, prints unsigned (doubled, a word is

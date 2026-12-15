@@ -4886,14 +4886,7 @@ static void arm_b(uchar c) {
 #define AR_MUL   0x9B097C00u           // madd x0, x0, x9, xzr
 #define AR_LSL   0x9AC92000u           // lslv
 #define AR_LSR   0x9AC92400u           // lsrv
-#define AR_ASR   0x9AC92800u           // asrv
-// } / %: signed (the 64 bit word), sql.bnf's numbers (a * b >> 1 of a
-// negative). -DIVM_UNSIGNED: unsigned, as the 16 bit VM's
-#ifdef IVM_UNSIGNED
-  #define AR_SHR AR_LSR
-#else
-  #define AR_SHR AR_ASR
-#endif
+#define AR_ASR   0x9AC92800u           // asrv (\})
 #define AR_MVN   0xAA2003E0u           // mvn x0, x0
 #define AR_ADDI  0x91000000u           // add x0, x0, #imm12
 #define AR_SUBI  0xD1000000u           // sub x0, x0, #imm12
@@ -5423,15 +5416,7 @@ static word aj_libbeg;
 #define E_STXB  "\x20\x69\x2A\x38"              // strb wd, [n, m]
 #define E_UDIV  "\x00\x08\xC9\x9A"              // udiv d, n, m
 #define E_UDIVT "\x0A\x08\xC9\x9A"              // udiv d, n, m
-#define E_SDIV  "\x00\x0C\xC9\x9A"              // sdiv d, n, m
-#define E_SDIVT "\x0A\x0C\xC9\x9A"              // sdiv d, n, m
-#ifdef IVM_UNSIGNED
-  #define E_DIV  E_UDIV
-  #define E_DIVT E_UDIVT
-#else
-  #define E_DIV  E_SDIV                         // (see AR_SHR)
-  #define E_DIVT E_SDIVT
-#endif
+
 #define E_MSUB  "\x40\x81\x09\x9B"              // msub d, n, m, x0
 #define E_CBZ   "\x49\x00\x00\xB4"              // cbz d, +8
 // the same as fixed words (on x0)
@@ -5453,11 +5438,8 @@ static const JitRule arm_rules[] = {
 
   // by a const: / % * by 2^k, & with 2^m - 1, * by 2^s + 1: shifts,
   // an and, an add (not udiv mul). ACC the const: * slot (3 * x)
-#ifdef IVM_UNSIGNED
-  // (signed: a negative's / % 2^k aren't a shift / an and: sdiv)
   RULE('/', G_A_POW2, R_AX, _ASH "r" RX0 RACC),
   RULE('%', G_A_POW2N1, R_AX, _ASH "m" RX0 RACC),
-#endif
   RULE('*', G_A_POW2, R_AX, _ASH "l" RX0 RACC),
   RULE('*', G_A_M2S1, R_AX, _ASH "x" RX0 RACC),
   RULE('*', G_A_APOW2, R_AX, _ASH "L" RX0 RS1),
@@ -5523,10 +5505,10 @@ static const JitRule arm_rules[] = {
     _ALD RX0 "\1" _AE E_ADD RX0 RX0 RT2 _AST RX0 "\1"),
 
   // / %: by 0 keeps ACC (as the VM), so ACC in x0. msub does that for %
-  RULE('/', G_A_K1, R_NEED | R_AX, _AE E_DIV RX0 RX0 RS1),
-  RULE('/', 0, R_NEED | R_AX, _AE E_CBZ RS1 ANONE ANONE _AE E_DIV RX0 RX0 RPREV),
+  RULE('/', G_A_K1, R_NEED | R_AX, _AE E_UDIV RX0 RX0 RS1),
+  RULE('/', 0, R_NEED | R_AX, _AE E_CBZ RS1 ANONE ANONE _AE E_UDIV RX0 RX0 RPREV),
   RULE('%', 0, R_NEED | R_AX,
-    _AE E_DIVT RX10 RX0 RS1 _AE E_MSUB RX0 RX10 RPREV),
+    _AE E_UDIVT RX10 RX0 RS1 _AE E_MSUB RX0 RX10 RPREV),
 
   // byte slots: s keeps ACC, l reads the low byte
   RULE('s', 0, R_WRITE, _AE E_AND8 RX9 RACC ANONE _AST RX9 "\1"),
@@ -5581,7 +5563,7 @@ static const JitRule arm_rules[] = {
 static unsigned arm_alu(uchar op) {
   return op == '+' ? AR_ADD : op == '-' ? AR_SUB : op == '&' ? AR_AND :
          op == '|' ? AR_ORR : op == '^' ? AR_EOR : op == '*' ? AR_MUL :
-         op == '{' ? AR_LSL : op == '}' ? AR_SHR : AR_MVN;
+         op == '{' ? AR_LSL : op == '}' ? AR_LSR : AR_MVN;
 }
 
 // a spec: its register (loads what it needs), or for RK1 RK2 RO1 the
@@ -6178,8 +6160,25 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
 
     // \< vv \> vv: signed compares (the 64 bit word), as < > (unsigned):
     // a zero jump or G after: cmp, b.lt / b.gt; else cset lt / gt. \a:
-    // abs, cmp #0, cneg lt. \-: neg. No more than the unsigned ones cost
+    // abs, cmp #0, cneg lt. \-: neg. \} \/ \%: asrv, sdiv (by 0: ACC
+    // kept, as / %), msub. No more than the unsigned ones cost
     if (op == '\\') {
+      if (w == '}' || w == '/' || w == '%') {
+        uchar s = aj_code[i + 2];
+        unsigned m;
+        acc_need();                                     // ACC in x0
+        m = SRC(9, s);
+        if (w == '}') arm_em(RM(AR_ASR & ~(31u << 16), m));           // asrv x0, x0, m
+        else if (w == '/') {
+          arm_em(0xB4000040u | m);                                    // cbz m, +8
+          arm_em(0x9AC00C00u | m << 16);                              // sdiv x0, x0, m
+        } else {
+          arm_em(0x9AC00C0Au | m << 16);                              // sdiv x10, x0, m
+          arm_em(0x9B008140u | m << 16);                              // msub x0, x10, m, x0
+        }
+        acc_ax();
+        continue;
+      }
       if (w == '-') {
         r = arm_acc();
         arm_em(0xCB0003E0u | r << 16);                        // neg x0, r

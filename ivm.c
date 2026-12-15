@@ -94,8 +94,8 @@
 // BYTE CODES OVERVIEW
 // ====================
 // 0-31                 - fast var load (load typically 4x more common th store)
-// \ x                  - extended: \< vv \> vv signed compares, \a abs,
-//                        \- negate (sql.bnf; not folded at compile time)
+// \ x                  - extended, signed: \< vv \> vv compares, \} vv \/ vv
+//                        \% vv, \a abs, \- negate (sql.bnf; not folded)
 // 12345678             - local vars 1-7, 8 ist last var (AX)
 //
 // ? cdefgh             - FREEE (lisp?)
@@ -2916,7 +2916,8 @@ ZL(op_U,   'U')  zp.acc = zp.mem[zp.ipc[0]] + zp.mem[zp.ipc[1]];
 ZL(op_lt,  '<')  zp.acc = zp.acc < PAR;  goto pnext;
 
 // \ x: extended ops, signed (the word as 16 bit): \< vv \> vv compare,
-// \a abs, \- negate (sql.bnf; arm: ivm-jit.c). Not folded at compile
+// \} vv \/ vv \% vv (>> / %: } / % are unsigned), \a abs, \- negate
+// (sql.bnf; arm: ivm-jit.c). Not folded at compile
 // time (a const is 16 bit: arm would load a negative one zero extended)
 ZL(op_bsl, '\\')
   if (*zp.ipc == 'a') {
@@ -2927,8 +2928,16 @@ ZL(op_bsl, '\\')
     zp.acc = -zp.acc;
     goto pnext;
   }
-  zp.acc = *zp.ipc == '<' ? (int16_t)zp.acc < (int16_t)zp.mem[zp.ipc[1]]
-                          : (int16_t)zp.acc > (int16_t)zp.mem[zp.ipc[1]];
+  {
+    int16_t a = (int16_t)zp.acc, b = (int16_t)zp.mem[zp.ipc[1]];
+    switch (*zp.ipc) {
+    case '<': zp.acc = a < b; break;
+    case '>': zp.acc = a > b; break;
+    case '}': zp.acc = (ivmvar)(a >> b); break;
+    case '/': if (b) zp.acc = (ivmvar)(a / b); break;   // by 0: ACC kept
+    case '%': if (b) zp.acc = (ivmvar)(a % b); break;   //   (as / %)
+    }
+  }
   zp.ipc += 2;
   goto xnext;
 ZL(op_eq,  '=')  zp.acc = zp.acc == PAR; goto pnext;
