@@ -151,7 +151,13 @@
 ;;;     _ivmlib_spzp zplo    2  var: for ivm.c
 ;;;     _ivmlib_libv        22  var: the x / y routines' table
 ;;;     _ivmlib_xlisp       49  (_opintern _opprin1 _opreadline)  IVM_VM
+;;;                             IVM_ASM: 55 (bs_print)
 ;;;       _ivmlib_xid xarg   3  var: its arguments
+;;;     _opvmmul            9  (_opmul)                          IVM_ASM
+;;;     _opvmdiv            9  (_opdiv)                          IVM_ASM
+;;;     _opvmmod            9  (_opmod)                          IVM_ASM
+;;;     _opbsl            332  (_opmul _opdiv _opmod _ivmlib_xlisp) IVM_ASM
+;;;     bs_print           47  (_opputs _opputchar _opputnum)    IVM_ASM
 ;;;
 ;;; --- STARTUP ---  48 B code (Atmos 44)
 ;;;     _ivmlib_init         9  (_opmemset _ivmlib_zpclr*)
@@ -191,10 +197,10 @@
 ;;;   Atmos:
 ;;;     _opputnum           51  (_opputchar _opputs_read)
 ;;;
-;;; --- CUT 3 ---  114 B code
+;;; --- CUT 3 ---  140 B code
 ;;;     _opmul              44  ()
 ;;;     _opmod               2  (_opdiv*)
-;;;     _opdiv              68  ()
+;;;     _opdiv              94  ()
 ;;;
 ;;; --- CUT 4 ---  4 B vars, 562 B code
 ;;;     _opmalloc           74  (_opmemset)
@@ -286,11 +292,17 @@
 .export _ivmlib_bssp, _ivmlib_bssr
 
 ;;; Linked into the cc65 VMs (ivm ivm-asm ivm-fix: --asm-define IVM_VM):
-;;; the asm ones have their own, ivm.c's C ones (ACC / PAR in zero page)
+;;; ivm.c's putnum (C). The asm VMs (also --asm-define IVM_ASM): their
+;;; * / % and \ ops here, on ACC / PAR in zero page (_opvm*, _opbsl)
 .ifndef IVM_VM
 .export _opmul, _opdiv, _opmod, _opputnum
 .else
 .export _ivmlib_xlisp, _ivmlib_xid, _ivmlib_xarg
+.ifdef IVM_ASM
+.export _opvmmul, _opvmdiv, _opvmmod, _opbsl
+.importzp _ivm_acc, _ivm_par, _ivm_op
+.import _ivm_signed
+.endif
 .endif
 .export _opputchar, _opgetchar, _opputs, _opprintstr
 .export _opmalloc, _opfree, _oppagealloc, _oppagenew, _opcons
@@ -475,10 +487,288 @@ xl_go:  ldy     _ivmlib_xid
 :       dey
         bne     :+
         jmp     _opprin1
+.ifdef IVM_ASM
+:       dey
+        beq     :+
+        jmp     bs_print                ;; 3: \. (_opbsl)
+.endif
 :       jmp     _opreadline
 
 _ivmlib_xid:     .byte 0
 _ivmlib_xarg:    .word 0
+
+
+;;; The asm VMs' arithmetic: ivm-vm.asm ivm-fixed.asm, on the lib's
+;;; _opmul _opdiv _opmod (as the JIT). Was C in ivm.c.
+;;;
+;;;   _ivm_acc  ACC: the first operand, the result
+;;;   _ivm_par  PAR: the second
+;;;
+;;; IVM_ASM only: not in the C VM (no _ivm_acc there), not in images.
+.ifdef IVM_ASM
+
+;;; ACC *= PAR
+_opvmmul:
+        jsr     bs_jtax
+        jsr     _opmul
+        jmp     bs_acc
+
+;;; ACC /= PAR, unsigned (by 0: ACC kept)
+_opvmdiv:
+        jsr     bs_jtax
+        jsr     _opdiv
+        jmp     bs_acc
+
+;;; ACC %= PAR, unsigned (by 0: ACC kept)
+_opvmmod:
+        jsr     bs_jtax
+        jsr     _opmod
+        jmp     bs_acc
+
+
+;;; \x: the extended ops (ivm.c's op_bsl, the source of truth).
+;;; The asm VMs jsr here with the x read.
+;;;
+;;;   _ivm_op   x
+;;;   _ivm_par  mem[the byte after x] (read even when x has none)
+;;;
+;;; Returns:
+;;;   A  the bytes after the \: 1 (\a \- \.), 2 (x has a slot)
+;;;
+;;; Signed, 16 bit: \< \> \} \/ \% \*. The tagged \x \d \m \] \. as
+;;; ivm_signed (BLOB_SIGNED) says. / % by 0: ACC kept.
+;;;
+;;; / % d m signed: the lib's unsigned ones on |ACC| |PAR|, the sign
+;;; after (as the JIT's code, ivm-jit.c '\\').
+_opbsl:
+        lda     _ivm_op
+        cmp     #'a'
+        beq     bs_abs
+        cmp     #'-'
+        beq     bs_neg
+        cmp     #'.'
+        beq     bs_dot
+        cmp     #'x'
+        beq     bs_x
+        cmp     #'*'
+        beq     bs_mul
+        cmp     #'<'
+        beq     bs_lt
+        cmp     #'>'
+        beq     bs_gt
+        cmp     #'}'
+        beq     :+
+        cmp     #']'
+        bne     bs_div
+:       jmp     bs_shr
+
+        ;; \a: ACC = |ACC|
+bs_abs: lda     _ivm_acc+1
+        bpl     bs_1
+
+        ;; \-: ACC = -ACC
+bs_neg: lda     _ivm_acc
+        ldx     _ivm_acc+1
+        jsr     bs_negax
+        sta     _ivm_acc
+        stx     _ivm_acc+1
+bs_1:   lda     #1
+        rts
+
+        ;; \.: print it, CSP kept (by xlisp: its id 3, bs_print)
+bs_dot: lda     #3
+        sta     _ivmlib_xid
+        lda     _ivm_acc
+        ldx     _ivm_acc+1
+        jsr     _ivmlib_xlisp
+        jmp     bs_1
+
+        ;; \x: ACC >> 1 (signed: asr), then *
+bs_x:   jsr     bs_sign
+        ror     _ivm_acc+1
+        ror     _ivm_acc
+        ;; \*: ACC * PAR (the low 16 bits: signed or not, the same)
+bs_mul: jsr     bs_jtax
+        jsr     _opmul
+        jmp     bs_acc
+
+        ;; \<: ACC < PAR, \>: PAR < ACC, signed (N of a - b, V)
+bs_lt:  lda     _ivm_acc
+        cmp     _ivm_par
+        lda     _ivm_acc+1
+        sbc     _ivm_par+1
+        jmp     bs_less
+bs_gt:  lda     _ivm_par
+        cmp     _ivm_acc
+        lda     _ivm_par+1
+        sbc     _ivm_acc+1
+bs_less:
+        bvc     :+
+        eor     #$80
+:       asl     a                       ;; C: less
+        lda     #0
+        tax
+        rol     a
+        jmp     bs_acc
+
+        ;; \/ \% \d \m: by 0: ACC kept
+bs_div: lda     _ivm_par
+        ora     _ivm_par+1
+        beq     bs_2
+        lda     _ivm_signed
+        bne     @sgn
+        lda     _ivm_op                 ;; unsigned \d \m: the lib's own
+        cmp     #'d'
+        beq     @udiv
+        cmp     #'m'
+        bne     @sgn
+        jsr     bs_jtax
+        jsr     _opmod
+        jmp     bs_acc
+@udiv:  jsr     bs_jtax
+        jsr     _opdiv
+        jmp     @tagd
+
+        ;; the result's sign (bit 7): / d ACC's ^ PAR's, % m ACC's
+@sgn:   lda     _ivm_acc+1
+        ldx     _ivm_op
+        cpx     #'/'
+        beq     @eor
+        cpx     #'d'
+        bne     @push
+@eor:   eor     _ivm_par+1
+@push:  pha
+
+        ;; JT = |ACC|, AX = |PAR|
+        lda     _ivm_acc
+        ldx     _ivm_acc+1
+        bpl     :+
+        jsr     bs_negax
+:       sta     JT
+        stx     JT+1
+        lda     _ivm_par
+        ldx     _ivm_par+1
+        bpl     :+
+        jsr     bs_negax
+:       ldy     _ivm_op
+        cpy     #'/'
+        beq     @div
+        cpy     #'d'
+        beq     @div
+        jsr     _opmod
+        jmp     @back
+@div:   jsr     _opdiv
+
+        ;; the sign back
+@back:  tay
+        pla
+        bpl     :+
+        tya
+        jsr     bs_negax
+        tay
+:       tya
+@tagd:  ldy     _ivm_op                 ;; \d: the result << 1
+        cpy     #'d'
+        bne     bs_acc
+        asl     a
+        tay
+        txa
+        rol     a
+        tax
+        tya
+        ;; ACC = AX
+bs_acc: sta     _ivm_acc
+        stx     _ivm_acc+1
+bs_2:   lda     #2
+        rts
+
+        ;; \}: ACC >> PAR signed, \]: tagged (ivm_signed), the tag
+        ;; bit 0 cleared. PAR's low byte: the count. A: the op
+bs_shr: ldy     _ivm_par
+        beq     @tag
+        cmp     #'}'
+        beq     @asr
+        lda     _ivm_signed
+        bne     @asr
+@lsr:   lsr     _ivm_acc+1
+        ror     _ivm_acc
+        dey
+        bne     @lsr
+        beq     @tag
+@asr:   lda     _ivm_acc+1
+@al:    cmp     #$80                    ;; C: the sign
+        ror     a
+        ror     _ivm_acc
+        dey
+        bne     @al
+        sta     _ivm_acc+1
+@tag:   lda     _ivm_op
+        cmp     #']'
+        bne     bs_2
+        lda     _ivm_acc
+        and     #$FE
+        sta     _ivm_acc
+        jmp     bs_2
+
+        ;; JT = ACC, AX = PAR
+bs_jtax:
+        lda     _ivm_acc
+        sta     JT
+        lda     _ivm_acc+1
+        sta     JT+1
+        lda     _ivm_par
+        ldx     _ivm_par+1
+        rts
+
+        ;; AX = -AX
+bs_negax:
+        eor     #$FF
+        clc
+        adc     #1
+        pha
+        txa
+        eor     #$FF
+        adc     #0
+        tax
+        pla
+        rts
+
+        ;; C: ACC's sign if ivm_signed, else 0 (\x's shift right's top bit)
+bs_sign:
+        clc
+        lda     _ivm_signed
+        beq     :+
+        lda     _ivm_acc+1
+        cmp     #$80
+:       rts
+
+;;; \. (xlisp's id 3): print AX tagged, CSP kept by xlisp.
+;;;   even  a number: AX >> 1 (ivm_signed: signed)
+;;;   odd   a string, there
+bs_print:
+        sta     JT
+        stx     JT+1
+        lsr     a
+        bcc     :+
+        lda     JT
+        jmp     _opputs
+:       lda     _ivm_signed
+        beq     @u
+        txa
+        bpl     @u
+        lda     #'-'
+        jsr     _opputchar
+        lda     JT
+        ldx     JT+1
+        jsr     bs_negax
+        sta     JT
+        stx     JT+1
+@u:     lsr     JT+1
+        ror     JT
+        lda     JT
+        ldx     JT+1
+        jmp     _opputnum
+.endif
 .endif
 
 
@@ -1222,18 +1512,22 @@ _opmul:
 ;;; _opmod + _opdiv: JT / AX,  JT % AX - one routine!
 ;;; 
 ;;; Result: 
+;;;  AX  : quotient (opdiv), remainder (opmod)
 ;;;  JT  : quotient
 ;;;  ptr1: remainder
 ;;; 
-;;; ???  AX = 0: AX = JT (unchanged, as the VM).
+;;; AX = 0: AX = JT (unchanged, as the VM).
+;;;
+;;; The remainder: A its low byte, ptr1+1 its high. A divisor over
+;;; $7FFF can shift it to 17 bits (C after the rol): then it's always
+;;; >= the divisor (@big). A divisor under 256: A alone (@l8).
 
-;;;   70 B; /0: 37 c, else 16 rounds: up to 1045 c
+;;;   /0: 37 c, else 16 rounds: ~ 35-50 c a round
 _opmod:
 ;;; 2 B
         sec                            ; remainder
         .byte   $24                    ; BIT zp: skips the CLC
 _opdiv:
-;;; 68 B
         clc                            ; quotient (skipped for _opmod)
         ror     tmp3                   ; bit 7: 1 = opmod
 
@@ -1243,37 +1537,61 @@ _opdiv:
         beq     @ja                    ; /0
 
         lda     #0
-        sta     ptr1
         sta     ptr1+1
 
-        ldx     #16
+        ldy     #16
+        ldx     ptr2+1
+        bne     @l
+
+        ;; divisor < 256: the remainder fits in A (C: its 9th bit)
+@l8:    asl     JT
+        rol     JT+1
+        rol     a
+        bcs     @s8
+        cmp     ptr2
+        bcc     @n8
+@s8:    sbc     ptr2                   ; C=1
+        inc     JT
+@n8:    dey
+        bne     @l8
+        .assert >* = >@l8, warning, "_opdiv: its byte loop crosses a page (+1 c a turn)"
+        beq     @end
+
 @l:     asl     JT
         rol     JT+1
-        rol     ptr1
+        rol     a
         rol     ptr1+1
-        php                            ; C: 17th remainder bit
-        lda     ptr1
-        sec
-        sbc     ptr2
-        tay
+        tax
+        bcs     @big                   ; 17 bits: subtract
+        cmp     ptr2
         lda     ptr1+1
         sbc     ptr2+1
-        bcs     @take                  ; rem >= divisor
-        plp
-        bcc     @next                  ; rem < divisor (no 17th bit)
-        php                            ; 17th bit: must subtract
-@take:  plp
-        sta     ptr1+1
-        sty     ptr1
+        bcc     @next                  ; rem < divisor
+@sub:   sta     ptr1+1                 ; rem -= divisor (C=1: no borrow)
+        txa
+        sbc     ptr2
+        tax
         inc     JT                     ; quotient bit
-@next:  dex
+@next:  txa
+        dey
         bne     @l
         .assert >* = >@l, warning, "_opdiv: its loop crosses a page (+1 c a turn)"
+
+@end:   sta     ptr1
         bit     tmp3
         bpl     @ja                    ; opdiv: quotient
-        lda     ptr1                   ; opmod: remainder
-        ldx     ptr1+1
+        ldx     ptr1+1                 ; opmod: remainder (A: its low)
         rts
+
+        ;; the high byte's borrow goes into the 17th bit: lo again C=1.
+        ;; Here, not last: the routine must end in an rts (mklib: else
+        ;; it falls into the next unit, _opmalloc)
+@big:   cmp     ptr2
+        lda     ptr1+1
+        sbc     ptr2+1
+        sec
+        bcs     @sub
+
 @ja:    lda     JT
         ldx     JT+1
         rts

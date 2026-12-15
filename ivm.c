@@ -273,7 +273,7 @@
 //      \] vv         tagged >>: ACC >> mem & ~1 (mem: the count, raw)
 //      \.            print tagged: even ACC >> 1, odd the string there
 //      \a            abs ACC        \- ACC = -ACC
-//    (all: ivm.c's, ivm-vm.asm ivm-fixed.asm (C: opbsl), the JITs)
+//    (all: ivm.c's, ivm-vm.asm ivm-fixed.asm (ivm-lib.asm: _opbsl), the JITs)
 //  ] - write index byte array "] bb ii" <= ACC
 //  ^ - xor "^vv"
 //  _ - _ oo == Unconditional jump forwaard (ELSE)
@@ -337,7 +337,7 @@
 #include "ivm-blob.c"
 
 // BLOB_SIGNED (the running image's): the tagged \ ops signed (op_bsl,
-// opbsl), else unsigned
+// ivm-lib.asm's _opbsl), else unsigned
 uchar ivm_signed;
 
 
@@ -2273,7 +2273,7 @@ ivmvar ivm_acc;
 uchar  ivm_op;
 uchar *ivm_memlo;
 uchar *ivm_memhi;
-ivmvar ivm_par;   // ASM stores PAR here before opmul/opdiv/opmod
+ivmvar ivm_par;   // ASM stores PAR here before _opvmmul _opbsl ...
 uchar *ivm_fptab; // frame_base[v]
 word  *ivm_callv; // call vectors (abs on cc65 after relocate)
 uchar  ivm_pvec;  // the proxy vector (T uses it; see h.pvec). A plain
@@ -2283,39 +2283,9 @@ uchar  ivm_pvec;  // the proxy vector (T uses it; see h.pvec). A plain
 #pragma bss-name (pop)
 #endif
 
-#ifndef JIT // JIT: these come from ivm-lib.asm
-// C helpers — ASM jsr _opmul etc; ACC/PAR already in ZP
-void opmul(void)    {              ivm_acc *= ivm_par; }
-void opdiv(void)    { if (ivm_par) ivm_acc /= ivm_par; }
-void opmod(void)    { if (ivm_par) ivm_acc %= ivm_par; }
+#ifndef JIT // JIT: from ivm-lib.asm. Its * / % and \ ops: the asm VMs' too
+// (_opvmmul _opvmdiv _opvmmod _opbsl)
 void opputnum(void) { printf("%u", (unsigned)ivm_acc); }
-
-// \x (ASM jsr _opbsl): ivm_op is x, ivm_par its slot's value (read even
-// when x has none). As op_bsl: signed, 16 bit. The bytes after the \
-// (1; 2: x has a slot)
-uchar opbsl(void) {
-  int16_t a = (int16_t)ivm_acc, b = (int16_t)ivm_par;
-  switch (ivm_op) {
-  case 'a': if (a < 0) ivm_acc = -a;  return 1;
-  case '-': ivm_acc = -a;             return 1;
-  case '.': if (a & 1)          printf("%s", (char *)ivm_acc);
-            else if (ivm_signed) printf("%d", a >> 1);
-            else                 printf("%u", (unsigned)(ivm_acc >> 1));
-            return 1;
-  case '<': ivm_acc = a < b; break;
-  case '>': ivm_acc = a > b; break;
-  case '}': ivm_acc = a >> b; break;
-  case '/': if (b) ivm_acc = a / b; break;
-  case '%': if (b) ivm_acc = a % b; break;
-  case '*': ivm_acc = a * b; break;
-  // tagged: signed as BLOB_SIGNED says
-  case 'x': ivm_acc = ivm_signed ? (a >> 1) * b : (ivm_acc >> 1) * ivm_par; break;
-  case 'd': if (b) ivm_acc = ivm_signed ? a / b << 1 : ivm_acc / ivm_par << 1; break;
-  case 'm': if (b) ivm_acc = ivm_signed ? a % b : ivm_acc % ivm_par; break;
-  case ']': ivm_acc = (ivm_signed ? a >> b : ivm_acc >> b) & ~1; break;
-  }
-  return 2;
-}
 #endif // !JIT
 #endif
 

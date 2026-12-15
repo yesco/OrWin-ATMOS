@@ -4,9 +4,10 @@ name=$1
 case "${name##*/}" in ?*.*) name="${name%.*}";; esac  # PROG, PROG.c, PROG.ivm all ok
 
 # ivm-lib.asm: intern prin1 readline (x 38..40); IVM_VM: in a VM (cc65's
-# zero page, not its mul div mod putnum: ivm.c's)
+# zero page, not its putnum: ivm.c's). IVM_ASM: an asm VM's * / % and \
+# ops (_opvmmul _opvmdiv _opvmmod _opbsl)
 if stale ivm-asm.sim $IVM_SRC ivm-vm.asm ivm-lisp.asm ivm-lib.asm ivm-asm; then
-  cl65 -DIVMASM -DCSV_READ -Oirs -C sim6502.cfg -t sim6502 -vm -m ivm-asm.map -o ivm-asm.sim --asm-define CSV_READ ivm-vm.asm ivm.c --asm-define IVM_VM ivm-lib.asm || exit 1
+  cl65 -DIVMASM -DCSV_READ -Oirs -C sim6502.cfg -t sim6502 -vm -m ivm-asm.map -o ivm-asm.sim --asm-define CSV_READ ivm-vm.asm ivm.c --asm-define IVM_VM --asm-define IVM_ASM ivm-lib.asm || exit 1
 fi
 #cl65 -DNOIVM -DIVMASM -Oirs -C sim6502.cfg -t sim6502 -o ivm-asm-noivm.sim ivm.c || exit 1
 

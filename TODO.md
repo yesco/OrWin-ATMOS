@@ -2201,7 +2201,12 @@ To see which fits best, tell me:
    - our _opdiv / _opmod: always 16 rounds (up to 1,045 c). oscar64's
      __divmod: an 8-bit fast path (dividend < 256: 4 loops of 2 bits),
      the values here are all < 256. Fix ideas, by payoff:
-     - an 8-bit fast path in _opdiv / _opmod
+     - done (2026-12-16): a divisor < 256 loop (the remainder in A),
+       no php / plp a round (the 17th bit: a branch). 68 -> 94 B;
+       test-io-printnum-in-c zsim -42%. Still 16 rounds: a dividend
+       < 256 (oscar64's) could skip 8
+     - TODO: a smaller 16 bit divide (Jonas has one < 50 B, quotient
+       and remainder): size vs these cycles
      - % k then / k of the same value (a peephole in the JIT or -O):
        one call, the lib already computes both (quotient in JT,
        remainder in ptr1)

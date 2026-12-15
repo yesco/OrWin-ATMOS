@@ -30,7 +30,7 @@ TRACE=0
 .importzp       _ivm_fptab, _ivm_callv, _ivm_pvec
 .import         _recurse_op, _recurse_pop
 
-.import         _opmul, _opdiv, _opmod, _opputnum, _opbsl
+.import         _opvmmul, _opvmdiv, _opvmmod, _opputnum, _opbsl
 .import         _putchar, _getchar
 .import         _ivm_zalloc, _ivm_free
 
@@ -704,8 +704,8 @@ op_wi:
         sta     MEM_HI_BASE,x
         jmp     pnext
 
-;;; \x: the extended ops (ivm.c's table) in C (opbsl): _ivm_op = x,
-;;; _ivm_par = mem[the next byte] (unused when x has no slot). opbsl: A =
+;;; \x: the extended ops (ivm.c's table) in ivm-lib.asm (_opbsl): _ivm_op = x,
+;;; _ivm_par = mem[the next byte] (unused when x has no slot). _opbsl: A =
 ;;; the bytes after the \ (1 / 2)
 op_bslash:
         sty     savey               ; Y at x
@@ -732,7 +732,7 @@ op_mul:
         sta     _ivm_par
         lda     MEM_HI_BASE,x
         sta     _ivm_par+1
-        jsr     _opmul
+        jsr     _opvmmul
         jmp     pnext
 
 op_div:
@@ -743,7 +743,7 @@ op_div:
         sta     _ivm_par
         lda     MEM_HI_BASE,x
         sta     _ivm_par+1
-        jsr     _opdiv
+        jsr     _opvmdiv
         jmp     pnext
 
 op_mod:
@@ -754,7 +754,7 @@ op_mod:
         sta     _ivm_par
         lda     MEM_HI_BASE,x
         sta     _ivm_par+1
-        jsr     _opmod
+        jsr     _opvmmod
         jmp     pnext
 
 ;;; bitwise
