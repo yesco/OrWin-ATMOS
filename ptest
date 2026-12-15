@@ -188,6 +188,7 @@ verbose = 0      # -v: progress, -v -v: everything
 steps = []       # this test's steps: (what, start time), for its # time line
 took = {}        # this test's build times, us: backend -> us (end of its = line)
 ran_us = None    # run()'s last: us from its start to its mark line (or its end)
+cpu_rows = set() # rows whose took is parse.x's compile CPU total (shown in us)
 step_n = (0, 0)  # [k/n] for the progress line
 
 
@@ -327,6 +328,18 @@ def run(cmd, log, mark=None, limit=None):
             line(b"%%Error: TIMEOUT after %g s" % limit)
         timer.cancel()
     return unglue("\n".join(lines) + "\n")
+
+
+def compile_cpu(s, name):
+    """The build value of row name: the compile CPU us parse.x -t printed
+    (--- TIME compile: no files read or written), else the wall time of
+    the run (ran_us). The row then says us, not ms."""
+    m = re.findall(r"--- TIME compile\s+(\d+) us", s)
+    if m:
+        cpu_rows.add(name)
+        return int(m[-1])
+    cpu_rows.discard(name)
+    return ran_us
 
 
 def running():
@@ -601,6 +614,7 @@ def test(t):
     res = []  # (name, cycles, bytes, file, output-lines, log)
     steps.clear()
     took.clear()
+    cpu_rows.clear()
     run_limit = MAXTIME.get(t)
 
     say("#" * 60)
@@ -623,9 +637,9 @@ def test(t):
     if not big:
         step(t, "pc-O0")
         rm(t + ".ivm")
-        s = run(["bash", "./" + LANGS[lang(t)][0], t, "-O0"], t + ".pc-O0.log",
-                r"^--- RUN ---", running())
-        took["pc-O0"] = ran_us
+        s = run(["bash", "./" + LANGS[lang(t)][0], t, "-O0", "-t"],
+                t + ".pc-O0.log", r"^--- RUN ---", running())
+        took["pc-O0"] = compile_cpu(s, "pc-O0")
         o = None
         if os.path.exists(t + ".ivm"):
             os.replace(t + ".ivm", t + ".O0.ivm")
@@ -639,9 +653,9 @@ def test(t):
 
     step(t, "pc")
     rm(t + ".ivm")
-    run(["bash", "./" + LANGS[lang(t)][0], t] + (["-c"] if big else []),
-        t + ".pc.log", r"^--- RUN ---", running())
-    took["ivm"] = ran_us                        # pc's: the .ivm ivm runs
+    s = run(["bash", "./" + LANGS[lang(t)][0], t] + (["-c"] if big else [])
+            + ["-t"], t + ".pc.log", r"^--- RUN ---", running())
+    took["ivm"] = compile_cpu(s, "ivm")         # pc's: the .ivm ivm runs
     have_ivm = os.path.exists(t + ".ivm")
     if not have_ivm:
         say("%%   Error: ./%s %s: no %s.ivm" % (LANGS[lang(t)][0], t, t))
@@ -1604,7 +1618,10 @@ def results(t, res, have_ivm):
         if k:
             tail = "  %d BC" % k + tail
         if took.get(name) is not None:
-            tail = "%-13s [%4d ms]" % (tail, round(took[name] / 1000))
+            if name in cpu_rows:    # compile CPU total, no files
+                tail = "%-13s [%5d us]" % (tail, took[name])
+            else:
+                tail = "%-13s [%4d ms]" % (tail, round(took[name] / 1000))
         say("= %s %-3s %s - %-7s - %s%s" %
             (num.rjust(w), unit, sz, name, n, tail))
 

@@ -15,6 +15,11 @@
   typedef uint16_t      word;
 #endif
 
+// TIMING("name", clk): parse.c defines it (HOST); else no code
+#ifndef TIMING
+  #define TIMING(...)  ((void)0)
+#endif
+
 // opcode table: operand bytes / slots / jumps (all bytecode walkers)
 #include "ivm-walk.c"
 #include "ivm-blob.c"     // BlobHeader: what build_blob() writes
@@ -2487,6 +2492,7 @@ uchar *build_blob(int *out_len) {
   if (gen_swap()) gen_squeeze();
   else free(gen_tgt);
 #endif
+  TIMING("cse", tclk);
 
   // Drop unreachable functions before packing frames: gen_pack reads
   // func_live[] so dead frames free their slots. Also shrinks bin[].
@@ -2500,6 +2506,7 @@ uchar *build_blob(int *out_len) {
 #ifdef IVM_OPT
   if (optimize) nv = nl = gen_vec_compact(0);
 #endif
+  TIMING("drop", tclk);
 
   // Pascal program body has main_offset but no FUNC vector — add one for _start
   if (main_vec == (uchar)0xff && nv < (uchar)MAX_VECTORS)
@@ -2589,6 +2596,7 @@ uchar *build_blob(int *out_len) {
     sum_slots = next_slot;
 
     // vars: -O closes the gaps (gen_pack), consts right after (no gap)
+    TIMING("setup", tclk);
 #ifdef IVM_OPT
     constidx = optimize ? gen_pack(map) : next_slot;
   #ifdef SYMS
@@ -2597,6 +2605,7 @@ uchar *build_blob(int *out_len) {
 #else
     constidx = next_slot;
 #endif
+    TIMING("pack", tclk);
     if (constidx + nn > CONST_TOP + 1) IVM_GEN_FAIL("constants collided with frames");
     main_fp = map[main_fp];
     k = 0;
@@ -2685,6 +2694,7 @@ uchar *build_blob(int *out_len) {
 
     free(map);
   }
+  TIMING("remap", tclk);
 
   // -O: the dead functions' vectors go (nv counted them out already)
 #ifdef IVM_OPT
@@ -2696,6 +2706,7 @@ uchar *build_blob(int *out_len) {
 #ifdef IVM_OPT
   if (optimize) gen_optimize();
 #endif
+  TIMING("opt", tclk);
 
   // DEL every FIX_RUN bytes: ivm-fixed.asm re-bases ipc there (after the
   // squeeze, it would remove them)
