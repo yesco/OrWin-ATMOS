@@ -80,6 +80,9 @@
 #= --
 #= //
 
+# math is signed (BLOB_SIGNED: the tagged \ ops, \. signed everywhere)
+#signed
+
 P=\f:main\`m\o\{\r$M\}\z[Q]\`i
 
 # - Main: the statements, a function (its frame: the vars, after its 4
@@ -127,15 +130,13 @@ g=$W\`m\`j[\-]
 # optional ;
 o=;|
 
-# - Select: print each value (x 25: csv_print, even: a number >> 1, odd:
-#   a string), a tab between, a newline at the end. A plain column (no
+# - Select: print each value (\\.: even a number >> 1, signed on arm,
+#   odd a string), a tab between, a newline at the end. A plain column (no
 #   operator or ( after it): its slot; a string literal: P; else an
 #   expression (rule E), in ACC
-#   (\\. does the same, signed: the 16 bit VM then prints a number past
-#   16383 negative: test-sql-big's ids. When its words are wider: \\.)
-S=\`+ \;+\;-\;*\;/\;%\;(\#0001[\l1x\x19\1]$i$l
+S=\`+ \;+\;-\;*\;/\;%\;([\l1\\.]$i$l
 |\s[\l1P]$i$l
-|$E\#0001[x\x19\2]$i$l
+|$E[\\.]$i$l
 l=, [O\x09]$S|[N]
 
 # - An alias: as name, dropped (no header printed). Its own scope: no var
@@ -186,10 +187,10 @@ N=not [\(]$N[_\~1\-\)]
 #   strcmp (x 10) its -1 0 1 (any size: compared with 0 as signed)
 T=\`+ =\s\#0001[\l1&\3?G\~\l2x\x10\1??G\~]
 |\`+ <>\s\#0001[\l1&\3?G\~\l2x\x10\1?G\~]
-|\`+ <=\s\#0001\#7ffe[\l1&\3?G\~\l2x\x10\1-\3>\4?G\~]
-|\`+ >=\s\#0001\#8000[\l1&\3?G\~\l2x\x10\1<\4?G\~]
-|\`+ <\s\#0001\#7fff[\l1&\3?G\~\l2x\x10\1>\4?G\~]
-|\`+ >\s\#0001\#7fff[\l1&\3?G\~\l2x\x10\1-\3<\4?G\~]
+|\`+ <=\s\#0001\#0000[\l1&\3?G\~\l2x\x10\1\\>\4??G\~]
+|\`+ >=\s\#0001\#0000[\l1&\3?G\~\l2x\x10\1\\<\4??G\~]
+|\`+ <\s\#0001\#0000[\l1&\3?G\~\l2x\x10\1\\<\4?G\~]
+|\`+ >\s\#0001\#0000[\l1&\3?G\~\l2x\x10\1\\>\4?G\~]
 # - numbers: a column / const each side, else an expression (left spilled)
 |$v=$v \;+\;-\;*\;/\;%[\l1=\2?G\~]
 |$v<>$v \;+\;-\;*\;/\;%[\l1=\2??G\~]

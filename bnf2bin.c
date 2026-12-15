@@ -349,6 +349,7 @@ static uchar nbnf_defs;
 // #tagged: the source's numbers are lisp tagged values (l.bnf SAFE):
 // n << 1, 0..32767 (match_num)
 static uchar bnf_tagged;
+static uchar bnf_signed;     // #signed: math is signed (BLOB_SIGNED)
 
 // is NAME (up to a space or the end) defined?
 static uchar bnf_defined(const char *name) {
@@ -412,6 +413,7 @@ static void load_bnf_text(const char *path) {
     }
     if (skip) continue;
     if (!strncmp(line, "#tagged", 7)) { bnf_tagged = 1; continue; }
+    if (!strncmp(line, "#signed", 7)) { bnf_signed = 1; continue; }
 
     // split a new line - use the rest
     c = *line;

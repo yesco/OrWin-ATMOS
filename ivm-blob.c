@@ -29,6 +29,11 @@
 // - BLOB_SAFE: lisp tagged values (l.bnf SAFE): t is 1, car / cdr of t
 //   must read nil (arm: not only cbz)
 #define BLOB_SAFE 1
+// - BLOB_SIGNED: math is signed (parse.x -DIVM_SIGNED, a grammar's
+//   #signed: sql.bnf always). The tagged \ ops (\x \d \m \] \.) are
+//   signed then, else unsigned; the arm JIT's plain < > } / % too
+//   (TODO: the 6502 JIT's plain ones)
+#define BLOB_SIGNED 2
 
 typedef struct BlobHeader {
   // file identity (not relocated)

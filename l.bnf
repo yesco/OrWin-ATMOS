@@ -68,14 +68,20 @@
 # - nil 0, t 1: the compares' 0 / 1
 #
 # Most ops work on the tagged words as they are: + - mod logand logior
-# logxor, the compares, eq. The rest untag / tag around (: shr# shl#):
-# * / >>, 1+ 1-, incf decf, print, putchar getchar, aref, peek ...
+# logxor, the compares, eq. * / >> are the tagged \ ops (\x \d \]: one
+# op each). The rest untag / tag around (: shr# shl#): 1+ 1-, incf
+# decf, print, putchar getchar, aref, peek ...
 # :char variables are words (a :char array is still bytes), no memset
 # dotimes, shifts by a constant only.
 #
 # TODO: a defarray's size is tagged too: twice the room.
 #if SAFE
 #tagged
+#endif
+# parse.x -DIVM_SIGNED (ptest: a test-big-, ./lc): math signed (BLOB_SIGNED:
+# the tagged \ ops; arm: the plain < > } / % too). Else unsigned
+#if IVM_SIGNED
+#signed
 #endif
 
 # - Top level
@@ -458,19 +464,19 @@ l=)[0]|$E[S\t]$l[c\2]
 # + * & | ^: any number of operands
 a=)[]|$S[+\1]\<|[S\j]$E[+\1]\<
 #if SAFE
-x=)[]|$S[:\#21*\1]\<|[S\j]$E[:\#21*\1]\<
+x=)[]|$S[\\x\1]\<|[S\j]$E[\\x\1]\<
 #else
 x=)[]|$S[*\1]\<|[S\j]$E[*\1]\<
 #endif
 k=)[]|$S[&\1]\<|[S\j]$E[&\1]\<
 o=)[]|$S[|\1]\<|[S\j]$E[|\1]\<
 w=)[]|$S[^\1]\<|[S\j]$E[^\1]\<
-# (- x): 0 - x
-u=)\#0000[S\tL\1-\2]|$m[]
+# (- x): \\- (signed: the \ ops, ivm.c's table)
+u=)[\\-]|$m[]
 m=)[]|$S[-\1]\<|[S\t]$E[S\tL\1-\3]\<
 # two operands
 #if SAFE
-d=$S)[/\1:\#31]|[S\t]$E)[S\tL\1/\3:\#31]
+d=$S)[\\d\1]|[S\t]$E)[S\tL\1\\d\3]
 #else
 d=$S)[/\1]|[S\t]$E)[S\tL\1/\3]
 #endif
@@ -481,7 +487,7 @@ h=1)[:\#31]|2)[:\#32]|3)[:\#33]|4)[:\#34]|5)[:\#35]|6)[:\#36]|7)[:\#37]|8)[:\#38
 |$S)[\{\1]|[S\t]$E)[S\tL\1\{\3]
 #endif
 #if SAFE
-j=1)[:\#21#]|2)[:\#22#]|3)[:\#23#]|4)[:\#24#]|5)[:\#25#]|6)[:\#26#]|7)[:\#27#]|8)[:\#28#]|9)[:\#29#]|10)[:\#2a#]|11)[:\#2b#]|12)[:\#2c#]|13)[:\#2d#]|14)[:\#2e#]|15)[:\#2f#]
+j=1)\#0001[\\\]\1]|2)\#0002[\\\]\1]|3)\#0003[\\\]\1]|4)\#0004[\\\]\1]|5)\#0005[\\\]\1]|6)\#0006[\\\]\1]|7)\#0007[\\\]\1]|8)\#0008[\\\]\1]|9)\#0009[\\\]\1]|10)\#000a[\\\]\1]|11)\#000b[\\\]\1]|12)\#000c[\\\]\1]|13)\#000d[\\\]\1]|14)\#000e[\\\]\1]|15)\#000f[\\\]\1]
 #else
 j=1)[:\#21]|2)[:\#22]|3)[:\#23]|4)[:\#24]|5)[:\#25]|6)[:\#26]|7)[:\#27]|8)[:\#28]|9)[:\#29]|10)[:\#2a]|11)[:\#2b]|12)[:\#2c]|13)[:\#2d]|14)[:\#2e]|15)[:\#2f]
 |$S)[\}\1]|[S\t]$E)[S\tL\1\}\3]

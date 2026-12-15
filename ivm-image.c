@@ -434,6 +434,7 @@ static void hl_mm_head(void) {
 int host_image(uchar *blob, const char *target, uchar zp, uchar zp_at,
                word org, const char *outfile) {
   const BlobHeader *bh = (const BlobHeader *)blob;  // ivm-blob.c
+  lc_signed = (uchar)(bh->flags & BLOB_SIGNED);
   word len = bh->len, memsz = bh->memsz, cidx = bh->constidx;
   word hpvec = bh->pvec, hmain = bh->main, hcode = bh->code, hcall = bh->call;
   word hfp = bh->fp, hcon = bh->con, hdata = bh->data;
@@ -836,6 +837,7 @@ int arm_host_image(uchar *blob, const char *outfile) {
   memsz = bh->memsz; cidx = bh->constidx;
   hcall = bh->call; hcon = bh->con; hdata = bh->data;
   aj_safe = (uchar)(bh->flags & BLOB_SAFE);    // car / cdr of t: nil
+  aj_signed = (uchar)(bh->flags & BLOB_SIGNED); // signed math (\ tagged, < > } / %)
   code = blob + bh->code;
   code_len = (word)((hdata > bh->code) ? (hdata - bh->code) : (bh->len - bh->code));
   main_bc = (word)(bh->main - bh->code);

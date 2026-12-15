@@ -66,6 +66,53 @@ MANUAL UPDATE: ------------
     - sbcl
     - ecl
 
+NEXT ---- numbers: unsigned / signed / tagged, the current setup (2026-12-16) ---
+
+    Plain ops (< > } / % * + - .): unsigned by default, every target.
+    C uses only these (its signed int vs 0: the 0x7fff trick). Consts
+    are 16 bit (arm loads them zero extended: no negative const there).
+
+    The \ ops (ivm.c's tables), only where a grammar puts them:
+      \< \> \} \/ \% \* vv   ALWAYS signed, every target
+      \x \d \m \] vv        tagged (n << 1): * / % >> (\]: & ~1)
+      \.                    print tagged: even a number, odd a string
+      \a \-                 abs, negate (not folded at compile time)
+    The tagged ones (and \.) are signed only in a BLOB_SIGNED image,
+    else unsigned (as the old sequences: : 21 *, / : 31, : 2n #).
+
+    BLOB_SIGNED (ivm-blob.c, the header's flags bit 2): set by a
+    grammar's #signed line. sql.bnf: always. l.bnf: #if IVM_SIGNED
+    (parse.x -DIVM_SIGNED; ./lc adds it for a test-big-*: arm only).
+    In such an image:
+      - the tagged \ ops and \. are signed (all targets)
+      - arm only: the plain < > } / % are signed (as \< ..), . prints
+        signed
+    Who reads it: ivm.c (ivm_signed: op_bsl, opbsl for ivm-vm.asm
+    ivm-fixed.asm), the 6502 JIT (lc_signed), arm (aj_signed).
+
+    Tagged words (n << 1 even, pointers odd): sql.bnf, l.bnf SAFE.
+    Signed tagged on 16 bit is -16384..16383 (unsigned 0..32767): the
+    sql tests with ids to 30000 are test-big-* (arm, DuckDB).
+
+    Who emits what:
+      sql.bnf  #signed; \< \> compares (a string's strcmp too), \x \d
+               \m, \. print, \- \a
+      l.bnf    (- x) \-; SAFE * / >> \x \d \]; the rest plain ops
+      c.bnf    plain ops only
+
+    Measured (a SAFE loop of * / >> (- (- i)), 3000 rounds, unsigned):
+    68 -> 60 bytecodes, the host VM 96015 -> 75015 ops, cc65 ivm -16%
+    cycles; zsim (6502 JIT) +1.5%; ivm-asm ivm-fix +24 +31%: their \
+    is a jsr to C (opbsl).
+
+    TODO
+    - ivm-vm.asm ivm-fixed.asm: \x \d \] in asm, not a jsr to C
+    - the 6502 JIT: \] by a const unrolled (as : 2n), not a dey loop
+    - the 6502 JIT honouring BLOB_SIGNED for the plain ops
+    - arm, BLOB_SIGNED: the -O loop ops t u v still compare unsigned
+    - \. of an unsigned image on arm: _opcsvprint is signed (no user)
+    - consts: 16 bit, no negative one on arm (-3 is \- at run time)
+
 NEXT ---- arm lib: _opputchar returns x1 with its top byte the char (2026-12-15) ---
 
     ivm-lib-arm.asm _opputchar / _opputc: stp x0, x1, [sp, #-32]!, then

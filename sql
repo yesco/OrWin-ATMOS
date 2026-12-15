@@ -18,7 +18,7 @@
 #   FROM high_value_orders;  (a view: a prepare without params?)
 #
 # Done: prepare NAME(params) as select ..; execute NAME(args) / NAME(args)
-# (test-sql-prepare.sql): a function, called from main
+# (test-big-sql-prepare.sql): a function, called from main
 
 
 

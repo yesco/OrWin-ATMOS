@@ -126,7 +126,8 @@
 // ' '- nop
 //  ! - ! vv = store at global address ACC
 //  " - inline print string end with \0
-//  # - lisp number: ACC &= ~1 (#TIMED: "x 0 name")
+//  # - lisp number: ACC &= ~1 (#TIMED: "x 0 name"). FREE: nothing emits it
+//      (l.bnf SAFE's >> is \] now); its handlers stay till it's reused
 //  $ - strlen "$vv": ACC = strlen(vv)
 //  % - mod
 //  & - and
@@ -334,6 +335,10 @@
 
 // the blob header: before ivm-jit.c / ivm-print.c / ivm-image.c use it
 #include "ivm-blob.c"
+
+// BLOB_SIGNED (the running image's): the tagged \ ops signed (op_bsl,
+// opbsl), else unsigned
+uchar ivm_signed;
 
 
 //#define JIT
@@ -2262,8 +2267,9 @@ uchar opbsl(void) {
   switch (ivm_op) {
   case 'a': if (a < 0) ivm_acc = -a;  return 1;
   case '-': ivm_acc = -a;             return 1;
-  case '.': if (a & 1) printf("%s", (char *)ivm_acc);
-            else       printf("%d", a >> 1);
+  case '.': if (a & 1)          printf("%s", (char *)ivm_acc);
+            else if (ivm_signed) printf("%d", a >> 1);
+            else                 printf("%u", (unsigned)(ivm_acc >> 1));
             return 1;
   case '<': ivm_acc = a < b; break;
   case '>': ivm_acc = a > b; break;
@@ -2271,10 +2277,11 @@ uchar opbsl(void) {
   case '/': if (b) ivm_acc = a / b; break;
   case '%': if (b) ivm_acc = a % b; break;
   case '*': ivm_acc = a * b; break;
-  case 'x': ivm_acc = (a >> 1) * b; break;
-  case 'd': if (b) ivm_acc = a / b << 1; break;
-  case 'm': if (b) ivm_acc = a % b; break;
-  case ']': ivm_acc = a >> b & ~1; break;
+  // tagged: signed as BLOB_SIGNED says
+  case 'x': ivm_acc = ivm_signed ? (a >> 1) * b : (ivm_acc >> 1) * ivm_par; break;
+  case 'd': if (b) ivm_acc = ivm_signed ? a / b << 1 : ivm_acc / ivm_par << 1; break;
+  case 'm': if (b) ivm_acc = ivm_signed ? a % b : ivm_acc % ivm_par; break;
+  case ']': ivm_acc = (ivm_signed ? a >> b : ivm_acc >> b) & ~1; break;
   }
   return 2;
 }
@@ -2543,6 +2550,7 @@ ivmvar run_ivm(Process *p) {
   ivm_acc = p->h.acc;
   ivm_pvec = (uchar)p->h.hdr.pvec;
   ivm_safe = (uchar)(p->h.hdr.flags & BLOB_SAFE);
+  ivm_signed = (uchar)(p->h.hdr.flags & BLOB_SIGNED);
   #ifdef IVM_ABS
     // relocated absolute pointers
     ivm_fptab = (uchar *)(unsigned)p->h.hdr.fp;
@@ -2595,6 +2603,7 @@ ivmvar run_ivm(Process *p) {
   memcpy(&zp, &p->h, sizeof(zp));
   zp.mem = p->h.mem;   // (host: in the soft heap, not p->mem)
   ivm_safe = (uchar)(p->h.hdr.flags & BLOB_SAFE);
+  ivm_signed = (uchar)(p->h.hdr.flags & BLOB_SIGNED);
 
   #ifdef IVM_ABS
     // pool only used if needed elsewhere
@@ -2965,15 +2974,17 @@ ZL(op_bsl, '\\')
     zp.acc = -zp.acc;
     goto pnext;
   }
-  // \. a tagged value: even a number (>> 1, signed), odd a string
+  // \. a tagged value: even a number (>> 1; signed: BLOB_SIGNED), odd a
+  // string
   if (*zp.ipc == '.') {
-    if (!(zp.acc & 1)) printf("%d", (int16_t)zp.acc >> 1);
-    else
+    if (zp.acc & 1)
     #ifdef SOFT_HEAP
       printf("%s", (char *)(soft_heap + (unsigned)zp.acc));
     #else
       printf("%s", (char *)(unsigned)zp.acc);
     #endif
+    else if (ivm_signed) printf("%d", (int16_t)zp.acc >> 1);
+    else                 printf("%u", (unsigned)(zp.acc >> 1));
     goto pnext;
   }
   {
@@ -2985,11 +2996,15 @@ ZL(op_bsl, '\\')
     case '/': if (b) zp.acc = (ivmvar)(a / b); break;   // by 0: ACC kept
     case '%': if (b) zp.acc = (ivmvar)(a % b); break;   //   (as / %)
     case '*': zp.acc = (ivmvar)(a * b); break;
-    // tagged (n << 1): * / % >>, the result tagged
-    case 'x': zp.acc = (ivmvar)((a >> 1) * b); break;
-    case 'd': if (b) zp.acc = (ivmvar)(a / b << 1); break;
-    case 'm': if (b) zp.acc = (ivmvar)(a % b); break;
-    case ']': zp.acc = (ivmvar)(a >> b & ~1); break;
+    // tagged (n << 1): * / % >>, the result tagged. Signed: BLOB_SIGNED
+    case 'x': zp.acc = ivm_signed ? (ivmvar)((a >> 1) * b)
+                                  : (ivmvar)((zp.acc >> 1) * (ivmvar)b); break;
+    case 'd': if (b) zp.acc = ivm_signed ? (ivmvar)(a / b << 1)
+                                         : (ivmvar)(zp.acc / (ivmvar)b << 1); break;
+    case 'm': if (b) zp.acc = ivm_signed ? (ivmvar)(a % b)
+                                         : (ivmvar)(zp.acc % (ivmvar)b); break;
+    case ']': zp.acc = ivm_signed ? (ivmvar)(a >> b & ~1)
+                                  : (ivmvar)(zp.acc >> b & ~1); break;
     }
   }
   zp.ipc += 2;
@@ -3948,6 +3963,7 @@ word jit_compile(Process* proc) {
       }
       printf("--- JIT: mem[] at $%04X ---\n", mem_base);
 
+      lc_signed = (uchar)(proc->h.hdr.flags & BLOB_SIGNED);
       jit_size = ivm_jit(code, code_len, out, out_max, map, code_len,
         mem_base, out_org, vec_bc, frame_base, ncall, (uchar)bh->pvec);
     #ifndef JIT_INMEM

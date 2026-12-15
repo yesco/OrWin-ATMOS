@@ -1387,6 +1387,9 @@ static int jit_rule_k(uchar rop, uchar op, const uchar *p);
 static uchar lc_rn;            // the rules' shift count (0xff: a variable)
 static uchar lc_rskip;         // bytecode bytes a rule ate after its op
 static word  lc_libtop;        // the highest lib routine a JSR went to
+static uchar lc_signed;        // BLOB_SIGNED: the tagged \ ops signed
+static uchar aj_signed;        // BLOB_SIGNED, arm: signed math (\ tagged, the
+                               // plain < > } / %, . prints signed)
 #ifdef JIT_TAIL_PHA
 static word  lc_tail_sub;      // the shared tail-unstack routine; 0xffff: unused
 #endif
@@ -3244,8 +3247,12 @@ static word ivm_jit1(const uchar *code, word code_len,
         em_slot(LDY, s, 0);
         f = emrel(BEQ);
         g = lc_at;
-        em2(LDAZ, 0xFF); em2(CMPN, 0x80);       // C: the sign
-        em2(RORZ, 0xFF); em2(RORZ, 0xFE);
+        if (x == ']' && !lc_signed) em2(LSRZ, 0xFF);   // unsigned
+        else {
+          em2(LDAZ, 0xFF); em2(CMPN, 0x80);     // C: the sign
+          em2(RORZ, 0xFF);
+        }
+        em2(RORZ, 0xFE);
         em(DEY); em2(BNE, (uchar)(g - lc_at - 2));
         empatch(f);
         em2(LDAZ, 0xFE); em2(LDXZ, 0xFF);
@@ -3253,8 +3260,9 @@ static word ivm_jit1(const uchar *code, word code_len,
         acc_ax();
         break;
       case 'x':                                 // tagged: (AX >> 1) * mem
-        em2(STAZ, 0xFE); em(TXA); em2(CMPN, 0x80); em(RORA); em(TAX);
-        em2(RORZ, 0xFE); em2(LDAZ, 0xFE);
+        em2(STAZ, 0xFE); em(TXA);
+        if (lc_signed) { em2(CMPN, 0x80); em(RORA); } else em(LSRA);
+        em(TAX); em2(RORZ, 0xFE); em2(LDAZ, 0xFE);
         /* fall through */
       case '*':
         acc_ax();
@@ -3262,6 +3270,16 @@ static word ivm_jit1(const uchar *code, word code_len,
         if (!jit_rule_k('*', '*', sa)) jit_rule_k(MULDIV, '*', sa);
         break;
       case '/': case 'd': case '%': case 'm':   // |AX| op |mem|, the sign
+        if (!lc_signed && (x == 'd' || x == 'm')) {   // unsigned: the lib's
+          acc_ax();
+          sa[0] = s;
+          jit_rule_k(MULDIV, x == 'd' ? '/' : '%', sa);
+          if (x == 'd') {
+            acc_need();
+            em(ASLA); em(TAY); em(TXA); em(ROLA); em(TAX); em(TYA);
+          }
+          break;
+        }
         em2(STAZ, 0xFE); em2(STXZ, 0xFF);       // JT = ACC
         em(TXA);
         if (x == '/' || x == 'd') em_slot(EOR, s, 1);
@@ -3287,15 +3305,18 @@ static word ivm_jit1(const uchar *code, word code_len,
       case '.': {                               // tagged: number or string
         em(TAY); em(LSRA);
         f = emrel(BCS);                         // odd: a string
-        em(TYA); em(TAY); em(TXA); em2(CMPN, 0x80); em(RORA); em(TAX);
-        em(TYA); em(RORA);                      // AX >> 1, signed
-        em2(CPXN, 0x80);
-        g = emrel(BCC);                         // < 0: a - first
-        em2(STAZ, 0xFE); em2(STXZ, 0xFF);
-        em2(LDAN, '-'); em_lib(LIB_PUTCHAR);
-        em2(LDAZ, 0xFE); em2(LDXZ, 0xFF);
-        emit_neg_ax();
-        empatch(g);
+        em(TXA);
+        if (lc_signed) { em2(CMPN, 0x80); em(RORA); } else em(LSRA);
+        em(TAX); em(TYA); em(RORA);             // AX >> 1
+        if (lc_signed) {
+          em2(CPXN, 0x80);
+          g = emrel(BCC);                       // < 0: a - first
+          em2(STAZ, 0xFE); em2(STXZ, 0xFF);
+          em2(LDAN, '-'); em_lib(LIB_PUTCHAR);
+          em2(LDAZ, 0xFE); em2(LDXZ, 0xFF);
+          emit_neg_ax();
+          empatch(g);
+        }
         em_lib(LIB_PUTNUM);
         em(CLC);
         g = emrel(BCC);                         // (always)
@@ -4779,6 +4800,7 @@ static int sim_trap(Cpu6502 *c) {
 // host). zp: -z (zp_at 0 = top down), org: -a (0 = $1000). Returns AX.
 word sim_run_blob(uchar *blob, uchar zp, uchar zp_at, word org) {
   const BlobHeader *bh = (const BlobHeader *)blob;  // ivm-blob.c
+  lc_signed = (uchar)(bh->flags & BLOB_SIGNED);
   word len = bh->len, memsz = bh->memsz, cidx = bh->constidx;
   word hpvec = bh->pvec, hmain = bh->main, hcode = bh->code, hcall = bh->call;
   word hfp = bh->fp, hcon = bh->con, hdata = bh->data;
@@ -5259,7 +5281,8 @@ static word arm_scan(void) {
       v = hl_sym(arm_lib(op, aj_code[i + 1]));
       if (v > need_lib) need_lib = v;
     }
-    if (op == '\\' && aj_code[i + 1] == '.') {      // \.: as x 25's
+    if ((op == '\\' && aj_code[i + 1] == '.') ||    // \.: as x 25's
+        (op == '.' && aj_signed)) {                  // . signed: the same
       v = hl_sym("_opcsvprint");
       if (v > need_lib) need_lib = v;
     }
@@ -6122,7 +6145,7 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
   acc_ax();
 
   for (i = 0, saves = dead = 0; i < aj_len; i += n) {
-    uchar op = aj_code[i];
+    uchar op = aj_code[i], sb, sl = 0;   // sb sl: a \ op (signed), its slot
     n = ivm_oplen(aj_code + i);
     if (!n) n = 1;
     lc_op = op; lc_bc = i;
@@ -6286,53 +6309,71 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
     // a zero jump or G after: cmp, b.lt / b.gt; else cset lt / gt. \a:
     // abs, cmp #0, cneg lt. \-: neg. \} \/ \%: asrv, sdiv (by 0: ACC
     // kept, as / %), msub. No more than the unsigned ones cost
-    if (op == '\\') {
+    // A BLOB_SIGNED image: . prints signed: ACC * 2, x 25's (asr 1, a -),
+    // ACC kept
+    if (op == '.' && aj_signed) {
+      acc_need();
+      arm_em(0xF81F0FE0u);                          // str x0, [sp, #-16]!
+      arm_em(0x8B000001u);                          // add x1, x0, x0
+      arm_br(AR_BL, LIB("_opcsvprint"));
+      arm_em(0xF84107E0u);                          // ldr x0, [sp], #16
+      acc_ax();
+      continue;
+    }
+
+    // A BLOB_SIGNED image: its plain < > } / % as these (signed). The
+    // tagged \x \d \m \]: signed only then, else lsr / udiv
+    sb = 0;
+    if (op == '\\') { sb = (uchar)w; sl = aj_code[i + 2]; }
+    else if (aj_signed && op && strchr("<>}/%", op)) { sb = op; sl = (uchar)w; }
+    if (sb) {
       // \} \/ \% \* (signed), \x \d \m \] (tagged): x0 = x0 op m
-      if (w && strchr("}/%*xdm]", w)) {
-        uchar s = aj_code[i + 2];
+      if (strchr("}/%*xdm]", sb)) {
+        uchar s = sl;
         unsigned m;
         acc_need();                                     // ACC in x0
         m = SRC(9, s);
-        switch (w) {
+        switch (sb) {
         case '}': arm_em(RM(AR_ASR & ~(31u << 16), m)); break;         // asrv x0, x0, m
-        case ']': arm_em(RM(AR_ASR & ~(31u << 16), m));                // asrv x0, x0, m
+        case ']': arm_em(RM((aj_signed ? AR_ASR : AR_LSR) & ~(31u << 16), m));
                   arm_em(0x927FF800u); break;                         // and x0, x0, #~1
-        case 'x': arm_em(0x9341FC00u);                                // asr x0, x0, #1
+        case 'x': arm_em(aj_signed ? 0x9341FC00u : 0xD341FC00u);      // asr / lsr x0, x0, #1
                   /* fall through */
         case '*': arm_em(RM(AR_MUL, m)); break;                       // mul x0, x0, m
         case '/': arm_em(0xB4000040u | m);                            // cbz m, +8
                   arm_em(0x9AC00C00u | m << 16); break;               // sdiv x0, x0, m
         case 'd': arm_em(0xB4000060u | m);                            // cbz m, +12
-                  arm_em(0x9AC00C00u | m << 16);                      // sdiv x0, x0, m
+                  arm_em((aj_signed ? 0x9AC00C00u : 0x9AC00800u) | m << 16);   // s/udiv x0, x0, m
                   arm_em(0x8B000000u); break;                         // add x0, x0, x0
-        default:  arm_em(0x9AC00C0Au | m << 16);                      // % m: sdiv x10, x0, m
+        default:  arm_em(((sb == 'm' && !aj_signed) ? 0x9AC0080Au : 0x9AC00C0Au) | m << 16);
+                                                                      // % m: s/udiv x10, x0, m
                   arm_em(0x9B008140u | m << 16);                      // msub x0, x10, m, x0
         }
         acc_ax();
         continue;
       }
-      if (w == '.') {                                   // x 25's: X1 = ACC
+      if (sb == '.') {                                   // x 25's: X1 = ACC
         acc_need();
         arm_em(AR_MOVR | 0u << 16 | 1);                               // mov x1, x0
         arm_br(AR_BL, LIB("_opcsvprint"));
         acc_lost();
         continue;
       }
-      if (w == '-') {
+      if (sb == '-') {
         r = arm_acc();
         arm_em(0xCB0003E0u | r << 16);                        // neg x0, r
         acc_ax();
         continue;
       }
-      if (w == 'a') {
+      if (sb == 'a') {
         r = arm_acc();
         arm_em(RN(AR_CMP0, r));
         arm_em(0xDA800400u | r << 16 | 10u << 12 | r << 5);   // csneg x0, r, r, ge
         acc_ax();
         continue;
       }
-      if (w == '<' || w == '>') {
-        uchar skip, brc, c = w == '<' ? C_LT : C_GT, s = aj_code[i + 2];
+      if (sb == '<' || sb == '>') {
+        uchar skip, brc, c = sb == '<' ? C_LT : C_GT, s = sl;
         word t = fuse_branch((word)(i + n), &skip, &brc);
         r = arm_acc();
         if (K(s) && aj_img[s] < 4096) arm_em(AR_CMPI | (unsigned)aj_img[s] << 10 | r << 5);

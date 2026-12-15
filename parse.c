@@ -4324,6 +4324,7 @@ static void init(char *src_path) {
       lisp_anchor();
       blob_flags |= BLOB_SAFE;
     }
+    if (bnf_signed) blob_flags |= BLOB_SIGNED;   // #signed: math signed
   #endif
 #ifdef IVM_PEVAL
   memset(shared_slot, 0, sizeof(shared_slot));

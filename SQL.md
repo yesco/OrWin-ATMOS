@@ -48,7 +48,7 @@ TODO: optimizations
   FROM high_value_orders;  (a view: a prepare without params?)
 - Done: prepare NAME(params) as select ..; execute NAME(args) or
   NAME(args): a function each, called from main. Each call opens its
-  file again (x 26 csv_open). See test-sql-prepare.sql: ptest gives
+  file again (x 26 csv_open). See test-big-sql-prepare.sql: ptest gives
   DuckDB the same as PREPARE / EXECUTE ($1 ..): its PREPARE ~100 ms
   (it sniffs the .gz), ours 12 ms; run 330 ms vs 8.7 ms (arm-Or)
 - timiing --- see below

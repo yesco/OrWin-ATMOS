@@ -26,6 +26,8 @@ for a in "$@"; do
 done
 # ";; parse.x -DSAFE" in the source: its own parse.x options
 flags=`sed -n 's/^;; parse\.x //p' $name.l | head -1`
+# a test-big- (arm only, not the 6502): signed (BLOB_SIGNED)
+case "${name##*/}" in test-big-*) flags="$flags -DIVM_SIGNED";; esac
 time ./parse.x $opt $flags -v "$@" l.bnf $name.l
 
 #-o$name.x 
