@@ -94,8 +94,8 @@
 // BYTE CODES OVERVIEW
 // ====================
 // 0-31                 - fast var load (load typically 4x more common th store)
-// \ x                  - extended, signed: \< vv \> vv compares, \} vv \/ vv
-//                        \% vv, \a abs, \- negate (sql.bnf; not folded)
+// \ x                  - extended: \op signed (\< \> \} \/ \% \* vv),
+//                        tagged (\x \d \m \] vv, \.), \a abs, \- negate
 // 12345678             - local vars 1-7, 8 ist last var (AX)
 //
 // ? cdefgh             - FREEE (lisp?)
@@ -260,6 +260,19 @@
 
 //  [ - read index byte array "[ bb ii"  => ACC
 //? '\' possible use instead of 'O'!!! \ is like literal... lol
+//  \ - extended ops "\x", signed (the word: 16 bit, arm 64). \op: the
+//      signed op (<> } / % *), the tagged ones (n << 1, sql.bnf, l.bnf
+//      SAFE) a letter:
+//      \< vv  \> vv   compare, ACC = 0 / 1
+//      \} vv         ACC >>= mem (arithmetic)
+//      \/ vv  \% vv  ACC /= mem, ACC %= mem (C's: truncate; by 0: kept)
+//      \* vv         ACC *= mem (as *)
+//      \x vv         tagged *: (ACC >> 1) * mem
+//      \d vv  \m vv  tagged / %: ACC / mem << 1, ACC % mem (by 0: kept)
+//      \] vv         tagged >>: ACC >> mem & ~1 (mem: the count, raw)
+//      \.            print tagged: even ACC >> 1, odd the string there
+//      \a            abs ACC        \- ACC = -ACC
+//    (6502 VMs, its JIT: TODO)
 //  ] - write index byte array "] bb ii" <= ACC
 //  ^ - xor "^vv"
 //  _ - _ oo == Unconditional jump forwaard (ELSE)
@@ -2915,9 +2928,8 @@ ZL(op_U,   'U')  zp.acc = zp.mem[zp.ipc[0]] + zp.mem[zp.ipc[1]];
 
 ZL(op_lt,  '<')  zp.acc = zp.acc < PAR;  goto pnext;
 
-// \ x: extended ops, signed (the word as 16 bit): \< vv \> vv compare,
-// \} vv \/ vv \% vv (>> / %: } / % are unsigned), \a abs, \- negate
-// (sql.bnf; arm: ivm-jit.c). Not folded at compile
+// \ x: extended ops (the table above), signed (the word as 16 bit; arm:
+// ivm-jit.c). Not folded at compile
 // time (a const is 16 bit: arm would load a negative one zero extended)
 ZL(op_bsl, '\\')
   if (*zp.ipc == 'a') {
@@ -2928,6 +2940,17 @@ ZL(op_bsl, '\\')
     zp.acc = -zp.acc;
     goto pnext;
   }
+  // \. a tagged value: even a number (>> 1, signed), odd a string
+  if (*zp.ipc == '.') {
+    if (!(zp.acc & 1)) printf("%d", (int16_t)zp.acc >> 1);
+    else
+    #ifdef SOFT_HEAP
+      printf("%s", (char *)(soft_heap + (unsigned)zp.acc));
+    #else
+      printf("%s", (char *)(unsigned)zp.acc);
+    #endif
+    goto pnext;
+  }
   {
     int16_t a = (int16_t)zp.acc, b = (int16_t)zp.mem[zp.ipc[1]];
     switch (*zp.ipc) {
@@ -2936,6 +2959,12 @@ ZL(op_bsl, '\\')
     case '}': zp.acc = (ivmvar)(a >> b); break;
     case '/': if (b) zp.acc = (ivmvar)(a / b); break;   // by 0: ACC kept
     case '%': if (b) zp.acc = (ivmvar)(a % b); break;   //   (as / %)
+    case '*': zp.acc = (ivmvar)(a * b); break;
+    // tagged (n << 1): * / % >>, the result tagged
+    case 'x': zp.acc = (ivmvar)((a >> 1) * b); break;
+    case 'd': if (b) zp.acc = (ivmvar)(a / b << 1); break;
+    case 'm': if (b) zp.acc = (ivmvar)(a % b); break;
+    case ']': zp.acc = (ivmvar)(a >> b & ~1); break;
     }
   }
   zp.ipc += 2;

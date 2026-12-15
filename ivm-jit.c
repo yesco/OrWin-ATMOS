@@ -5139,6 +5139,10 @@ static word arm_scan(void) {
       v = hl_sym(arm_lib(op, aj_code[i + 1]));
       if (v > need_lib) need_lib = v;
     }
+    if (op == '\\' && aj_code[i + 1] == '.') {      // \.: as x 25's
+      v = hl_sym("_opcsvprint");
+      if (v > need_lib) need_lib = v;
+    }
     if ((op && strchr("\"PNEO.WMmRKV$xyce", op)) || op >= 0xC0)
       aj_fn[w] |= 2;
   }
@@ -6163,20 +6167,35 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
     // abs, cmp #0, cneg lt. \-: neg. \} \/ \%: asrv, sdiv (by 0: ACC
     // kept, as / %), msub. No more than the unsigned ones cost
     if (op == '\\') {
-      if (w == '}' || w == '/' || w == '%') {
+      // \} \/ \% \* (signed), \x \d \m \] (tagged): x0 = x0 op m
+      if (w && strchr("}/%*xdm]", w)) {
         uchar s = aj_code[i + 2];
         unsigned m;
         acc_need();                                     // ACC in x0
         m = SRC(9, s);
-        if (w == '}') arm_em(RM(AR_ASR & ~(31u << 16), m));           // asrv x0, x0, m
-        else if (w == '/') {
-          arm_em(0xB4000040u | m);                                    // cbz m, +8
-          arm_em(0x9AC00C00u | m << 16);                              // sdiv x0, x0, m
-        } else {
-          arm_em(0x9AC00C0Au | m << 16);                              // sdiv x10, x0, m
-          arm_em(0x9B008140u | m << 16);                              // msub x0, x10, m, x0
+        switch (w) {
+        case '}': arm_em(RM(AR_ASR & ~(31u << 16), m)); break;         // asrv x0, x0, m
+        case ']': arm_em(RM(AR_ASR & ~(31u << 16), m));                // asrv x0, x0, m
+                  arm_em(0x927FF800u); break;                         // and x0, x0, #~1
+        case 'x': arm_em(0x9341FC00u);                                // asr x0, x0, #1
+                  /* fall through */
+        case '*': arm_em(RM(AR_MUL, m)); break;                       // mul x0, x0, m
+        case '/': arm_em(0xB4000040u | m);                            // cbz m, +8
+                  arm_em(0x9AC00C00u | m << 16); break;               // sdiv x0, x0, m
+        case 'd': arm_em(0xB4000060u | m);                            // cbz m, +12
+                  arm_em(0x9AC00C00u | m << 16);                      // sdiv x0, x0, m
+                  arm_em(0x8B000000u); break;                         // add x0, x0, x0
+        default:  arm_em(0x9AC00C0Au | m << 16);                      // % m: sdiv x10, x0, m
+                  arm_em(0x9B008140u | m << 16);                      // msub x0, x10, m, x0
         }
         acc_ax();
+        continue;
+      }
+      if (w == '.') {                                   // x 25's: X1 = ACC
+        acc_need();
+        arm_em(AR_MOVR | 0u << 16 | 1);                               // mov x1, x0
+        arm_br(AR_BL, LIB("_opcsvprint"));
+        acc_lost();
         continue;
       }
       if (w == '-') {

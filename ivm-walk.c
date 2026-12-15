@@ -83,8 +83,9 @@
 #define _J2  0x31   // slot rel-forward
 #define _SP  0x80   // special / unknown
 
-// \ x: has x a slot after it (\< \> \} \/ \% vv), not \a \-
-#define IVM_BSL_SLOT(p) ((p)[1] && strchr("<>}/%", (p)[1]))
+// \ x: has x a slot after it (\< \> \} \/ \% \* \x \d \m \] vv),
+// not \a \- \.
+#define IVM_BSL_SLOT(p) ((p)[1] && strchr("<>}/%*xdm]", (p)[1]))
 
 static const uchar ivm_optab[96] = {
   // ' '   !    "    #    $    %    &    '
@@ -131,8 +132,7 @@ static word ivm_oplen(const uchar *p) {
   // : nn (C...R and the rest), : 7# vv (slot-set: vv a slot, IVM_EACH_SLOT)
   if (*p == ':') return (p[1] & 0xf0) == 0x70 ? 3 : 2;
 
-  // \ x: an extended op, signed: \< vv \> vv (compares), \} vv \/ vv
-  // \% vv (>> / %), \a (abs), \- (negate)
+  // \ x: an extended op (ivm.c's table): \op signed, \x \d \m \] tagged
   if (*p == '\\') return IVM_BSL_SLOT(p) ? 3 : 2;
   if (*p != '"') return 0;
 

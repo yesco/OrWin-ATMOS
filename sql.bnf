@@ -34,16 +34,16 @@
 # Expressions (select list and where, rule E) work on the doubled
 # values, the result is one too:
 #   + - %   as they are (2a + 2b, 2a % 2b)
-#   *       (a >> 1) * b (exact: a even; no 4ab overflow)
-#   /       (a / b) << 1       (signed: \\} \\/ \\%)
+#   *       \\x: (a >> 1) * b (exact: a even; no 4ab overflow)
+#   /       \\d: (a / b) << 1     %   \\m: a % b   (the tagged ops: signed)
 #   length(s)  strlen of a string, 0 for a number; length('lit') too
 #   abs(x)     \\a        - x   \\- (not folded: consts are 16 bit, arm
 #              loads one zero extended)
 # Operators: * / % bind tighter than + -, left to right (a + b * c is
 # a + (b * c)). ( ) are fine anywhere an operand is.
 # A select value may have an alias (as name): dropped, no header.
-# Numbers are signed (arm: 64 bit, ivm: 16 bit): \\} \\/ \\% (}, / and %
-# are unsigned: C's, Lisp's)
+# Numbers are signed (arm: 64 bit, ivm: 16 bit): the \ ops (ivm.c's
+# table; } / % are unsigned: C's)
 #
 # Limits:
 #   - the loop body (where, select, next line) is under 255 bytes (a
@@ -131,6 +131,8 @@ o=;|
 #   a string), a tab between, a newline at the end. A plain column (no
 #   operator or ( after it): its slot; a string literal: P; else an
 #   expression (rule E), in ACC
+#   (\\. does the same, signed: the 16 bit VM then prints a number past
+#   16383 negative: test-sql-big's ids. When its words are wider: \\.)
 S=\`+ \;+\;-\;*\;/\;%\;(\#0001[\l1x\x19\1]$i$l
 |\s[\l1P]$i$l
 |$E\#0001[x\x19\2]$i$l
@@ -218,12 +220,12 @@ r=length(\s)\#0001[$\1\{\2]
 |- $m[\\-]
 |($E)
 u=
-|\>* [S\j] $r\#0001[\\\}\3*\a1]\<
-|* $p\#0001[\\\}\2*\a1]\<
-|/ [S\j] $r\#0001[S\tL\a1\\/\a4\{\3]\<
-|/ $p\#0001[\\/\a1\{\2]\<
-|% [S\j] $r[S\tL\a1\\%\a3]\<
-|% $p[\\%\a1]\<
+|\>* [S\j] $r[\\x\a1]\<
+|* $p[\\x\a1]\<
+|/ [S\j] $r[S\tL\a1\\d\a3]\<
+|/ $p[\\d\a1]\<
+|% [S\j] $r[S\tL\a1\\m\a3]\<
+|% $p[\\m\a1]\<
 |
 b=
 |\>+ $p \;*\;/\;%[+\a1]\<
