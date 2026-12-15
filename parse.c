@@ -2599,11 +2599,13 @@ static void code_insert(uchar last) {
     all += held_word(b + 2);
   if (bin_ptr + all >= MAX_BIN_LEN - 1) FAIL("bytecode buffer overflow");
 
-  // the code after the mark moves up
+  // the code after the mark moves up. \`j's block is this function's
+  // own code: an entry at the mark stays (sql.bnf: a select, no from)
   memmove(bin + at + all, bin + at, bin_ptr - at);
   bin_ptr += all;
   for (v = 0; v < nvector; v++)
-    if (vectors[v] >= at && vectors[v] < HELD) vectors[v] += all;
+    if (vectors[v] >= at + (last && vectors[v] == at) && vectors[v] < HELD)
+      vectors[v] += all;
   if (main_offset >= at) main_offset += all;
 
   // each block in, its vectors

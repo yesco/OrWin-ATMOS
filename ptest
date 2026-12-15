@@ -1167,6 +1167,10 @@ def duck_select(text, src):
         return q + (" WHERE " + where if where else "")
     m = DUCK_RE.match(text)
     if not m:
+        # no from: one row, as it is
+        m = re.match(r"^\s*select\s+(.+?)\s*;?\s*$", text, re.I | re.S)
+        if m and not re.search(r"\bfrom\b", unquoted(m.group(1), str)):
+            return "SELECT " + m.group(1)
         return None
     sel, csv, table, cols, where = m.groups()
     # a col: its name, a type (sql.bnf's rule y) when given: DuckDB's

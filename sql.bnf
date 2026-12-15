@@ -100,7 +100,10 @@ Z=$E,[S\k]\<|$E|
 
 # - A query: select, from (rule F)
 #   select's code is cut (\`m \`c) and put in after the where (rule n)
-Q=select \`m$S\`c from $F$o
+Q=select \`m$S\`c$f$o
+
+# - from: a loop (rule F); none: one row, the select's code once
+f= from $F|\`m\`j
 
 # - From: a file (its loop, rule C), or int(from, to[, step]) i: i from
 #   .. to (both in, as DuckDB's generate_series), by step (1). One parse
