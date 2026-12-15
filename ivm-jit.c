@@ -5281,9 +5281,12 @@ static word arm_scan(void) {
       v = hl_sym(arm_lib(op, aj_code[i + 1]));
       if (v > need_lib) need_lib = v;
     }
-    if ((op == '\\' && aj_code[i + 1] == '.') ||    // \.: as x 25's
-        (op == '.' && aj_signed)) {                  // . signed: the same
+    if (op == '\\' && aj_code[i + 1] == '.') {      // \.: as x 25's
       v = hl_sym("_opcsvprint");
+      if (v > need_lib) need_lib = v;
+    }
+    if (op == '.' && aj_signed) {                    // . signed
+      v = hl_sym("_opputsnum");
       if (v > need_lib) need_lib = v;
     }
     if ((op && strchr("\"PNEO.WMmRKV$xyce", op)) || op >= 0xC0)
@@ -6309,14 +6312,11 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
     // a zero jump or G after: cmp, b.lt / b.gt; else cset lt / gt. \a:
     // abs, cmp #0, cneg lt. \-: neg. \} \/ \%: asrv, sdiv (by 0: ACC
     // kept, as / %), msub. No more than the unsigned ones cost
-    // A BLOB_SIGNED image: . prints signed: ACC * 2, x 25's (asr 1, a -),
-    // ACC kept
+    // A BLOB_SIGNED image: . prints signed (_opputsnum: a - first, ACC
+    // kept): one bl, as the unsigned one
     if (op == '.' && aj_signed) {
       acc_need();
-      arm_em(0xF81F0FE0u);                          // str x0, [sp, #-16]!
-      arm_em(0x8B000001u);                          // add x1, x0, x0
-      arm_br(AR_BL, LIB("_opcsvprint"));
-      arm_em(0xF84107E0u);                          // ldr x0, [sp], #16
+      arm_br(AR_BL, LIB("_opputsnum"));
       acc_ax();
       continue;
     }

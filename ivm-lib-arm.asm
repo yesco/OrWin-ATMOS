@@ -34,6 +34,7 @@
 //                  string. X0 preserved. (6502 used the JSR return
 //                  address the same way.)
 //   _opputnum    : unsigned 64-bit decimal of X0. X0 preserved.
+//   _opputsnum   : signed: a - first when < 0 (a BLOB_SIGNED image's .)
 //
 // An -o image takes the startup (_ivmlib_init .. _ivmlib_cut0), then
 // only the units its code calls (and what they need), packed and their
@@ -58,6 +59,7 @@
 	.global _ivmlib_bssp, _ivmlib_bssr
 	.global _ivmlib_args, _ivmlib_libv
 	.global _opputchar, _opputc, _opgetchar, _opputs, _opprintstr
+	.global _opputsnum
 	.global _opmul, _opdiv, _opmod, _opputnum
 	.global _opmalloc, _opfree, _opmemset, _opmemset_adr
 	.global _opmove, _opstrlen, _opstrcmp, _opstrncmp, _opmemcmp
@@ -203,6 +205,19 @@ _ivmlib_cut3:
 // Digits are generated least-significant first onto the stack, then
 // reversed and written in one go. Temps: x1-x4, x8.
 // =====================================================================
+// _opputsnum: X0 signed (a BLOB_SIGNED image's .): < 0, a - and its
+// negative, then _opputnum. X0 preserved
+_opputsnum:
+	tbz	x0, #63, _opputnum
+	stp	x0, x30, [sp, #-16]!
+	mov	x0, #'-'
+	bl	_opputchar
+	ldr	x0, [sp]
+	neg	x0, x0
+	bl	_opputnum
+	ldp	x0, x30, [sp], #16
+	ret
+
 _opputnum:
 	stp	x0, x1, [sp, #-32]!
 	stp	x2, x3, [sp, #16]
