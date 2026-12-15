@@ -73,11 +73,12 @@
 #   Big ones upper case:
 #   P program    Q query      S select list    C cols (col 1)
 #   W where      O or         A and        N not, ( )
-#   T test       E expression
+#   T test       E expression X subquery (exists)
 #   Their helpers lower case:
 #   l , more     i as alias   n cols 2..       y col type
 #   a and more   h j or more  v value      k const          o optional ;
 #   m term       u * / %      b + -            p operand    r primary
+#   x a subquery's select     e the select's code into the loop
 
 #= --
 #= //
@@ -127,7 +128,11 @@ d=\`+ \;+\;-\;*\;/\;%\;(
 
 # - where, select's code, the continue target: its own rule (\`m: its
 #   mark, not the loop's \m; a \`m in the alt of the \`c drops the cut)
-g=$W\`m\`j[\-]
+# - e: the mark in a rule of its own, after the where: \`m drops the
+#   blocks cut since its rule began (a retry's). The where's are kept
+#   (an exists' function)
+g=$W$e
+e=\`m\`j[\-]
 
 # optional ;
 o=;|
@@ -152,7 +157,7 @@ C=\`+\#0002\#0001$y[x\x18\1S\1|\2+\3??G\x\l1+\3?G\/_\~\y\(]$n[Z\1]
 #   ) : drain to the EOL (\1 only a dummy arg), close the block, then
 #   where, select's code, the continue target
 n=, \`+\#0002\#0001$y[x\x18\1S\1|\2+\3??G\xZ\1_\/\y]$n[Z\1]
-|)\#0002\#0001[\mx\x18\1|\1+\2?G\xB\z\y\)]$W\`m\`j[\-]
+|)\#0002\#0001[\mx\x18\1|\1+\2?G\xB\z\y\)]$g
 
 # - A col's type, optional (t(a text, b int)): not used here, the value
 #   says (odd: a string). DuckDB gets it (ptest)
@@ -180,8 +185,18 @@ a=and $N\<|
 # - Not: a block: the test false: \~ past it (\-), true: \~1 (the
 #   enclosing loop: false). ( or ): grouped, else a test
 N=not [\(]$N[_\~1\-\)]
+|exists (\`(\`m\f:\{\r$X\}\z\`c\`)[\v?G\~]
 |($O)
 |$T
+
+# - Exists (select ..): a dependent subquery, its own nested function
+#   (static, no args: the outer names are the outer one's slots, read
+#   in place). Its code is cut, \`i puts it in before main (\`j skips
+#   it). The call: 1 at its first row, 0 if none
+# - The select: *, a name or a number, no code (exists only asks for a
+#   row). Its code: return 1, cut, the loop's \`j puts it in (rule g)
+X=select\#0001 $x\`m[\l1X]\`c$f)[0X]
+x=*|\`+|\d
 
 # - A test: false continues the loop (\~)
 #   <= >= <>: the opposite compare, ?? (true jumps)

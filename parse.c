@@ -2586,16 +2586,34 @@ static void code_cut(void) {
   code_forget();
 }
 
+// does held block b have a function's entry? (one cut by \`c)
+static uchar held_func(word b) {
+  word h = HELD + b + HELD_HEAD, n = held_word(b + 2);
+  uchar v;
+
+  for (v = 0; v < nvector; v++)
+    if (vectors[v] != 0xFFFF && vectors[v] >= h && vectors[v] < h + n)
+      return 1;
+  return 0;
+}
+
 // \`i insert, \`j (last): the newest block only (sql.bnf: a select's
 //   code, the prepared functions held stay held)
+//
+// \`j skips the functions: a subquery's (exists), cut after the select's
+// code, stays held for \`i
 static void code_insert(uchar last) {
-  word at = cur.mark, b, n, h, all = 0, from = 0;
+  word at = cur.mark, b, n, h, all = 0, from = 0, to = held_len;
   uchar v;
 
   if (!held_len) return;
   for (b = 0; b < held_len; b += HELD_HEAD + held_word(b + 2))
-    if (last) from = b;
-  for (b = from; b < held_len; b += HELD_HEAD + held_word(b + 2))
+    if (last && !held_func(b)) from = b;
+  if (last) {
+    if (held_func(from)) return;
+    to = from + HELD_HEAD + held_word(from + 2);
+  }
+  for (b = from; b < to; b += HELD_HEAD + held_word(b + 2))
     all += held_word(b + 2);
   if (bin_ptr + all >= MAX_BIN_LEN - 1) FAIL("bytecode buffer overflow");
 
@@ -2609,7 +2627,7 @@ static void code_insert(uchar last) {
   if (main_offset >= at) main_offset += all;
 
   // each block in, its vectors
-  for (b = from; b < held_len; b += HELD_HEAD + n) {
+  for (b = from; b < to; b += HELD_HEAD + n) {
     n = held_word(b + 2);
     h = HELD + b + HELD_HEAD;
     memcpy(bin + at, held + b + HELD_HEAD, n);
@@ -2618,7 +2636,13 @@ static void code_insert(uchar last) {
         vectors[v] = at + vectors[v] - h;
     at += n;
   }
-  held_len = from;
+
+  // the blocks after it move down, their vectors too
+  memmove(held + from, held + to, held_len - to);
+  for (v = 0; v < nvector; v++)
+    if (vectors[v] != 0xFFFF && vectors[v] >= HELD + to)
+      vectors[v] -= to - from;
+  held_len -= to - from;
   code_forget();
 }
 

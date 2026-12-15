@@ -53,6 +53,41 @@ TODO: optimizations
   (it sniffs the .gz), ours 12 ms; run 330 ms vs 8.7 ms (arm-Or)
 - timiing --- see below
 
+TODO: a query's rows to something else than a print (2026-12-16)
+- a callback, the last arg of a prepared query: cb, a magic constant
+  (even: a tagged number, as the values) or a function:
+    0       print (as now)
+    2       exists: return 1 at the first row (none: 0)
+    4 6 8   more built in ones (in: a match returns 1, ..), to 254
+    > 256   a function: applied (e / f), the row's values its args
+            (arity: the select's values). Its 0: go on, else the
+            query returns it. A value out (a scalar): it sets a slot
+            of the function around it and returns 1 (a number 0 is
+            a 0: no stop flag)
+- a generator / iterator: a query yields at one place only (the
+  select), so it is one function with two entries:
+    q(0, args..)   init: params, open / int() set up, to TOP
+    q(1)           next: to NEXT (cols 0, B TOP)
+    at the select: return 1, the row in q's slots; done: return 0
+  The handle is q's frame (static: it stays after the return). The
+  user pulls, its code at the call: print, exists (q(0, ..) <> 0), in
+  (q(1) until a match), a callback. No apply a row
+- interleaved: two queries open at once (a merge join): static frames
+  aren't enough when it is the same query twice: closures (y 42 / 43,
+  their regions) then
+- Done (2026-12-16): exists (select ..), not exists: a nested static
+  function (no args, it reads the outer names in place), called
+  directly. test-sql-exists.sql: the primes to 30
+- subqueries: in (select ..), a scalar (select ..). Not dependent (no outer name): hoisted, once
+  before the loop (in: a set, the dynamic array). Dependent: run each
+  row, its own function, best a static lexical one (an outer name: a
+  slot of the function around it, as l.bnf's lambda; e f: cheap)
+- the goal: primes up to N (int() only, csv_open has one file):
+    prepare primes(n) as
+    select i from int(2, n) i
+    where not exists (select j from int(2, i - 1) j where i % j = 0);
+    primes(30);
+
 
 # PROGRESS
 

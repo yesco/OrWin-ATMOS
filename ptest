@@ -1146,6 +1146,16 @@ DUCK_INT = re.compile(r"^\s*select\s+(.+?)\s+from\s+int\s*\(([^)]*)\)\s*(\w+)"
                       r"\s*(?:where\s+(.+?))?\s*;?\s*$", re.I | re.S)
 
 
+# a subquery's (exists): from int(..) j in a where, its own table
+DUCK_SUBINT = re.compile(r"\bfrom\s+int\s*\(([^)]*)\)\s*(\w+)", re.I)
+
+
+def duck_where(where):
+    """a where for DuckDB: its subqueries' int(..) as generate_series"""
+    return " WHERE " + DUCK_SUBINT.sub(r"from generate_series(\1) s_\2(\2)",
+                                      where) if where else ""
+
+
 # sql.bnf's col types (rule y) as DuckDB's
 DUCK_TYPES = dict(bigint="BIGINT", integer="INTEGER", smallint="SMALLINT",
                   int="INTEGER", varchar="VARCHAR", text="VARCHAR",
@@ -1171,7 +1181,7 @@ def duck_select(text, src):
     if m:
         sel, args, i, where = m.groups()
         q = "SELECT %s FROM generate_series(%s) t(%s)" % (sel, args, i)
-        return q + (" WHERE " + where if where else "")
+        return q + duck_where(where)
     m = DUCK_RE.match(text)
     if not m:
         # no from: one row, as it is
@@ -1196,9 +1206,7 @@ def duck_select(text, src):
           ", types = {%s}" % ", ".join("'%s': '%s'" % t
                                        for t in types.items())
           if types else "", table))
-    if where:
-        q += " WHERE " + where
-    return q
+    return q + duck_where(where)
 
 
 # sql.bnf's statements: prepare NAME(p, ..) as select ..; execute NAME(..)
