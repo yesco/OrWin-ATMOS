@@ -66,6 +66,28 @@ MANUAL UPDATE: ------------
     - sbcl
     - ecl
 
+NEXT ---- parse.c: string consts are never shared, nor taken back (2026-12-15) ---
+
+    A number const is shared (add_const_raw dedups by value) and one
+    the code doesn't read is left out at the pack (CONST_USED). A
+    string (\s, match_string) is not: each one appends its text to
+    data_pool and adds a reloc const at that new offset, so
+
+    - the same literal twice ('b' ... 'b') is two copies: 2 slots, the
+      text twice in the data area
+    - a failed alt's string stays: alt_mark saves code, slots, syms,
+      ginit_len, but not data_len / nconst. Seen: sql.bnf's or (its
+      first group parsed twice) left a second "b": a slot and 2 bytes
+      (test-sql-expr 294 -> 298 B). sql.bnf avoids it (one parse of the
+      select, rule F; of an or's first group, rule h), c.bnf / p.bnf
+      backtrack a lot: check theirs (ivm-print: string0N twice)
+    - all reloc consts are packed, used or not
+
+    Fix: dedup strings by text (memcmp in data_pool, as add_const_raw
+    does by value), and roll back data_len / nconst in alt_mark /
+    goto_alt (careful: a const made before the alt and shared since
+    must stay; only the ones past the alt's nconst go).
+
 NEXT ---- GC on the 6502 VMs (2026-12-10) ---
     The target is ivm.sim, ivm-asm, ivm-fix (cc65), not the host: the
     host's soft heap is for debugging. Today ivm-gc.c builds only with

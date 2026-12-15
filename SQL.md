@@ -39,6 +39,60 @@ TODO: optimizations
 - timiing --- see below
 
 
+# PROGRESS
+
+## 2026-12-14..15: what sql.bnf does now
+
+- select: expressions (+ - * / %, ( ), length(), precedence as SQL's),
+  'strings', as alias (dropped); output: TAB between values (DuckDB:
+  .mode tabs)
+- from 'file.csv[.gz]' t(col [type], ..), or from int(from, to[, step])
+  i (as generate_series: both ends in)
+- where: or, and, not, ( ), = <> < > <= >= (a string: strcmp)
+- prepare NAME(p, ..) as select ..: a function, named params;
+  execute NAME(args) or NAME(args): a call from main. Each call opens
+  its file again (x 26 csv_open). A plain select: in main
+- compiler fixes it took (parse.c ivm-gen.c): \~N \/N (or, not), a
+  block's continues to the outer loop, main's frame not at slot 0,
+  \`j (insert the newest cut), a cut keeps a pending function entry
+
+## 2026-12-15: ours vs DuckDB, all the sql tests (./ptest NAME)
+
+Ours: run = arm-Or, the whole process (its start ~0.4 ms in it).
+DuckDB: EXECUTE in its own process (.timer), its start (~150 ms) not
+counted; PREPARE likewise. Build: ours = the JIT's [ms] (jit-arm.x, a
+process: its start most of it), the compile (./sql: bash, ~40 ms) not
+in it; their work under 1 ms each (see below). Same output in all.
+
+    test              rows       run: ours   EXECUTE   x    build: ours  PREPARE
+    test-sql          4          0.49 ms     15.2 ms   31   10 ms        16 ms
+    test-sql-expr     5          0.50 ms     13.0 ms   26   11 ms        24 ms
+    test-sql-logic    5          0.49 ms     12.6 ms   26   11 ms        16 ms
+    test-sql-int      25 (int)   0.50 ms      1.7 ms    3   10 ms        10 ms
+    test-sql-big      30k (.gz)  4.9 ms      80.5 ms   16   11 ms        69 ms
+    test-sql-prepare  2x30k +    8.7 ms     193 ms     22   11 ms        71 ms
+                      int + 5    (2 prepares, 3 executes, a select)
+
+Conclusions:
+
+- A file query: DuckDB's EXECUTE is 12-15 ms however small the file:
+  read_csv sniffs it (dialect, types) each time, PREPARE too. Without
+  the sniffing (auto_detect = false, columns = {..}): ~5 ms small,
+  ~20-25 ms big, we are still 4-10x (see below).
+- No file (int()): 3x, the smallest gap. Our 0.5 ms is mostly the
+  process start: DuckDB's per query cost is ~1.7 ms, ours ~0.
+- Big file: 16x, ours ~5 ms for 30k lines through gzip (the gzip
+  process, in parallel, most of it).
+- prepare / execute: each EXECUTE reads its file again, both ours and
+  theirs; theirs sniffs again: 22x.
+- Build: our compile + JIT are under 1 ms of work each (a process
+  start, 8-12 ms here, is most of every [ms]); DuckDB's PREPARE is
+  10-70 ms (it reads the file). And ours doesn't read the data.
+- Size: our .ivm 105-373 B, the arm ELF 0.8-3 KB (its lib in it).
+- Not like for like yet: our times include a process start, theirs
+  don't; a timer in parse.c (TODO) for ours in process.
+
+
 # US vs DUCKDB (2026-12-14, aarch64, Termux)
 
 Run: ./ptest test-sql-big (and test-sql, test-sql-expr). Its duckdb

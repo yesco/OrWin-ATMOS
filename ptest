@@ -1818,6 +1818,9 @@ def main():
             "if stale ivm-lib-arm.bin ivm-lib-arm.asm mklib; then "
             "./mklib arm; fi" if ARM else "")],
         os.path.join(TMP, "ptest-build.log"))
+    # built: a test's own script (./sql ./pc) doesn't build again (deps'
+    # stale), a source changed during the run or not (its time limit)
+    os.environ["PTEST_BUILT"] = "1"
 
     # copies in TMP: everything they make lands there
     tests = [to_tmp(s) for s in srcs] + [rax_test(d) for d in raxs]
