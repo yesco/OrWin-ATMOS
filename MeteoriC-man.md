@@ -1,4 +1,4 @@
-# MeteoriC-65 C / lisp Manual
+# MeteoriC-65 C / Lisp / SQL Manual
 
 <!-- toc -->
 
@@ -64,6 +64,20 @@
   - [Errors](#errors-2)
   - [Performance: MeteoriC vs SBCL and ECL](#performance-meteoric-vs-sbcl-and-ecl)
   - [All forms, A to Z](#all-forms-a-to-z)
+- [SQL (`sql.bnf`)](#sql-sqlbnf)
+  - [Overview](#overview)
+  - [A program](#a-program-2)
+  - [FROM sources](#from-sources)
+  - [SELECT list](#select-list)
+  - [WHERE](#where)
+  - [Expressions](#expressions-1)
+  - [PREPARE / EXECUTE](#prepare--execute)
+  - [EXISTS and IN subqueries](#exists-and-in-subqueries)
+  - [Values and tagging](#values-and-tagging)
+  - [How a query is compiled](#how-a-query-is-compiled)
+  - [Limits and silent differences](#limits-and-silent-differences)
+  - [Running](#running)
+  - [SQL: what is done, what is not](#sql-what-is-done-what-is-not)
 - [Optimizations](#optimizations)
   - [ARM register allocation (`-Or`, ptest's `arm-Or`)](#arm-register-allocation--or-ptests-arm-or)
   - [Unused functions optimizations (`gen_drop_unused`, under `-O`)](#unused-functions-optimizations-gen_drop_unused-under--o)
@@ -83,7 +97,7 @@ match. The language is whatever the grammar describes:
 - `l.bnf`: a small, statically typed Lisp (see [Lisp](#lisp-lbnf))
 - `p.bnf`: a small Pascal (see [Pascal](#pascal-pbnf))
 - `b.bnf`: a small BCPL (TODO: document)
-- `sql.bnf`: a tiny single-table CSV SQL compiler! (TODO: grow)
+- `sql.bnf`: a tiny single-table CSV / generate_series SQL compiler (see [SQL](#sql-sqlbnf))
 
 
 It is part of the OrWin-ATMOS project, where it's used to run several
@@ -2263,6 +2277,287 @@ loads in a row. A local sits in a register:
 | `values`                       | no  |                                                        |
 | `while`                        | yes | not CL                                                 |
 | `zerop`                        | yes |                                                        |
+
+---
+
+
+
+## SQL (`sql.bnf`)
+
+`sql.bnf` is a native front end that turns a small subset of SQL into
+the same IVM bytecode the C, Pascal and Lisp grammars emit. One query
+is one tight loop over rows: open a CSV (or an integer range), read
+columns, test WHERE (a false test `continue`s the row), print the
+SELECT list. Nested-loop control (`\( \~ \/ \)`), code reordering
+(`` `m `c `i ``, from Lisp nested functions), and compile-time constant
+folding already existed; the SQL grammar is mostly those pieces wired
+together — about 40 lines of rules plus a few runtime helpers
+(`csv_open` / `csv_read`).
+
+Syntax follows DuckDB-style file sources: the file name, then
+`t(col [type], ...)` names the columns (no header row required).
+Integer ranges use `int(from, to[, step])` (both ends inclusive, like
+`generate_series`).
+
+### Overview
+
+| area            | what works |
+| --------------- | ---------- |
+| statements      | plain `select ...`, `prepare name(params) as select ...`, `execute name(args)` or `name(args)` |
+| FROM            | `'file.csv'`, `'file.csv.gz'`, `''` / `'-'` (stdin), `int(from, to[, step]) alias` |
+| SELECT          | expressions, string literals, `length(...)`, `abs(...)`, unary `-`, `as alias` (alias dropped; no header) |
+| WHERE           | `and` `or` `not`, parentheses, `= <> < > <= >=` (numbers signed; strings via `strcmp`) |
+| subqueries      | `exists (select ...)`, `x in (select e ...)`, `not exists` / `not in` (dependent, outer names in place) |
+| output          | TAB-separated values, one line per matching row (DuckDB `.mode tabs`) |
+| backends        | same `.ivm` → `ivm`, `ivm-jit`, `jit-arm` (`arm-Or` is the fast path for heavy filters) |
+
+Not supported yet: multi-table joins, `GROUP BY` / aggregates, `ORDER BY`,
+`LIMIT`, views, updates, multi-column `IN` lists, independent scalar
+subqueries as first-class values, or writing results anywhere but print
+(callbacks / iterators are sketched in `SQL.md`).
+
+### A program
+
+A `.sql` file is a sequence of statements in an implicit `main`:
+
+```sql
+-- plain query: runs in main
+select a, b from 'data.csv' t(a, b, c) where a = 3 and b <> c;
+
+-- expressions, length, aliases (alias name is ignored)
+select a + 3 as x, length(b), 7 + length(b) * 2
+  from 'data.csv' t(a, b);
+
+-- string compares and length
+select a, b from 'data.csv' t(a, b)
+  where b = 'apa' and length(b) < 5;
+
+-- integer range (both ends in; optional step)
+select i, i * i from int(1, 10, 2) i where i > 3 or not i = 1;
+
+-- prepared query: becomes a named function
+prepare heavy(k) as
+  select i, (i * i) % 9973, i % 7 + i % 11 * 3
+    from int(1, k * k) i
+    where (i * i + i * 3) % 9973 = 17
+      and i % 7 <> 3
+      and (i % 1000 > 500 or i % 13 = 0);
+heavy(4000);
+```
+
+Comments: `--` and `//` line comments (grammar `#=` lines).
+
+### FROM sources
+
+**CSV file**
+
+```sql
+from 'path.csv' t(col1 [type], col2, ...)
+from 'path.csv.gz' t(...)   -- host: gzip -dc in parallel
+from '' t(...)              -- or '-' : stdin
+```
+
+- `csv_open` (trap `x 26`) opens the file once before the loop; a later
+  call closes the previous handle and restarts at line 1.
+- Each column is one `csv_read` (`x 18`). Types (`int`, `text`, …) are
+  accepted for DuckDB compatibility but ignored: the value tag decides
+  number vs string.
+- First column: EOF ends the loop; EOL on the first read is an empty
+  line → `continue`. Later columns: EOL/EOF zero that column and break
+  out of the column block; remaining columns stay 0. Extra fields on
+  the line are drained to EOL.
+
+**Integer range**
+
+```sql
+from int(from, to) i
+from int(from, to, step) i
+```
+
+Both ends inclusive; default step is 1. `from` / `to` / `step` are
+expressions evaluated once before the loop (so `int(1, k * k)` with a
+parameter works past the 16-bit constant limit). The loop variable is
+a normal name in the same scope as columns.
+
+**No FROM**
+
+A select without `from` runs the select list once (one “row”).
+
+### SELECT list
+
+Each item is printed with `\.` (number: signed shift; string: pointer).
+Items are separated by TAB (`0x09`); a newline ends the row.
+
+- A bare name or constant with no operator after it loads its slot.
+- A string literal is printed with `P`.
+- Otherwise the expression rule `E` evaluates into ACC.
+- `as name` is parsed and dropped (no header row).
+
+### WHERE
+
+```sql
+where <or-expr>
+```
+
+- **or**: each `and`-group is a block. First true group breaks to the
+  select; all false → continue the row loop.
+- **and**: tests in order; first false continues the row (or the
+  enclosing or/not block).
+- **not**: true → continue outer (false for the row); false → fall
+  through.
+- Parentheses group freely.
+
+Order of tests matters for speed: the first false skips the rest of
+that row. Prefer selective, cheap tests first (e.g. `int = const`
+before string `strcmp` or heavy arithmetic). There are no side effects
+in a test, so any order is semantically the same.
+
+### Expressions
+
+Operators (select list and WHERE), left-to-right within precedence:
+
+| tighter | `* / %` then `+ -` |
+| looser  | comparisons live in WHERE tests, not in `E` |
+
+- Values are **tagged**: even = number (`n << 1`), odd = string pointer.
+- `+ - %` work on the tagged form directly.
+- `*` is `\x`: `(a >> 1) * b` (avoids `4ab` overflow when `a` is even).
+- `/` is `\d`: `(a / b) << 1`; `%` is `\m` (signed tagged ops).
+- `length(s)`: `strlen` of a string, 0 for a number; `length('lit')` works.
+- `abs(x)`, unary `-x` (`\a`, `\-`). Negative numeric literals are not
+  folded into 16-bit constants; `-3` is unary minus at run time.
+- Compares with a string literal use `strcmp` (`x 10`) after checking
+  the column is odd (a number column vs `'str'` is false). Numeric
+  compares are signed (`\<` `\>`).
+
+### PREPARE / EXECUTE
+
+```sql
+prepare name(p1, p2, ...) as select ... ;
+execute name(a1, a2, ...);
+name(a1, a2, ...);          -- same as execute
+```
+
+- `prepare` becomes a nested function (same machinery as Lisp `defun`):
+  parameters are names visible in the query like columns; the function
+  body is the compiled query loop.
+- Each call opens its file again (same as a plain select). Useful for
+  repeating a filter with different bounds without re-parsing.
+- A plain `select` without prepare lives in `main`.
+
+### EXISTS and IN subqueries
+
+```sql
+where not exists (
+  select j from int(2, i - 1) j where i % j = 0
+)
+
+where x in (select e from ... )     -- desugars to exists (... and e = x)
+where not in (...)
+```
+
+- Implemented as a **static nested function** with no parameters: outer
+  names are the outer frame’s slots, read in place (cheap, like Lisp
+  lexical capture of slots).
+- `exists`: returns 1 at the first matching inner row, else 0.
+- `in`: same function; the inner select’s “print” is replaced by
+  `e = outer_x` and return 1.
+- Dependent only. Independent scalar subqueries / sets are still TODO
+  (hoist once, or build a dynamic set).
+
+Example (primes):
+
+```sql
+prepare primes(n) as
+  select i from int(2, n) i
+  where not exists (
+    select j from int(2, i - 1) j where i % j = 0
+  );
+primes(30);
+```
+
+### Values and tagging
+
+| tag / sentinel | meaning |
+| -------------- | ------- |
+| even word      | number `n << 1` |
+| odd word       | string (NUL-terminated, valid for the current line only) |
+| EOL            | −3 (word width: 16-bit `0xfffd`, arm 64-bit) |
+| EOF            | −1 |
+
+Constants in WHERE are doubled at compile time (`\=!`). On the 16-bit
+IVM, numbers are effectively −16384..16383; on arm JIT they are full
+signed 64-bit. Printing uses the signed path on arm.
+
+### How a query is compiled
+
+Sketch of the emitted loop for a file source:
+
+```
+        x 26 'file'              ; csv_open
+  TOP:  x 18 c1                  ; col 1
+        ; EOF → break, EOL → continue
+        x 18 ck                  ; cols 2.. in a block
+        ; EOL/EOF → zero ck, break block
+  DRAIN to EOL
+  TEST  where (false → continue)
+        select list (code cut at parse and inserted here)
+  NEXT  Z c1 .. Z cn             ; clear cols
+        B TOP
+```
+
+The select list is parsed first, cut (`` `m `c ``), then spliced after
+WHERE so the same expression trees are not re-parsed for the loop body.
+`or` / `not` use the same block / continue / break ops as nested loops
+in C and Lisp.
+
+### Limits and silent differences
+
+- Loop body (WHERE + SELECT + next) must fit in a one-byte relative
+  jump (< 255 bytes). Very long select lists can fail with “jump too far”.
+- Single table / single generator only; no joins.
+- String vs string column compares currently compare addresses (TODO).
+- Column types in `t(...)` are ignored.
+- `.gz` needs a host with `gzip`; 6502/sim65 has `csv_read` but no gzip;
+  Atmos has no filesystem.
+- Each `execute` re-opens its file (no persistent cursor yet).
+- Result destination is print only (see `SQL.md` for planned callbacks /
+  generators / `exists`-style early exit as a return value).
+
+### Running
+
+```text
+./sql test-sql              # convenience wrapper
+./parse-sql.x -O sql.bnf test-sql.sql
+# then any backend, e.g.:
+./jit-arm.x -Or test-sql.ivm
+```
+
+Tests live next to the other compiler tests (`test-sql*.sql`,
+`test-big-sql-*.sql`) and are compared against DuckDB where noted in
+`SQL.md`. On arm-Or, filter-heavy integer loops often beat DuckDB’s
+single-thread `generate_series` path; file queries are dominated by
+CSV/gzip IO on both sides.
+
+### SQL: what is done, what is not
+
+| feature | status |
+| ------- | ------ |
+| `SELECT` expressions, literals, `length`, `abs`, unary `-` | yes |
+| `FROM 'csv' t(cols)` / `.gz` / stdin | yes (host) |
+| `FROM int(from,to[,step])` | yes |
+| `WHERE` and/or/not, compares, string `=` | yes |
+| `PREPARE` / `EXECUTE` / bare call | yes |
+| `EXISTS` / `IN` (dependent) | yes |
+| multi-table join | no |
+| `GROUP BY`, aggregates, `ORDER BY`, `LIMIT` | no |
+| `CREATE VIEW` | no |
+| independent scalar subquery / set | no (planned) |
+| result callback / iterator / non-print sink | no (planned) |
+| `UPDATE` / DDL | no |
+
+Design notes, timing vs DuckDB, and the TODO list for optimizers and
+result sinks live in [`SQL.md`](SQL.md).
 
 ---
 
