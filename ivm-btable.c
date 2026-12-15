@@ -108,7 +108,7 @@
       }
       if (op < '[') goto op_Z;
       if (op < 0x5C) goto op_bidxl;
-      goto op_unk;
+      goto op_bsl;
     }
     if (op < 'b') {
       if (op < '_') {

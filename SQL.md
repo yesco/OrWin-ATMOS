@@ -92,6 +92,47 @@ Conclusions:
 - Not like for like yet: our times include a process start, theirs
   don't; a timer in parse.c (TODO) for ours in process.
 
+## 2026-12-15: a heavy query, no IO (test-big-sql-heavy.sql)
+
+    prepare heavy(k) as select i, (i * i) % 9973, i % 7 + i % 11 * 3
+      from int(1, k * k) i
+      where (i * i + i * 3) % 9973 = 17 and i % 7 <> 3
+        and (i % 1000 > 500 or i % 13 = 0);
+    heavy(4000);          -- 16M values (k * k: past the 16 bit consts)
+
+DuckDB the same: PREPARE .. generate_series(1, $1 * $1) t(i) ..;
+EXECUTE heavy(4000). Same rows (1477; 64M: 5909). Its threads: 8.
+
+    values  ours: arm-Or   arm     DuckDB: series  table, 8 threads
+                  1 thread                         wall   cpu    (create)
+    16M     0.11 s         0.22 s  0.68-0.78 s     0.21   1.0 s  (0.39 s)
+    64M     0.44 s         -       3.1 s           0.83   3.9 s  (1.6 s)
+
+(ours: the whole process; DuckDB: its .timer, no start)
+
+- range() / generate_series() feed one thread: DuckDB runs this on
+  one, 6-7x ours
+- from a table (made first, not counted) it runs on all 8: still 2x
+  ours in wall time, and 9x the CPU
+- arm-Or (the hot slots in registers) is 2x plain arm here: a tight
+  loop of a few slots
+- ours: one compiled loop, no vectors / batches; the where's tests in
+  order, the first false one skips the row
+
+## 2026-12-15: negative numbers (arm: 64 bit; test-big-sql-neg.sql)
+
+- the csv's numbers: 64 bit on arm (no 16 bit mask), a - before them;
+  EOL EOF: -3 -1, the word's width
+- \ op (ivm.c, ivm-jit.c's arm): \< vv \> vv signed compares (cmp,
+  b.lt / b.gt: as the unsigned ones cost), \a abs, \- negate. sql.bnf
+  compares numbers with them; abs(x), -x
+- arm (not -DIVM_UNSIGNED): } is asr, / % sdiv (no 2^k shortcuts):
+  a * b >> 1 of a negative, / % truncate as C's (= DuckDB's // %)
+- consts are 16 bit (a later design): a negative one isn't made, -3
+  is \- at run time (k takes no -; \- isn't folded)
+- the 16 bit VM: compares signed, prints unsigned (doubled, a word is
+  0..32767 so): negatives on arm only, the test is a test-big
+
 
 # US vs DUCKDB (2026-12-14, aarch64, Termux)
 

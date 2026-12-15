@@ -66,6 +66,14 @@ MANUAL UPDATE: ------------
     - sbcl
     - ecl
 
+NEXT ---- arm lib: _opputchar returns x1 with its top byte the char (2026-12-15) ---
+
+    ivm-lib-arm.asm _opputchar / _opputc: stp x0, x1, [sp, #-32]!, then
+    strb w0, [sp, #15]: the char lands on the saved x1's top byte, x1
+    comes back wrong (its comment: "the other temps restored"). Found by
+    _opcsvprint (a -, then its value in x1): it saves its own now. Fix:
+    the char where nothing is saved (a 48 B frame, or x1 not used).
+
 NEXT ---- parse.c: string consts are never shared, nor taken back (2026-12-15) ---
 
     A number const is shared (add_const_raw dedups by value) and one

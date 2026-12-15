@@ -23,21 +23,26 @@
 # Values are csv_read's, kept as they are:
 #   - even: a number << 1
 #   - odd: a string (a zero terminated one, valid for this line)
-#   - EOL fffd, EOF ffff: v | 2 = ffff (any word size: an arm string
-#     is a 64 bit address, a number even), its col then 0
-# A const in where is doubled at compile time (rule k), compares are
-# unsigned: numbers compare right (16 bit ivm: 0..32767).
+#   - EOL -3, EOF -1 (the word's width: 16 bit ivm fffd ffff, arm 64
+#     bit): (v | 2) + 1 is 0 for them only (a number is even, an arm
+#     string a 64 bit address), v + 1 for EOF. No const of their width
+#     (consts are 16 bit). Its col then 0
+#   - a number may have a - (arm: 64 bit, ivm: 16, it wraps)
+# A const in where is doubled at compile time (rule k). Number compares
+# are signed: \\< \\> (the \ op: arm 64 bit, ivm 16 bit words).
 #
 # Expressions (select list and where, rule E) work on the doubled
 # values, the result is one too:
 #   + - %   as they are (2a + 2b, 2a % 2b)
 #   *       (a * b) >> 1       /   (a / b) << 1
 #   length(s)  strlen of a string, 0 for a number; length('lit') too
+#   abs(x)     \\a        - x   \\- (not folded: consts are 16 bit, arm
+#              loads one zero extended)
 # Operators: * / % bind tighter than + -, left to right (a + b * c is
 # a + (b * c)). ( ) are fine anywhere an operand is.
 # A select value may have an alias (as name): dropped, no header.
-# Numbers are unsigned: a - b below 0 wraps (16 bit ivm: 32767 ..).
-# TODO: negatives, unary -, abs()
+# Numbers are signed (arm: 64 bit, ivm: 16 bit). TODO: * / % of a
+# negative: their }, / and % are unsigned yet (arm: #ifndef IVM_UNSIGNED)
 #
 # Limits:
 #   - the loop body (where, select, next line) is under 255 bytes (a
@@ -100,11 +105,16 @@ Q=select \`m$S\`c from $F$o
 #   .. to (both in, as DuckDB's generate_series), by step (1). One parse
 #   of the select (a failed alt would leave its strings)
 F=\s[x\x1a\1] \`+ ([\(\m]$C[B\z\)]
-|int($v, $v$z) \`+[\l1S\4\(\m\l4>\2??G\/]$g[\l4+\3S\4B\z\)]
+|int($d, $d$z) \`+[\l1S\4\(\m\l4\\>\2??G\/]$g[\l4+\3S\4B\z\)]
 
-# - int's step: 1 (doubled) if none. Its from, to, step: a const or
-#   a name (a param)
-z=, $v|\#0002
+# - int's step: 1 (doubled) if none. Its from, to, step: expressions
+#   (rule d), once, before the loop: int(1, k * k) (k a param) goes past
+#   the 16 bit consts. A name or const (no operator after it): its slot;
+#   else its value spilled (\j, as T's), that temp the result (\=2)
+z=, $d|\#0002
+d=\`+ \;+\;-\;*\;/\;%\;(
+|$k \;+\;-\;*\;/\;%
+|$E[S\j]\=2
 
 # - where, select's code, the continue target: its own rule (\`m: its
 #   mark, not the loop's \m; a \`m in the alt of the \`c drops the cut)
@@ -127,13 +137,13 @@ i= as \{\+\}|
 
 # - Col 1: EOF ends the loop, EOL is an empty line (also csv_read's
 #   first call): continue. \( opens the block cols 2.. break out of
-C=\`+\#0002\#ffff$y[x\x18\1S\1|\2=\3?G\x\l1=\3??G\/_\~\y\(]$n[Z\1]
+C=\`+\#0002\#0001$y[x\x18\1S\1|\2+\3??G\x\l1+\3?G\/_\~\y\(]$n[Z\1]
 
 # - Cols 2..: EOL / EOF: this one 0, out of the block (break)
 #   ) : drain to the EOL (\1 only a dummy arg), close the block, then
 #   where, select's code, the continue target
-n=, \`+\#0002\#ffff$y[x\x18\1S\1|\2=\3?G\xZ\1_\/\y]$n[Z\1]
-|)\#0002\#ffff[\mx\x18\1|\1=\2G\xB\z\y\)]$W\`m\`j[\-]
+n=, \`+\#0002\#0001$y[x\x18\1S\1|\2+\3??G\xZ\1_\/\y]$n[Z\1]
+|)\#0002\#0001[\mx\x18\1|\1+\2?G\xB\z\y\)]$W\`m\`j[\-]
 
 # - A col's type, optional (t(a text, b int)): not used here, the value
 #   says (odd: a string). DuckDB gets it (ptest)
@@ -177,16 +187,16 @@ T=\`+ =\s\#0001[\l1&\3?G\~\l2x\x10\1??G\~]
 # - numbers: a column / const each side, else an expression (left spilled)
 |$v=$v \;+\;-\;*\;/\;%[\l1=\2?G\~]
 |$v<>$v \;+\;-\;*\;/\;%[\l1=\2??G\~]
-|$v<=$v \;+\;-\;*\;/\;%[\l1>\2??G\~]
-|$v>=$v \;+\;-\;*\;/\;%[\l1<\2??G\~]
-|$v<$v \;+\;-\;*\;/\;%[\l1<\2?G\~]
-|$v>$v \;+\;-\;*\;/\;%[\l1>\2?G\~]
+|$v<=$v \;+\;-\;*\;/\;%[\l1\\>\2??G\~]
+|$v>=$v \;+\;-\;*\;/\;%[\l1\\<\2??G\~]
+|$v<$v \;+\;-\;*\;/\;%[\l1\\<\2?G\~]
+|$v>$v \;+\;-\;*\;/\;%[\l1\\>\2?G\~]
 |$E<>[S\j]$E[=\a2??G\~]
-|$E<=[S\j]$E[<\a2??G\~]
-|$E>=[S\j]$E[>\a2??G\~]
+|$E<=[S\j]$E[\\<\a2??G\~]
+|$E>=[S\j]$E[\\>\a2??G\~]
 |$E=[S\j]$E[=\a2?G\~]
-|$E<[S\j]$E[>\a2?G\~]
-|$E>[S\j]$E[<\a2?G\~]
+|$E<[S\j]$E[\\>\a2?G\~]
+|$E>[S\j]$E[\\<\a2?G\~]
 
 # - An expression, in ACC: a term, then + - terms
 #   E  expression   m  term: a primary / operand, then * / % (u)
@@ -200,6 +210,8 @@ m=$r$u|$p[\l1]$u
 p=\`+ \;(|$k
 r=length(\s)\#0001[$\1\{\2]
 |length($E)\#0001[S\t&\2G\x0_\x\w\y$\3\{\2\y]
+|abs($E)[\\a]
+|- $m[\\-]
 |($E)
 u=
 |\>* [S\j] $r\#0001[*\a1\}\3]\<
@@ -218,5 +230,7 @@ b=
 
 v=\`+|$k
 
-# - A number const: csv_read's (n << 1), folded (\=!): no code left
-k=[\m]\d[\l1+\1]\=!
+# - A number const: csv_read's (n << 1), folded (\=!): no code left.
+#   Not a - one (\;-): a 16 bit const, arm loads it zero extended: -n is
+#   unary - (rule m) at run time
+k= \;-[\m]\d[\l1+\1]\=!

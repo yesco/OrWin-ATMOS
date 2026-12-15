@@ -22,6 +22,7 @@
       t['/'] = &&op_div;  t['%'] = &&op_mod;
       t['&'] = &&op_and;  t['|'] = &&op_or;  t['^'] = &&op_xor;
       t['{'] = &&op_shl;  t['}'] = &&op_shr;
+      t['\\'] = &&op_bsl;
 //      t['{'] = &&op_shlm; t['}'] = &&op_shrm;
 
       t['T'] = &&op_T;    t['R'] = &&op_R;  t['e'] = &&op_e;  t['f'] = &&op_f;

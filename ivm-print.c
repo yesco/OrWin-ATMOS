@@ -79,6 +79,16 @@ static void ivm_print_one(FILE *fp, const uchar *code, unsigned len, unsigned *p
     return;
   }
 
+  // \< vv \> vv \a: the sub-op as a char
+  if (c == '\\' && i + 1 < len) {
+    unsigned n = ivm_oplen(code + i);
+    fprintf(fp, "\\%c", code[i + 1]);
+    if (n == 3 && i + 2 < len) fprintf(fp, "%02x", code[i + 2]);
+    fputc(' ', fp);
+    *pi = i + n;
+    return;
+  }
+
   if (c > ' ' && c < 127) {
     unsigned n = ivm_oplen(code + i), k;
 

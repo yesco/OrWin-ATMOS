@@ -94,7 +94,8 @@
 // BYTE CODES OVERVIEW
 // ====================
 // 0-31                 - fast var load (load typically 4x more common th store)
-// \                    - FREE to use
+// \ x                  - extended: \< vv \> vv signed compares, \a abs,
+//                        \- negate (sql.bnf; not folded at compile time)
 // 12345678             - local vars 1-7, 8 ist last var (AX)
 //
 // ? cdefgh             - FREEE (lisp?)
@@ -437,7 +438,7 @@ int csv_n, csv_p, csv_to, csv_start;
 #endif
 
 uintptr_t csv_read(uintptr_t fname) {
-  uchar c, quote = 0, opened = 0;
+  uchar c, quote = 0, opened = 0, neg;
   int left, r;
   ivmvar n;
   char *f = (char *)fname, cmd[CSV_CMD];
@@ -508,9 +509,11 @@ uintptr_t csv_read(uintptr_t fname) {
   if (!(csv_start & 1)) --csv_start;
   csv_to = csv_start;
 
-  // -- NUMBER
+  // -- NUMBER (a - before it: negative, as the word wraps)
+  r = csv_p;
+  neg = c == '-' && isdigit(csv_buff[csv_p + 1]);
+  if (neg) c = csv_buff[++csv_p];
   if (isdigit(c)) {
-    r = csv_p;
     n = 0;
     do {
       n = n * 10 + (c - '0');
@@ -521,7 +524,7 @@ uintptr_t csv_read(uintptr_t fname) {
     while (c == ' ') c = csv_buff[++csv_p];
     if (CSV_DELIM(c)) {
       csv_eol = !c || c == '\n' || c == '\r';
-      return n << 1;
+      return neg ? -(n << 1) : n << 1;
     }
 
     // other chars: a string after all
@@ -577,7 +580,9 @@ uintptr_t csv_open(uintptr_t fname) {
 
 // csv_print(_, v) - print a csv value (x 25: sql.bnf's select)
 //   _  unused (the x op wants a slot: any)
-//   v  even: a number (v >> 1), odd: a string
+//   v  even: a number (v >> 1), odd: a string. Unsigned: the 16 bit
+//      word, doubled, is 0..32767 so, signed only -16384..16383 (arm's
+//      _opcsvprint: signed, 64 bit)
 uintptr_t csv_print(uintptr_t unused, uintptr_t v) {
   if (v & 1) fputs((char *)CSV_PTR(v), stdout);
   else       printf("%u", (unsigned)(v >> 1));
@@ -2909,6 +2914,23 @@ ZL(op_U,   'U')  zp.acc = zp.mem[zp.ipc[0]] + zp.mem[zp.ipc[1]];
                                 zp.ipc += 2; goto xnext; // two args
 
 ZL(op_lt,  '<')  zp.acc = zp.acc < PAR;  goto pnext;
+
+// \ x: extended ops, signed (the word as 16 bit): \< vv \> vv compare,
+// \a abs, \- negate (sql.bnf; arm: ivm-jit.c). Not folded at compile
+// time (a const is 16 bit: arm would load a negative one zero extended)
+ZL(op_bsl, '\\')
+  if (*zp.ipc == 'a') {
+    if ((int16_t)zp.acc < 0) zp.acc = -zp.acc;
+    goto pnext;
+  }
+  if (*zp.ipc == '-') {
+    zp.acc = -zp.acc;
+    goto pnext;
+  }
+  zp.acc = *zp.ipc == '<' ? (int16_t)zp.acc < (int16_t)zp.mem[zp.ipc[1]]
+                          : (int16_t)zp.acc > (int16_t)zp.mem[zp.ipc[1]];
+  zp.ipc += 2;
+  goto xnext;
 ZL(op_eq,  '=')  zp.acc = zp.acc == PAR; goto pnext;
 ZL(op_gt,  '>')  zp.acc = zp.acc > PAR;  goto pnext;
 

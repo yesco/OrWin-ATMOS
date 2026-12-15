@@ -575,12 +575,12 @@ _opwrite:
 // _opcsvread: x 24 (ivm.c CSV_READ csv_read): the next field of a csv
 // file. X0 = its name (the first call only: sql.bnf's x 24 'file'
 // before the loop), "" or "-": stdin, NAME.gz: through gzip -dc.
-// X0 = the field, as ivm.c's (16 bit values, as the C's word):
-//   n << 1   a number (digits; spaces around them ok)
+// X0 = the field, a 64 bit word (not the C's 16 bit one):
+//   n << 1   a number (digits, a - before them; spaces around ok)
 //   odd      a string: its address, 0 terminated, valid for the line
 //            ('...' "...": quotes off, a doubled quote one)
-//   0xfffd   EOL: the line's end (before its first field, too)
-//   0xffff   EOF: no more lines
+//   -3       EOL: the line's end (before its first field, too)
+//   -1       EOF: no more lines (ivm.c's CSV_EOL CSV_EOF, full width)
 //
 // A field ends at , ; TAB or the line's end (LF CR). An empty line: an
 // EOL more. The buffer: CSV_BUF bytes; a line at most CSV_LINE. Refill
@@ -655,7 +655,16 @@ _opcsvread:
 
 	// -- a number: digits (then spaces), then a delimiter
 2:	mov	x2, x10				// the field (a string after all)
-	sub	w12, w11, #'0'
+	mov	w4, #0				// a - before it
+	cmp	w11, #'-'
+	b.ne	1f
+	ldrb	w12, [x10, #1]
+	sub	w12, w12, #'0'
+	cmp	w12, #9
+	b.hi	.Lcsv_str			// - and no digit: a string
+	mov	w4, #1
+	ldrb	w11, [x10, #1]!
+1:	sub	w12, w11, #'0'
 	cmp	w12, #9
 	b.hi	.Lcsv_str
 	mov	x0, #0
@@ -674,7 +683,8 @@ _opcsvread:
 	ldrb	w11, [x10]
 	b	.Lcsv_str
 6:	lsl	x0, x0, #1
-	and	x0, x0, #0xffff			// a word, as the C's
+	cbz	w4, .Lcsv_end
+	neg	x0, x0
 
 	// x10 on its delimiter w11: past it (not the data's end), its line's
 	// end: EOL next
@@ -730,7 +740,7 @@ _opcsvread:
 	// an empty line: past its newline, an EOL (the next call: one more)
 .Lcsv_empty:
 	add	x10, x10, #1
-	mov	x0, #0xfffd
+	mov	x0, #-3
 	b	7b
 
 	// -- a line's start: refill when less than CSV_LINE is left. EOL,
@@ -777,12 +787,12 @@ _opcsvread:
 
 3:	ldr	x10, [x9, #CS_P]
 	ldr	x2, [x9, #CS_END]
-	mov	x0, #0xfffd			// EOL
+	mov	x0, #-3			// EOL
 	cmp	x10, x2
 	b.lo	6f
 	mov	w12, #1				// EOF: stays (each call)
 	strb	w12, [x9, #CS_EOL]
-	mov	x0, #0xffff
+	mov	x0, #-1
 6:	ret
 
 	// -- the first call: the block (brk: zeros), the file open
@@ -932,7 +942,7 @@ _opcsvread:
 	strb	w11, [x9, #CS_DONE]
 	b	.Lcsv_line
 .Lcsv_fail0:
-	mov	x0, #0xffff
+	mov	x0, #-1
 	ret
 
 .Lcsv_msg:
@@ -952,14 +962,20 @@ _opcsvread:
 
 // _opcsvprint: print a csv value (X1 = ACC, X0 the unused slot's value)
 //
-//   even: a number, its value >> 1 (_opputnum)
+//   even: a number, its value >> 1, signed (a -, then _opputnum)
 //   odd:  a string's address (_opputs)
 //
 // Each is a tail call: they return to our caller.
 _opcsvprint:
 	mov	x0, x1
 	tbnz	w0, #0, _opputs
-	lsr	x0, x0, #1
+	asr	x0, x0, #1
+	tbz	x0, #63, _opputnum
+	stp	x0, x30, [sp, #-16]!		// negative: a - first
+	mov	x0, #'-'
+	bl	_opputchar			// (its x1: not kept, see TODO.md)
+	ldp	x0, x30, [sp], #16
+	neg	x0, x0
 	b	_opputnum
 
 // ---- cut 7 ----

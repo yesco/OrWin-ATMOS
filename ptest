@@ -648,6 +648,8 @@ def test(t):
 
     if big:
         native(t, res, [], have_ivm)
+        if lang(t) == "sql":
+            duckdb(t, res)
         return results(t, res, have_ivm)
 
     if have_ivm and (host or lang(t) == "sql"):
@@ -1155,7 +1157,9 @@ def short_line(csv_file, n):
 def duck_select(text, src):
     """one select (text, no ;) for DuckDB, or None. Its from 'file' t(..)
     as sql.bnf reads it: no header line, a col not in the line is 0
-    (coalesce), the cols past the last named ones read but not used"""
+    (coalesce), the cols past the last named ones read but not used.
+    Our / is an integer one: DuckDB's // (its / gives a double)"""
+    text = unquoted(text, lambda x: re.sub(r"(?<!/)/(?!/)", "//", x))
     m = DUCK_INT.match(text)
     if m:
         sel, args, i, where = m.groups()
