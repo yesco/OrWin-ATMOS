@@ -443,7 +443,15 @@ int csv_n, csv_p, csv_to, csv_start;
 //          NAME.gz: through gzip -dc (host)
 // Host: the line buffer lives in the VM's soft heap, a string's value is
 // its offset there (16 bit: P, strcmp, $ get m + it). Else real addresses.
-#if !defined(__CC65__) && !defined(OSCAR64)    // SOFT_HEAP: defined later
+// The JIT's host sim (HOSTSIM, ivm-jit.c: set there, later): in its
+// 6502's memory, from its heap
+#if defined(JIT) && !defined(__CC65__) && !defined(NOHOSTSIM)
+  static uchar cpu_mem[65536];           // cpu6502.c's (included later)
+  static word sim_malloc(word n);        // ivm-jit.c's
+  #define CSV_ALLOC(n)  (cpu_mem + sim_malloc(n))
+  #define CSV_VALUE(p)  ((uintptr_t)((p) - cpu_mem))
+  #define CSV_PTR(v)    (cpu_mem + (v))
+#elif !defined(__CC65__) && !defined(OSCAR64)    // SOFT_HEAP: defined later
   extern uchar soft_heap[];
   ivmvar ivm_zalloc(word n);
   #define CSV_ALLOC(n)  (soft_heap + ivm_zalloc(n))
@@ -459,7 +467,10 @@ uintptr_t csv_read(uintptr_t fname) {
   uchar c, quote = 0, opened = 0, neg;
   int left, r;
   ivmvar n;
-  char *f = (char *)fname, cmd[CSV_CMD];
+  char *f = (char *)fname;
+#ifndef __CC65__
+  char cmd[CSV_CMD];
+#endif
 
   // setup: open it
   if (csv_buff == NULL) {
@@ -588,25 +599,31 @@ uintptr_t csv_read(uintptr_t fname) {
 //   again (a prepared one, a call) or the next one starts at line 1
 uintptr_t csv_open(uintptr_t fname) {
   if (csv_file && csv_file != stdin) {
+  #ifndef __CC65__
     if (csv_pipe) pclose(csv_file);
-    else          fclose(csv_file);
+    else
+  #endif
+      fclose(csv_file);
   }
   csv_file = NULL;
   csv_buff = NULL;
   return csv_read(fname);
 }
 
+#endif // CSV_READ
+
 // csv_print(_, v) - print a csv value (x 25: sql.bnf's select)
 //   _  unused (the x op wants a slot: any)
 //   v  even: a number (v >> 1), odd: a string. Unsigned: the 16 bit
 //      word, doubled, is 0..32767 so, signed only -16384..16383 (arm's
 //      _opcsvprint: signed, 64 bit)
+static uchar *ivm_lib_m;        // ivm_lib's m: a string's base
+
 uintptr_t csv_print(uintptr_t unused, uintptr_t v) {
-  if (v & 1) fputs((char *)CSV_PTR(v), stdout);
+  if (v & 1) fputs((char *)ivm_lib_m + v, stdout);
   else       printf("%u", (unsigned)(v >> 1));
   return v;
 }
-#endif
 
 
 
@@ -636,9 +653,15 @@ static const LibFn ivm_libv[] = {
   { (void *)strncpy,   3, 0x83 },     // 22 strncpy(d, s, n)
   { (void *)ivm_write, 2, 0x01 },     // 23 write(stdout, b, n): (b, n)
 #ifdef CSV_READ
-  { (void *)csv_read,  3, 0x03 },     // 24 csv_read(in, b, n): 
+  { (void *)csv_read,  1, 0x01 },     // 24 csv_read(fname)
+#else
+  { NULL,              0, 0 },        // 24 (no csv_read: CSV_READ)
+#endif
   { (void *)csv_print, 2, 0x00 },     // 25 csv_print(_, v)
-  { (void *)csv_open,  3, 0x03 },     // 26 csv_open(in, b, n): as 24
+#ifdef CSV_READ
+  { (void *)csv_open,  1, 0x01 },     // 26 csv_open(fname)
+#else
+  { NULL,              0, 0 },        // 26 (no csv_open: CSV_READ)
 #endif
 };
 #define IVM_NLIB (sizeof(ivm_libv) / sizeof(ivm_libv[0]))
@@ -652,10 +675,15 @@ static word ivm_lib(uchar *m, uchar id, word a0, word a1, word a2) {
   if (id >= IVM_NLIB) return 0xffff;
 
   l = &ivm_libv[id];
+  if (!l->f) return 0xffff;
+  ivm_lib_m = m;
   x0 = l->ptr & 1 ? (uintptr_t)(m + a0) : a0;
   x1 = l->ptr & 2 ? (uintptr_t)(m + a1) : a1;
 
-  if (l->n == 2)
+  // as many as it takes (cc65: the callee pops them, the last in AX)
+  if (l->n == 1)
+    r = ((uintptr_t (*)(uintptr_t))l->f)(x0);
+  else if (l->n == 2)
     r = ((uintptr_t (*)(uintptr_t, uintptr_t))l->f)(x0, x1);
   else
     r = ((uintptr_t (*)(uintptr_t, uintptr_t, uintptr_t))l->f)(x0, x1, a2);
@@ -675,7 +703,10 @@ static word ivm_lib(uchar *m, uchar id, word a0, word a1, word a2) {
 #ifdef JIT
   #include "ivm-jit.c"
   #ifndef HOSTSIM
-    #include "disasm.c"
+    // its listing (VERBOSE, JIT_TRACE): cc65 compiles all it sees
+    #if defined(VERBOSE) || defined(JIT_TRACE)
+      #include "disasm.c"
+    #endif
     #define JIT_6502    // real 6502: ivm-lib.asm, -o/-t, jsr into the code
   #endif
   static int jit_force_zp = 0;

@@ -23,6 +23,10 @@ TRACE=0
 .importzp       _ivm_par
 .import         pushax, _memmove, _strlen
 .import         _strcmp, _strncmp, _memcmp, _strchr, _memchr, _strcpy, _strncpy
+.import         _ivm_write, _csv_print, popax
+.ifdef CSV_READ
+.import         _csv_read, _csv_open
+.endif
 .importzp       _ivm_fptab, _ivm_callv, _ivm_pvec
 .import         _recurse_op, _recurse_pop
 
@@ -36,6 +40,7 @@ TRACE=0
 IVM_LISP = 1
 .endif
 IVMVAR  = 2                             ; sizeof(ivmvar)
+XY_CSVOPEN = 26                         ;; x 26 csv_open: the last x_c
 .ifdef IVM_LISP
 ;;; x / y ids 32..47: the lisp lib (ivm.c XY_LISP)
 XY_LISP   = 32
@@ -1181,16 +1186,60 @@ colon_set:
         jmp     pnext
 .endif
 
+;;; x id a: id(mem[a], ACC), cc65's C (as ivm-vm.asm's lib_v, ivm.c's
+;;; ivm_libv). As cc65 calls: mem[a] pushed, ACC in AX. pnext: past a
+;;;
+;;; The 2 argument ones: strcmp strchr strcpy write csv_print. And
+;;; csv_read csv_open (CSV_READ): one, the pushed one (popax)
+x_c:    cmp     #XY_CSVOPEN+1
+        bcs     x_cbad
+        sbc     #16-1                   ;; C 0: - 1 more
+        asl     a
+        tax
+        lda     x_cv,x
+        sta     x_cjmp+1
+        lda     x_cv+1,x
+        sta     x_cjmp+2
+        iny
+        sty     savey
+        lda     (_ivm_ipc),y
+        tay
+        lda     MEM_LO_BASE,y
+        ldx     MEM_HI_BASE,y
+        jsr     pushax
+        lda     _ivm_acc
+        ldx     _ivm_acc+1
+        jsr     x_cjmp
+        sta     _ivm_acc
+        stx     _ivm_acc+1
+        jmp     pnext
+x_cjmp: jmp     $FFFF                   ;; patched: the routine
+x_cv:   .word   _strcmp, x_cbad, x_cbad, _strchr, x_cbad
+.ifdef CSV_READ
+        .word   _strcpy, x_cbad, _ivm_write, x_csvread, _csv_print
+        .word   x_csvopen
+x_csvread:
+        jsr     popax
+        jmp     _csv_read
+x_csvopen:
+        jsr     popax
+        jmp     _csv_open
+.else
+        .word   _strcpy, x_cbad, _ivm_write, x_cbad, _csv_print
+        .word   x_cbad
+.endif
+x_cbad: jmp     op_bad
+
 ;;; x 0 name: #TIMED, nothing here (ACC kept)
+;;; x 16 a .. x 31 a: the C lib (x_c)
 ;;; x 32 a / x 33 a: nth / nthcdr, n = mem[a], into the : loop
 ;;; (C: 1 nthcdr). pnext: past a
-;;; Other x: not ported
 op_x:
         lda     (_ivm_ipc),y
         beq     x_timed
-.ifdef IVM_LISP
         cmp     #XY_LISP
-        bcc     x_bad
+        bcc     x_c
+.ifdef IVM_LISP
         cmp     #XY_CLOSURE
         beq     :+
         cmp     #XY_CLOCOPY
@@ -1238,6 +1287,7 @@ x_lib:  cmp     #XY_INTERN
 x_jmp:  jmp     $FFFF                   ;; patched: the routine
 x_libv: .word   _oplength, _opmember, _opassoc, _opequal
 .endif
+
 x_bad:  jmp     op_bad
 x_timed:
         iny                         ; past 0 and the name's slot

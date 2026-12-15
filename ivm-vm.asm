@@ -31,7 +31,10 @@ ALTCODE=1
 .importzp       _ivm_memlo, _ivm_memhi, _ivm_par
 .import         pushax, _memmove, _strlen
 .import         _strcmp, _strncmp, _memcmp, _strchr, _memchr, _strcpy, _strncpy
-.import         _ivm_write
+.import         _ivm_write, _csv_print, popax
+.ifdef CSV_READ
+.import         _csv_read, _csv_open
+.endif
 .importzp       _ivm_fptab, _ivm_callv, _ivm_pvec
 .import         _recurse_op, _recurse_pop
 
@@ -1997,6 +2000,29 @@ libjmp: jmp     $FFFF                   ; patched: the routine
 
 lib_v:  .word   _strcmp, _strncmp, _memcmp, _strchr, _memchr
         .word   _strcpy, _strncpy, _ivm_write
+.ifdef CSV_READ
+        .word   x_csvread, _csv_print, x_csvopen  ;; 24 25 26
+.else
+        .word   x_none, _csv_print, x_none        ;; 24 26: CSV_READ
+.endif
+
+;;; x 24 a / x 26 a: csv_read(mem[a]) / csv_open: one argument, the
+;;; pushed one (ACC dropped)
+.ifdef CSV_READ
+x_csvread:
+        jsr     popax
+        jmp     _csv_read
+x_csvopen:
+        jsr     popax
+        jmp     _csv_open
+.endif
+
+;;; x 24 / x 26 without CSV_READ: $FFFF (ivm.c ivm_lib). Pops the pushed
+;;; argument, as a cc65 callee does
+x_none: jsr     popax
+        lda     #$FF
+        tax
+        rts
 
 .ifdef IVM_LISP
 ;;; x 32 a / x 33 a: nth / nthcdr, n = mem[a], into the : loop

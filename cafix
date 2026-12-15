@@ -5,7 +5,11 @@ set -e
 # lib assembled on its own: its own listing (cl65 -l would overwrite it)
 ca65 -t sim6502 -g -l ivm-lib.raw.lst -o ivm-lib.o ivm-lib.asm
 
-cl65 -DVERBOSE -DJIT -Oirs -g --add-source -C sim6502.cfg -t sim6502 \
+# It must leave the JIT a code buffer (the heap) in 64 KB:
+# - IVM_NO_LISP: no lisp ops (with them: ./jit, the host JIT, the VMs)
+# - no VERBOSE: its listing (disasm.c) doesn't fit either
+# - a 1 KB C stack (sim6502.cfg's: 2 KB)
+cl65 -DJIT -DIVM_NO_LISP -Wl -D,__STACKSIZE__=0x400 -Oirs -g --add-source -C sim6502.cfg -t sim6502 \
      -l ivm.raw.lst -vm -m ivm-jit.map -Ln ivm-jit.lbl \
      -o ivm-jit.sim ivm-lib.o ivm.c
 

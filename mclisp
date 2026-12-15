@@ -100,7 +100,7 @@ if stale parse.x $PARSE_SRC mclisp; then
   clang -DSYMS -DRUN -DVERBOSE -DIVM_OPS -O3 parse.c -o parse.x || exit 1
 fi
 if stale ivm-jit.x $IVM_SRC mclisp; then
-  clang -DMEMMAP -DVERBOSE -DJIT -g ivm.c -o ivm-jit.x || exit 1
+  clang -DMEMMAP -DVERBOSE -DJIT -DCSV_READ -g ivm.c -o ivm-jit.x || exit 1
 fi
 if stale ivm-lib-sim6502.bin ivm-lib.asm ivm-lisp.asm mklib; then
   ./mklib >/dev/null || exit 1

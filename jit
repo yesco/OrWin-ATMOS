@@ -5,7 +5,7 @@ echo "ARGS: $*"
 
 . ./deps   # stale: rebuild only when a source changed
 if stale ivm-jit.x $IVM_SRC jit; then
-  clang -DMEMMAP -DVERBOSE -DJIT -g ivm.c -o ivm-jit.x || exit 1
+  clang -DMEMMAP -DVERBOSE -DJIT -DCSV_READ -g ivm.c -o ivm-jit.x || exit 1
 fi
 
 # -o: an image for the target (-t sim6502|atmos), ivm-lib from mklib's .bin

@@ -343,6 +343,8 @@ extern void opequal(void);                   // JT = a, AX = b -> t / nil
 extern void opintern(void);   // JT = the anchor, AX = name -> AX (SAFE)
 extern void opprin1(void);    // AX = a value, printed (SAFE)
 extern void opreadline(void); // JT = buf, AX = size -> AX = its length
+extern void opclomake(void);  // closures: args in ivmlib_args -> AX
+extern void opcloin(void), oprcin(void), opcloout(void);
 extern void opmemset(void);   // A = fill, X = pages, Y = rest; see 'm'
 extern uchar opmemset_adr[];  // its STA $xxxx,Y operand (self-modified)
 // strings / memory (V $ x y): arguments in ivmlib_args (a0 a1 a2), AX out
@@ -419,6 +421,7 @@ extern void   ivm_free(ivmvar p);
     SIM_opmalloc, SIM_opfree, SIM_optimed,
     SIM_opmove, SIM_opstrlen, SIM_opstrcmp, SIM_opstrncmp, SIM_opmemcmp,
     SIM_opstrchr, SIM_opmemchr, SIM_opstrcpy, SIM_opstrncpy, SIM_opwrite,
+    SIM_opcsvread, SIM_opcsvprint, SIM_opcsvopen,
     SIM_opcons, SIM_opnth, SIM_opnthy, SIM_opnthcdr, SIM_opnthcdry,
     SIM_oplength, SIM_opmember, SIM_opassoc, SIM_opequal,
     SIM_opintern, SIM_opprin1, SIM_opreadline,
@@ -3815,16 +3818,15 @@ static word ivm_jit1(const uchar *code, word code_len,
         // the routine: from ivm-lib's vector (the simulator: its traps,
         // in the same order)
         uchar i = (uchar)(p[0] - 16);
-      #ifdef CSV_READ
-        if (i >= IVM_NLIB - 3) i = 0xff;  // csv_read _print _open: arm only (for now)
-      #endif
         if (i < IVM_NLIB) {
         #ifdef HOSTSIM
           r = hl_lib ? hl_vec("_ivmlib_libv", i) : (word)(SIM_opstrcmp + i);
         #else
           r = ivmlib_libv[i];
         #endif
-        } else {
+        }
+        // 0: not in the lib (csv_read open: host / arm only)
+        if (i >= IVM_NLIB || !r) {
           printf("%%JIT: no library function %u\n", p[0]);
           lc_err = 1;
         }
@@ -4761,6 +4763,7 @@ static int sim_trap(Cpu6502 *c) {
     break;
   case SIM_opstrcmp: case SIM_opstrncmp: case SIM_opmemcmp: case SIM_opstrchr:
   case SIM_opmemchr: case SIM_opstrcpy: case SIM_opstrncpy: case SIM_opwrite:
+  case SIM_opcsvread: case SIM_opcsvprint: case SIM_opcsvopen:
     t = ivm_lib(cpu_mem, (uchar)(16 + c->pc - SIM_opstrcmp),
                 (word)SIM_W(SIM_ivmlib_args), (word)SIM_W(SIM_ivmlib_args + 2),
                 (word)SIM_W(SIM_ivmlib_args + 4));
@@ -5146,6 +5149,8 @@ static const char *arm_lib(uchar op, uchar id) {
     "_opstrcpy", "_opstrncpy", "_opwrite",
 #ifdef CSV_READ
     "_opcsvread", "_opcsvprint", "_opcsvopen",
+#else
+    "_ivmlib_exit", "_opcsvprint", "_ivmlib_exit",
 #endif
   };
   typedef char xy_as_ivm_libv[sizeof xy / sizeof xy[0] == IVM_NLIB ? 1 : -1];

@@ -99,9 +99,10 @@
 #          header line, a missing col 0. duckdb .mode tabs -noheader, its
 #          start counted, us.  size: that query (NAME.duck.sql)
 #
-# A .sql: only pc-O0, ivm (./sql: parse-sql.x's VM, the one with
-# csv_read), arm, arm-Or (ivm-lib-arm.asm's _opcsvread), then duckdb.
-# No 6502 VM / JIT has csv_read yet. Its file
+# A .sql: pc-O0, ivm (the host VM, parse-sql.x's: csv_read), the 6502
+# ones (not ./ivm: ivm is the host's here; ivm-lib.asm's _opcsvread on
+# sim65), arm, arm-Or (ivm-lib-arm.asm's _opcsvread), then duckdb. One
+# that reads a .gz: no 6502 (sim65 has no gzip). Its file
 # is the one the query names (the repo dir: ptest's and ./sql's cwd);
 # a test-NAME.gen makes it first (a big one, not in git)
 #   safe   a .l compiled -DSAFE (l.bnf's tagged values) on the host VM,
@@ -660,9 +661,11 @@ def test(t):
         res.append(("ivm", last_int(r"--- END acc=\d+ ops=(\d+)", s),
                     fsize(t + ".ivm"), t + ".ivm", o, t + ".pc.log"))
 
-    # sql: csv_read is only in parse-sql.x's VM and the arm lib: ivm
-    # above, arm, then duckdb
-    if lang(t) == "sql":
+    # sql: a .gz file (from 'x.gz') only the host can read (gzip -dc):
+    # ivm above, arm, then duckdb. Else the 6502 ones too (ivm-lib.asm's
+    # _opcsvread: sim65's open / read)
+    if lang(t) == "sql" and re.search(r"from\s+'[^']*\.gz'",
+                                      open(t + ".sql").read(), re.I):
         native(t, res, [], have_ivm)
         duckdb(t, res)
         return results(t, res, have_ivm)
@@ -673,10 +676,12 @@ def test(t):
                 "parse.x -DSAFE" not in open(t + ".l", encoding="latin-1").read():
             safe(t, res)
 
-        step(t, "ivm")
-        s = run(["bash", "./ivm", t], t + ".ivm.log", limit=running())
-        res.append(("ivm", last_int(r"^(\d+) cycles$", s),
-                    fsize(t + ".ivm"), t + ".ivm", ivm_out(s), t + ".ivm.log"))
+        # ivm: the cc65 VM (a .sql's: the host VM's, above)
+        if lang(t) != "sql":
+            step(t, "ivm")
+            s = run(["bash", "./ivm", t], t + ".ivm.log", limit=running())
+            res.append(("ivm", last_int(r"^(\d+) cycles$", s), fsize(t + ".ivm"),
+                        t + ".ivm", ivm_out(s), t + ".ivm.log"))
 
         step(t, "asm")
         s = run(["bash", "./ivm-asm", t], t + ".asm.log", limit=running())
@@ -753,6 +758,8 @@ def test(t):
         cc65(t, res, io, putn)
         oscar(t, res, io, putn)
     native(t, res, io, have_ivm)
+    if lang(t) == "sql":
+        duckdb(t, res)
     return results(t, res, have_ivm)
 
 
@@ -1818,7 +1825,7 @@ def main():
          "clang -DSYMS -DRUN -DVERBOSE -DIVM_OPS -DCSV_READ -O3 parse.c "
          "-o parse-sql.x || exit 1; fi; "
          "if stale ivm-jit.x $IVM_SRC jit; then "
-         "clang -DMEMMAP -DVERBOSE -DJIT -g ivm.c -o ivm-jit.x || exit 1; fi; "
+         "clang -DMEMMAP -DVERBOSE -DJIT -DCSV_READ -g ivm.c -o ivm-jit.x || exit 1; fi; "
          "if stale ivm-lib-sim6502.bin ivm-lib.asm mklib || "
          "stale ivm-lib-atmos.bin ivm-lib.asm mklib; then ./mklib; fi"
          + ("; if stale jit-arm.x $IVM_SRC; then "

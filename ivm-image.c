@@ -24,7 +24,7 @@ static word   hl_nsym;
 // the units (the .bin's tail, mklib): bytes that stay together. Unit 0
 // is the startup, it doesn't move; the others an image packs after it,
 // only those its code needs (and what they need)
-#define HL_NU 96
+#define HL_NU 128
 static word   hl_nu, hl_ub[HL_NU], hl_ue[HL_NU];   // lib offsets: beg end
 static uchar  hl_und[HL_NU], *hl_udep[HL_NU];      // what each needs
 static uchar  hl_use[HL_NU];    // the code called into it

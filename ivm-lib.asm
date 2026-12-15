@@ -145,11 +145,11 @@
 ;;;   sim65's sizes; the Atmos only where it differs. From the listing
 ;;;   (2026-12-06), not kept up to date by anything: re-check.
 ;;;
-;;; --- NOT IN IMAGES ---  36 B vars, 84 B code (IVM_VM: 39, 133)
+;;; --- NOT IN IMAGES ---  42 B vars, 84 B code (IVM_VM: 39, 133)
 ;;;     _ivmlib_load        84  (_ivmlib_start)
 ;;;     _ivmlib_seg dst     18  var: the loader's segments, where to
 ;;;     _ivmlib_spzp zplo    2  var: for ivm.c
-;;;     _ivmlib_libv        16  var: the x / y routines' table
+;;;     _ivmlib_libv        22  var: the x / y routines' table
 ;;;     _ivmlib_xlisp       49  (_opintern _opprin1 _opreadline)  IVM_VM
 ;;;       _ivmlib_xid xarg   3  var: its arguments
 ;;;
@@ -220,7 +220,7 @@
 ;;;     _opreadline        112  (_opgetchar)          x 40, Atmos: echoes
 ;;;                              (_opputchar)
 ;;;
-;;; --- CUT 6 ---  8 B vars, 392 B code (Atmos: 366 B code, no write)
+;;; --- CUT 6 ---  20 B vars, 948 B code (Atmos: 422 B code)
 ;;;     sargs               33  ()
 ;;;     ndec                15  ()
 ;;;     nmax                 9  ()
@@ -233,7 +233,14 @@
 ;;;     _opmemchr           45  (sargs ndec)
 ;;;     _opstrcpy            6  (nmax _opstrncpy*)
 ;;;     _opstrncpy          64  (sargs ndec)
-;;;     _opwrite            26  (_opwritexy)          sim65 only
+;;;     _opwrite            26  (_opwritexy)          Atmos: 16 (_opputs)
+;;;     _opcsvprint         36  (_opputnum _opputs)  x 25
+;;;     _opcsvopen         100  (_oppagealloc csveolr*)  x 26, Atmos: 4
+;;;     csveolr csveof       9  ()
+;;;     _opcsvread         325  (csvline csvdig csvdel _opcsvopen)  x 24
+;;;     csvline             58  (pvio)
+;;;     csvdig csvdel       28  ()
+;;;       csvfd .. csvof    12  var: csv_read's state, open's frame
 ;;;       _ivmlib_args       6  var: x / y / V / $'s a0 a1 a2 (the JIT
 ;;;                             stores them, sargs copies: TODO.md)
 ;;;       sflag spad         2  var: the str / mem family's flags
@@ -300,7 +307,9 @@
 .export _opputfn, _opputfn0, _opputfout
 .export _ivmlib_pfpad, _ivmlib_pfprec, _ivmlib_pfcount, _ivmlib_pfout
 .export _opmove, _opstrlen, _opstrcmp, _opstrncmp, _opmemcmp
-.export _opstrchr, _opmemchr, _opstrcpy, _opstrncpy
+.export _opstrchr, _opmemchr, _opstrcpy, _opstrncpy, _opcsvprint
+.export _opwrite                        ;; write(): Atmos by _opputs
+.export _opcsvread, _opcsvopen
 
 
 ;;; JIT scratch word (ivm-jit.c tmp1/tmp2): first operand of opmul/opdiv/opmod
@@ -324,12 +333,12 @@ zp04 = $04
 	;; .if .defined(__CC65___) ??? TODO:
         SIM = 1
         .import _write, _read, exit     ;; sim65 paravirt hooks
+        .import _open, _close
 
         ;; strings: one write(1, buf, len) each, not a putchar a char
         ;; (-DPUTS_PUTCHAR: the generic ones, as on the Atmos)
 .ifndef PUTS_PUTCHAR
         PV_WRITE = 1
-.export _opwrite                        ;; write(): sim65 only for now
 .export _opwritexy, _ivmlib_ptr1        ;; the JIT's write: ptr1, X:Y
 .endif
 
@@ -416,11 +425,8 @@ _ivmlib_zplo:                           ;; -z mem[] from here up (lib zp below)
 _ivmlib_libv:
         .word   _opstrcmp, _opstrncmp, _opmemcmp, _opstrchr, _opmemchr
         .word   _opstrcpy, _opstrncpy
-.ifdef PV_WRITE
-        .word   _opwrite
-.else
-        .word   0                      ; write: sim65 only for now
-.endif
+        .word   _opwrite               ; write: Atmos _opputs (to the 0)
+        .word   _opcsvread, _opcsvprint, _opcsvopen
 
 
 ;;; xlisp: x 38 .. x 40 for the cc65 VMs (ivm.c ivm_lisplib).
@@ -2813,8 +2819,8 @@ _opstrncpy:
 ;;; write(stdout, buf, n) (x 23: the fd faked, stdout): buf a0, n a1
 ;;; (the ACC). AX = n, as write's count.
 ;;;
-;;; sim65 only for now (one write: writeXY); the Atmos: none yet
-;;; (its _ivmlib_libv entry 0).
+;;; sim65: one write (writeXY), n bytes.
+;;; Atmos: the string print (_opputs), up to buf's 0: n not used.
 
 .ifdef PV_WRITE
 _opwrite:
@@ -2831,6 +2837,402 @@ _opwrite:
 
         lda     _ivmlib_args+2
         ldx     _ivmlib_args+3
+        rts
+.else
+_opwrite:
+;;; 16 B
+        lda     _ivmlib_args
+        ldx     _ivmlib_args+1
+        jsr     _opputs
+
+        lda     _ivmlib_args+2
+        ldx     _ivmlib_args+3
+        rts
+.endif
+
+;;; csv_print(_, v) - print a csv value (x 25: sql.bnf's select)
+;;;
+;;;   _   _ivmlib_args: unused (the x op wants a slot)
+;;;   v   _ivmlib_args+2: even a number (v >> 1, unsigned), odd a
+;;;       string's address. The JIT stores ACC there (AX: the slot's)
+;;;
+;;; Returns:
+;;;   AX  v
+;;;
+;;; As ivm.c's csv_print (arm's: signed, 64 bit)
+_opcsvprint:
+;;; 36 B
+        lda     _ivmlib_args+2
+        ldx     _ivmlib_args+3
+        lsr     a
+        bcs     @str
+
+        ;; a number: AX >> 1, then back to v
+        txa
+        lsr     a
+        tax
+        lda     _ivmlib_args+2
+        ror     a
+        jsr     _opputnum
+        jmp     @v
+
+        ;; a string: _opputs keeps AX
+@str:   lda     _ivmlib_args+2
+        jsr     _opputs
+@v:     lda     _ivmlib_args+2
+        ldx     _ivmlib_args+3
+        rts
+
+;;; csv_open(fname) - open a csv file (x 26: sql.bnf's from 'file',
+;;; before the loop); the open one closed first
+;;;
+;;;   fname  _ivmlib_args: "" or "-" (or 0): stdin
+;;;
+;;; Returns:
+;;;   AX  EOL ($FFFD): the open call's (sql.bnf drops it)
+;;;   AX  EOF ($FFFF): can't open it (and every read after)
+;;;
+;;; As ivm.c's csv_open. sim65: paravirt open / close. Atmos: no files,
+;;; always EOF
+;;;
+;;; csv_read(_) - the next field of the open file (x 24)
+;;;
+;;; Returns:
+;;;   AX  even: a number << 1 (a - before it: negative)
+;;;   AX  odd: a string's address, 0 terminated (valid till the next
+;;;       line)
+;;;   AX  EOL ($FFFD): the line's end
+;;;   AX  EOF ($FFFF): no more lines
+;;;
+;;; As ivm.c's csv_read: its first call opens (its arg the name). A
+;;; line at a time (sim65 read, a char each) into one heap page:
+;;; buf[1..254], 0 after it, an empty line skipped. Delimiters
+;;; , ; tab. A string: '..' or ".." ("" inside: one "), \x: x. It
+;;; moves down in place to start = (p - 1) | 1, odd as a string's
+;;; value must be (buf[0]: a pad)
+.ifdef SIM
+_opcsvopen:
+;;; 100 B
+        ;; the open one: closed
+        lda     csvfd
+        beq     @name
+        ldx     #0
+        jsr     _close
+        lda     #0
+        sta     csvfd
+
+        ;; "" "-" 0: stdin
+@name:  lda     _ivmlib_args
+        sta     ptr1
+        sta     csvof+2
+        lda     _ivmlib_args+1
+        sta     ptr1+1
+        sta     csvof+3
+        ora     ptr1
+        beq     @buf
+        ldy     #0
+        lda     (ptr1),y
+        beq     @buf
+        cmp     #'-'
+        bne     @open
+        iny
+        lda     (ptr1),y
+        beq     @buf
+
+        ;; open(name, O_RDONLY): its frame on CSP, Y = its bytes
+@open:  lda     #<csvof
+        sta     CSP
+        lda     #>csvof
+        sta     CSP+1
+        ldy     #4
+        jsr     _open
+        cpx     #0
+        bmi     @fail
+        sta     csvfd
+
+        ;; the line buffer: a page, once
+@buf:   lda     csvpg
+        bne     @new
+        lda     #1
+        jsr     _oppagealloc
+        sta     csvpg
+        tax
+        beq     @fail
+@new:   lda     #2
+        sta     csveol
+        bne     csveolr                 ;; (always)
+
+@fail:  lda     #$80
+        sta     csveol
+        bne     csveof                  ;; (always)
+
+;;; the EOL / EOF return: here, both in reach
+csveolr:
+        lda     #$FD
+        ldx     #$FF
+        rts
+csveof: lda     #$FF
+        tax
+        rts
+
+_opcsvread:
+;;; 325 B
+        lda     csvpg
+        beq     _opcsvopen              ;; its first call: open
+        sta     ptr1+1
+        lda     #0
+        sta     ptr1
+
+        ;; csveol: 0 a field, 1 the line's EOL, 2 a new line, $80 EOF
+        lda     csveol
+        bmi     csveof
+        beq     @field
+        lsr     a
+        bcc     @line
+        lda     #2
+        sta     csveol
+        bne     csveolr                 ;; (always)
+
+@line:  jsr     csvline
+        bcs     csveof
+        lda     #0
+        sta     csveol
+        sta     csvp
+
+        ;; skip spaces. A 0 at the line's start (spaces only): its EOL
+@field: ldy     csvp
+        sty     csvo                    ;; 0: the line's start
+@sp:    iny
+        lda     (ptr1),y
+        cmp     #' '
+        beq     @sp
+        tax
+        bne     @start
+        lda     csvo
+        bne     @start
+        lda     #2
+        sta     csveol
+        bne     csveolr                 ;; (always)
+
+        ;; start = (p - 1) | 1; s: a number's first char
+@start: dey
+        tya
+        ora     #1
+        sta     csvo
+        iny
+        sty     csvs
+
+        ;; -- NUMBER (a - before a digit: negative)
+        lda     #0
+        sta     tmp3
+        sta     tmp4
+        sta     csvneg
+        sta     csvq
+        txa
+        cmp     #'-'
+        bne     @dig
+        iny
+        lda     (ptr1),y
+        jsr     csvdig
+        bcs     @str
+        dec     csvneg
+        bcc     @num                    ;; (always)
+@dig:   jsr     csvdig
+        bcs     @str
+
+        ;; n = n * 10 + digit (2n in ptr2)
+@num:   pha
+        asl     tmp3
+        rol     tmp4
+        lda     tmp3
+        sta     ptr2
+        lda     tmp4
+        sta     ptr2+1
+        asl     tmp3
+        rol     tmp4
+        asl     tmp3
+        rol     tmp4
+        pla
+        clc
+        adc     ptr2
+        bcc     :+
+        inc     ptr2+1
+:       clc
+        adc     tmp3
+        sta     tmp3
+        lda     ptr2+1
+        adc     tmp4
+        sta     tmp4
+        iny
+        lda     (ptr1),y
+        jsr     csvdig
+        bcc     @num
+
+        ;; spaces after it, then a delimiter: else a string after all
+@nsp:   cmp     #' '
+        bne     @ndel
+        iny
+        lda     (ptr1),y
+        bcs     @nsp                    ;; (always: C from the CMP)
+@ndel:  jsr     csvdel
+        bne     @str
+        sty     csvp
+        tax
+        bne     :+
+        inc     csveol                  ;; a 0: the line's EOL next
+:       asl     tmp3
+        rol     tmp4
+        lda     csvneg
+        beq     @pos
+        sec
+        lda     #0
+        sbc     tmp3
+        sta     tmp3
+        lda     #0
+        sbc     tmp4
+        sta     tmp4
+@pos:   lda     tmp3
+        ldx     tmp4
+        rts
+
+        ;; -- STRING: from s again. A quoted one ends at its quote
+@str:   ldy     csvs
+        lda     (ptr1),y
+        cmp     #$27
+        beq     @q
+        cmp     #'"'
+        bne     @sl
+@q:     sta     csvq
+        iny
+        lda     (ptr1),y
+
+        ;; to a delimiter (quoted: to its quote, or the 0)
+@sl:    ldx     csvq
+        bne     @inq
+        jsr     csvdel
+        beq     @send
+        bne     @esc                    ;; (always)
+@inq:   tax
+        beq     @send
+        cmp     csvq
+        bne     @esc
+        iny
+        lda     (ptr1),y
+        cmp     csvq
+        beq     @put                    ;; "": one "
+@qsp:   cmp     #' '
+        bne     @send
+        iny
+        lda     (ptr1),y
+        bcs     @qsp                    ;; (always: C from the CMP)
+
+        ;; \x: x as it is
+@esc:   cmp     #'\'
+        bne     @put
+        iny
+        lda     (ptr1),y
+        beq     @send
+
+        ;; its place: o (moves down)
+@put:   sty     csvp
+        ldy     csvo
+        sta     (ptr1),y
+        inc     csvo
+        ldy     csvp
+        iny
+        lda     (ptr1),y
+        jmp     @sl
+
+        ;; its end: 0 terminated, a 0 after it: the line's EOL next
+@send:  sty     csvp
+        tax
+        bne     :+
+        inc     csveol
+:       lda     #0
+        ldy     csvo
+        sta     (ptr1),y
+
+        ;; buf + start
+        lda     csvs
+        sec
+        sbc     #1
+        ora     #1
+        ldx     ptr1+1
+        rts
+
+;;; csvline: a line into ptr1's buf[1..], 0 after it (254 chars at most:
+;;; the rest dropped). \r dropped, an empty line skipped.
+;;;
+;;; Returns:
+;;;   C   0 a line, 1 EOF (nothing read)
+csvline:
+        ldy     #0
+@rd:    sty     csvp
+        ldx     csvfd
+        jsr     pvio
+        jsr     _read                   ;; read(fd, &pcbuf, 1)
+        ldy     csvp
+        cmp     #1
+        bne     @end
+        lda     pcbuf
+        cmp     #13
+        beq     @rd
+        cmp     #10
+        beq     @nl
+        cpy     #254
+        bcs     @rd
+        iny
+        sta     (ptr1),y
+        bne     @rd                     ;; (always)
+@nl:    cpy     #0
+        beq     @rd
+@done:  iny
+        lda     #0
+        sta     (ptr1),y
+        clc
+        rts
+@end:   cpy     #0
+        bne     @done
+        sec
+        rts
+
+;;; csvdig: A a digit? C 0: A its value. C 1: not one, A kept
+csvdig: cmp     #'0'
+        bcc     @no
+        cmp     #'9'+1
+        bcs     @no2
+        sbc     #'0'-1                  ;; C 0: - 1 more
+        clc
+        rts
+@no:    sec
+@no2:   rts
+
+;;; csvdel: A a delimiter (0 , ; tab)? Z 1: it is. A kept, X = A
+csvdel: tax
+        beq     @r
+        cmp     #','
+        beq     @r
+        cmp     #';'
+        beq     @r
+        cmp     #9
+@r:     rts
+
+csvfd:  .byte   0                       ;; the open file (0: stdin)
+csvpg:  .byte   0                       ;; the line buffer's page (0: none)
+csveol: .byte   0                       ;; 0 1 2 $80: see _opcsvread
+csvp:   .byte   0                       ;; the last char read: buf[p]
+csvo:   .byte   0                       ;; a string's next char goes here
+csvs:   .byte   0                       ;; a field's first char
+csvq:   .byte   0                       ;; its quote (0: none)
+csvneg: .byte   0                       ;; $FF: a - before the number
+csvof:  .word   1, 0                    ;; open's frame: O_RDONLY, name
+
+.else
+;;; Atmos: no files
+_opcsvopen:
+_opcsvread:
+        lda     #$FF
+        tax
         rts
 .endif
 

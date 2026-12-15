@@ -58,7 +58,15 @@ if [ -f "$ext-pre.awk" ]; then
 fi
 
 . ./deps   # stale: rebuild only when a source changed
-if stale parse.x $PARSE_SRC mc; then
+
+# the compiler: a .sql's has csv_read in its VM (parse-sql.x, as ./sql)
+px=parse.x
+if [ "$ext" = sql ]; then
+  px=parse-sql.x
+  if stale parse-sql.x $PARSE_SRC sql.bnf sql; then
+    clang -DSYMS -DRUN -DVERBOSE -DIVM_OPS -DCSV_READ -O3 parse.c -o parse-sql.x || exit 1
+  fi
+elif stale parse.x $PARSE_SRC mc; then
   clang -DSYMS -DRUN -DVERBOSE -DIVM_OPS -O3 parse.c -o parse.x || exit 1
 fi
 
@@ -73,7 +81,7 @@ for a in "$@"; do
 done
 # ";; parse.x -DSAFE" in the source: its own parse.x options
 flags=`sed -n 's/^;; parse\.x //p' $src | head -1`
-time ./parse.x $opt $flags -v "$@" $bnf $src
+time ./$px $opt $flags -v "$@" $bnf $src
 
 echo
 echo "=== parse.c: `./wcode parse.c` LOC ==="

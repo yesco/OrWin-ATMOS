@@ -48,7 +48,9 @@
 # Limits:
 #   - the loop body (where, select, next line) is under 255 bytes (a
 #     jump is one byte: "jump too far"): a long select list
-#   - not on the 6502 (csv_read, csv_print: host and arm only)
+#   - the 6502: sim65 only (ivm-lib.asm's csv_read), no .gz; the
+#     Atmos has no files
+#   - 16 bit (the 6502, the VMs): numbers -16384..16383
 #
 # Compares: col OP 'string' is a strcmp (a number col: false). Else
 # the values compare as numbers (also two string cols: TODO, those

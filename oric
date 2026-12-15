@@ -50,6 +50,7 @@
 #   ORIC_BOLD=0  bold on a terminal (the default: thicker strokes, more
 #                contrast): 0 = normal
 
+import glob
 import os, re, select, struct, subprocess, sys, termios, time
 
 here = os.path.dirname(os.path.abspath(sys.argv[0]))
@@ -431,11 +432,16 @@ def main():
 
 def build_tap(name, extra):
     build = ". ./deps; "
-    if not os.path.exists(name + ".ivm") or \
-       os.path.getmtime(name + ".c") > os.path.getmtime(name + ".ivm"):
-        build += "bash ./pc %s -c >/dev/null || exit 1; " % name
+    # its source: NAME.c, or any EXT ./mc knows (.sql .l .p .b ..)
+    src = [f for f in [name + ".c"] + sorted(glob.glob(name + ".*"))
+           if os.path.exists(f) and
+              os.path.exists(os.path.splitext(f)[1][1:] + ".bnf")][:1]
+    if src and (not os.path.exists(name + ".ivm") or
+                os.path.getmtime(src[0]) > os.path.getmtime(name + ".ivm")):
+        build += "bash ./%s %s -c >/dev/null || exit 1; " % (
+            "pc" if src[0].endswith(".c") else "mc", src[0])
     build += ("if stale ivm-jit.x $IVM_SRC jit; then clang -DMEMMAP -DVERBOSE"
-              " -DJIT -g ivm.c -o ivm-jit.x || exit 1; fi; "
+              " -DJIT -DCSV_READ -g ivm.c -o ivm-jit.x || exit 1; fi; "
               "if stale ivm-lib-atmos.bin ivm-lib.asm mklib; then ./mklib"
               " || exit 1; fi; "
               "./ivm-jit.x -tatmos -o%s.tap %s.ivm %s" % (name, name, extra))
