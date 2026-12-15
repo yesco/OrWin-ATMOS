@@ -5,6 +5,172 @@ Bench: ./pztest = sherlock-all.txt (3,544,339 B) through pagez.pl.
 Ratio = output / input (output size as % of the input), header
 and tables always included: smaller is better.
 
+## Current best (2026-12-14)
+
+SHERLOCK (3,544,339 B), ratio = output / input, header included,
+smaller is better. Layout tag from ./pzinfo (see below):
+
+```
+mode         ratio   hdr B   layout                      vs fsst
+----------   -----   -----   -------------------------   -------
+start         54.1%    186   127d.29bi.1esc               +3.9
+--reclaim     51.0%    257   128d.58bi.24esc              +0.8
+--remap       51.0%    259   128d.58bi.6lit.0rl.24esc     +0.8
+-xdict=8      51.7%    251   128d.50bi.6lit.0rl.24esc     +1.5
+-x=8          50.1%    377   128d.77bi.42lit.0rl.43esc    -0.1
+-xbi          49.6%    385   128d.85bi.42lit.0rl.43esc    -0.6  best
+fsst          50.2%      -   255 symbols <= 8 B           (ref)
+```
+
+Layout tag (./pzinfo FILE.pz), e.g. 128d.85bi.42lit.0rl.43esc:
+
+- d    dict bytes used (of 127, or 128 + X)
+- bi   pair slots: a code expands to two atoms (dict token/char)
+- lit  table slots in use that hold a literal char (0, c)
+- rl   of those, remapped: the char is not on its own code
+- esc  distinct chars < 0x80 sent as ESC + char (no slot left)
+
+Same modes on three DBTEXT sets of different kinds:
+
+```
+set                        mode        ratio   layout
+-------------------------- ---------- ------   ---------------------------
+hamlet (text)              fsst        44.4%   255 symbols <= 8 B
+                           start       43.9%   127d.29bi.0esc
+                           --reclaim   41.6%   128d.51bi.10esc
+                           --remap     41.6%   128d.51bi.13lit.0rl.10esc
+                           -xbi        40.4%   128d.72bi.55lit.0rl.20esc
+                           -xdict=8    42.1%   136d.43bi.13lit.0rl.10esc
+                           -x=8        40.8%   136d.64bi.55lit.0rl.20esc
+hex (8 hex digits)         fsst        54.2%   255 symbols <= 8 B
+                           start       63.0%   127d.29bi.0esc
+                           --reclaim   59.3%   128d.54bi.0esc
+                           --remap     59.3%   128d.54bi.10lit.0rl.0esc
+                           -xbi        53.8%   128d.113bi.14lit.0rl.0esc
+                           -xdict=8    59.6%   136d.45bi.11lit.0rl.0esc
+                           -x=8        54.0%   136d.103bi.16lit.0rl.0esc
+c_name (Customer#0001...)  fsst        24.6%   255 symbols <= 8 B
+                           start       25.3%   14d.29bi.0esc
+                           --reclaim   22.7%   14d.52bi.0esc
+                           --remap     22.7%   14d.52bi.11lit.0rl.0esc
+                           -xbi        18.9%   14d.126bi.1lit.0rl.6esc
+                           -xdict=8    23.4%   14d.44bi.11lit.0rl.0esc
+                           -x=8        20.4%   14d.104bi.6lit.0rl.0esc
+```
+
+What the numbers say:
+
+- the win comes from more pair slots (bi): 29 -> 58 (--reclaim) ->
+  85 (-xbi) on SHERLOCK; hex 29 -> 113, c_name 29 -> 126
+- a char gives up its slot (esc) only when its pair saves more
+  than ESC'ing it costs: SHERLOCK -xbi ESCs 43 chars
+- rl is 0 everywhere: remapping never had to move a char here
+  (the codes it would free, 0x01..X, are unused control chars)
+- extra dict bytes (X) lose: each one costs a pair slot. -xdict=8
+  on SHERLOCK didn't even grow the dict (128d), it only lost 8 bi
+- c_name: the dict trains to just 14 bytes (random digits), the
+  pairs do all the work: 126 of them with -xbi
+
+Full per-file table (SHERLOCK + 13 DBTEXT sets, all modes) below in
+"Remap format"; -xbi beats fsst on 9 of 14.
+
+## Modes: what each one changes
+
+All take the same dict training (128 B suffix dict, tokens 0x80..
+0xFE); they differ in what the low codes 0x01..0x7F do:
+
+- start (default): 0x01..0x1D are 29 pairs, counted on the greedy
+  parse, then an optimal (DP) parse. CR/NL mapped to 0x1E/0x1F,
+  other control chars ESC'd. Header 186 B.
+- --squeeze: as default, but each pair is picked by real DP trials
+  on the whole file (what it saves, not how often it occurs).
+- --reclaim: codes 0x01..'@' (64) become slots, rarest char first;
+  a char used in text then costs ESC + char. A slot is taken only
+  while its best pair saves more than that. Header 257 B.
+- --remap: same as --reclaim, but a slot can hold (0, c): "output
+  c", so a char that keeps a code can live in any slot. Same result
+  as --reclaim when nothing must move (X = 0). Header 259 B.
+- -xdict=N: N more dict bytes (128 + N), as codes 0x01..N; fewer
+  slots (0x40 - N). -xdict: try N = 0, 8, .. and keep the best.
+- -xbi: slots go up to 0x7F (all 127 low codes), so letters too
+  can give up their code for a pair. Header 385 B.
+- -x / -x=N: -xdict and -xbi together.
+
+### The code space, and how the lines move
+
+Every output byte is one code. The modes only differ in how the 256
+codes are split; some lines are fixed by the flag, some move with
+the data:
+
+```
+code       00    01 .. X      X+1 .. L           L+1 .. 7F    80 .. FE        FF
+--------   ---   ----------   ----------------   ----------   -------------   ---
+start      lit   -            01..1D pairs,      literal      dict offsets    ESC
+                              1E/1F = CR/NL                   0..126
+--reclaim  lit   -            01..40 slots       literal      dict 0..126     ESC
+--remap    lit   -            01..40 slots       literal      dict 0..126     ESC
+-xdict=N   lit   dict         N+1..40 slots      literal      dict 0..126     ESC
+                 128..127+N
+-xbi       lit   -            01..7F slots       -            dict 0..126     ESC
+-x=N       lit   dict         N+1..7F slots      -            dict 0..126     ESC
+```
+
+- X (the dict line) and L (the slot line) are fixed by the flags;
+  -xdict / -x without N search X (0, 8, 16, ..) and keep the best.
+- inside the slots the data moves the line: each slot ends up as a
+  pair, a literal (0, c) for a char that kept its code, or unused.
+  Rarest char first, a char gives up its code (then costs ESC +
+  char in the text) while the best pair for that slot saves more.
+- dict offset 127 has no code (0xFF is ESC).
+
+Where the slot line landed on SHERLOCK (from the layout tags):
+
+```
+mode        slots   pairs (bi)   literal (lit)   unused   chars ESC'd
+---------   -----   ----------   -------------   ------   -----------
+start          29           29               -        -             1
+--reclaim      64           58               6        0            24
+-xbi          127           85              42        0            43
+```
+
+- -xbi: of 127 low codes, 85 became pairs, 42 stayed literal chars
+  (frequent letters etc.), 43 rare chars went to ESC.
+- more slots keep paying (58 -> 85 pairs); more dict bytes don't:
+  one code is worth more as a pair (two existing tokens glued, 2 B
+  of table) than as one more dict byte.
+
+What one code earns (SHERLOCK -xbi, saved = direct uses x (len-1)):
+
+```
+codes      count   saved B    avg / code   avg len   weakest
+--------   -----   --------   ----------   -------   -------------------
+dict         127    1048663         8257       2.4   0, 0, 0, 0, 2, 4 ..
+pairs         85     759094         8930       3.1   2280, 2416, 2724 ..
+```
+
+- weakest pair still saves 2,280 B; 28 dict codes save less (11 of
+  them < 100 B: mid-word suffixes like "mn"), only 3 of the 28 are
+  atoms of a pair
+- so the dict should shrink in CODES, not bytes: ~25 dead codes as
+  pairs ~ 35 KB, ~1 point (49.6% -> ~48.6%, estimate)
+- but dict codes are positional (code = offset): every dict byte is
+  a code, useful start or not, and the weak ones sit mid-word.
+  Cutting the tail (dict < 128) drops whole words with them.
+- why pairs beat spelling the same strings into the dict: a 6 char
+  string costs 6 dict bytes = 6 codes (2 useful starts maybe); as a
+  pair it costs 1 code + 2 table bytes. FSST, like pairs, spends one
+  code per useful string.
+
+Next: indexed dict. A code table maps dict code -> offset, so only
+useful starts get a code; dict bytes can grow past 127. Cost 1 B of
+header per dict code, one more lookup per dict code on the 6502.
+Frees the dead codes for pairs.
+
+Decoding: the two levels (pairs of dict tokens) cost nothing on the
+host: the decoder expands all 256 codes once into flat strings, then
+it's one lookup + one 16 B copy per code, like FSST. Only a 6502
+decoder that expands pairs recursively would pay for it.
+
 Data sets (tables are named by what they measure on):
 
 ```
@@ -21,9 +187,12 @@ MIX6K           6000    PageData/mix6k.txt: first 6,000 B of MIX
 DBTEXT       23 files   PageData/dbtext (symlink to ../../fsst/paper/
                         dbtext): FSST's corpus
 FSST-PAPER   -          FSST paper Table 1 (their 8 MB dbtext sets)
+CMC          5 files    PageData/cmc-*.txt: string columns of
+                        PageData/CityMaxCapita_1.csv (made by
+                        gen-columns.py, not checked in)
 ```
 
-## Where pagez stands (2026-12-14)
+## History: where pagez stood at the start (2026-12-14)
 
 SHERLOCK: pagez.pl at 54.2%: byte-aligned tokens, 186 B header,
 tiny 6502 decoder. Reference points on the same file:
@@ -188,6 +357,22 @@ pagez.x encode             6.46s
 
 - naive port: getchar per byte, expand_atom per code. Now: 256 code
   expansions made once, mmap'ed input, 8 B blind copy per code.
+
+Decode throughput: small files only time process start, so SHERLOCK
+x20 (70.9 MB; pagez -xbi 35.2 MB = header + payload x20, fsst 35.8
+MB), output to /dev/null, 3 runs each, all alike:
+
+```
+SHERLOCK x20, 70.9 MB out    real     user    sys     CPU total
+fsst -d                      0.12 s   0.14 s  0.07 s  ~0.21 s  (2 threads, I/O overlapped)
+pagez.x, 8 B chunk loop      0.27 s   0.22 s  0.05 s  ~0.27 s
+pagez.x, flat 16 B table     0.19 s   0.18 s  0.01 s  ~0.19 s  (1 thread)
+```
+
+- flat table: 256 x 16 B, one unconditional 16 B copy per code
+  (slow path for longer), decode into 1 MB, flushed when full
+- CPU: pagez now = fsst. fsst's wall time lead is its double
+  buffered I/O threads (read / decode / write overlap).
 - the 6502 decoder is the real target anyway: per code one table
   lookup, copy up to 12 (dict) or 24 (pair) bytes.
 

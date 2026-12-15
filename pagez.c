@@ -226,10 +226,12 @@ static char *fmt_c(const u8 *b, int n, char *out) {
 // ---------------------------------------------------------------- decode
 
 // Fast decode: every code's expansion is made once, then each code is
-// one table lookup and a blind 8 byte copy (*BLAM*), looped for the
-// rare longer one (entries are <= 7 bytes in practice); the output
+// one table lookup and a blind 16 byte copy (*BLAM*), a slow path for
+// the rare longer one (entries are <= 7 bytes in practice); the output
 // pointer moves on by the real length.
 #define CHUNK 8
+#define FAST 16           // flat table entry: one 16 B copy per code
+#define OUTBUF (1 << 20)  // decode buffer, flushed when full
 
 static void decode(const u8 *in, long n) {
     Bytes ex = {0};
@@ -281,26 +283,42 @@ static void decode(const u8 *in, long n) {
         if (xl[b] > maxl) maxl = xl[b];
     }
 
-    // Decode: blind chunk copies, output has room for the overrun
-    out = o = xalloc(ne * (long)(maxl > 4 ? maxl : 4) + 2 * CHUNK + 256);
-    while (idx < ne) {
-        int c = enc[idx++];
-        if (c == ESC) {
-            int lead = idx < ne ? enc[idx] : 0, k;
-            idx++;
-            *o++ = (u8)lead;
-            for (k = 1; k < utf8_seq_len(lead); k++) {
-                if (idx < ne) *o++ = enc[idx];
+    // Flat table: every expansion padded to FAST bytes, so a code is
+    // one unconditional FAST byte copy; longer ones take the slow path.
+    {
+        static u8 fast[256][FAST];
+        long total = 0;
+        for (b = 0; b < 256; b++) memcpy(fast[b], xs[b], xl[b] < FAST ? xl[b] : FAST);
+
+        // Decode into a buffer, flushed when nearly full
+        out = o = xalloc(OUTBUF + maxl + 2 * FAST);
+        while (idx < ne) {
+            int c = enc[idx++];
+            if (c == ESC) {
+                int lead = idx < ne ? enc[idx] : 0, k;
                 idx++;
+                *o++ = (u8)lead;
+                for (k = 1; k < utf8_seq_len(lead); k++) {
+                    if (idx < ne) *o++ = enc[idx];
+                    idx++;
+                }
+            } else {
+                int l = xl[c];
+                memcpy(o, fast[c], FAST);
+                if (l > FAST) memcpy(o, xs[c], l);
+                o += l;
             }
-        } else {
-            const u8 *s = xs[c];
-            int l = xl[c], k;
-            for (k = 0; k < l; k += CHUNK) memcpy(o + k, s + k, CHUNK);
-            o += l;
+            if (o - out >= OUTBUF) {
+                fwrite(out, 1, o - out, stdout);
+                total += o - out;
+                o = out;
+            }
         }
+        fwrite(out, 1, o - out, stdout);
+        total += o - out;
+        o = out + total;  // for the size report below
+        out = o - total;
     }
-    fwrite(out, 1, o - out, stdout);
     fprintf(stderr, "Decoded %ld B -> %ld B\n", n, (long)(o - out));
 }
 
