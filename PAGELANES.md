@@ -18,7 +18,8 @@ start         54.1%    186   127d.29bi.1esc               +3.9
 --remap       51.0%    259   128d.58bi.6lit.0rl.24esc     +0.8
 -xdict=8      51.7%    251   128d.50bi.6lit.0rl.24esc     +1.5
 -x=8          50.1%    377   128d.77bi.42lit.0rl.43esc    -0.1
--xbi          49.6%    385   128d.85bi.42lit.0rl.43esc    -0.6  best
+-xbi          49.6%    385   128d.85bi.42lit.0rl.43esc    -0.6  best pagez
+pzbpe         49.4%    456   0d.211bi (recursive), 61 stolen  -0.8  best (pzbpe.c)
 fsst          50.2%      -   255 symbols <= 8 B           (ref)
 ```
 
@@ -73,6 +74,223 @@ What the numbers say:
 
 Full per-file table (SHERLOCK + 13 DBTEXT sets, all modes) below in
 "Remap format"; -xbi beats fsst on 9 of 14.
+
+### pzbpe: pure recursive pairs (2026-12-15)
+
+pzbpe.c (separate experiment, no pagez parity): classic static byte
+pair encoding. Free codes (bytes the input never uses, one is ESC);
+each round the most frequent adjacent pair gets a code and is
+replaced everywhere; pairs of pairs build up recursively. No free
+code left: steal the rarest char (its uses become ESC + char), only
+while the pair saves more than the ESCs + 2 table bytes. Header:
+34 B + 2 B per pair. No suffix dict at all.
+
+ratio = output / input, all headers included, smaller is better;
+-xbi from the remap run (- = not run):
+
+```
+file                bytes    fsst    -xbi    pzbpe   pairs/stolen  time
+----------------   -------   -----   -----   ------  ------------  ----
+sherlock-all       3544339   50.2%   49.6%    49.4%   211/61         3s
+c_name             1900000   24.6%   18.9%    16.2%   235/0          1s
+chinese             763287   59.6%  130.9%    54.6%   180/68         1s
+city                133839   51.3%   50.8%    50.7%   226/22         0s
+credentials         154265   47.5%   45.4%    43.5%   224/12         0s
+email              2217251   49.2%   46.4%    44.8%   214/10         2s
+faust               321380   55.3%   58.4%    52.4%   184/19         0s
+firstname           437523   53.7%   53.9%    53.9%   225/10         0s
+genome             1000000   34.8%   35.3%    32.8%   250/0          0s
+hamlet              279663   44.4%   40.4%    36.3%   199/19         0s
+hex                 893322   54.2%   53.8%    58.0%   238/0          1s
+japanese            208425   50.2%  131.5%    39.2%   180/7          0s
+l_comment          2745949   36.6%   36.3%    28.8%   225/6          1s
+lastname           2488607   55.3%       -    54.3%   224/39         2s
+location           2713714   37.0%       -    37.6%   238/3          3s
+movies             2123578   62.7%       -    60.5%   185/78         2s
+ps_comment         2491298   29.8%       -    21.5%   225/6         22s
+street              138155   46.0%   43.1%    40.4%   217/26         0s
+urls               6327875   42.9%       -    31.7%   196/125        7s
+urls2              1671154   49.7%       -    42.2%   184/13         1s
+uuid               3700000   43.1%   44.9%    38.8%   237/0          2s
+wiki               2342244   63.4%       -    61.6%   186/120        6s
+wikipedia          2862830   55.1%   56.2%    52.7%   183/104        3s
+yago               1926988   64.3%       -    61.8%   183/86         2s
+cmc-name            800810   58.7%   56.7%    54.9%   204/39         1s
+cmc-place           945793   51.5%   47.4%    36.8%   205/18         1s
+cmc-region          590268   15.5%    5.0%   402 B    96/0           0s
+cmc-source         1214046   27.5%    5.7%     0.5%   214/10         1s
+cmc-state           201674   26.4%   19.0%     3.2%   227/0          0s
+```
+
+(chinese/japanese -xbi from the first run: --reclaim ESCs UTF-8.)
+
+- pzbpe beats fsst on 26 of 29, and -xbi on all but hex and
+  firstname (tie); worse than fsst only on hex, firstname, location
+- SHERLOCK 49.4%: just ahead of -xbi (49.6%), the suffix dict buys
+  English nothing that recursive pairs don't find
+- UTF-8 just works: bytes are bytes (chinese 54.6% vs fsst 59.6%)
+- runs: cmc-region is 44 runs of equal values (grouped CSV): pairs
+  of pairs double each level, 590,268 B -> 402 B (run-length for
+  free). fsst can't (symbols <= 8 B), one-level pairs can't either.
+- hex (random 8 hex digits) loses: pairs of hex digits save little
+- training is fast (0-7 s, ps_comment 22 s), no trials
+- cost on the 6502: recursive expansion (cmc-state: up to 384 B,
+  9 levels); a stack or a size/depth cap. Host decode: flatten all
+  256 codes once, as in pagez.x.
+
+Limits (pzbpe -l / -d, defaults MAXLEN 8, MAXDEPTH 32 = depth <
+32): no pair whose expansion is longer than 8 B, like FSST's 8 B
+symbols. SHERLOCK + DBTEXT + CMC, ratio = output / input, all
+headers included, smaller is better:
+
+```
+file                bytes     fsst    8B,d<32       d<32    nolimit
+----------------  -------   ------   --------   --------   --------
+sherlock-all      3544339    50.2%      49.4%      49.4%      49.4%
+c_name            1900000    24.6%      22.7%      16.2%      16.2%
+chinese            763287    59.6%      54.7%      54.6%      54.6%
+city               133839    51.3%      50.7%      50.7%      50.7%
+credentials        154265    47.5%      43.5%      43.5%      43.5%
+email             2217251    49.2%      45.9%      44.8%      44.8%
+faust              321380    55.3%      52.4%      52.4%      52.4%
+firstname          437523    53.7%      53.9%      53.9%      53.9%
+genome            1000000    34.8%      32.8%      32.8%      32.8%
+hamlet             279663    44.4%      41.0%      36.3%      36.3%
+hex                893322    54.2%      58.0%      58.0%      58.0%
+japanese           208425    50.2%      39.6%      39.2%      39.2%
+l_comment         2745949    36.6%      30.1%      28.8%      28.8%
+lastname          2488607    55.3%      54.3%      54.3%      54.3%
+location          2713714    37.0%      37.6%      37.6%      37.6%
+movies            2123578    62.7%      60.5%      60.5%      60.5%
+ps_comment        2491298    29.8%      24.3%      21.5%      21.5%
+street             138155    46.0%      40.5%      40.4%      40.4%
+urls              6327875    42.9%      37.5%      31.7%      31.7%
+urls2             1671154    49.7%      46.6%      42.2%      42.2%
+uuid              3700000    43.1%      40.1%      38.8%      38.8%
+wiki              2342244    63.4%      61.6%      61.6%      61.6%
+wikipedia         2862830    55.1%      52.7%      52.7%      52.7%
+yago              1926988    64.3%      61.8%      61.8%      61.8%
+cmc-name           800810    58.7%      55.0%      54.9%      54.9%
+cmc-place          945793    51.5%      37.7%      36.8%      36.8%
+cmc-region         590268    15.5%      17.8%         0%         0%
+cmc-source        1214046    27.5%      15.8%        .5%        .5%
+cmc-state          201674    26.4%      17.2%       3.2%       3.2%
+```
+
+- depth < 32 never binds (d<32 = nolimit everywhere)
+- 8 B cap: no cost on prose (SHERLOCK, faust, wikipedia, names);
+  costs on long repeats: tags (hamlet 36.3 -> 41.0), urls (31.7 ->
+  37.5), comments, runs (cmc-region 402 B -> 17.8%)
+- even capped at 8 B, pzbpe beats fsst on 25 of 29 (not: hex,
+  firstname, location, cmc-region). Why, at equal symbol length:
+  - table: 2 B per pair vs fsst up to 9 B per symbol, per ~4 MB block
+  - counts on the whole file vs fsst's 16 KB sample
+  - recursion: useful 8 B strings emerge from real pair counts
+
+Answers "does the suffix dict help": not over pure recursive pairs.
+A few dict entries as building blocks don't beat letting the pairs
+build them. Your relative (127 back) pairs differ: pzbpe's are
+static, whole-file, every code reusable everywhere.
+
+### FSST compared with pzbpe
+
+Same idea: grow longer symbols out of pairs of existing ones. The
+difference is how much data and effort go into choosing them; FSST
+deliberately trades compression for build speed:
+
+```
+                     FSST                                  pzbpe
+-----------------    -----------------------------------   ------------------------------------
+data it learns on    16 KB sample per ~4 MB block           the whole file
+rounds               5, each rebuilds all 255 symbols       ~200, one pair at a time
+from counts of       one greedy parse per round, of the     exact recount after EVERY merge
+                     sample (then extrapolated)
+choice metric        count x length (bytes covered),        real bytes saved minus 2 table
+                     single bytes boosted x8, cut-offs      bytes; stops when it doesn't pay
+encoding             greedy longest match with the table    the merges themselves (consistent
+                                                            with how symbols were built)
+table cost           up to 9 B per symbol, per block        2 B per pair, once
+```
+
+Where the gap comes from:
+
+1. sample size: a string seen 200 times in 3.5 MB is seen ~once in
+   16 KB; FSST guesses all but the most common strings
+2. one merge at a time vs 5 batch rounds: FSST picks 255 symbols
+   from counts already out of date, symbols overlap and steal each
+   other's gain (its paper: the algorithm "makes mistakes", the next
+   round repairs them)
+3. cheaper table, no block restarts
+4. greedy longest match can split text badly; BPE encodes with
+   exactly the merges it learned
+
+To do, to test 1: pzbpe -s N (learn on N KB, apply the merges to all).
+
+The two tables on SHERLOCK (./fsstdump.x FILE dumps FSST's table as
+its fsst tool builds it; pzbpe default 8 B, d<32). saved B = uses x
+(len - 1):
+
+```
+                       FSST                          pzbpe (8 B, d<32)
+payload                1,781,997 B (50.3%)           1,753,632 B (49.5%)
+table / header         ~850 B (255 symbols)          456 B (211 pairs)
+codes by length        1:58 2:98 3:69 4:20           1:44 2:98 3:70 4:25
+                       5:7 6:1 7:1 8:1               5:10 6:5 7:3
+escapes (ESC + byte)   2,745                         17,759
+
+FSST top (saved B, symbol)           pzbpe top (saved B, string)
+  60484 "the"                          78172 " the "
+  34885 ", and "                       34624 "e "
+  26046 ", "                           32480 " that "
+  25000 "he "                          28707 " to "
+  24939 "d "                           27185 ", and "
+  24188 " th"                          25332 "of the "
+  24068 "that "                        25150 "ed "
+  23460 "his "                         23642 " th"
+  21585 "ing "                         23508 "he "
+  20774 "of "                          22257 "his "
+```
+
+- very alike: same kind of strings, same split by length (98 x 2 B
+  each, 69 / 70 x 3 B)
+- pzbpe's strings sit better: " the " (both spaces, 78 KB) where
+  FSST has "the" (60 KB); " that ", "of the ", "in the ", " to "
+- codes spent differently: FSST keeps 58 single chars, 2,745 ESCs;
+  pzbpe keeps 44, steals the rest for longer strings and pays
+  17,759 ESCs for it: the longer strings save more
+- net: ~0.8 points (49.4% vs 50.2%)
+
+Timings (pzbpe default: 8 B, depth < 32), real / user CPU s:
+
+```
+encode           bytes   fsst real/cpu    pzbpe real/cpu   pzbpe / fsst (cpu)
+------------   -------   --------------   --------------   ------------------
+hamlet          279663   0.062  0.025     0.257  0.244       9x
+c_name         1900000   0.044  0.020     0.866  0.844      40x
+l_comment      2745949   0.059  0.028     1.866  1.815      63x
+urls           6327875   0.101  0.064     5.217  5.083      78x
+sherlock-all   3544339   0.072  0.040     3.231  3.153      77x
+start-up only        1   0.033  0.004     0.011  0.005
+```
+
+- not 1000x: 9-78x in CPU (~90x on SHERLOCK net of start-up).
+  fsst: ~100 MB/s per core incl. table build; pzbpe ~1 MB/s, each
+  of its ~200 rounds re-scans the whole file (count + replace)
+
+```
+decode SHERLOCK x20 (70.9 MB)   real    user
+-----------------------------   -----   -----
+fsst -d (2 threads)             0.115   0.14-0.17
+pzbpe, putchar/fwrite per code  2.78    2.69
+pzbpe, flat 16 B table          0.176   0.134
+```
+
+- decode: all 256 codes flattened once (recursion only there), then
+  one blind 16 B copy per code: less CPU than fsst; fsst's wall
+  time lead is its I/O threads
+- 6502: either store the flattened <= 8 B expansions plainly (fast
+  copy, ~8 B per code of table), or expand token by token with a
+  small stack (depth < 32), table stays 2 B per pair
 
 ## Modes: what each one changes
 
