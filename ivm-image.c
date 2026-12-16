@@ -24,7 +24,7 @@ static word   hl_nsym;
 // the units (the .bin's tail, mklib): bytes that stay together. Unit 0
 // is the startup, it doesn't move; the others an image packs after it,
 // only those its code needs (and what they need)
-#define HL_NU 128
+#define HL_NU 192                // a unit number is a byte (the .bin's dep.b)
 static word   hl_nu, hl_ub[HL_NU], hl_ue[HL_NU];   // lib offsets: beg end
 static uchar  hl_und[HL_NU], *hl_udep[HL_NU];      // what each needs
 static uchar  hl_use[HL_NU];    // the code called into it
@@ -591,6 +591,13 @@ int host_image(uchar *blob, const char *target, uchar zp, uchar zp_at,
   hl_w("_ivmlib_entry", at);
   hl_w("_ivmlib_heap", heap);
   hl_w("_ivmlib_heapend", heapend);
+  // the GC's roots (ivm-lib.asm gcroots): mem[] (-z: the zero page),
+  // the data (the atoms), malloc's first top (its blocks, bss below)
+  hl_w("_ivmlib_gcr1", zp ? 0 : imgmem);
+  hl_w("_ivmlib_gcr1n", zp ? 0 : membytes);
+  hl_w("_ivmlib_gcr2", imgdata);
+  hl_w("_ivmlib_gcr2n", datalen);
+  hl_w("_ivmlib_gctop", tg->heapend);
   libbeg = hl_sym(bss_n ? "_ivmlib_init" : zp && membytes > n ? "_ivmlib_zpclr" :
                   n ? "_ivmlib_zpinit" : "_ivmlib_start");
 

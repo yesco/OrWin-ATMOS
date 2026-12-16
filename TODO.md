@@ -182,66 +182,6 @@ NEXT ---- parse.c: string consts are never shared, nor taken back (2026-12-15) -
     goto_alt (careful: a const made before the alt and shared since
     must stay; only the ones past the alt's nconst go).
 
-NEXT ---- GC on the 6502 VMs (2026-12-10) ---
-    The target is ivm.sim, ivm-asm, ivm-fix (cc65), not the host: the
-    host's soft heap is for debugging. Today ivm-gc.c builds only with
-    SOFT_HEAP, so the 6502 VMs have no GC and no statistics: an out of
-    memory there is just "[IVM] out of memory: what", exit 255.
-
-    The port (GC-DESIGN.md has the design):
-    - ivm-gc.c by cc65 too, gated on IVM_LISP + IVM_GC (on by default,
-      -DIVM_NO_GC off), not SOFT_HEAP. Its byte access is IVM_MEM[a]
-      (0 on cc65): GB / gw are real memory already
-    - its region: one block from cc65's heap at load (the largest,
-      256 aligned): pages down from its top, objects up from its
-      bottom, as the soft heap. soft_top / soft_pg / SOFT_HEAP_MAX
-      become gc_lo / gc_hi variables
-    - roots, by name: mem[] (frames, registers, globals, consts), the
-      image's data (the static symbols' values), ACC (zp.acc; the asm
-      VMs' ivm_acc), R's records, region_owner
-    - R records: malloc today, they compete with the GC's block (leave
-      room, or take them from the GC as raw objects)
-    - measure: cc65 CODE size (ptest's sizes), ~1.5-2 KB guessed; if
-      too much, the statistics (mark + count) first, the sweep after
-    - compare: test-big-man-or-boy.l, not SAFE, -O: its report on the
-      host (2026-12-10) to match on the 6502:
-        conses 1080 in 18 pages, 375 live, 658 garbage
-        objects 697 (11849 words), 282 live, 415 garbage
-        out of memory: a closure block
-    Then: ivm-gc.c's objects to the new layout (GC-DESIGN.md: element
-    0 at p, the type at p - 1, fixes the odd soft_top), the 6502 JIT's
-    _opcons pages (ivm-lib.asm) to the same page layout.
-
-
-NEXT ---- GC (2026-12-10) ---
-    A real GC, a generic cons and a symbol / heap array object. Then a
-    closure's two allocations (its block, its cell) are its objects:
-    no leak (man or boy k = 10 needs 722 blocks: no room in a 6502
-    without it), no brk.
-
-    test-big-man-or-boy.l (man or boy, k = 0 .. 10, 200 times, 290,000
-    calls of a), us of the work (arm: a whole run, ~1 ms its start):
-      sbcl           47 ms   native, generational GC
-      node           50 ms   v8 (+ 0.4 s to start)
-      arm (ours)     54 ms   (291 ms before malloc's chunks)
-      guile 3.0.11   62-91 ms its JIT (lightening: machine code per
-                     bytecode op, as a template), its VM 175 ms
-      ecl           480 ms   via C (boxed arithmetic, ~0.2 s start)
-
-    How sbcl does it: a set captured variable (k) is a value cell (2
-    words), a closure the function and its cells (~4 words), both a
-    bump into the nursery inline (a few instructions, no call); funcall
-    loads the closure's function and jumps. Frames on the stack:
-    nothing is copied on a call.
-
-    Ours: the swaps. A call of a copies ~115 words (a region of 15: out
-    and in, the callee's frame kept), ~34M words in all (~270 MB):
-    about half our time (estimated: no perf here). Ideas:
-    - copy only a region's live part (its frames so far)
-    - a fresh call (y 43) when the region isn't running: no save
-    - sbcl's way: value cells for a captured variable that's set (which
-      ones: compile time), a closure its vector + its cells, no swap
-
 NEXT --- Reclaim vectors - done, allow temporary more vectors till compile
 
     What it frees: the slots are reclaimed in the output image, not during
@@ -320,7 +260,7 @@ NEXT ---- Lisp: static lexical functions (2026-12-08) ---
     54 ms, sbcl 47 ms, node ~50 ms (+ 0.4 s to start). arm's malloc
     bumps in 1 MB chunks (it was 2 brk's a call: 291 ms), the swaps
     copy 32 bytes a step. Two allocations a closure (block, cell): the
-    GC to come (a generic cons, a heap array object) takes them.
+    GC takes them (the host VM; GC-DESIGN.md).
     TODO (maybe): the 6502's stack deeper: at a call (push time), S too
     low: copy the stack's top part out (the heap), move it up, push a
     return address to a routine that copies it back when it's returned
@@ -475,8 +415,8 @@ NEXT ---- Lisp: repl.l (./mclisp), the interpreter (2026-12-09) ---
     - -O compiles it now (globals and frames one bump, gen_pack sorts
       them out): ./mclisp could go -O (3699 bytecodes, not 4298)
     Open:
-    - GC: none. A closure call conses its bindings: (fib 15) runs out
-      of the 32K soft heap, cons then gives 0 and it goes on, wrong.
+    - GC: the host VM collects ((fib 18): 9 collections); -6502 -arm
+      not yet (GC-DESIGN.md).
     - strings: "text" is its address (a number); print princ know the
       ones read (strs), not in a list: (list "a") prints a number.
     - load: (load "read.l"), a real include in parse.c (file, line), so

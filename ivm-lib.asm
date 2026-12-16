@@ -202,10 +202,20 @@
 ;;;     _opmod               2  (_opdiv*)
 ;;;     _opdiv              94  ()
 ;;;
-;;; --- CUT 4 ---  4 B vars, 562 B code
+;;; --- CUT 4 ---  71 B vars, 1254 B code (IVM_VM: no cons, no GC)
 ;;;     _opmalloc           74  (_opmemset)
 ;;;     _oppagealloc        51  (_opmemset)  and _oppagenew: not zeroed
-;;;     _opcons             61  (_oppagenew)  self: consy consp  Atmos: 60
+;;;     _opcons            126  (gcnewpage gccollect)  ivm-gc.c's pages
+;;;     gcnewpage           64  (_oppagenew)
+;;;     gccollect           41  (gcmark gcroots gcrescan gcsweep)
+;;;     gcmark             157  ()                    recursive
+;;;     gcroots             89  (gcscan*)
+;;;     gcscan              42  (gcmark)
+;;;     gcrescan           101  (gcmark)
+;;;     gcsweep            133  ()
+;;;       _ivmlib_gcpages   35  var: the pages: first, last, cur, a map
+;;;       gcbit .. gcbump   22  var: the GC's state
+;;;       _ivmlib_gcr1 ..   10  var: the roots' ranges (the image writer)
 ;;;     _opnthy              6  (_opnth*)
 ;;;     _opnth              10  (_opnthcdr)
 ;;;     _opnthcdry           6  (_opnthcdr*)
@@ -305,12 +315,16 @@
 .endif
 .endif
 .export _opputchar, _opgetchar, _opputs, _opprintstr
-.export _opmalloc, _opfree, _oppagealloc, _oppagenew, _opcons
+.export _opmalloc, _opfree, _oppagealloc, _oppagenew
+.ifndef IVM_VM
+.export _opcons
+.export _ivmlib_gcpages, _ivmlib_gcr1, _ivmlib_gcr1n, _ivmlib_gcr2, _ivmlib_gcr2n
+.export _ivmlib_gctop
+.endif
 .export _opnth, _opnthy, _opnthcdr, _opnthcdry
 .export _oplength, _opmember, _opassoc, _opequal
 .export _opintern, _opprin1, _opreadline
 .export _opclomake, _opcloin, _oprcin, _opcloout
-.export _ivmlib_consy
 .export _opmemset, _opmemset_adr
 .export _ivmlib_cut5, _ivmlib_args, _ivmlib_libv
 .export _ivmlib_cut7
@@ -1734,6 +1748,78 @@ pagenull:
         rts
 
 
+;;; A cc65 VM (IVM_VM: ivm.sim, ivm-asm, ivm-fix) links the lib, but its
+;;; cons is ivm.c's ivm_cons today (op_c; ivm-vm.asm: jsr _ivm_cons): no
+;;; cons, no GC here then. TODO: the VMs call _opcons (the GC under it),
+;;; then this .ifndef goes (GC-DESIGN.md NEXT).
+.ifndef IVM_VM
+
+;;; ===========================================================================
+;;; Cons pages and their GC: ivm-gc.c's, in asm.
+;;;
+;;; ivm-gc.c (the host VM's) is the reference: the same page layout, the
+;;; same routines, its names in the comments (gc_take, mark_word,
+;;; gc_rescan, gc_sweep, gc_roots). A change goes there first, tested on
+;;; the host, then here. GC-DESIGN.md: the design.
+;;;
+;;; A page: 256 bytes, page aligned, its number $XX (address $XX00):
+;;;   $01        the next page's number (0: none)
+;;;   $02        the free list: its first cell's low byte (0: none)
+;;;   $03        bump: cells 0 .. bump-1 have been handed out
+;;;   $04-$0B    mark bits: cell k at $04 + k / 8, bit k % 8
+;;;   $0F + 4k   cell k (k 0 .. 59): car, cdr. Its address ends in %11
+;;; A free cell: its cdr the next free one (low byte 0: the last).
+;;;
+;;; Conservative, not moving: any word that hits a handed out cell of a
+;;; cons page keeps it. Step 1: conses only, malloc's blocks (closures,
+;;; records, symbols) are roots, never freed.
+;;;
+;;; No self-modifying code here. The old cons (61 B, before 2026-12-16)
+;;; kept its next cell in its own LDY / LDA operands (consy consp): 80
+;;; cycles a cons. This one reads the page's header: 135 (below).
+;;;
+;;; COSTS (cycles, counted from the code; 1 MHz: 1000 cycles a ms)
+;;;
+;;;   cons, JSR to RTS:
+;;;     the bump (a page with room)          135
+;;;     the page's free list (after a GC)    131
+;;;     a page used up: the next one         +35
+;;;     a new page (gcnewpage), each 60th    +340 (+6 a cons)
+;;;     the old cons (63 cells, no GC)        80
+;;;
+;;;   a collection (gccollect), roughly:
+;;;
+;;;     T = 80 R + 260 L + 165 P + 55 B + 50 F
+;;;
+;;;     R  root bytes: the zero page 256, the stack above S, mem[], the
+;;;        data, malloc's blocks (gcscan: a word at each byte offset)
+;;;     L  live cells (gcmark: marked, the car a number)
+;;;     P  cons pages, B their handed out cells (gcsweep: each looked
+;;;        at), F the cells freed below a live one (on the free list)
+;;;
+;;;   The sweep is the most: ~3500 a page of garbage (60 cells). The
+;;;   pause grows with the heap's pages, not with the garbage's cells
+;;;   (the mark: only the live ones).
+;;;
+;;;   test-lisp-gc-churn.l on sim65: ~150 pages, ~1000 live cells, R
+;;;   ~400: 32K + 260K + 525K + F: ~800K a collection, measured ~800K
+;;;   (0.8 s on a 1 MHz 6502: too long to be interactive). The GC ~20%
+;;;   of its run (the host's: 3 - 4%).
+;;;
+;;;   To shorten the pause (GC-DESIGN.md NEXT): a lazy sweep (a page
+;;;   swept when cons gets to it: the pause is the mark), a budget of
+;;;   pages (GC_K, as the host's), the sweep a mark byte at a time.
+;;; ===========================================================================
+
+GC_NCELL = 60                           ;; cells a page
+GC_CELL0 = $0F                          ;; cell 0's low byte
+GC_NEXT  = 1                            ;; the page header's bytes
+GC_FREE  = 2
+GC_BUMP  = 3
+GC_BITS  = 4
+GC_SPMIN = $40                          ;; marking recurses while S >= this
+
+
 ;;; cons: a new cell (car . cdr) -> AX = its address, ends in %11.
 ;;;
 ;;;   JT  car
@@ -1744,83 +1830,603 @@ pagenull:
 ;;;   no memory: exit 255 (sim65); the Atmos: AX a dummy cell, $0103
 ;;;       (never 0: nobody checks a cons)
 ;;;
-;;; The cells come from a page, top down: $XXFB, $XXF7 ... $XX03 (63).
-;;; A new page only when one is needed (also at the start).
+;;; ivm-gc.c gc_cons, gc_take: from the page in use (gccur) its free
+;;; list, then its bump; then the next page; then a new page. None: a
+;;; collection, the pages again from the first; still none: no memory.
 ;;;
-;;; Written through (zp04),Y: $04 is always 0 (the startup's NIL), so
-;;; $05 = the page and Y the byte in it. The bytes go top down, cdr's
-;;; high first: Y ends on the cell, one dey more is the next one's
-;;; first byte. In a new page Y starts at $FE (cdr's high byte), so the
-;;; cell is $XXFB. Y < 6: the last cell ($03, written from 6) is done.
-;;;
-;;; No memory (the Atmos): the dummy cell, the stack page's low end, $0103 (Y from
-;;; 6): it gets overwritten (sim65: putnum's digits), but a program
-;;; going on with a cons nobody checks doesn't crash. After it Y = 2,
-;;; so the next cons tries for a page again.
+;;; The cdr is kept in consd (a var, not A X: they're needed for the
+;;; page and the cell). It's in flight: a root, gccollect marks it.
+;;; TODO: on the stack (pha), a root there already.
 _opcons:
-        ;; cdr's low byte, written last but one
-        pha
+        sta     consd
+        stx     consd+1
+        lda     #0
+        sta     gcdone
 
-        ;; consy holds the variable (the next byte to write), self-modified
-        ;; in place: it's this LDY's operand. 0 at load: no page yet
-        ldy     #0
-consy = * - 1
-_ivmlib_consy = consy                   ;; ivm.c: 0 for a new heap
+        ;; the page in use (0: none, a new one)
+        ;;   C: if (!(pg = gc_cur)) {
+        ;;   C:   if (!(pg = gc_new_page())) return 0;
+consnext:
+        ldx     gccur
+        bne     conspage
+        jsr     gcnewpage
+        bne     conspage
 
-        ;; page used up (or none yet): a new one, cdr's high byte kept
-        cpy     #6
-        bcs     consroom
-        txa
-        pha
-        lda     #1
-        jsr     _oppagenew
-        tay
-        pla
-        tax
-        tya
-        beq     consfull
-        ldy     #$FE
-        bne     conspage                ;; always
+        ;; no new page: a collection (once), from the first page again
+        ;;   C: (gc_cons) if (!cell) { gc_collect(a, d); cell = gc_take(); }
+        lda     gcdone
+        bne     consfull
+        inc     gcdone
+        jsr     gccollect
+        ldx     gcfirst
+        stx     gccur
+        bne     conspage
 
-        ;; no memory: exit 255 (the Atmos: the dummy cell, page 1 from Y = 6)
 consfull:
 .ifdef SIM
         lda     #$FF
         jmp     exit
 .else
+        ;; the dummy cell: the stack page's low end, $0103
         lda     #1
-        ldy     #6
+        sta     zp04+1
+        lda     #3
+        bne     consput                 ;; always
 .endif
 
+        ;; its free list first: the cell, its cdr the next
+        ;;   C: if (GB(pg + GC_H_FREE)) {
+        ;;   C:   cell = (word)(pg | GB(pg + GC_H_FREE));
+        ;;   C:   next = gw((word)(cell + 2));
+        ;;   C:   GB(pg + GC_H_FREE) = (uchar)next;
 conspage:
-        sta     consp
-
-consroom:
-        ;; consp holds the variable (the page), self-modified in place:
-        ;; it's this LDA's operand. Into $05: (zp04),Y is the byte
-        lda     #0
-consp = * - 1
-        sta     zp04+1
-
-        ;; cdr, car: high bytes first, down
-        txa
+        stx     zp04+1
+        ldy     #GC_FREE
+        lda     (zp04),y
+        beq     consbump
+        pha
+        tay
+        iny
+        iny
+        lda     (zp04),y
+        ldy     #GC_FREE
         sta     (zp04),y
-        dey
         pla
+        jmp     consput
+
+        ;; its bump: cell k, $0F + 4k
+        ;;   C: if ((b = GB(pg + GC_H_BUMP)) < GC_NCELL) {
+        ;;   C:   GB(pg + GC_H_BUMP) = (uchar)(b + 1);
+        ;;   C:   return (word)(pg + GC_CELL0 + 4 * b);
+consbump:
+        ldy     #GC_BUMP
+        lda     (zp04),y
+        cmp     #GC_NCELL
+        bcs     conspgnext
+        tax
+        adc     #1                      ;; C clear
         sta     (zp04),y
-        dey
-        lda     JT+1
-        sta     (zp04),y
-        dey
+        txa
+        asl
+        asl
+        adc     #GC_CELL0               ;; C clear: 4k < 256
+        bne     consput                 ;; always
+
+        ;; used up: the next page
+        ;;   C: gc_cur = (word)(GB(pg + GC_H_NEXT) << 8);
+conspgnext:
+        ldy     #GC_NEXT
+        lda     (zp04),y
+        sta     gccur
+        jmp     consnext
+
+        ;; A = the cell's low byte: car, cdr
+        ;;   C: (gc_cons) gsetw(cell, a); gsetw((word)(cell + 2), d);
+consput:
+        tay
         lda     JT
         sta     (zp04),y
-
-        ;; AX = the cell; the next one below it
-        tya
+        iny
+        lda     JT+1
+        sta     (zp04),y
+        iny
+        lda     consd
+        sta     (zp04),y
+        iny
+        lda     consd+1
+        sta     (zp04),y
         dey
-        sty     consy
+        dey
+        dey
+        tya
         ldx     zp04+1
         rts
+
+
+;;; gcnewpage: a new cons page (pagenew), its header zeroed, linked last
+;;; -> A = X = its number, Z clear; 0: no room (Z set).
+;;;
+;;; ivm-gc.c gc_new_page. Its bit in gcpmap: "a cons page" (pagealloc's
+;;; other pages, csv's buffers, are not).
+gcnewpage:
+        lda     #1
+        jsr     _oppagenew
+        tax
+        beq     @none
+
+        ;; the header: $00-$0E
+        ;;   C: memset(soft_heap + pg, 0, GC_PAGE);  (the host: all of it)
+        stx     zp04+1
+        lda     #0
+        ldy     #GC_CELL0-1
+@clr:   sta     (zp04),y
+        dey
+        bpl     @clr
+
+        ;; linked: after the last one, or the first
+        ;;   C: if (gc_last) GB(gc_last + GC_H_NEXT) = (uchar)(pg >> 8);
+        ;;   C: else gc_first = pg;
+        ;;   C: gc_last = pg;
+        lda     gclast
+        beq     @first
+        sta     zp04+1
+        txa
+        ldy     #GC_NEXT
+        sta     (zp04),y
+        bne     @link                   ;; always
+@first: stx     gcfirst
+@link:  stx     gclast
+        stx     gccur
+
+        ;; a cons page: its bit (the host: by range, its pages alone at
+        ;; the top; here pagealloc's other pages are among them)
+        txa
+        and     #7
+        tay
+        lda     gcbit,y
+        pha
+        txa
+        lsr
+        lsr
+        lsr
+        tay
+        pla
+        ora     gcpmap,y
+        sta     gcpmap,y
+        txa
+@none:  rts
+
+
+;;; gccollect: mark from the roots, then sweep.
+;;;
+;;; ivm-gc.c gc_mark, gc_collect: the cons in flight (its cdr: consd;
+;;; its car JT is in the zero page), the roots; marked cells' children
+;;; again while the marking ran out of stack (gcover) and finds more.
+gccollect:
+        ;;   C: gc_overflow = 0; mark_word(a); mark_word(d); gc_roots();
+        lda     #0
+        sta     gcover
+        lda     consd
+        ldx     consd+1
+        jsr     gcmark
+        jsr     gcroots
+
+        ;; out of stack: again, till nothing new
+        ;;   C: while (gc_overflow) {
+        ;;   C:   before = gc_nmarked; gc_overflow = 0; gc_rescan();
+        ;;   C:   if (gc_nmarked == before) break;
+        ;; (here a flag, gcnew: a count of a byte could wrap)
+@over:  lda     gcover
+        beq     @sweep
+        lda     #0
+        sta     gcover
+        sta     gcnew
+        jsr     gcrescan
+        lda     gcnew
+        bne     @over
+
+        ;;   C: gc_sweep(); gc_cur = gc_first;  (_opcons sets gccur)
+@sweep: jmp     gcsweep
+
+
+;;; gcmark: a word, marked if it's a cell, its car and cdr too.
+;;;
+;;;   AX  the word
+;;;
+;;; ivm-gc.c mark_word: the checks cheap first (the tag, a cons page, a
+;;; cell handed out, not marked yet). The car by recursion while the
+;;; stack has room (else gcover: gcrescan), the cdr a loop.
+gcmark:
+        sta     gcw
+        stx     gcw+1
+
+        ;; a cons: ..11, on a cons page
+        ;;   C: if (!(w & 1)) return;  if ((w & 3) == 3) {
+        ;;   C:   if (w < soft_pg || w >= SOFT_HEAP_MAX || lo < GC_CELL0) return;
+        and     #3
+        cmp     #3
+        beq     @cons
+        rts
+@cons:  txa
+        and     #7
+        tay
+        lda     gcbit,y
+        sta     gcm
+        txa
+        lsr
+        lsr
+        lsr
+        tay
+        lda     gcpmap,y
+        and     gcm
+        beq     @ret
+
+        ;; a cell handed out: k = lo / 4 - 3 < bump
+        ;;   C: k = (uchar)((lo - GC_CELL0) >> 2);
+        ;;   C: if (k >= GB(pg + GC_H_BUMP)) return;
+        lda     gcw
+        cmp     #GC_CELL0
+        bcc     @ret
+        lsr
+        lsr
+        sec
+        sbc     #GC_CELL0/4
+        sta     gck
+        stx     zp04+1
+        ldy     #GC_BUMP
+        cmp     (zp04),y
+        bcs     @ret
+
+        ;; not marked yet: marked
+        ;;   C: bit = (uchar)(1 << (k & 7));
+        ;;   C: if (GB(pg + GC_H_BITS + (k >> 3)) & bit) return;
+        ;;   C: GB(pg + GC_H_BITS + (k >> 3)) |= bit;
+        ;; (the host also skips car == GC_FREE when SAFE: not here, a
+        ;; free cell a word hits is kept till the next collection)
+        and     #7
+        tay
+        lda     gcbit,y
+        sta     gcm
+        lda     gck
+        lsr
+        lsr
+        lsr
+        clc
+        adc     #GC_BITS
+        tay
+        lda     (zp04),y
+        and     gcm
+        bne     @ret
+        lda     (zp04),y
+        ora     gcm
+        sta     (zp04),y
+        lda     #1
+        sta     gcnew
+
+        ;; the car: by recursion, the stack permitting
+        ;;   C: mark_child(car):  if (gc_depth >= GC_DEPTH) { gc_overflow = 1; return; }
+        ;; (here the depth is S: 4 bytes a level, GC_SPMIN the floor)
+        tsx
+        cpx     #GC_SPMIN
+        bcc     @deep
+        lda     gcw
+        pha
+        lda     gcw+1
+        pha
+        ldy     gcw
+        iny
+        lda     (zp04),y
+        tax
+        dey
+        lda     (zp04),y
+        jsr     gcmark
+        pla
+        sta     gcw+1
+        sta     zp04+1
+        pla
+        sta     gcw
+        jmp     @cdr
+@deep:  lda     #1
+        sta     gcover
+
+        ;; the cdr: a loop
+        ;;   C: w = gw((word)(w + 2)); continue;
+@cdr:   ldy     gcw
+        iny
+        iny
+        iny
+        lda     (zp04),y
+        tax
+        dey
+        lda     (zp04),y
+        jmp     gcmark
+@ret:   rts
+
+
+;;; gcroots: the roots marked, every byte offset a word (conservative).
+;;;
+;;; ivm-gc.c gc_roots. Here:
+;;; - the zero page: ACC, JT, a -z image's mem[], the lib's
+;;; - the stack page, above S: values pushed, return addresses
+;;; - the image's mem[] (gcr1) and its data (gcr2: the atoms)
+;;; - malloc's blocks and the static arrays: heapend .. gctop
+gcroots:
+        ;; the zero page: 256 bytes from $00
+        ;;   C: (the host: the soft heap's static part, mem[] in it)
+        lda     #0
+        sta     ptr1
+        sta     ptr1+1
+        ldx     #1
+        jsr     gcscan
+
+        ;; the stack: $100 + S + 1 .. $1FF, S eor $FF bytes
+        ;;   C: (the host: none; ACC, R's records: by name)
+        tsx
+        txa
+        eor     #$FF
+        inx
+        stx     ptr1
+        ldx     #1
+        stx     ptr1+1
+        ldx     #0
+        jsr     gcscan
+
+        ;; mem[], the data
+        ;;   C: for (a = SOFT_BASE; (word)(a + 1) < gc_static_hi; a++) mark_word(gw(a));
+        lda     _ivmlib_gcr1
+        sta     ptr1
+        lda     _ivmlib_gcr1+1
+        sta     ptr1+1
+        lda     _ivmlib_gcr1n
+        ldx     _ivmlib_gcr1n+1
+        jsr     gcscan
+
+        lda     _ivmlib_gcr2
+        sta     ptr1
+        lda     _ivmlib_gcr2+1
+        sta     ptr1+1
+        lda     _ivmlib_gcr2n
+        ldx     _ivmlib_gcr2n+1
+        jsr     gcscan
+
+        ;; malloc's blocks and the static arrays: heapend .. gctop
+        ;;   C: (the host: recurse_stack, region_owner, the atoms' chain)
+        lda     _ivmlib_heapend
+        sta     ptr1
+        lda     _ivmlib_heapend+1
+        sta     ptr1+1
+        sec
+        lda     _ivmlib_gctop
+        sbc     ptr1
+        pha
+        lda     _ivmlib_gctop+1
+        sbc     ptr1+1
+        tax
+        pla
+
+        ;; top below heapend (not set: 0): none
+        bcs     gcscan
+        rts
+
+
+;;; gcscan: the words at every byte offset of a range, marked.
+;;;
+;;;   ptr1  the range
+;;;   AX    its bytes (0: none; the last byte alone is no word)
+gcscan:
+        sta     tmp3
+        stx     tmp4
+@loop:  lda     tmp3
+        bne     @lo
+        lda     tmp4
+        beq     @done
+        dec     tmp4
+@lo:    dec     tmp3
+        lda     tmp3
+        ora     tmp4
+        beq     @done
+        ldy     #1
+        lda     (ptr1),y
+        tax
+        dey
+        lda     (ptr1),y
+        jsr     gcmark
+        inc     ptr1
+        bne     @loop
+        inc     ptr1+1
+        bne     @loop                   ;; always
+@done:  rts
+
+
+;;; gcrescan: each marked cell's car and cdr marked (again).
+;;;
+;;; ivm-gc.c gc_rescan: after the marking ran out of stack, a car was
+;;; left. Its cell is marked: from it the car is found again.
+gcrescan:
+        ;;   C: for (pg = gc_first; pg; pg = (word)(GB(pg + GC_H_NEXT) << 8))
+        ;;   C:   for (k = 0, n = GB(pg + GC_H_BUMP); k < n; k++)
+        lda     gcfirst
+@page:  beq     @done
+        sta     gcpg
+        lda     #0
+        sta     gck2
+@cell:  lda     gcpg
+        sta     zp04+1
+        ldy     #GC_BUMP
+        lda     gck2
+        cmp     (zp04),y
+        bcs     @next
+
+        ;; marked: its car, its cdr
+        ;;   C: if (GB(pg + GC_H_BITS + (k >> 3)) & (1 << (k & 7))) {
+        ;;   C:   mark_child(gw(c)); mark_child(gw((word)(c + 2)));
+        and     #7
+        tax
+        lda     gck2
+        lsr
+        lsr
+        lsr
+        clc
+        adc     #GC_BITS
+        tay
+        lda     (zp04),y
+        and     gcbit,x
+        beq     @skip
+        lda     gck2
+        asl
+        asl
+        adc     #GC_CELL0
+        sta     gcc
+        tay
+        iny
+        lda     (zp04),y
+        tax
+        dey
+        lda     (zp04),y
+        jsr     gcmark
+        lda     gcpg
+        sta     zp04+1
+        ldy     gcc
+        iny
+        iny
+        iny
+        lda     (zp04),y
+        tax
+        dey
+        lda     (zp04),y
+        jsr     gcmark
+@skip:  inc     gck2
+        bne     @cell                   ;; always
+
+@next:  ldy     #GC_NEXT
+        lda     (zp04),y
+        jmp     @page
+@done:  rts
+
+
+;;; gcsweep: each page's free list from its unmarked cells, below its
+;;; last marked one; its bump lowered to just above it, its marks cleared.
+;;;
+;;; ivm-gc.c gc_sweep. From the top cell down: unmarked above the last
+;;; marked one go back to the bump, below it onto the free list.
+gcsweep:
+        lda     gcfirst
+@page:  beq     @done
+        sta     zp04+1
+        ldy     #GC_BUMP
+        lda     (zp04),y
+        sta     gck2
+        lda     #0
+        sta     gchead
+        sta     gcbump
+
+        ;; cell k = gck2 - 1, down to 0
+        ;;   C: for (k = 0; k < bump; k++) if (marked) last = k;
+        ;;   C: for (k = last; k >= 0; k--) if (!marked) { onto the list }
+        ;; (here one pass, from the top: the first marked one is last)
+@cell:  lda     gck2
+        beq     @end
+        dec     gck2
+        lda     gck2
+        and     #7
+        tax
+        lda     gck2
+        lsr
+        lsr
+        lsr
+        clc
+        adc     #GC_BITS
+        tay
+        lda     (zp04),y
+        and     gcbit,x
+        beq     @free
+
+        ;; marked: the first one from the top sets the bump
+        ;;   C: GB(pg + GC_H_BUMP) = (uchar)(last + 1);
+        lda     gcbump
+        bne     @cell
+        ldx     gck2
+        inx
+        stx     gcbump
+        bne     @cell                   ;; always
+
+        ;; unmarked, below a marked one: on the free list
+        ;;   C: cell = (word)(pg + GC_CELL0 + 4 * k);
+        ;;   C: gsetw((word)(cell + 2), head); head = cell;
+        ;; (the host also writes car = GC_FREE: not here)
+@free:  lda     gcbump
+        beq     @cell
+        lda     gck2
+        asl
+        asl
+        adc     #GC_CELL0
+        tay
+        iny
+        iny
+        lda     gchead
+        sta     (zp04),y
+        iny
+        lda     zp04+1
+        sta     (zp04),y
+        dey
+        dey
+        dey
+        sty     gchead
+        jmp     @cell
+
+        ;; the header: bump, free list, the marks cleared
+        ;;   C: GB(pg + GC_H_FREE) = (uchar)head;
+        ;;   C: memset(soft_heap + pg + GC_H_BITS, 0, 8);
+@end:   ldy     #GC_BUMP
+        lda     gcbump
+        sta     (zp04),y
+        dey
+        lda     gchead
+        sta     (zp04),y
+        lda     #0
+        ldy     #GC_BITS+7
+@clr:   sta     (zp04),y
+        dey
+        cpy     #GC_BITS
+        bcs     @clr
+        ldy     #GC_NEXT
+        lda     (zp04),y
+        jmp     @page
+@done:  rts
+
+
+;;; the GC's state. _ivmlib_gcpages .. gcpmap's end: 35 bytes (gcfirst
+;;; gclast gccur: 3, gcpmap: 32), 0 for a new heap: ivm.c jit_gcroots
+;;; clears them (IVMLIB_GCPAGES there: keep it the same)
+_ivmlib_gcpages:
+gcfirst: .byte  0                       ;; the first page (0: none)
+gclast:  .byte  0                       ;; the last page
+gccur:   .byte  0                       ;; the page cons takes from
+gcpmap:  .res   32                      ;; a bit a page: a cons page
+        .assert * - _ivmlib_gcpages = 35, lderror, "ivm-lib: _ivmlib_gcpages is not 35 bytes (ivm.c IVMLIB_GCPAGES)"
+gcbit:   .byte  1, 2, 4, 8, 16, 32, 64, 128
+consd:   .word  0                       ;; the cdr in flight (_opcons)
+gcdone:  .byte  0                       ;; collected in this cons
+gcw:     .word  0                       ;; gcmark: the word
+gck:     .byte  0                       ;;   its cell's k
+gcm:     .byte  0                       ;;   a bit
+gcover:  .byte  0                       ;;   out of stack: a car left
+gcnew:   .byte  0                       ;; a cell marked (rescan: again)
+gcpg:    .byte  0                       ;; rescan / sweep: the page
+gck2:    .byte  0                       ;;   the cell
+gcc:     .byte  0                       ;;   its low byte
+gchead:  .byte  0                       ;; sweep: the free list
+gcbump:  .byte  0                       ;;   the new bump (0: none live)
+
+;;; the roots (the image writer: ivm-image.c, ivm.c)
+_ivmlib_gcr1:  .word 0                  ;; mem[] (not -z): from
+_ivmlib_gcr1n: .word 0                  ;;   bytes
+_ivmlib_gcr2:  .word 0                  ;; the data (the atoms): from
+_ivmlib_gcr2n: .word 0                  ;;   bytes
+_ivmlib_gctop: .word 0                  ;; malloc's first top: the blocks
+                                        ;; and static arrays below it
+
+.endif ; IVM_VM
 
 
 ;;; nth nthcdr: (nth n l) (nthcdr n l): n cdrs, nth its car.

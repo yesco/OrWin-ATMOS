@@ -26,6 +26,9 @@ is decided DECIDED (with its date), what the code does today STATUS.
   - [arm64, measured](#arm64-measured)
   - [arm64: 32-bit values? (OPEN)](#arm64-32-bit-values-open)
 - [The collector](#the-collector)
+- [The 6502 JIT's GC (PROPOSED, 2026-12-16)](#the-6502-jits-gc-proposed-2026-12-16)
+- [The cc65 VMs' GC (PLAN, from TODO.md 2026-12-10)](#the-cc65-vms-gc-plan-from-todomd-2026-12-10)
+- [Closures: their allocations, sbcl's way (from TODO.md 2026-12-10)](#closures-their-allocations-sbcls-way-from-todomd-2026-12-10)
 - [Out of memory](#out-of-memory)
 - [STATUS: the code today](#status-the-code-today)
 - [OPEN](#open)
@@ -69,12 +72,9 @@ Every pointer ends in 1 (`xx1`). DECIDED (2026-12-10).
 `...11`: the pointer is the cell, car `ldy #0`, cdr `ldy #2`. Mark bits
 per page, in a page header (a cell has no room for one).
 
-OPEN: two page layouts exist, they must become one:
-
-| who             | cells               | header                                  |
-| --------------- | ------------------- | --------------------------------------- |
-| ivm-gc.c (host) | 60, $0F + 4k        | $00-$0E: next, free, bump, marks, check |
-| ivm-lib.asm     | 63, $FB down to $03 | none (no GC yet)                        |
+One page layout (DECIDED 2026-12-16): ivm-gc.c's, ivm-lib.asm's too.
+60 cells at $0F + 4k; a header $00-$0E: next, free, bump, marks
+(ivm-gc.c's $FF check byte: the host only, GC_XOR).
 
 ### arm64: aligned cells, the tag in the offset
 
@@ -290,6 +290,163 @@ ivm-gc.c, the host's: the reference the 6502 and arm versions follow
   number can be 5): a free cell a number hits is kept till the next
   collection.
 
+## The 6502 JIT's GC (step 1, 2026-12-16)
+
+ivm-lib.asm, for the JIT's images (zsim, ztap, the Atmos) and the
+6502's own JIT. In the lib's cut 4 with _opcons: an image that conses
+gets it (mklib: _opcons calls it), one that doesn't never sees it.
+`(gc)` is `:` 0 12 (ivm.c), the same here.
+
+Step 1: conses only. Closure blocks, R records (CLO_RSTACK), interned
+symbols stay malloc'd (from the top down): roots, never freed.
+
+The roots, conservative, every byte offset (a word at any address):
+
+| what               | where                                         |
+| ------------------ | --------------------------------------------- |
+| the zero page      | $00-$FF: ACC, JT, mem[] (-z), the lib's tmps  |
+| the stack page     | SP+1 .. $1FF: pha'd values, frames' saves     |
+| the image's mem[]  | frames, globals, consts, the atoms' values    |
+| malloc's blocks    | _ivmlib_heapend .. the top: closures, records |
+| the cons in flight | JT (car), AX (cdr)                            |
+
+The pages: the cons pages are among pagealloc's (csv's buffers are
+pages too): a bit per page says which (32 bytes, 256 pages).
+
+Marking: as ivm-gc.c. The car by recursion, bounded by the stack
+(tsx, cpx), the cdr a loop; too deep: marked cells rescanned till
+nothing new.
+
+Sweep: per page, its free list from its unmarked cells, its marks
+cleared. _opcons takes from the page's free list first, then its
+bump (consy) as today.
+
+When: _oppagenew fails (the pages meet malloc's blocks): a
+collection, then the next page with a free cell; none: out of memory
+(exit 255, the Atmos: the dummy cell). Later the budget (GC_K).
+
+The page layout: ivm-gc.c's (DECIDED 2026-12-16): a header $00-$0E,
+60 cells. One layout for the host and the 6502.
+
+The roots' ranges: lib vars the image writer sets (ivm-image.c; ivm.c
+jit_gcroots for the 6502's own JIT): _ivmlib_gcr1 (mem[], not -z),
+_ivmlib_gcr2 (the data), _ivmlib_gctop (malloc's first top).
+
+STATUS (2026-12-16), measured on sim65 (zsim):
+- test-gc1.l, test-lisp-gc-churn.l: right (out of memory before)
+- the size: _opcons 126 B (was 61), gcnewpage 64, the GC 563, its
+  vars 67: ~820 B in an image that conses (gc1: 656 -> 1416 B)
+- churn: ~820K cycles a round without collections, ~1.03M with them:
+  the GC ~20% (the host: 3 - 4%). A collection ~800K cycles, mostly
+  the sweep (130 pages x 60 cells, each cell's bit computed anew)
+- test-lisp-cons-many.l (no collection): 183K -> 220K cycles: cons
+  is slower (its free list, its bump, the page's header)
+- not in the cc65 VMs (IVM_VM: their cons is ivm.c's); not in the
+  host simulator (ivm-jit.c SIM_opcons: jit / zit rows)
+- the 6502's own JIT run in place: its static arrays (calloc'd) are no
+  roots
+
+The costs (ivm-lib.asm's COSTS, counted from the code):
+- cons: 135 cycles (the bump), 131 (a free list), +340 a new page;
+  the old one 80 (self-modified, no GC)
+- a collection: T = 80 R + 260 L + 165 P + 55 B + 50 F cycles (R root
+  bytes, L live cells, P pages, B handed out cells, F freed below a
+  live one). ~3500 a page of garbage: the pause grows with the pages
+- churn on sim65: ~800K a collection, 0.8 s at 1 MHz: too long to be
+  interactive. The goal: a pause under ~50 ms
+
+NEXT:
+- the pause: a lazy sweep (a page when cons gets to it: the pause is
+  the mark, 80 R + 260 L), a budget of pages (GC_K)
+- see it: a count of collections and their cycles (sim65: no clock;
+  the Atmos: the VIA's timer), printed as the host's [GC] lines
+- the sweep: a mark byte at a time, a rotating bit (fewer cycles and
+  bytes); skip a page with no marks fast
+- cons: its fast path as before (the bump cell self-modified), the
+  header only when a page is used up
+- the budget (GC_K) as the host's: the pages share the RAM with
+  malloc (closures' records)
+- step 2: closure blocks as GC objects (the layout above, a free list
+  by size), the R records' stack scanned exactly (not all of malloc)
+- the cc65 VMs (ivm.sim, ivm-asm, ivm-fix): call ivm-lib's _opcons (its
+  GC under it) instead of ivm.c's ivm_cons; then no IVM_VM gate. A
+  .sim of its own for .l files (SAFE ones too)?
+- cons: the bump first (self-modified, as the old one: fast); the free
+  lists only after a collection; none left: a collection. Maybe: a cell
+  on its cdr's page (locality)
+- cons: its cdr on the stack (pha), not the consd var: the stack is a
+  root already, no RAM
+- each asm routine's sections: the C lines of ivm-gc.c it does, as
+  comments
+- IVMLIB_GCPAGES (35: gcfirst gclast gccur + the 32 byte map) is a
+  number in ivm.c: from the lib instead (a symbol at its end)
+- cons is in three places: ivm.c / ivm-gc.c, ivm-lib.asm, ivm-jit.c's
+  SIM_opcons (the host simulator: jit, zit). SIM_opcons could call
+  ivm-gc.c on cpu_mem: the reference then checks itself
+- closures for other languages (js?): sql.bnf's nested functions use
+  no closures (\`( \`), no \`v \`w \`r)
+
+## The cc65 VMs' GC (PLAN, from TODO.md 2026-12-10)
+
+The target is ivm.sim, ivm-asm, ivm-fix (cc65), not the host: the
+host's soft heap is for debugging. Today ivm-gc.c builds only with
+SOFT_HEAP, so the 6502 VMs have no GC and no statistics: an out of
+memory there is just "[IVM] out of memory: what", exit 255.
+
+The port (GC-DESIGN.md has the design):
+- ivm-gc.c by cc65 too, gated on IVM_LISP + IVM_GC (on by default,
+  -DIVM_NO_GC off), not SOFT_HEAP. Its byte access is IVM_MEM[a]
+  (0 on cc65): GB / gw are real memory already
+- its region: one block from cc65's heap at load (the largest,
+  256 aligned): pages down from its top, objects up from its
+  bottom, as the soft heap. soft_top / soft_pg / SOFT_HEAP_MAX
+  become gc_lo / gc_hi variables
+- roots, by name: mem[] (frames, registers, globals, consts), the
+  image's data (the static symbols' values), ACC (zp.acc; the asm
+  VMs' ivm_acc), R's records, region_owner
+- R records: malloc today, they compete with the GC's block (leave
+  room, or take them from the GC as raw objects)
+- measure: cc65 CODE size (ptest's sizes), ~1.5-2 KB guessed; if
+  too much, the statistics (mark + count) first, the sweep after
+- compare: test-big-man-or-boy.l, not SAFE, -O: its report on the
+  host (2026-12-10) to match on the 6502:
+    conses 1080 in 18 pages, 375 live, 658 garbage
+    objects 697 (11849 words), 282 live, 415 garbage
+    out of memory: a closure block
+Then: ivm-gc.c's objects to the new layout (GC-DESIGN.md: element
+0 at p, the type at p - 1, fixes the odd soft_top), the 6502 JIT's
+_opcons pages (ivm-lib.asm) to the same page layout.
+
+## Closures: their allocations, sbcl's way (from TODO.md 2026-12-10)
+
+A real GC, a generic cons and a symbol / heap array object. Then a
+closure's two allocations (its block, its cell) are its objects:
+no leak (man or boy k = 10 needs 722 blocks: no room in a 6502
+without it), no brk.
+
+test-big-man-or-boy.l (man or boy, k = 0 .. 10, 200 times, 290,000
+calls of a), us of the work (arm: a whole run, ~1 ms its start):
+  sbcl           47 ms   native, generational GC
+  node           50 ms   v8 (+ 0.4 s to start)
+  arm (ours)     54 ms   (291 ms before malloc's chunks)
+  guile 3.0.11   62-91 ms its JIT (lightening: machine code per
+                 bytecode op, as a template), its VM 175 ms
+  ecl           480 ms   via C (boxed arithmetic, ~0.2 s start)
+
+How sbcl does it: a set captured variable (k) is a value cell (2
+words), a closure the function and its cells (~4 words), both a
+bump into the nursery inline (a few instructions, no call); funcall
+loads the closure's function and jumps. Frames on the stack:
+nothing is copied on a call.
+
+Ours: the swaps. A call of a copies ~115 words (a region of 15: out
+and in, the callee's frame kept), ~34M words in all (~270 MB):
+about half our time (estimated: no perf here). Ideas:
+- copy only a region's live part (its frames so far)
+- a fresh call (y 43) when the region isn't running: no save
+- sbcl's way: value cells for a captured variable that's set (which
+  ones: compile time), a closure its vector + its cells, no swap
+
 ## Out of memory
 
 A cons with no room after a collection: the program stops, exit 255
@@ -337,7 +494,8 @@ as right, and two VMs out of memory outvoted the right one.
   - test-gc1.l: 2 collections, ~7,600 cells freed each, 20000 right
   - test-big-man-or-boy.l: 299 collections (closure blocks and
     conses), its .out matched (it ran out of room before)
-- Reused nowhere else: the asm / fix VMs, the 6502 JIT, arm.
+- The 6502 JIT's images (ivm-lib.asm, conses only): above. Not yet:
+  the cc65 VMs (ivm, asm, fix), the host simulator (jit, zit), arm.
 - ivm-gc.c's objects still have the OLD header (link at p-5, len
   p-3, check p-2, type p-1): to rework to the layout above.
 - Its objects leave soft_top odd: ivm_zalloc after one returns an odd
@@ -353,7 +511,6 @@ as right, and two VMs out of memory outvoted the right one.
 - the slot count: a cell (as above), or 1 byte on the 6502
 - the symbol's name length: 0..127 or 0..63
 - one meta byte at p - 1 for symbols too (above)
-- the cons page layout, one for ivm-gc.c and ivm-lib.asm
 - arm's conses aligned (B above)
 - arm's values 32 bits (above)
 
@@ -364,6 +521,7 @@ as right, and two VMs out of memory outvoted the right one.
   header before it (car, cdr, len, type), the type at p - 1
 - 2026-12-10 symbols unchanged (their layout, their allocation)
 - 2026-12-10 out of conses: exit 255
+- 2026-12-16 one cons page layout: ivm-gc.c's (60 cells, a header)
 
 ## arm64 32-bit values: what changes
 
