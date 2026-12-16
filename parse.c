@@ -4489,7 +4489,8 @@ int main(int argc, char **argv) {
       #endif
       case 'i': ignore_case = 1; continue; // LOL
       #ifdef HOST
-        case 't': timing_on = 1;   continue;  // CPU us per stage (TIMING)
+        case 't':                             // CPU us per stage (TIMING)
+        case 'T': timing_on = 1;   continue;  //   -T as ivm.c's (-t: its target)
       #endif
       #ifdef BNF_TEXT
         case 'B': bnf_out = 1;     continue;  // write c.bnf.bin, that's all
@@ -4498,7 +4499,7 @@ int main(int argc, char **argv) {
         case 'c': compile_only = 1; continue;  // just the .ivm, don't run it
         case 'q': quiet = 1;        continue;  // no --- lines: the output only
       #endif
-      default: ;// TODO: give error
+      default: ;                             // unknown: below
       }
 
     #ifdef BNF_TEXT
@@ -4508,6 +4509,12 @@ int main(int argc, char **argv) {
         continue;
       }
     #endif
+
+    // an unknown option: an error, never taken for a file
+    if (arg[0] == '-' && arg[1]) {
+      eprintf("%s: unknown option %s\n", argv[0], arg);
+      return 1;
+    }
 
     // Fill in args in order (default)
          if (!bnf)                   bnf = arg;
@@ -4520,7 +4527,7 @@ int main(int argc, char **argv) {
   if (!bnf || !srcpath) {
     eprintf("usage: %s [-v ...] [-O] [-S] [-i] [-c] [-q] [-DNAME] c.bnf src.c\n", argv[0]);
     #ifdef HOST
-      eprintf("       -t: CPU us per stage, and the compile total (or env TIMING)\n");
+      eprintf("       -t -T: CPU us per stage, and the compile total (or env TIMING)\n");
     #endif
     #ifdef BNF_TEXT
       eprintf("       %s -B c.bnf    (writes c.bnf.bin)\n", argv[0]);
