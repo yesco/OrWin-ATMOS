@@ -700,6 +700,9 @@ static word ivm_lib(uchar *m, uchar id, word a0, word a1, word a2) {
   #include "ivm-lisp-safe.c"
 #endif
 
+// TIMING laps (HOST): the JIT's stages, see timing.c
+#include "timing.c"
+
 #ifdef JIT
   #include "ivm-jit.c"
   #ifndef HOSTSIM
@@ -4149,6 +4152,7 @@ int run_file(char* filename) {
   uchar *img= load_blob(filename, &len);
   
   if (!img) return -1;
+  TIMING_SKIP("load", tclk);
 #endif
     
 #ifdef MEMMAP
@@ -4158,6 +4162,7 @@ int run_file(char* filename) {
   arm_ivm = filename;                   // -tarm: its NAME.sym (types)
 #endif
   r = run_loaded_blob(img, len);
+  TIMING_TOTAL();
 #ifndef OSCAR64
   free(blob_raw);
 #endif
@@ -4186,6 +4191,9 @@ static const char usage[] =
 #endif
 #ifdef HOSTSIM
   " -Or[N]  arm: the hottest slots in registers (N of them, default 16)\n"
+#endif
+#ifdef HOST
+  " -T      CPU us per stage, and the compile total (or env TIMING)\n"
 #endif
   ;
 
@@ -4225,6 +4233,9 @@ int main(int argc, char** argv) {
       case 'o': jit_outfile = s + 2; break;
       case 't': jit_target = s + 2; break;
     #endif
+    #ifdef HOST
+      case 'T': timing_on = 1; break;     // CPU us per stage
+    #endif
     #ifdef HOSTSIM
       case 'O': if (s[2] == 'r')                  // -tarm: slots in registers
                   arm_nregs = s[3] ? atoi(s + 3) : ARM_NREG;
@@ -4235,6 +4246,7 @@ int main(int argc, char** argv) {
     }
 
   printf("ivm args done\n");
+  TIMING_INIT();
 
   #ifdef JIT_6502
     // code built for another address/file can't run here

@@ -81,7 +81,7 @@ for a in "$@"; do
 done
 # ";; parse.x -DSAFE" in the source: its own parse.x options
 flags=`sed -n 's/^;; parse\.x //p' $src | head -1`
-time ./$px $opt -t $flags -v "$@" $bnf $src
+time ./$px $opt -T $flags -v "$@" $bnf $src
 
 echo
 echo "=== parse.c: `./wcode parse.c` LOC ==="

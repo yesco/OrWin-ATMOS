@@ -420,86 +420,8 @@ static void *xrealloc(void *p, word n) {
 #define IVM_GEN_FAIL(msg) FAIL(msg)
 
 // ------------------------------------------------------------
-// TIMING: CPU time per stage in us, HOST only
-//
-//   TIMING("name", clk)       a lap: counted in the total
-//   TIMING_SKIP("name", clk)  a lap: shown, not in the total
-//   TIMING_TOTAL()            the counted laps added
-//
-// A lap prints the us since clk was last set, then restarts clk.
-//
-// - on with -t, or if the environment has TIMING set
-// - goes to stderr, not ERROUT: the program's output stays clean
-// - off in ./parse (cc65, oscar64): the macros are no code at all
-// - ivm-gen.c uses TIMING too (build_blob's passes), so it is up here
-//
-// Skipped (main): grammar, init, print, save, load, run
-// - the files read and written, the -v listing, the program's own run
-//
-// Use:
-//   ./parse.x -t -c c.bnf foo.c
-//   TIMING=1 ./parse.x -c c.bnf foo.c
-//
-// HOST: as bnf2bin.c and ivm.c, same test (defined once)
-#if !defined(__CC65__) && !defined(OSCAR64) && !defined(HOST)
-  #define HOST
-#endif
-
-#ifdef HOST
-  #include <time.h>
-
-  #define US_PER_SEC  1000000LL
-  #define NS_PER_US   1000LL
-
-  typedef long long usec;
-
-  static usec tclk;         // the lap clock: set in main, restarted by laps
-  static usec tsum;         // the counted laps
-  static uchar timing_on;   // -t (or the environment: see timing)
-
-  // now_us: this process's CPU time in us (wall clock, if there is none)
-  static usec now_us(void) {
-  #if defined(CLOCK_PROCESS_CPUTIME_ID)
-    struct timespec ts;
-
-    clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts);
-    return ts.tv_sec * US_PER_SEC + ts.tv_nsec / NS_PER_US;
-  #else
-    return (usec)clock() * US_PER_SEC / CLOCKS_PER_SEC;
-  #endif
-  }
-
-  // timing: print the lap since *clk, then restart *clk
-  //   count  1: it goes in the total
-  static void timing(const char *name, usec *clk, uchar count) {
-    static int env = -1;
-    usec lap = now_us() - *clk;
-
-    if (env < 0) env = getenv("TIMING") != NULL;
-    if (count) tsum += lap;
-    if (env || timing_on)
-      fprintf(stderr, "--- TIME %-8s %9lld us%s\n", name, lap,
-              count ? "" : "  (not counted)");
-
-    // restart after the print: it is not counted
-    *clk = now_us();
-  }
-
-  // timing_total: the counted laps, in all passes
-  static void timing_total(void) {
-    if (getenv("TIMING") || timing_on)
-      fprintf(stderr, "--- TIME %-8s %9lld us  (cpu, no files)\n",
-              "compile", tsum);
-  }
-
-  #define TIMING(name, clk)       timing(name, &(clk), 1)
-  #define TIMING_SKIP(name, clk)  timing(name, &(clk), 0)
-  #define TIMING_TOTAL()          timing_total()
-#else
-  #define TIMING(...)             ((void)0)
-  #define TIMING_SKIP(...)        ((void)0)
-  #define TIMING_TOTAL()          ((void)0)
-#endif
+// TIMING("name", clk) laps, HOST only: see timing.c (-t, or env TIMING)
+#include "timing.c"
 
 // ------------------------------------------------------------
 #include "ivm-gen.c"
@@ -4541,9 +4463,7 @@ int main(int argc, char **argv) {
   
   verbose = 0;
   ignore_case = 1;
-#ifdef HOST
-  tclk = now_us();        // TIMING: the first lap starts here
-#endif
+  TIMING_INIT();        // the first lap starts here
 #ifdef IVM_OPT
   optimize = 0;
 #endif
@@ -4828,7 +4748,6 @@ again:
             ivm_nops = 0;                 // not the compile time runs
           #endif
           ret = run_ivm(proc);
-          TIMING_SKIP("run", tclk);
           if (!QUIET) {
             #ifdef IVM_OPS
               eprintf("--- END acc=%u ops=%lu ---\n", ret, ivm_nops);
@@ -4836,6 +4755,7 @@ again:
               eprintf("--- END acc=%u ---\n", ret);
             #endif
           }
+          TIMING_SKIP("run", tclk);
           free(proc);
 
         }

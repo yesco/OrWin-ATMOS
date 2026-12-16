@@ -4874,6 +4874,7 @@ word sim_run_blob(uchar *blob, uchar zp, uchar zp_at, word org) {
   lc_kcut = (uchar)(cidx < memsz ? cidx : 0xff);
   size = ivm_jit(blob + hcode, code_len, out, JIT_OUT_MAX, map, code_len,
                  mem_base, org, vec_bc, blob + hfp, ncall, (uchar)hpvec);
+  TIMING("jit", tclk);
   for (i = 0; i < membytes / 2; i++) SIM_SETW(mem_base + 2 * i, img[i]);
   if (lc_kread) {
     printf("%%SIM: JIT code reads a const from mem[]\n");
@@ -4904,6 +4905,7 @@ word sim_run_blob(uchar *blob, uchar zp, uchar zp_at, word org) {
     memcpy(cpu_mem + SIM_opmemset, sim_memset, sizeof(sim_memset));
   }
 
+  TIMING("setup", tclk);
 #ifdef MEMMAP
   mm_area(MM_SLOTS, mem_base, membytes);
   mm_area(MM_DATA, data, (word)(len - hdata));
@@ -4922,6 +4924,7 @@ word sim_run_blob(uchar *blob, uchar zp, uchar zp_at, word org) {
          " (%u B), heap $%04X ---\n", (unsigned)mem_base, (unsigned)membytes,
          (unsigned)data, (unsigned)org, (unsigned)(org + size - 1),
          (unsigned)size, (unsigned)((org + size + 0xFF) & ~0xFF));
+  TIMING_SKIP("print", tclk);
 
   // run
   sim_heap = (word)((org + size + 0xFF) & ~0xFF);   // page: data alignment
@@ -4938,6 +4941,7 @@ word sim_run_blob(uchar *blob, uchar zp, uchar zp_at, word org) {
   cpu.s = 0xff;
   cpu.p = 0x24;
   r = cpu_call(&cpu, org, 0);
+  TIMING_SKIP("run", tclk);
   if (r < 0) {
     char buf[40];
     cpu_dis(cpu.pc, buf);
