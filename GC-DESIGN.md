@@ -277,12 +277,14 @@ ivm-gc.c, the host's: the reference the 6502 and arm versions follow
   by size.
 - When: a cons or an object with no room, once; still none: out of
   memory.
-
-OPEN: is a candidate xx01 a real object's start? Today a check byte
-(GC_XOR, off by default) and a plausible link. With the layout above
-the object area can be walked (every object, raw blocks too, has a
-header), so a bitmap of starts (a bit per 4 bytes: 256 bytes for 8K)
-answers it exactly.
+- An object candidate xx01: a real object's start by a bitmap
+  (gc_ostart, a bit per 4 bytes: 1K for the host's 32K, 256 bytes for
+  8K), set when an object is made. Exact: a mark never lands in a body.
+- Not a SAFE image (untagged values): it collects too, conservatively.
+  A number that hits a cell or an object keeps it (garbage kept, never
+  a live one freed). A cell's car GC_FREE is "free" only when SAFE (a
+  number can be 5): a free cell a number hits is kept till the next
+  collection.
 
 ## Out of memory
 
@@ -291,9 +293,9 @@ A cons with no room after a collection: the program stops, exit 255
 
 Before it stops, where there's a GC (ivm-gc.c, the host): the heap's
 statistics (gc_report): a mark, the counts, the marks cleared, nothing
-freed. A SAFE image after its collection; not a SAFE one (the GC off)
-at once: then "live" is at most (a number can look like a pointer).
-E.g. test-gc1.l, not SAFE:
+freed, after its collection. Not a SAFE image: "live" is at most (a
+number can look like a pointer). E.g. test-gc1.l, not SAFE, before
+the GC collected there (2026-12-16):
 
     [GC] not SAFE: the GC off, live at most, 0 collections
     [GC] conses:  7620 in 127 pages: 7620 handed out, 0 never
@@ -323,14 +325,15 @@ as right, and two VMs out of memory outvoted the right one.
 
 ## STATUS: the code today
 
-- ivm-gc.c: cons pages + mark-sweep, on the host VM for SAFE images
-  (BLOB_SAFE): it collects and reuses there. -DGC_TRACE (parse.c's
+- ivm-gc.c: cons pages + mark-sweep, on the host VM: it collects and
+  reuses there. SAFE images (BLOB_SAFE) exactly, the others
+  conservatively (2026-12-16: test-gc1.l, test-big-man-or-boy.l run
+  to the end, not SAFE). -DGC_TRACE (parse.c's
   build) prints each collection:
   - test-gc1.l: 2 collections, ~7,600 cells freed each, 20000 right
   - test-big-man-or-boy.l: 299 collections (closure blocks and
     conses), its .out matched (it ran out of room before)
-- Reused nowhere else: not a SAFE image (the GC off), the asm / fix
-  VMs, the 6502 JIT, arm.
+- Reused nowhere else: the asm / fix VMs, the 6502 JIT, arm.
 - ivm-gc.c's objects still have the OLD header (link at p-5, len
   p-3, check p-2, type p-1): to rework to the layout above.
 - Its objects leave soft_top odd: ivm_zalloc after one returns an odd
@@ -349,7 +352,6 @@ as right, and two VMs out of memory outvoted the right one.
 - the cons page layout, one for ivm-gc.c and ivm-lib.asm
 - arm's conses aligned (B above)
 - arm's values 32 bits (above)
-- the object start check: a bitmap
 
 ## Decisions
 

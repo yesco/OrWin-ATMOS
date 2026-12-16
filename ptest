@@ -368,7 +368,10 @@ def unglue(text):
 
 
 def between(text, start, end):
-    """Lines after the first line matching start, before one matching end."""
+    """Lines after the first line matching start, before one matching end.
+    A GC's statistics ("\\n[GC] ..." lines, ivm-gc.c gc_stats) cut out:
+    the line they split joined again"""
+    text = re.sub(r"\n(\[GC\][^\n]*\n)+", "", text)
     lines, on = [], False
     for l in text.splitlines():
         if on and re.match(end, l): return lines

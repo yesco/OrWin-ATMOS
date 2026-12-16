@@ -15,6 +15,12 @@
 //              (closure block, vector: below). Atoms are global: never
 //              followed in marking, their value (car) is a root
 //
+// Not a SAFE image: the values aren't tagged, a number can look like a
+// pointer. It collects too, conservatively:
+// - a number that hits a cell or an object keeps it (garbage kept)
+// - a cell's car GC_FREE (5) can be a number: it's not "free" then
+// - an object only by its start (gc_ostart): a mark never lands in a body
+//
 // The soft heap has two ends. From the bottom: the image (strings, atoms),
 // mem[], bss, then OBJECTS bumping up (soft_top). From the top: cons PAGES
 // bumping down (soft_pg). They are never mixed, so
@@ -48,9 +54,9 @@
 //
 // MARKING mark_word(w): the one entry, roots and children alike. Checks,
 // cheap and selective first, memory reads last:
-//   cons:  range, lo >= $0F, [GC_XOR], index < bump, not marked, car != FREE
-//   object: range, type bits, [GC_XOR], len in range, link plausible, not
-//          marked
+//   cons:  range, lo >= $0F, [GC_XOR], index < bump, not marked,
+//          car != FREE (SAFE only)
+//   object: range, a start (gc_ostart), type bits, not marked
 // Recursion on the car, a loop on the cdr, bounded (GC_DEPTH): too deep ->
 // the child is left, gc_overflow set; then marked cells' children are
 // re-marked until no new cell comes (gc_rescan).
@@ -83,6 +89,14 @@
 #define GC_K_RAW   2
 #define GC_K_CLO   3
 
+// GC_VERBOSE: each collection prints the heap's statistics (gc_stats)
+// and its time, the run's end the GC's share (gc_summary).
+// On by default for now, to see the GC work; -DGC_QUIET: off
+#ifndef GC_QUIET
+  #define GC_VERBOSE
+  #include <time.h>
+#endif
+
 #ifndef GC_DEPTH
   #define GC_DEPTH 100          // marking recursion bound (the 6502: tsx; cpx)
 #endif
@@ -100,7 +114,8 @@ static void gsetw(word a, word v) {
 static word gc_first, gc_last, gc_cur;   // pages: addresses, 0 none
 static word gc_obj_lo;           // objects start here
 static word gc_ohead, gc_ofree;  // newest object, a free one
-static uchar gc_on;              // may collect (a SAFE program)
+static uchar gc_safe;            // a SAFE image: tagged values
+static uchar gc_ostart[SOFT_HEAP_MAX / 32];  // objects' starts: a bit per 4 bytes
 static word gc_ncollect;         // stats
 static word gc_nfreed;           // cells freed by the last collection
 static word gc_nlive;            // ... live
@@ -111,21 +126,33 @@ static word gc_anchor;           // the atoms' anchor (x 38 intern), 0: none
 #ifdef GC_TRACE
 static unsigned gc_trace = 1;
 #endif
+#ifdef GC_VERBOSE
+static clock_t gc_t0;            // gc_init's (the run's start)
+static clock_t gc_tgc;           // the collections' (mark, sweep)
+static clock_t gc_tprint;        // the printing's: not counted
+#endif
 
 static void gc_roots(void);      // ivm.c
 
-static void gc_init(uchar on) {
+// gc_init: an empty heap.
+//   safe  a SAFE image (tagged values)
+static void gc_init(uchar safe) {
   soft_pg = SOFT_HEAP_MAX;
   gc_first = gc_last = gc_cur = 0;
   gc_ohead = gc_ofree = 0;
   gc_obj_lo = soft_top;
   gc_static_hi = soft_top;
   gc_anchor = 0;
-  gc_on = on;
+  gc_safe = safe;
+  memset(gc_ostart, 0, sizeof(gc_ostart));
   #ifdef GC_TRACE
-  fprintf(stderr, "[GC init: on=%u obj_lo=%u]\n", (unsigned)on, (unsigned)soft_top);
+  fprintf(stderr, "[GC init: safe=%u obj_lo=%u]\n", (unsigned)safe, (unsigned)soft_top);
   #endif
   gc_ncollect = 0;
+  #ifdef GC_VERBOSE
+  gc_tgc = gc_tprint = 0;
+  gc_t0 = clock();
+  #endif
 }
 
 // the next page (a new one): its address, 0: no room
@@ -198,7 +225,7 @@ static void mark_word(word w) {
       bit = (uchar)(1 << (k & 7));
       if (GB(pg + GC_H_BITS + (k >> 3)) & bit) return;
       car = gw(w);
-      if (car == GC_FREE) return;
+      if (gc_safe && car == GC_FREE) return;
       GB(pg + GC_H_BITS + (k >> 3)) |= bit;
       gc_nmarked++;
       mark_child(car);
@@ -209,19 +236,13 @@ static void mark_word(word w) {
     // an object (an atom, static: below gc_obj_lo, is ignored)
     {
       uchar t, len;
-      word l, i;
+      word i;
 
       if (w < (word)(gc_obj_lo + GC_OHDR) || w >= soft_top) return;
+      if (!(gc_ostart[w >> 5] & (1 << ((w >> 2) & 7)))) return;
       t = GB(w - 1);
-      if ((t & GC_OT_MASK) != GC_OT_BITS || !(t & 0x0F)) return;
+      if (!(t & 0x0F) || (t & 0x80)) return;
       len = GB(w - 3);
-      #ifdef GC_XOR
-        if (GB(w - 2) != (uchar)((w >> 8) ^ GC_MAGIC)) return;
-      #endif
-      if (!len || (unsigned)w + 2u * len > soft_top) return;
-      l = gw((word)(w - 5));
-      if (l && (l < (word)(gc_obj_lo + GC_OHDR) || l >= soft_top || (l & 3) != 1)) return;
-      if (t & 0x80) return;
       GB(w - 1) = (uchar)(t | 0x80);
       gc_nmarked++;
       if ((t & 0x0F) != GC_K_RAW)
@@ -309,33 +330,20 @@ static void gc_mark(word a, word d) {
   }
 }
 
-// collect. a, d: as gc_mark
-static void gc_collect(word a, word d) {
-  gc_mark(a, d);
-  gc_sweep();
-  gc_cur = gc_first;
-  gc_ncollect++;
-  #ifdef GC_TRACE
-  if (gc_trace)
-    fprintf(stderr, "[GC %u: %u live, %u freed, pages %u, objects to %u]\n",
-      (unsigned)gc_ncollect, (unsigned)gc_nlive, (unsigned)gc_nfreed,
-      (unsigned)((SOFT_HEAP_MAX - soft_pg) / GC_PAGE), (unsigned)soft_top);
-  #endif
-}
-
-// gc_report: the heap's statistics, printed (out of memory). A mark, the
-// counts, the marks cleared: nothing freed, nothing changed.
-//   a, d   the values in flight, as gc_mark
+// gc_stats: the heap's statistics, printed. After a mark (gc_mark),
+// before the sweep: the marks stay.
+//   title  the first line's: a collection's, or the out of memory's
 //
-// Not a SAFE image (the GC off): the values aren't tagged, a number can
-// look like a pointer, "live" is at most that many
-static void gc_report(word a, word d) {
+// Not a SAFE image (conservative): the values aren't tagged, a number can
+// look like a pointer, "live" is at most that many.
+//
+// Each line starts a new one ("\n[GC] ..."): ptest cuts the block out of
+// a run's output, the line it split joined again
+static void gc_stats(const char *title) {
   word pg, p, cell, npg = 0;
   unsigned long given = 0, live = 0, nfree = 0, fresh = 0;
   unsigned long nobj = 0, olive = 0, ofree = 0, owords = 0;
   uchar k, n;
-
-  gc_mark(a, d);
 
   // the pages: handed out (bump), of them live (marked), on the free
   // list (walked: a car GC_FREE can be a number, not a SAFE image)
@@ -348,7 +356,6 @@ static void gc_report(word a, word d) {
       if (GB(pg + GC_H_BITS + (k >> 3)) & (1 << (k & 7))) live++;
     for (cell = GB(pg + GC_H_FREE); cell; cell = GB(pg + cell + 2))
       nfree++;
-    memset(soft_heap + pg + GC_H_BITS, 0, 8);
   }
 
   // the objects: live (marked), free (on the free list), the rest garbage
@@ -357,13 +364,12 @@ static void gc_report(word a, word d) {
 
     nobj++;
     owords += GB(p - 3);
-    if (t & 0x80) { olive++; GB(p - 1) = (uchar)(t & 0x7F); }
+    if (t & 0x80) olive++;
     else if (!(t & 0x0F)) ofree++;
   }
 
-  printf("\n[GC] %s, %u collections\n",
-    gc_on ? "SAFE" : "not SAFE: the GC off, live at most",
-    (unsigned)gc_ncollect);
+  printf("\n[GC] %s, %s\n", title,
+    gc_safe ? "SAFE" : "not SAFE: conservative, live at most");
   printf("[GC] conses:  %lu in %u pages: %lu handed out, %lu never\n",
     (unsigned long)npg * GC_NCELL, (unsigned)npg, given, fresh);
   printf("[GC]          handed out: %lu live, %lu garbage, %lu free\n",
@@ -376,13 +382,95 @@ static void gc_report(word a, word d) {
     (unsigned)(soft_pg - soft_top));
 }
 
+#ifdef GC_VERBOSE
+#define GC_MS(t) ((double)(t) * 1000.0 / CLOCKS_PER_SEC)
+
+// gc_times: the GC's cpu time so far, of the run's (printing not counted)
+//   what  the line's start: "time: 0.123 ms," (a collection's) or "total: ..."
+static void gc_times(const char *what) {
+  clock_t run = clock() - gc_t0 - gc_tprint;
+
+  printf("[GC] %s GC %.3f ms of %.3f ms cpu: %.2f%%\n", what,
+    GC_MS(gc_tgc), GC_MS(run), run ? 100.0 * gc_tgc / run : 0.0);
+}
+
+// gc_summary: the run's end, its collections' share (none: nothing)
+static void gc_summary(void) {
+  char what[48];
+
+  if (!gc_ncollect) return;
+  sprintf(what, "total:   %u collections,", (unsigned)gc_ncollect);
+  printf("\n");
+  gc_times(what);
+}
+#endif
+
+// collect. a, d: as gc_mark
+static void gc_collect(word a, word d) {
+  #ifdef GC_VERBOSE
+  clock_t t = clock(), p, one;
+  char title[32];
+  #endif
+
+  gc_mark(a, d);
+
+  // the statistics (their time not counted)
+  #ifdef GC_VERBOSE
+    p = clock();
+    one = p - t;
+    sprintf(title, "collection %u", (unsigned)(gc_ncollect + 1));
+    gc_stats(title);
+    t = clock();
+    gc_tprint += t - p;
+  #endif
+
+  gc_sweep();
+  gc_cur = gc_first;
+  gc_ncollect++;
+
+  // this one's time, the GC's so far
+  #ifdef GC_VERBOSE
+    p = clock();
+    one += p - t;
+    gc_tgc += one;
+    sprintf(title, "time:    %.3f ms,", GC_MS(one));
+    gc_times(title);
+    gc_tprint += clock() - p;
+  #endif
+
+  #ifdef GC_TRACE
+  if (gc_trace)
+    fprintf(stderr, "[GC %u: %u live, %u freed, pages %u, objects to %u]\n",
+      (unsigned)gc_ncollect, (unsigned)gc_nlive, (unsigned)gc_nfreed,
+      (unsigned)((SOFT_HEAP_MAX - soft_pg) / GC_PAGE), (unsigned)soft_top);
+  #endif
+}
+
+// gc_report: the heap's statistics, printed (out of memory). A mark, the
+// counts, the marks cleared: nothing freed, nothing changed.
+//   a, d   the values in flight, as gc_mark
+static void gc_report(word a, word d) {
+  word pg, p;
+  char title[32];
+
+  gc_mark(a, d);
+  sprintf(title, "out of memory, %u collections", (unsigned)gc_ncollect);
+  gc_stats(title);
+
+  // the marks cleared
+  for (pg = gc_first; pg; pg = (word)(GB(pg + GC_H_NEXT) << 8))
+    memset(soft_heap + pg + GC_H_BITS, 0, 8);
+  for (p = gc_ohead; p; p = gw((word)(p - 5)))
+    GB(p - 1) = (uchar)(GB(p - 1) & 0x7F);
+}
+
 // ---- allocation -----------------------------------------------------------
 
-// ivm_cons: (car . cdr), 0: no room. A collection when out (a SAFE program)
+// ivm_cons: (car . cdr), 0: no room. A collection when out
 static ivmvar gc_cons(ivmvar a, ivmvar d) {
   word cell = gc_take();
 
-  if (!cell && gc_on) {
+  if (!cell) {
     gc_collect(a, d);
     cell = gc_take();
   }
@@ -419,12 +507,13 @@ static ivmvar gc_obj(uchar len, uchar kind) {
       GB(base + 3) = (uchar)((p >> 8) ^ GC_MAGIC);
       GB(base + 4) = (uchar)(GC_OT_BITS | kind);
       gc_ohead = p;
+      gc_ostart[p >> 5] |= (uchar)(1 << ((p >> 2) & 7));
       soft_top = (word)(p + 2 * len);
       return p;
     }
 
     // out: collect once, look again
-    if (again || !gc_on) break;
+    if (again) break;
     gc_collect(0, 0);
   }
   return 0;

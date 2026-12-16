@@ -999,8 +999,7 @@ static ivmvar region_owner[256];
 
 #ifdef GC_ON
 
-// a SAFE image: a collection first (gc_cons); still none, or the GC
-// off: the stop (ivm_nomem)
+// a collection first (gc_cons); still none: the stop (ivm_nomem)
 ivmvar ivm_cons(ivmvar a, ivmvar d) {
   ivmvar c = gc_cons(a, d);
 
@@ -4119,6 +4118,9 @@ static int run_loaded_blob(uchar *img, int len) {
     __asm__ ("stx %v+1", ret);
   #else
     ret = run_ivm(proc);
+    #ifdef GC_VERBOSE
+      gc_summary();                       // the GC's share of the run
+    #endif
   #endif
 
     printf("\n--- END ---\n");

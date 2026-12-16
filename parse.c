@@ -4748,6 +4748,9 @@ again:
             ivm_nops = 0;                 // not the compile time runs
           #endif
           ret = run_ivm(proc);
+          #ifdef GC_VERBOSE
+            gc_summary();                 // the GC's share of the run
+          #endif
           if (!QUIET) {
             #ifdef IVM_OPS
               eprintf("--- END acc=%u ops=%lu ---\n", ret, ivm_nops);
