@@ -66,6 +66,28 @@ MANUAL UPDATE: ------------
     - sbcl
     - ecl
 
+TODO ---- Lisp: let*, names with - (2026-12-16) ---
+    let*: each variable sees the ones before it. Not easy: each new
+    variable is a new scope, as nested lets:
+
+      (let* ((a 1) (b a)) ..)  =  (let ((a 1)) (let ((b a)) ..))
+
+    Today (let* ...) is "undefined function": write let + setq.
+
+    Symbol names: allow - in them, and the other chars CL's names use:
+
+      copy-list sort-list    -
+      *print-base*           *
+      1+ 1-                  + - (1+ 1- are there already)
+      string=? set!          = ? ! (scheme)
+      <= >= /=               < > = /
+      %internal &rest        % &
+
+    A name with a - (sort-list) today doesn't parse as one name:
+    "undefined function: sort", the error's offset far from it. A
+    number (-1, 1+) must still be told from a name: a token is a
+    number only if it's all digits (and a leading sign).
+
 NEXT ---- numbers: unsigned / signed / tagged, the current setup (2026-12-16) ---
 
     Plain ops (< > } / % * + - .): unsigned by default, every target.

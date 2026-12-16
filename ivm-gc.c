@@ -97,6 +97,28 @@
   #include <time.h>
 #endif
 
+// GC_START: the cons pages' budget to start with (1), 0: none (they
+// grow till they meet the objects, then a collection). A budget: a collection
+// when it's used up, then it grows GC_GROW times when the program made
+// fewer than GC_K conses for each word the mark looked at (gc_nwork):
+// the roots (R records too), 2 a marked cell or object. The mark's
+// words are the collection's cost that a bigger budget spreads out, the
+// conses the program's work: the budget grows till the GC is a small
+// part of it. Not the sweep: it grows with the budget, as the conses.
+// Go's GOGC 100 is GC_K 1, counting only the live words (heap 2x live);
+// counting the roots too gives a floor (a tiny live set, a cost still).
+// No room for a page: a collection, out of memory after it
+#ifndef GC_START
+  #define GC_START 1
+#endif
+#ifndef GC_K
+  #define GC_K 4                // the host: the GC 3 - 4% of the time
+#endif
+#define GC_MAXPAGE (SOFT_HEAP_MAX / GC_PAGE)  // the budget's top: the heap's pages
+#ifndef GC_GROW
+  #define GC_GROW 2
+#endif
+
 #ifndef GC_DEPTH
   #define GC_DEPTH 100          // marking recursion bound (the 6502: tsx; cpx)
 #endif
@@ -112,6 +134,9 @@ static void gsetw(word a, word v) {
 
 // state (gc_init). soft_pg, the lowest page's address (SOFT_HEAP_MAX: none): ivm.c
 static word gc_first, gc_last, gc_cur;   // pages: addresses, 0 none
+static word gc_npage, gc_budget; // pages made, may make (0: any)
+static unsigned long gc_nalloc;  // conses since the last collection
+static unsigned long gc_nwork;   // words the last mark looked at
 static word gc_obj_lo;           // objects start here
 static word gc_ohead, gc_ofree;  // newest object, a free one
 static uchar gc_safe;            // a SAFE image: tagged values
@@ -130,6 +155,7 @@ static unsigned gc_trace = 1;
 static clock_t gc_t0;            // gc_init's (the run's start)
 static clock_t gc_tgc;           // the collections' (mark, sweep)
 static clock_t gc_tprint;        // the printing's: not counted
+static clock_t gc_tmax;          // the longest collection
 #endif
 
 static void gc_roots(void);      // ivm.c
@@ -149,8 +175,11 @@ static void gc_init(uchar safe) {
   fprintf(stderr, "[GC init: safe=%u obj_lo=%u]\n", (unsigned)safe, (unsigned)soft_top);
   #endif
   gc_ncollect = 0;
+  gc_npage = 0;
+  gc_nalloc = 0;
+  gc_budget = GC_START;
   #ifdef GC_VERBOSE
-  gc_tgc = gc_tprint = 0;
+  gc_tgc = gc_tprint = gc_tmax = 0;
   gc_t0 = clock();
   #endif
 }
@@ -159,7 +188,9 @@ static void gc_init(uchar safe) {
 static word gc_new_page(void) {
   word pg;
 
+  if (gc_budget && gc_npage >= gc_budget) return 0;
   if (soft_pg < GC_PAGE || (word)(soft_pg - GC_PAGE) < soft_top) return 0;
+  gc_npage++;
   pg = (word)(soft_pg - GC_PAGE);
   soft_pg = pg;
   memset(soft_heap + pg, 0, GC_PAGE);
@@ -316,6 +347,7 @@ static void gc_sweep(void) {
 static void gc_mark(word a, word d) {
   word before;
 
+  gc_nwork = 0;
   gc_depth = 0;
   gc_overflow = 0;
   gc_nmarked = 0;
@@ -328,6 +360,7 @@ static void gc_mark(word a, word d) {
     gc_rescan();
     if (gc_nmarked == before) break;
   }
+  gc_nwork += 2ul * gc_nmarked;
 }
 
 // gc_stats: the heap's statistics, printed. After a mark (gc_mark),
@@ -402,6 +435,8 @@ static void gc_summary(void) {
   sprintf(what, "total:   %u collections,", (unsigned)gc_ncollect);
   printf("\n");
   gc_times(what);
+  printf("[GC] pause:   %.3f ms the longest; pages %u, budget %u\n",
+    GC_MS(gc_tmax), (unsigned)gc_npage, (unsigned)gc_budget);
 }
 #endif
 
@@ -433,6 +468,7 @@ static void gc_collect(word a, word d) {
     p = clock();
     one += p - t;
     gc_tgc += one;
+    if (one > gc_tmax) gc_tmax = one;
     sprintf(title, "time:    %.3f ms,", GC_MS(one));
     gc_times(title);
     gc_tprint += clock() - p;
@@ -472,9 +508,23 @@ static ivmvar gc_cons(ivmvar a, ivmvar d) {
 
   if (!cell) {
     gc_collect(a, d);
+
+    // the budget grows: too few conses for the collection's cost
+    if (gc_budget && gc_nalloc < (unsigned long)GC_K * gc_nwork &&
+        gc_budget <= GC_MAXPAGE / GC_GROW)
+      gc_budget = (word)(gc_budget * GC_GROW);
+    gc_nalloc = 0;
     cell = gc_take();
+
+    // none free: a page over the budget (no room: out of memory)
+    if (!cell && gc_budget) {
+      gc_budget = 0;
+      cell = gc_take();
+      gc_budget = gc_npage;
+    }
   }
   if (!cell) return 0;
+  gc_nalloc++;
   gsetw(cell, a);
   gsetw((word)(cell + 2), d);
   return cell;

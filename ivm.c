@@ -1747,14 +1747,18 @@ static void gc_roots(void) {
   ivm_rframe *rf;
   word a, i, n, p;
 
+  // gc_nwork: the words looked at, a block's at once (the R records'
+  // are most of a deep recursion's collection)
   for (a = SOFT_BASE; (word)(a + 1) < gc_static_hi; a++) mark_word(gw(a));
   mark_word(zp.acc);
+  gc_nwork += (word)(gc_static_hi - SOFT_BASE) + 1u + 256u;
 
   for (rf = recurse_stack; rf; rf = rf->prev) {
     n = (word)(rf->size + (rf->cfrom ? rf->dest + rf->size - rf->cfrom : 0) +
                (rf->nn > 1 ? rf->nn - 1 : 0));
     for (i = 0; i < n; i++) mark_word(rf->data[i]);
     mark_word(rf->owner);
+    gc_nwork += n + 1u;
   }
   for (i = 0; i < 256; i++) mark_word(region_owner[i]);
 

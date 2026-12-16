@@ -276,7 +276,11 @@ ivm-gc.c, the host's: the reference the 6502 and arm versions follow
   lowered to its last live one. Objects: the unmarked to a free list
   by size.
 - When: a cons or an object with no room, once; still none: out of
-  memory.
+  memory. The cons pages have a budget (GC_START 1 page): used up, a
+  collection, then it doubles when the program made fewer than GC_K
+  (4) conses for each word the mark looked at (roots, R records, 2 a
+  live cell): Go's GOGC with the roots counted (a floor). The host:
+  the GC 3 - 4% of the time (MeteoriC-man.md "GC").
 - An object candidate xx01: a real object's start by a bitmap
   (gc_ostart, a bit per 4 bytes: 1K for the host's 32K, 256 bytes for
   8K), set when an object is made. Exact: a mark never lands in a body.
