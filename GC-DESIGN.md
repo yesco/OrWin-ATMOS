@@ -435,6 +435,14 @@ Measured after (2026-12-18):
 - the host: churn's GC 1.98 -> 1.02 ms, man-or-boy 21.5 -> 16.9 ms
 - the lib's GC: 764 B (was 834): gcsweep 133 gone, gcunmark 26, cons
   +22
+- the roots' zero page (2026-12-18): only ours, the lib's scratch and
+  the JIT's ($FA-$FF; the Atmos $E2-$FF), not all 256 bytes; -z images
+  give their mem[] as gcr1 (on the Atmos it's below $E2). zsim churn
+  236 -> 217 ms a collection (gc1 64 -> 46 ms). The Oric: 400 - 570
+  -> 340 - 520 ms, "live" 1052 - 1589 -> 911 - 1486: BASIC's zero page
+  was not the main reason the Oric marks ~2x sim65's. Likely real: 132
+  pages, 23 collections (sim65: 226, 12) at other points of the sort,
+  more of its lists alive. ~0.36 ms a live cell on both
 - cons's cursor (ivm-lib.asm, 2026-12-18): kept as the cell's low
   byte, its mark byte's offset, a rotating bit (no k / 8 and bit table
   a cons), the cells 60 - 63 marked always (no end test a cell). cons

@@ -2376,18 +2376,42 @@ gcmark:
 ;;; gcroots: the roots marked, every byte offset a word (conservative).
 ;;;
 ;;; ivm-gc.c gc_roots. Here:
-;;; - the zero page: ACC, JT, a -z image's mem[], the lib's
+;;; - the zero page: only ours (GC_ZP1 GC_ZP2): the lib's scratch, the
+;;;   JIT's ($FA-$FF: arrayswap, AI, JT). Not $00-$05 (NULL, nil, t:
+;;;   0s), not CSP, not the Atmos ROM's / BASIC's (below $E2: their
+;;;   pointers were false hits, dead lists kept)
 ;;; - the stack page, above S: values pushed, return addresses
-;;; - the image's mem[] (gcr1) and its data (gcr2: the atoms)
+;;; - the image's mem[] (gcr1; -z: in the zero page) and its data
+;;;   (gcr2: the atoms)
 ;;; - malloc's blocks and the static arrays: heapend .. gctop
+.ifdef SIM
+GC_ZP1   = ZP_LIB                       ;; ptr1 ptr2 tmp3 tmp4: $08-$0D
+GC_ZP1N  = ZP_LIBN
+GC_ZP2   = $FA                          ;; the JIT's: $FA-$FF
+GC_ZP2N  = 6
+.else
+GC_ZP1   = $E2                          ;; cc65's (ptr1 ..) and the JIT's:
+GC_ZP1N  = $100 - $E2                   ;;   $E2-$FF
+.endif
 gcroots:
-        ;; the zero page: 256 bytes from $00
+        ;; the zero page: ours
         ;;   C: (the host: the soft heap's static part, mem[] in it)
         lda     #0
-        sta     ptr1
         sta     ptr1+1
-        ldx     #1
+        lda     #GC_ZP1
+        sta     ptr1
+        lda     #GC_ZP1N
+        ldx     #0
         jsr     gcscan
+.ifdef GC_ZP2
+        lda     #0
+        sta     ptr1+1
+        lda     #GC_ZP2
+        sta     ptr1
+        lda     #GC_ZP2N
+        ldx     #0
+        jsr     gcscan
+.endif
 
         ;; the stack: $100 + S + 1 .. $1FF, S eor $FF bytes
         ;;   C: (the host: none; ACC, R's records: by name)

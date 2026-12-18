@@ -36,6 +36,9 @@ No sweep (2026-12-18, GC-DESIGN.md): cons walks the mark bits.
   of the run (was 22.5%)
 - cc65's ./ivm: gc1 135 ms (was 2709), churn 1.0 - 1.8 s: its C mark
   (~1.6 ms a live cell). TODO: the mark in asm for ./ivm too
+- the roots' zero page: only ours now (2026-12-18): sim65 -20 ms a
+  collection; the Oric -10%, its "live" still ~2x sim65's (a smaller
+  heap, collections elsewhere in the sort: likely real)
 - "live" 475 - 1358, moving with the image's layout: a dead cell keeps
   its stale car / cdr, a false root hit (every byte offset) keeps its
   dead list. TODO: the roots' scan at even offsets where it can (mem[],

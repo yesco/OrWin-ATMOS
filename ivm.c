@@ -3719,7 +3719,8 @@ static uchar jit_lib_more(void) {
 
 // jit_gcroots: the lib's GC (ivm-lib.asm gcroots), a new heap: no pages
 // yet, the roots it scans besides the zero page and the stack.
-//   mem, memn    mem[] (-z: in the zero page, 0)
+//   mem, memn    mem[] (-z: in the zero page: the lib scans only its
+//                own zp, not this)
 //   data, datan  the image's data: the atoms
 //   top          malloc's first top: its blocks, the static arrays below
 static void jit_gcroots(word mem, word memn, word data, word datan, word top) {
@@ -3813,8 +3814,8 @@ static int jit_layout(Process *proc, uchar *base, word *mem_base, word *out_org)
     if (n > 512) n -= 256;   // leave some for printf & co
     ivmlib_heap = (word)(unsigned)malloc(n);
     ivmlib_heapend = ivmlib_heap ? (word)((ivmlib_heap + n) & ~1) : 0;
-    jit_gcroots(jit_force_zp ? 0 : (word)(unsigned)proc->h.mem,
-      jit_force_zp ? 0 : jit_membytes, (word)(unsigned)jit_data,
+    jit_gcroots(jit_force_zp ? jit_zp : (word)(unsigned)proc->h.mem,
+      jit_membytes, (word)(unsigned)jit_data,
       jit_datalen, ivmlib_heapend);   // static arrays (calloc'd): no roots
     // malloc bumps even blocks down from the end, pagealloc whole
     // pages up from here
@@ -3910,7 +3911,7 @@ static int jit_save(uchar *out, word size, word org) {
   ivmlib_entry   = org;
   ivmlib_heap    = (word)((end + 0xFF) & ~0xFF);   // page: no (zp),Y crossing
   ivmlib_heapend = jit_heapend;
-  jit_gcroots(jit_force_zp ? 0 : jit_imgmem, jit_force_zp ? 0 : jit_membytes,
+  jit_gcroots(jit_force_zp ? jit_zp : jit_imgmem, jit_membytes,
     jit_imgdata, jit_datalen, jit_tg->heapend);
   if (ivmlib_heap >= ivmlib_heapend)
     printf("%%JIT: warning: no heap left ($%04X >= $%04X)\n",
@@ -3980,7 +3981,7 @@ static void jit_load(uchar *out, word size, word org) {
   ivmlib_entry   = org;
   ivmlib_heap    = (word)((end + 0xFF) & ~0xFF);   // page: no (zp),Y crossing
   ivmlib_heapend = jit_heapend;
-  jit_gcroots(jit_force_zp ? 0 : jit_imgmem, jit_force_zp ? 0 : jit_membytes,
+  jit_gcroots(jit_force_zp ? jit_zp : jit_imgmem, jit_membytes,
     jit_imgdata, jit_datalen, jit_tg->heapend);
   printf("--- JIT: load $%04X-$%04X, code $%04X, heap $%04X-$%04X ---\n",
     jit_imgmem, end - 1, org, ivmlib_heap, ivmlib_heapend);

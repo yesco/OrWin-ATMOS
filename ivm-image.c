@@ -591,10 +591,11 @@ int host_image(uchar *blob, const char *target, uchar zp, uchar zp_at,
   hl_w("_ivmlib_entry", at);
   hl_w("_ivmlib_heap", heap);
   hl_w("_ivmlib_heapend", heapend);
-  // the GC's roots (ivm-lib.asm gcroots): mem[] (-z: the zero page),
-  // the data (the atoms), malloc's first top (its blocks, bss below)
-  hl_w("_ivmlib_gcr1", zp ? 0 : imgmem);
-  hl_w("_ivmlib_gcr1n", zp ? 0 : membytes);
+  // the GC's roots (ivm-lib.asm gcroots): mem[] (-z: where it is in the
+  // zero page; the lib scans only its own zp), the data (the atoms),
+  // malloc's first top (its blocks, bss below)
+  hl_w("_ivmlib_gcr1", mem_base);
+  hl_w("_ivmlib_gcr1n", membytes);
   hl_w("_ivmlib_gcr2", imgdata);
   hl_w("_ivmlib_gcr2n", datalen);
   hl_w("_ivmlib_gctop", tg->heapend);
