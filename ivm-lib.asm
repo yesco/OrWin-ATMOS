@@ -321,7 +321,7 @@
 .export _opclock                        ;; x 1, the GC's ms; ivm.c ivm_clock
 .export _opmalloc, _opfree, _oppagealloc, _oppagenew
 .ifndef IVM_VM
-.export _opcons
+.export _opcons, _opgc
 .export _ivmlib_gcpages, _ivmlib_gcr1, _ivmlib_gcr1n, _ivmlib_gcr2, _ivmlib_gcr2n
 .export _ivmlib_gctop
 .endif
@@ -2093,6 +2093,26 @@ consput:
         dey
         tya
         ldx     zp04+1
+        rts
+
+
+;;; gc: a collection now -> AX = the live cons cells after it.
+;;;
+;;;   AX  its kind: 0 minor (none yet: a major one), else major. Not read
+;;;
+;;; x 2 a ((gc x), ivm.c XY_GC), the JIT jsr's here. No cons in flight:
+;;; consd 0 (JT, whatever it holds: a zp root, at worst garbage kept).
+;;; The cursor at the first page after it, as _opcons after its own.
+;;;   C: (op_x) gc_collect(0, 0); ACC = gc_nlive;
+_opgc:
+        lda     #0
+        sta     consd
+        sta     consd+1
+        jsr     gccollect
+        lda     gcfirst
+        sta     gccur
+        lda     gclive
+        ldx     gclive+1
         rts
 
 

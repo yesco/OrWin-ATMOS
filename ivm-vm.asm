@@ -1979,6 +1979,16 @@ op_x:   FIXIPC                          ; ipc -> id a
         stx     _ivm_acc+1
         lda     #2
         jmp     anext
+
+        ;; x 2 .. x 15 a: ACC = 0 (x 2, (gc x): no GC here yet, its live
+        ;; cells 0; the rest: none). Not lib_v's: its ids from 16
+:       cmp     #16
+        bcs     :+
+        lda     #0
+        sta     _ivm_acc
+        sta     _ivm_acc+1
+        lda     #2
+        jmp     anext
 :
 .ifdef IVM_LISP
         cmp     #XY_LISP

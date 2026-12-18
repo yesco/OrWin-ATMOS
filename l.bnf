@@ -423,6 +423,14 @@ Y=aref \a\i\?\C$E[S\j])[\[\1\3]
 #else
 |clock)[x\#01\#00]
 #endif
+# (gc x): x 2, a collection now: x 0 a minor one (none yet: a major
+# one), else major. Its value: the live cons cells after it (0: no GC
+# there: the asm VMs, arm). Its [GC..] line printed, as any collection
+#if SAFE
+|gc $E)[x\#02\#00:\#31]
+#else
+|gc $E)[x\#02\#00]
+#endif
 |member $E[S\t]$E)[x\#23\2]
 |assoc $E[S\t]$E)[x\#24\2]
 |equal $E[S\t]$E)[x\#25\2]

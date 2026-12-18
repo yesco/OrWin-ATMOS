@@ -259,6 +259,7 @@
 //        last argument in ACC (as cc65's AX); ids from 16: ivm_libv
 //        "x 0 s": #TIMED, s the name (a string in data, 0: none); ACC kept
 //        "x 1 0": ACC = the clock, ms (16 bits, wraps), ivm_clock
+//        "x 2 0": a collection, ACC its kind -> the live cells (XY_GC)
 
 //  [ - read index byte array "[ bb ii"  => ACC
 //? '\' possible use instead of 'O'!!! \ is like literal... lol
@@ -711,6 +712,11 @@ static word ivm_lib(uchar *m, uchar id, word a0, word a1, word a2) {
 // ./ivm-fix ./ivm-jit; without the lib (NOIVM, parse's RUN) 0. The
 // host: its cpu time. (The JIT's REF(opclock) takes this one's address)
 #define XY_CLOCK 1
+
+// x 2 a: a collection now ((gc x)): ACC its kind, 0 minor (none yet: a
+// major one), else major; a unused. ACC = the live cons cells after it
+// (0: no GC there: the asm VMs, the host sim, arm; GC_NO_STATS too)
+#define XY_GC 2
 #ifdef __CC65__
   #if defined(NOIVM) || defined(RUN)
     #define ivm_clock() ((word)0)
@@ -1259,30 +1265,16 @@ ivmvar ivm_colon(word bits, ivmvar acc, ivmvar p) {
   case 2: // otherpIF
   case 3: ; // conspIF
     break;
-  #ifdef GC_ON
-  case 12: gc_collect(acc, 0); break;       // (gc): ACC kept
-  #endif
   default: break;
 
 //       0 = numberPIF oo
 //       1 = symbolpIF oo
 //       2 = stringpIF oo (not malloc:ed)
 //      (3 = otherpIF  oo)
-//       
-//       4 = length
-//       5 = singlep
-//       6 = last
-//       7 = copy-list
-
-//       8 = nreverse 
-//       9 = 
-//      10 = member    vv - find acc in vv member-list
-//      11 = assoc     vv - find acc in vv assoc-list
-
-//      12 = GC (not common)
-//      13 = equal
-//      14 = tuple N ...
-//      15 = list  N ...
+//
+// The rest of : 0n is nothing, on every backend (ivm-vm.asm: "0#
+// nothing"), no grammar emits it: free. The old plan for it (length
+// member assoc equal ..) became x 34 .. 37; the GC is x 2 (XY_GC)
     }
     return acc;
 
@@ -3273,9 +3265,22 @@ ZL(op_k,   'k')  {
 // library calls (ivm_libv): x id a / y id a b, the last argument in ACC
 // x 0 name: #TIMED, nothing here (the JIT on the host sim times it)
 // x 1 a: ACC = the clock, ms (ivm_clock)
+// x 2 a: a collection (XY_GC): ACC = the live cells
 ZL(op_x,   'x')
                  if (zp.ipc[0] == XY_CLOCK) {
                    zp.acc = ivm_clock();
+                   zp.ipc += 2; goto xnext;
+                 }
+                 if (zp.ipc[0] == XY_GC) {
+                   #if defined(GC_ON) && defined(GC_STATS)
+                     gc_collect(0, 0);
+                     zp.acc = gc_nlive;
+                   #elif defined(GC_ON)
+                     gc_collect(0, 0);
+                     zp.acc = 0;
+                   #else
+                     zp.acc = 0;
+                   #endif
                    zp.ipc += 2; goto xnext;
                  }
                  #ifdef IVM_LISP

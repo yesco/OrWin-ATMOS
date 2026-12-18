@@ -345,6 +345,7 @@ extern void opprin1(void);    // AX = a value, printed (SAFE)
 extern void opreadline(void); // JT = buf, AX = size -> AX = its length
 extern void opclomake(void);  // closures: args in ivmlib_args -> AX
 // opclock: AX = ms (x 1, XY_CLOCK): ivm.c declares it (ivm_clock)
+extern void opgc(void);       // x 2 (XY_GC): a collection -> AX = live cells
 extern void opcloin(void), oprcin(void), opcloout(void);
 extern void opmemset(void);   // A = fill, X = pages, Y = rest; see 'm'
 extern uchar opmemset_adr[];  // its STA $xxxx,Y operand (self-modified)
@@ -427,7 +428,7 @@ extern void   ivm_free(ivmvar p);
     SIM_oplength, SIM_opmember, SIM_opassoc, SIM_opequal,
     SIM_opintern, SIM_opprin1, SIM_opreadline,
     SIM_opclomake, SIM_opcloin, SIM_oprcin, SIM_opcloout,
-    SIM_opclock,
+    SIM_opclock, SIM_opgc,
     SIM_end
   };
   #define SIM_ivmlib_args  0xFDF0        // their arguments (a0 a1 a2)
@@ -3787,9 +3788,12 @@ static word ivm_jit1(const uchar *code, word code_len,
 
       // x 1 a: the clock, ACC = ms, a unused: ivm-lib's _opclock (cut 3;
       // the host sim: its trap, the sim's cycles / 1000)
-      if (op == 'x' && p[0] == XY_CLOCK) {
-        r = REF(opclock);
-        acc_drop();
+      // x 2 a: a collection (XY_GC), ACC its kind -> the live cells:
+      // ivm-lib's _opgc (cut 4, with cons; the host sim: its trap, 0: no
+      // GC there). ACC read (the kind)
+      if (op == 'x' && (p[0] == XY_CLOCK || p[0] == XY_GC)) {
+        if (p[0] == XY_CLOCK) { r = REF(opclock); acc_drop(); }
+        else { r = REF(opgc); acc_need(); }
         if (r > lc_libtop) lc_libtop = r;
         ema(JSR, r);
         acc_ax();
@@ -4791,6 +4795,10 @@ static int sim_trap(Cpu6502 *c) {
   // x 1: the clock, ms: the sim's cycles / 1000 (as sim65's _opclock)
   case SIM_opclock:
     SIM_AX(c, (word)(c->cycles / 1000));
+    break;
+  // x 2: a collection: the host sim's cons has no GC, its live cells 0
+  case SIM_opgc:
+    SIM_AX(c, 0);
     break;
   case SIM_optimed: {                                 // JSR + name's address
     // since the last #TIMED (or the start): cycles without this JSR's 6,
@@ -6428,6 +6436,14 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
     // x 1 a: the clock, ACC = ms (a unused), inline: the generic
     // timer's count / (its frequency / 1000), x10 x11 scratch. 64 bits:
     // no 16 bit wrap here (a difference is right either way)
+    // x 2 a: a collection: arm's cons has no GC, ACC = 0 (its live cells)
+    if (op == 'x' && w == XY_GC) {
+      acc_drop();
+      arm_movi(0, 0);
+      acc_ax();
+      continue;
+    }
+
     if (op == 'x' && w == XY_CLOCK) {
       acc_drop();
       arm_em(0xD53BE040u);                  // mrs  x0, cntvct_el0
