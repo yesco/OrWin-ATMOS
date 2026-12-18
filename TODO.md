@@ -469,8 +469,8 @@ NEXT ---- Lisp: repl.l (./mclisp), the interpreter (2026-12-09) ---
     - -O compiles it now (globals and frames one bump, gen_pack sorts
       them out): ./mclisp could go -O (3699 bytecodes, not 4298)
     Open:
-    - GC: the host VM collects ((fib 18): 9 collections); -6502 -arm
-      not yet (GC-DESIGN.md).
+    - GC: the host VM, cc65's ./ivm, the 6502 JIT images (zsim ztap)
+      collect; not yet the others, arm (see "The GC: where it is").
     - strings: "text" is its address (a number); print princ know the
       ones read (strs), not in a list: (list "a") prints a number.
     - load: (load "read.l"), a real include in parse.c (file, line), so
@@ -844,6 +844,35 @@ The -C (Check) Flag Cluster
 
 
 # MeteoriC-65 (parse.c c.bnf): next, after the manual (MeteoriC-man.md)
+
+## The GC: where it is (2026-12-18, c394bf6)
+
+./ptest test-gc1.l test-lisp-gc-churn.l, by row:
+- collect, pass: pc-O0, safe (the host, ivm-gc.c), ivm (cc65's C VM,
+  ivm-gc.c), zsim (the JIT's sim65 image, ivm-lib.asm); ztap (Atmos)
+  matches with ./jit (oric), ptest: norun. lib: test-heap-asm passes
+- asm, fix: out of memory. Their op_c calls ivm.c's ivm_cons (jsr
+  _ivm_cons, ivm-vm.asm ivm-fixed.asm), the old block cons, no GC.
+  TODO: op_c calls ivm-lib.asm's _opcons, its roots the VM's (_ivm_acc,
+  mem[], the stack); the lib's .ifndef IVM_VM goes
+- jit, zit: wrong output (churn: 200 6 0 60 1 20 20). ivm-jit.c's
+  SIM_opcons (the host simulator) has no GC. TODO: it calls ivm-gc.c
+- mclisp: "not a function: push", not the GC's
+- arm: no GC
+
+THE PAUSE, cc65's ./ivm (ivm-gc.c), measured (a second mark + sweep a
+collection, the cycles' difference):
+- test-gc1: 4 collections, ~240K cycles each (0.24 s at 1 MHz)
+- churn: 45 collections, ~2.4M cycles each: 2.4 s. The target < 50 ms
+Likely (not yet measured apart): cc65's C marking (calls, its stack),
+gc_rescan over all pages whenever the marking passes GC_DEPTH 20, the
+roots: every byte of data, mem[], bss and region_owner's 256 words
+each collection. The JIT's asm GC: ~800K cycles a collection (0.8 s,
+ivm-lib.asm COSTS). TODO: profile, then a lazy sweep, the mark in asm
+(the lib's) for ./ivm too, an explicit mark stack not rescans.
+
+The [GC:freed/+pages] count costs the asm GC ~7 cycles a freed cell
+(churn +2.6%): per page instead (bump - live).
 
 ## The VMs and memory: who gets what (2026-12-18)
 
