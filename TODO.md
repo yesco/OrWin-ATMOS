@@ -3,6 +3,56 @@
 --- SICP: try out all scheme programs?
     http://web.archive.org/web/20100206161439/http://mitpress.mit.edu/SICP/code/index.html
 
+---- sqrt x function
+
+
+NEXT --- Reclaim vectors - done, allow temporary more vectors till compile
+
+   TODO: I think we have it? test?
+         add lisp/C dynamic vector? (vector) function?
+	 
+         base on my dynamic recursive array?
+
+
+    What it frees: the slots are reclaimed in the output image, not during
+    compilation. Calls are still encoded as 0xC0|vec in the bytecode
+    buffer while compiling, so a source file still can't declare more than
+    63 functions, even if most get dropped. Raising that limit would need
+    a wider internal call encoding. I can look at that next if it's what
+    you're hitting.
+
+    How it works (in ivm-gen.c, only with -O, so nothing changes in the
+    cc65 ./parse build):
+
+    • It rewrites every place a vector number appears in the code:
+      plain calls (0xC0|v), both R forms, and T. It also renumbers the
+      per-function tables, the function symbols, main_vec and
+      recurse_vec.
+
+    • It runs in two steps in build_blob:
+
+      ◦ First it only counts the survivors, because the call table has
+        to be sized before the constants are written. The loader's
+        relocation pass reads straight from the vectors into the
+        strings.
+
+      ◦ The actual renumbering happens after gen_pack, which still
+        needs the dead functions' frames to pack correctly.
+
+    • The tail proxy (recurse_vec) is always kept. It has no code, so
+      gen_drop_unused never marks it live. Losing it broke
+      test-call-nested and test-pascal in my first try.
+
+    • Programs where a function number can sit inside a constant (#'f,
+      apply, closures, i.e. the Lisp side) are left as they are today.
+
+    • Smaller changes: frame_sz moved into ivm-gen.c so it gets
+      renumbered along with the other tables, and parse-syms.c skips
+      the dropped functions.
+
+    NEXT? ---- char* array --- 
+	FIX: char* a[]= {"ab","cd"} is now a compile error.
+	(see further down!)
 
 MANUAL UPDATE: ------------
 
@@ -66,7 +116,7 @@ MANUAL UPDATE: ------------
     - sbcl
     - ecl
 
-NEXT ---- numbers: unsigned / signed / tagged, the current setup (2026-12-16) ---
+NEXT ---- C unsigned number "int" support?
 
     Plain ops (< > } / % * + - .): unsigned by default, every target.
     C uses only these (its signed int vs 0: the 0x7fff trick). Consts
@@ -130,6 +180,10 @@ TODO ---- the Atmos: a csv file for sql (2026-12-16) ---
     Two files at once (a join): csv_read has one state (csvfd csvpg
     csvp ..); a second needs its own, or a handle in x 24 / x 26's arg.
 
+NEXT --- 6502 oric atmos native terminal replacment, optional vt100 
+    add on. See orwin.c
+
+
 NEXT ---- arm lib: _opputchar returns x1 with its top byte the char (2026-12-15) ---
 
     ivm-lib-arm.asm _opputchar / _opputc: stp x0, x1, [sp, #-32]!, then
@@ -159,108 +213,6 @@ NEXT ---- parse.c: string consts are never shared, nor taken back (2026-12-15) -
     does by value), and roll back data_len / nconst in alt_mark /
     goto_alt (careful: a const made before the alt and shared since
     must stay; only the ones past the alt's nconst go).
-
-NEXT ---- GC on the 6502 VMs (2026-12-10) ---
-    The target is ivm.sim, ivm-asm, ivm-fix (cc65), not the host: the
-    host's soft heap is for debugging. Today ivm-gc.c builds only with
-    SOFT_HEAP, so the 6502 VMs have no GC and no statistics: an out of
-    memory there is just "[IVM] out of memory: what", exit 255.
-
-    The port (GC-DESIGN.md has the design):
-    - ivm-gc.c by cc65 too, gated on IVM_LISP + IVM_GC (on by default,
-      -DIVM_NO_GC off), not SOFT_HEAP. Its byte access is IVM_MEM[a]
-      (0 on cc65): GB / gw are real memory already
-    - its region: one block from cc65's heap at load (the largest,
-      256 aligned): pages down from its top, objects up from its
-      bottom, as the soft heap. soft_top / soft_pg / SOFT_HEAP_MAX
-      become gc_lo / gc_hi variables
-    - roots, by name: mem[] (frames, registers, globals, consts), the
-      image's data (the static symbols' values), ACC (zp.acc; the asm
-      VMs' ivm_acc), R's records, region_owner
-    - R records: malloc today, they compete with the GC's block (leave
-      room, or take them from the GC as raw objects)
-    - measure: cc65 CODE size (ptest's sizes), ~1.5-2 KB guessed; if
-      too much, the statistics (mark + count) first, the sweep after
-    - compare: test-big-man-or-boy.l, not SAFE, -O: its report on the
-      host (2026-12-10) to match on the 6502:
-        conses 1080 in 18 pages, 375 live, 658 garbage
-        objects 697 (11849 words), 282 live, 415 garbage
-        out of memory: a closure block
-    Then: ivm-gc.c's objects to the new layout (GC-DESIGN.md: element
-    0 at p, the type at p - 1, fixes the odd soft_top), the 6502 JIT's
-    _opcons pages (ivm-lib.asm) to the same page layout.
-
-
-NEXT ---- GC (2026-12-10) ---
-    A real GC, a generic cons and a symbol / heap array object. Then a
-    closure's two allocations (its block, its cell) are its objects:
-    no leak (man or boy k = 10 needs 722 blocks: no room in a 6502
-    without it), no brk.
-
-    test-big-man-or-boy.l (man or boy, k = 0 .. 10, 200 times, 290,000
-    calls of a), us of the work (arm: a whole run, ~1 ms its start):
-      sbcl           47 ms   native, generational GC
-      node           50 ms   v8 (+ 0.4 s to start)
-      arm (ours)     54 ms   (291 ms before malloc's chunks)
-      guile 3.0.11   62-91 ms its JIT (lightening: machine code per
-                     bytecode op, as a template), its VM 175 ms
-      ecl           480 ms   via C (boxed arithmetic, ~0.2 s start)
-
-    How sbcl does it: a set captured variable (k) is a value cell (2
-    words), a closure the function and its cells (~4 words), both a
-    bump into the nursery inline (a few instructions, no call); funcall
-    loads the closure's function and jumps. Frames on the stack:
-    nothing is copied on a call.
-
-    Ours: the swaps. A call of a copies ~115 words (a region of 15: out
-    and in, the callee's frame kept), ~34M words in all (~270 MB):
-    about half our time (estimated: no perf here). Ideas:
-    - copy only a region's live part (its frames so far)
-    - a fresh call (y 43) when the region isn't running: no save
-    - sbcl's way: value cells for a captured variable that's set (which
-      ones: compile time), a closure its vector + its cells, no swap
-
-NEXT --- Reclaim vectors - done, allow temporary more vectors till compile
-
-    What it frees: the slots are reclaimed in the output image, not during
-    compilation. Calls are still encoded as 0xC0|vec in the bytecode
-    buffer while compiling, so a source file still can't declare more than
-    63 functions, even if most get dropped. Raising that limit would need
-    a wider internal call encoding. I can look at that next if it's what
-    you're hitting.
-
-    How it works (in ivm-gen.c, only with -O, so nothing changes in the
-    cc65 ./parse build):
-
-    • It rewrites every place a vector number appears in the code:
-      plain calls (0xC0|v), both R forms, and T. It also renumbers the
-      per-function tables, the function symbols, main_vec and
-      recurse_vec.
-
-    • It runs in two steps in build_blob:
-
-      ◦ First it only counts the survivors, because the call table has
-        to be sized before the constants are written. The loader's
-        relocation pass reads straight from the vectors into the
-        strings.
-
-      ◦ The actual renumbering happens after gen_pack, which still
-        needs the dead functions' frames to pack correctly.
-
-    • The tail proxy (recurse_vec) is always kept. It has no code, so
-      gen_drop_unused never marks it live. Losing it broke
-      test-call-nested and test-pascal in my first try.
-
-    • Programs where a function number can sit inside a constant (#'f,
-      apply, closures, i.e. the Lisp side) are left as they are today.
-
-    • Smaller changes: frame_sz moved into ivm-gen.c so it gets
-      renumbered along with the other tables, and parse-syms.c skips
-      the dropped functions.
-
-    NEXT? ---- char* array --- 
-	FIX: char* a[]= {"ab","cd"} is now a compile error.
-	(see further down!)
 
 
 NEXT ---- Lisp: static lexical functions (2026-12-08) ---
