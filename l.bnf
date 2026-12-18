@@ -61,6 +61,9 @@
 
 #= ;
 
+# names: cell-x (not CL's other punctuation: *x* 1+ ...)
+#i= -
+
 # SAFE (parse.x -DSAFE): tagged values. A word is
 # - xxxx0 a number, n << 1 (0..32767): literals are tagged (#tagged)
 # - xxx01 a symbol (car: its value, cdr: the next symbol)

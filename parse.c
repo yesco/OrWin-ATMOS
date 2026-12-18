@@ -46,6 +46,7 @@
 //   #= /* */   e.g. C block comments
 //   #= //      line comment (to newline); no end token
 //              default if no #=: Pascal { }
+//   #i= -      more chars in a name, after its first (Lisp's cell-x)
 //   $A-$Z      call rule
 //   $a-$z
 //
@@ -2165,9 +2166,10 @@ static uchar read_ident(void) {
   if (!isalpha(nextc) && nextc != '_')    // C: _ starts one too (__MC65__)
     return 0;
 
-  // letter, digit, or underscore
+  // letter, digit, underscore, or one of #i='s
   n = 0;
-  while (isalnum(nextc) || nextc == '_') {
+  while (isalnum(nextc) || nextc == '_'
+         || (id_chars[0] && nextc && strchr(id_chars, nextc))) {
     if (n + 1 < NAME_LEN)
       id_buf[n++] = nextc;
     skip();

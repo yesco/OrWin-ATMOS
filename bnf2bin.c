@@ -13,11 +13,13 @@
 //
 // The .bin, words little endian, offsets from the file's start:
 //
-//   0   "BNF" 1        magic, version
+//   0   "BNF" 2        magic, version
 //   4   len.w          the file's bytes
 //   6   flags          0 (reserved)
-//   7   ncomments      the #= comment styles, then each as:
-//   8   start[4] end[4]  NUL padded (end "": a line comment)
+//   7   ncomments      the #= comment styles
+//   8   id_chars[4]    #i=: more chars in a name, NUL padded
+//   12  start[4] end[4]  each comment style, NUL padded (end "": a line
+//                      comment)
 //   ..  vec.w[52]      $A..$Z $a..$z: its alt table, 0: not defined (the
 //                      parse then fails "rule X (called from Y): rule
 //                      not defined", the stack shows which)
@@ -116,11 +118,17 @@ typedef struct {
   uchar end_len;              // 0 = line comment
 } CommentStyle;
 
+// #i= -?      chars a name may have after its first (besides letters,
+//             digits, _), e.g. l.bnf's cell-x; up to 3
+#define ID_CHARS_MAX 4
+
+static char id_chars[ID_CHARS_MAX];
+
 
 // ---- the .bin (bnf2bin.c) ----
 
-#define BNF_MAGIC   "BNF\001"
-#define BNF_HDR     8                          // magic len.w flags ncomments
+#define BNF_MAGIC   "BNF\002"
+#define BNF_HDR     12                // magic len.w flags ncomments id_chars
 #define BNF_NVEC    52                         // $A..$Z $a..$z
 #define BNF_RULE(k) ((k) < 26 ? (k) : (k) + 6) // vector -> rule index
 #define BNF_W(p)    ((word)((p)[0] | ((p)[1] << 8)))
@@ -387,6 +395,7 @@ static void load_bnf_text(const char *path) {
 
   // comment styles from #= lines; default Pascal { } if none given
   ncomments = 0;
+  memset(id_chars, 0, ID_CHARS_MAX);
 
   while (fgets(line, MAX_LINE, f)) {
 
@@ -414,6 +423,10 @@ static void load_bnf_text(const char *path) {
     if (skip) continue;
     if (!strncmp(line, "#tagged", 7)) { bnf_tagged = 1; continue; }
     if (!strncmp(line, "#signed", 7)) { bnf_signed = 1; continue; }
+    if (!strncmp(line, "#i=", 3)) {
+      copy_tok(id_chars, skipsp(line + 3));
+      continue;
+    }
 
     // split a new line - use the rest
     c = *line;
@@ -525,6 +538,7 @@ static word bnf_save(const char *path) {
   bnf_w(f, len);
   fputc(0, f);
   fputc(ncomments, f);
+  for (c = 0; c < ID_CHARS_MAX; c++) fputc(id_chars[c], f);
 
   // comment styles
   for (i = 0; i < ncomments; i++) {
@@ -610,6 +624,7 @@ static void bnf_use(uchar *b) {
   // comment styles
   ncomments = b[7];
   if (ncomments > MAX_COMMENTS) FAIL("bad grammar .bin");
+  memcpy(id_chars, b + 8, ID_CHARS_MAX);
   p = b + BNF_HDR;
   for (i = 0; i < ncomments; i++, p += 2 * COMM_START_MAX) {
     memcpy(comments[i].start, p, COMM_START_MAX);
