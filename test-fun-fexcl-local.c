@@ -1,6 +1,7 @@
 // test-fun-fexcl-local.c - a function's own local is not a staged arg
 //
-// KNOWN BUG (to fix): ./mc fails, "constants collided with frames".
+// Was a bug (fixed 2026-12-18): ./mc failed, "constants collided with
+// frames".
 // call_check (parse.c) looks for args staged in another function's
 // frame, still live across this call (fexcl: that frame gets its own
 // band in gen_pack, never shared). It takes the params as
@@ -9,7 +10,7 @@
 // too: "s = x + k; t = lf(s, x);" in mK stores its own s, then calls
 // lf: mK is made exclusive. 40 of them, 6 cells each, don't fit.
 //
-// The fix: nparams - 1, as rdir_safe has it. Then the m's share one
+// Fixed: nparams - 1, as rdir_safe has it. Then the m's share one
 // band (none calls another): 56 slots.
 //
 // -O0 doesn't pack: it can't compile this (40 frames), fixed or not.

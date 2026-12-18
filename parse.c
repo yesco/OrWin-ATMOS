@@ -1547,11 +1547,13 @@ static void call_check(uchar v) {
   if (v == 0xff || last_func_vec == 0xff) return;
   if (vectors[last_func_vec] > (word)bin_ptr) return;
 
-  // args staged for another function i (its calls after this one)
+  // args staged for another function i (its calls after this one):
+  // its params but the last, base + 4 on (the last one is in ACC,
+  // base + 3). After them its locals: stores there aren't staging
   for (i = 0; i < nvector; i++) {
     if (i == v || i == recurse_vec || fexcl[i]) continue;
     b = (slot_t)(frame_base[i] + 4);
-    e = (slot_t)(b + frame_nparams[i]);
+    e = (slot_t)(b + frame_nparams[i] - 1);
     for (pc = vectors[last_func_vec], k = 0; pc < (word)bin_ptr; pc += n) {
       op = bin[pc];
       if (!(n = bin_oplen(bin + pc))) n = 1;
