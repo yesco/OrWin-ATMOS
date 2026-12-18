@@ -35,6 +35,12 @@
 //   (TODO: the 6502 JIT's plain ones)
 #define BLOB_SIGNED 2
 
+// Calls: 0xC0 + v, one byte, vectors 0..62. IVM_CALLX nn: a call of
+// vector nn (2 bytes), nn < IVM_XVEC for now. Later nn could be the
+// slots' 1-2 byte value: more functions (the JITs: 4095 in principle)
+#define IVM_CALLX 0xFF
+#define IVM_XVEC  240
+
 typedef struct BlobHeader {
   // file identity (not relocated)
   char magic[4]; // "IVM\0"

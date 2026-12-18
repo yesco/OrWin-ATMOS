@@ -441,7 +441,7 @@ int host_image(uchar *blob, const char *target, uchar zp, uchar zp_at,
   const JitTarget *tg = NULL;
   word datalen = hdata ? (word)(len - hdata) : 0;
   word code_len = (word)((hdata > hcode ? hdata : len) - hcode);
-  word vec_bc[64], *map = NULL, *img = NULL, i, w, size = 0;
+  word vec_bc[IVM_XVEC], *map = NULL, *img = NULL, i, w, size = 0;
   word bss_n = 0, bss_img, heapend, floor, libbeg, libend, membytes = 0;
   word imgmem, imgdata, mem_base, at = 0, n, imgbytes, imgend, heap, gap;
   word dpad;
@@ -459,7 +459,7 @@ int host_image(uchar *blob, const char *target, uchar zp, uchar zp_at,
     return arm_host_image(blob, outfile);
   if (!hl_load(target)) return 0;
   TIMING_SKIP("lib", tclk);
-  if (ncall > 64) ncall = 64;
+  if (ncall > IVM_XVEC) ncall = IVM_XVEC;
   if (memsz > 256) { printf("%%JIT: memsz %u\n", (unsigned)memsz); goto done; }
 
   // static arrays (bss): reloc words past the blob's end, page aligned at
@@ -828,7 +828,7 @@ int arm_host_image(uchar *blob, const char *outfile) {
   const BlobHeader *bh = (const BlobHeader *)blob;
   const uchar *code;
   word code_len, i, main_bc, hcall, hcon, hdata, ncall, v, w;
-  word memsz, cidx, vec_bc[64], data_n, raw[256];
+  word memsz, cidx, vec_bc[IVM_XVEC], data_n, raw[256];
   word sym_off[256], nsym = 0;   // SAFE: the static symbols' data offsets
   unsigned sym_at[256];          // and where they go (RW offsets, xxx01)
   unsigned long img[256];
@@ -859,7 +859,7 @@ int arm_host_image(uchar *blob, const char *outfile) {
   if (main_bc >= code_len) main_bc = 0;
 
   ncall = (word)((hcon - hcall) / 2);
-  if (ncall > 64) ncall = 64;
+  if (ncall > IVM_XVEC) ncall = IVM_XVEC;
   for (i = 0; i < ncall; i++)
     vec_bc[i] = (word)((blob[hcall + 2 * i] | (blob[hcall + 2 * i + 1] << 8))
                        - bh->code);

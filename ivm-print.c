@@ -56,6 +56,12 @@ static void ivm_print_one(FILE *fp, const uchar *code, unsigned len, unsigned *p
     return;
   }
 
+  // a call: (vv), IVM_CALLX nn too (vv: nn)
+  if (c == IVM_CALLX && i + 1 < len) {
+    fprintf(fp, "(%02x) ", (unsigned)code[i + 1]);
+    *pi = i + 2;
+    return;
+  }
   if (c >= 0xC0) {
     fprintf(fp, "(%02x) ", (unsigned)(c - 0xC0));
     *pi = i + 1;

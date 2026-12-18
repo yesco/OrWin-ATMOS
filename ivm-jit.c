@@ -2658,13 +2658,13 @@ static uchar main_once(void) {
     pc += k ? k : 1;
   }
   if (pc >= lc_len) return 0xff;
-  v = (uchar)(lc_code[pc] - 0xC0);
+  v = IVM_CALL_VEC(lc_code + pc);
   if (!lc_vec_bc || v >= lc_ncall) return 0xff;
 
   // only there; no jump back to its start
   for (pc = 0; pc < lc_len; pc += k ? k : 1) {
     op = lc_code[pc];
-    if (op == (uchar)(0xC0 + v)) n++;
+    if (op >= 0xC0 && IVM_CALL_VEC(lc_code + pc) == v) n++;
     if (ivm_jump(lc_code + pc, pc) == lc_vec_bc[v]) return 0xff;
     k = ivm_oplen(lc_code + pc);
   }
@@ -3092,9 +3092,15 @@ static word ivm_jit1(const uchar *code, word code_len,
 
       } else {
 
-        // One byte vector call.
+        // A vector call: one byte, or IVM_CALLX v (2: p past v).
         // Only vectors that exist in the call table are real calls.
+        //
+        // v < IVM_XVEC (240) for now, as on the interpreters. The JITs
+        // can go further later (the slots' 1-2 byte value after
+        // IVM_CALLX: 4095 in principle), the interpreters need not
+        // (CALLS-DESIGN.md "Calls past 64")
         uchar v = (uchar)(op - 0xC0);
+        if (op == IVM_CALLX) v = *p++;
         acc_need();                      // arg in AX -> result in AX
         if (v < lc_ncall) emit_jsr_vec(v);
         else {
@@ -4360,7 +4366,7 @@ static const char *const mm_what[MM_N] = {
 static word  mm_at[MM_N], mm_len[MM_N];
 static char *mm_slot[256];             // .sym: slot -> name
 static uchar mm_arr[256];              // .sym: an array (its const slot)
-static char *mm_fn[64];                // .sym: vector -> function name
+static char *mm_fn[IVM_XVEC];          // .sym: vector -> function name
 
 static void mm_area(uchar k, word at, word n) { mm_at[k] = at; mm_len[k] = n; }
 
@@ -4382,7 +4388,7 @@ static void mm_syms(void) {
         (tag == 'M' || tag == 'A') && a < 256 && !mm_slot[a]) {
       mm_slot[a] = strdup(name);
       mm_arr[a] = tag == 'A';
-    } else if (sscanf(line, "%x V%x %63s", &a, &v, name) == 3 && v < 64)
+    } else if (sscanf(line, "%x V%x %63s", &a, &v, name) == 3 && v < IVM_XVEC)
       mm_fn[v] = strdup(name);
   }
   fclose(f);
@@ -4423,7 +4429,7 @@ static void mm_slotline(word at, uchar i, uchar memsz) {
 static word  mm_la[MM_MAXL];
 static const char *mm_ln[MM_MAXL];
 static uchar mm_nl;
-static char  mm_vn[64][4];             // "V00" for unnamed functions
+static char  mm_vn[IVM_XVEC][4];       // "V00" for unnamed functions
 
 static void mm_add(word a, const char *n) {
   if (mm_nl < MM_MAXL) { mm_la[mm_nl] = a; mm_ln[mm_nl++] = n; }
@@ -4512,7 +4518,7 @@ static void mm_print(uchar n) {
     // the functions (their entries), _start
     case MM_CODE:
       mm_add(mm_at[j], "JMP _start, vectors");
-      for (k = 0; lc_vec_bc && k < lc_ncall && k < 64; k++) {
+      for (k = 0; lc_vec_bc && k < lc_ncall && k < IVM_XVEC; k++) {
         if (!mm_fn[k]) sprintf(mm_vn[k], "V%02x", k);
         mm_add((word)(lc_out_org + lc_map[lc_vec_bc[k]]),
                mm_fn[k] ? mm_fn[k] : mm_vn[k]);
@@ -4842,12 +4848,12 @@ word sim_run_blob(uchar *blob, uchar zp, uchar zp_at, word org) {
   word membytes = (word)((cidx < memsz ? cidx : memsz) * 2);
   word mem_base, data, code_len, size, i, w;
   word bss_n = 0, bss;
-  word vec_bc[64], *map, *img;
+  word vec_bc[IVM_XVEC], *map, *img;
   uchar ncall = (uchar)((hcon - hcall) / 2), seen0 = 0, *out;
   Cpu6502 cpu;
   int r;
 
-  if (ncall > 64) ncall = 64;
+  if (ncall > IVM_XVEC) ncall = IVM_XVEC;
   memset(cpu_mem, 0, sizeof(cpu_mem));
 
   // mem[]
@@ -5212,7 +5218,7 @@ static const char *arm_lib(uchar op, uchar id) {
 static const BlobHeader *aj_bh;
 static const uchar *aj_blob, *aj_code, *aj_rel;
 static const unsigned long *aj_img;
-static word aj_len, aj_main, aj_ncall, aj_vec[64], aj_cidx, aj_memsz;
+static word aj_len, aj_main, aj_ncall, aj_vec[IVM_XVEC], aj_cidx, aj_memsz;
 
 // closures (ivm.c XY_CLOSURE): the lib's _opclomake _opcloin _oprcin
 // _opcloout. A region's hdr (base | size << 8) from its descriptor
@@ -5371,7 +5377,8 @@ static word arm_scan(void) {
       n = ivm_oplen(aj_code + i);
       if (!n) n = 1;
       if (aj_fn[i]) w = i;
-      if (op >= 0xC0 && op - 0xC0 < aj_ncall) c = aj_vec[op - 0xC0];
+      if (op >= 0xC0 && IVM_CALL_VEC(aj_code + i) < aj_ncall)
+        c = aj_vec[IVM_CALL_VEC(aj_code + i)];
       if (op == 'T' && aj_code[i + 2] < aj_ncall) c = aj_vec[aj_code[i + 2]];
       if (op == 'R' && (aj_code[i + 1] & 0x80) && (aj_code[i + 1] & 0x3f) < aj_ncall)
         c = aj_vec[aj_code[i + 1] & 0x3f];
@@ -6260,7 +6267,7 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
     // call: ACC to the callee's FR_ACC (its last param). After: the
     // result in x0, any slot may have changed
     if (op >= 0xC0) {
-      v = (word)(op - 0xC0);
+      v = IVM_CALL_VEC(aj_code + i);
       acc_need();
       if (v < aj_ncall) {
         arm_st(0, (uchar)(aj_blob[aj_bh->fp + v] + FR_ACC));

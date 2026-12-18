@@ -3480,11 +3480,14 @@ L(op_hibit)
         goto xnext;
       }
 
-      // vectorised JSR
+      // vectorised JSR: 0xC0 + v, or IVM_CALLX v (ivm-walk.c)
       {
         uchar v = op & 0x3f;
-        uchar nfp = VADDR(zp.hdr.fp)[v];
+        uchar nfp;
         word *callv = (word *)VADDR(zp.hdr.call);
+
+        if (op == IVM_CALLX) v = *zp.ipc++;
+        nfp = VADDR(zp.hdr.fp)[v];
 
         zp.mem[nfp + FR_PREV] = zp.fp;
         zp.mem[nfp + FR_RET] = VWORD(zp.ipc);
@@ -4000,7 +4003,7 @@ word jit_compile(Process* proc) {
 
   word code_len;
   uchar ncall = 0;
-  word vec_bc[64];
+  word *vec_bc;      // each vector's code offset (ncall of them: heap)
   word *map;
   uchar *out;
   word out_max = 8192;
@@ -4027,7 +4030,9 @@ word jit_compile(Process* proc) {
 
   // call table size from section gap
   ncall = (uchar)((bh->con - bh->call) / sizeof(word));
-  if (ncall > 64) ncall = 64;
+  if (ncall > IVM_XVEC) ncall = IVM_XVEC;
+  vec_bc = (word *)malloc(ncall ? ncall * sizeof(word) : 1);
+  if (!vec_bc) return 0;
 
   // diagnostic
   #if 0
@@ -4053,7 +4058,7 @@ word jit_compile(Process* proc) {
 
     printf("--- JIT: alloc fail (map %u, code %u bytes) ---\n",
       (unsigned)(code_len * 2), (unsigned)out_max);
-    free(map); free(out);
+    free(map); free(out); free(vec_bc);
     return 0;
 
   } else {
@@ -4073,7 +4078,7 @@ word jit_compile(Process* proc) {
     do {
       mem_base = 0;
       if (!jit_layout(proc, base, &mem_base, &out_org)) {
-        free(map); free(out);
+        free(map); free(out); free(vec_bc);
         return 0;
       }
       printf("--- JIT: mem[] at $%04X ---\n", mem_base);
@@ -4149,7 +4154,7 @@ word jit_compile(Process* proc) {
     #endif
 
       // keep generated code buffer; return its address as entry
-      free(map);
+      free(map); free(vec_bc);
       return (word)(unsigned)out;
 
     } else {
@@ -4157,6 +4162,7 @@ word jit_compile(Process* proc) {
       printf("--- JIT: compilation failed ---\n");
       free(map);
       free(out);
+      free(vec_bc);
       return 0;
 
     }
