@@ -24,6 +24,72 @@
 #include "ivm-walk.c"
 #include "ivm-blob.c"     // BlobHeader: what build_blob() writes
 
+// BIN_BYTES: a 6502 build (cc65, oscar64): bin[] and slots are bytes, as
+// in the image. Else (the host) words: see bcell, slot_t, cap_t
+#if defined(__CC65__) || defined(OSCAR64)
+  #define BIN_BYTES
+#endif
+
+// bcell: one cell of the compiler's bytecode bin[]
+// - host: a word, a slot operand can be > 255 until gen_pack
+// - cc65: a byte, as in the image (no gen_pack: slots are final)
+//
+// An op takes as many cells as it has bytes in the image: offsets,
+// jumps and patches are the same in both.
+#ifdef BIN_BYTES
+  typedef uchar bcell;
+  #define bin_oplen(p)    ivm_oplen(p)
+  #define bin_jump(p, pc) ivm_jump(p, pc)
+#else
+  typedef word bcell;
+
+// the bytes ivm_oplen / ivm_jump look at: an op's first 4 cells
+// (its opcode, R's vector, :'s nn, \'s op, a rel: never a slot)
+static const uchar *bin_head(const bcell *p) {
+  static uchar b[4];
+  uchar i;
+
+  for (i = 0; i < 4; i++) b[i] = (uchar)p[i];
+  return b;
+}
+
+// ivm_oplen of bin's cells: an inline string's length counted here
+static word bin_oplen(const bcell *p) {
+  word n;
+
+  if (*p != '"') return ivm_oplen(bin_head(p));
+  for (n = 1; p[n]; n++)
+    ;
+  return n + 1;
+}
+
+// ivm_jump of bin's cells
+static word bin_jump(const bcell *p, word pc) {
+  return ivm_jump(bin_head(p), pc);
+}
+#endif
+
+// slot_t: a mem[] slot (a variable's, a const's) while compiling
+// - host: a word, the slots spread out until gen_pack
+// - cc65: a byte, as in the image
+//
+// SLOT_N: how many there can be (the size of tables by slot)
+// SLOT_NONE: no slot
+#ifdef BIN_BYTES
+  typedef uchar slot_t;
+  #define SLOT_N    256
+  #define SLOT_NONE 0xff
+#else
+  typedef word slot_t;
+  #define SLOT_N    4096
+  #define SLOT_NONE 0xffff
+#endif
+
+// optional stats-counting hooks
+// (tpi defines real ones; parse can stub)
+extern void note_load(slot_t addr);
+extern void note_store(slot_t addr);
+
 // .ivm mark: "IV" + 2 bytes, the version (also C's __MC65__: hi lo)
 #define IVM_MARK2     'M'
 #define IVM_MARK3     0
@@ -42,8 +108,17 @@
   #define MAX_SLOTS     256
 #endif
 
+// CONST_TOP: consts grow down from it while compiling (build_blob packs
+// them after the vars). IMG_CONST_TOP: the image's, the highest a const
+// can be there (IMM0 IMM1 above it)
+#define IMG_CONST_TOP   253
+#define CONST_NONE      ((slot_t)(CONST_TOP + 2))   // constidx: no consts
 #ifndef CONST_TOP
-  #define CONST_TOP     253
+  #ifdef BIN_BYTES
+    #define CONST_TOP   IMG_CONST_TOP
+  #else
+    #define CONST_TOP   (SLOT_N - 3)
+  #endif
 #endif
 
 #ifndef MAX_PARAMS
@@ -62,12 +137,6 @@
   } while (0)
 #endif
 
-// optional stats-counting hooks
-// (tpi defines real ones; parse can stub)
-
-extern void note_load(uchar addr);
-extern void note_store(uchar addr);
-
 // A `const int foo = 42;` is an alias of the const-pool slot (no storage of
 // its own, nothing to initialise), so every write op naming it is an error:
 // parse.c checks each statement's code (WRITES_VAR below, check_consts)
@@ -83,7 +152,7 @@ extern void note_store(uchar addr);
 // TODO: desribe special value 0xffff - what does it mean?
 uint16_t vectors[MAX_VECTORS];
 
-uchar frame_base[MAX_VECTORS];
+slot_t frame_base[MAX_VECTORS];
 uchar frame_nparams[MAX_VECTORS]; // parameters of function v (set by params_end)
 #ifdef SYMS
 uchar frame_sz[MAX_VECTORS];      // .sym: frame size noted at alloc time
@@ -149,7 +218,7 @@ uchar apply_vec = 0xff;   // apply's own proxy frame (\l in l.bnf), 0xff: none y
 void gen_fn_taken(uchar v) { if (v < MAX_VECTORS) fn_taken[v] = 1; }
 uchar func_live[MAX_VECTORS]; // 1 = reachable from main (set by gen_drop_unused)
 uchar cur_func;           // function being emitted (gen_func_entry), 0xff none
-uchar next_slot; // frames/locals bump (and all slots when !optimize)
+slot_t next_slot; // frames/locals bump (and all slots when !optimize)
 
 // optimize==0: intermixed layout from 0 (as before); short L if slot<32
 // optimize!=0: the same one bump, globals marked in glob_slot[]: after
@@ -180,21 +249,35 @@ uchar optimize;
 #endif
 uchar next_reg;   // REGISTER globals so far (32 at most)
 
+// SLOT_RANGES: -O on the host, each kind of slot its own range while
+// compiling, gen_pack packs them down (frames shared by the call graph):
+//   0..31          REGISTER globals (next_reg)
+//   SLOT_GLOB..    the other globals, statics (next_glob)
+//   SLOT_FRAME..   frames, temps (next_slot)
+//   ..CONST_TOP    consts, down
+// Else (-O0, a 6502 build): one bump from 0, as in the image
+#if defined(IVM_OPT) && !defined(BIN_BYTES)
+  #define SLOT_RANGES
+  #define SLOT_GLOB   32
+  #define SLOT_FRAME  1024
+slot_t next_glob;   // the next global (SLOT_RANGES)
+#endif
+
 #ifdef IVM_OPT
 // -O: which slots are globals (statics too), and which of them REGISTER.
 // gen_pack lays them out first, never shares them; a frame steps over
 // one of them in its range
-uchar glob_slot[256 / 8];
-uchar reg_slot[256 / 8];
-#define IS_GLOB(s) (glob_slot[(uchar)(s) >> 3] & (1 << ((s) & 7)))
-#define IS_REG(s)  (reg_slot[(uchar)(s) >> 3] & (1 << ((s) & 7)))
+uchar glob_slot[SLOT_N / 8];
+uchar reg_slot[SLOT_N / 8];
+#define IS_GLOB(s) (glob_slot[(slot_t)(s) >> 3] & (1 << ((s) & 7)))
+#define IS_REG(s)  (reg_slot[(slot_t)(s) >> 3] & (1 << ((s) & 7)))
 
-void slot_mark(uchar *m, uchar s) {
+void slot_mark(uchar *m, slot_t s) {
   m[s >> 3] |= (uchar)(1 << (s & 7));
 }
 
 // slots s..e-1 given back (a failed alt, an array's slot): not globals
-void slot_unmark(uchar s, uchar e) {
+void slot_unmark(slot_t s, slot_t e) {
   uchar b;
   for (; s < e; s++) {
     b = (uchar)~(1 << (s & 7));
@@ -204,7 +287,7 @@ void slot_unmark(uchar s, uchar e) {
 }
 #endif
 word main_offset;
-static uchar main_fp;  // a synthesized main's frame (no main_vec)
+static slot_t main_fp;  // a synthesized main's frame (no main_vec)
 uchar main_vec;           // vector index of function "main", 0xff = none
 
 // The current func_entry being compiled
@@ -216,9 +299,9 @@ uchar pending_func_entry; // 0xff = none
 #ifndef MAX_GINIT
   #define MAX_GINIT 64
 #endif
-uchar ginit_code[MAX_GINIT * 2];   // same RAM as the old slot+src arrays
+bcell ginit_code[MAX_GINIT * 2];   // same RAM as the old slot+src arrays
 uchar ginit_len;
-uchar ginit_acc;   // const slot the init code leaves in ACC, 0xff none
+slot_t ginit_acc;  // const slot the init code leaves in ACC, SLOT_NONE none
 
 
 void gen_func_entry(uchar v);
@@ -232,24 +315,57 @@ uchar *build_blob(int *out_len);
 // ---------------------------------------------------------------------------
 // Bytecode buffer
 // ---------------------------------------------------------------------------
+#ifdef BIN_BYTES
 uchar bin[MAX_BIN_LEN];
+#else
+bcell bin[MAX_BIN_LEN + 3];   // + 3: bin_head reads an op's 4 cells
+#endif
 int bin_ptr = 0;
 
 // ACC mirror: which mem slot ACC currently holds (-1 = none/unknown)
-uchar acc_slot;
+slot_t acc_slot;
 uchar acc_valid;
 
 void acc_invalidate(void) {
   acc_valid = 0;
-  acc_slot = (uchar)-1;
+  acc_slot = SLOT_NONE;
 }
 
-void acc_set_slot(uchar slot) {
+void acc_set_slot(slot_t slot) {
   acc_slot = slot;
   acc_valid = 1;
 }
 
-void emit(uchar c) {
+#ifdef BIN_BYTES
+  #define bin_bytes(n) (bin)
+#else
+// bin_big: cells bin_bytes found > 255 (slots not yet packed)
+word bin_big;
+
+// bin's first n cells as image bytes, for what reads bytes: the blob,
+// a compile time call, the listings
+//
+// Returns: a copy, kept till the next call (on cc65: bin itself).
+uchar *bin_bytes(word n) {
+  static uchar *b;
+  static word cap;
+  word i;
+
+  if (n + 1 > cap) {
+    cap = (word)(n + 256);
+    b = (uchar *)realloc(b, cap);
+    if (!b) IVM_GEN_FAIL("out of memory (bin bytes)");
+  }
+  bin_big = 0;
+  for (i = 0; i < n; i++) {
+    if (bin[i] > 255) bin_big++;
+    b[i] = (uchar)bin[i];
+  }
+  return b;
+}
+#endif
+
+void emit(bcell c) {
   if (pending_func_entry != 0xff) {
     uchar v = pending_func_entry;
     pending_func_entry = 0xff; // clear first — gen may emit
@@ -266,7 +382,7 @@ void emit(uchar c) {
 #define IS_PROXY(v) ((v) == recurse_vec || (v) == apply_vec)
 
 // s is a proxy's cell (tail, apply): its own band, in no frame
-static uchar in_proxy(uchar s) {
+static uchar in_proxy(slot_t s) {
   uchar k, v;
   for (k = 0; k < 2; k++) {
     v = k ? apply_vec : recurse_vec;
@@ -286,7 +402,7 @@ static uchar in_proxy(uchar s) {
 //
 // A proxy with the frame's cells after it stays the frame's (as at
 // -O0: an R save copies it with them).
-uchar frame_trim(uchar b, uchar e) {
+slot_t frame_trim(slot_t b, slot_t e) {
   uchar k, p, more = 1;
 
   while (more) {
@@ -306,10 +422,11 @@ uchar frame_trim(uchar b, uchar e) {
 
 // frame v's end: the next frame's base (the last one next_slot),
 // trimmed. A proxy: just its 4 + MAX_PARAMS cells.
-static uchar frame_end(uchar v) {
-  uchar w = (uchar)(v + 1), e;
+static slot_t frame_end(uchar v) {
+  uchar w = (uchar)(v + 1);
+  slot_t e;
 
-  if (IS_PROXY(v)) return (uchar)(frame_base[v] + 4 + MAX_PARAMS);
+  if (IS_PROXY(v)) return (slot_t)(frame_base[v] + 4 + MAX_PARAMS);
   while (w < nvector && IS_PROXY(w)) w++;
   e = (w < nvector) ? frame_base[w] : next_slot;
   return frame_trim(frame_base[v], e);
@@ -320,11 +437,11 @@ static uchar frame_end(uchar v) {
 
 // -O: a call to c, its frame goes below ours (see fneed)
 static void fneed_call(uchar c) {
-  uchar n;
+  word n;
 
   if (cur_func < nvector && c < cur_func) {
     n = fneed[c] + frame_end(c) - frame_base[c];
-    if (n > fneed[cur_func]) fneed[cur_func] = n;
+    if (n > fneed[cur_func]) fneed[cur_func] = (uchar)n;
   }
 }
 
@@ -353,7 +470,7 @@ void emitop(uchar op) {
 // pointer in the var, var itself unchanged).
 #define WRITES_VAR(op) ((op) && strchr("SZYCIJUMFs',ijHk", (op)))
 
-void emitop2(uchar op, uchar arg) {
+void emitop2(uchar op, slot_t arg) {
   // !optimize: short L for slots 0..31; optimize: always long (phase-1 "stupid")
   if (op == 'L' && arg < 32 && !optimize)
     emit(arg); // one byte short-code
@@ -366,8 +483,8 @@ void emitop2(uchar op, uchar arg) {
   if (op == 'S' || op == 'L' || op == 'U') {
 
     acc_set_slot(arg);
-    if (op == 'L') note_load((uchar)arg);
-    if (op == 'S') note_store((uchar)arg);
+    if (op == 'L') note_load(arg);
+    if (op == 'S') note_store(arg);
 
   } else if (strchr("+-*/%&|^IJ[]{}MF@", op))
 
@@ -392,7 +509,7 @@ uint16_t const_pool    [MAX_CONSTS];
 uchar    const_is_reloc[MAX_CONSTS]; // 1 = value is offset into data section
                                      // 2 = offset into bss (static arrays)
 uchar    nconst = 0;
-uchar    constidx = 255; // lowest const slot; 255 = none
+slot_t   constidx = CONST_NONE; // lowest const slot
 uchar    nreloc_const = 0; // how many reloc entries (for pack)
 
 // String / data pool (appended to blob at h.data)
@@ -409,22 +526,35 @@ word  blob_flags;     // the blob header's flags (ivm-blob.c BLOB_SAFE ...)
 // blob offset len + off, so a loader finds them as words >= len. One more
 // kind 2 const marks the end: the loader's bss size
 word  bss_len = 0;
-uchar bss_end_slot = 0;          // the end marker's const slot, 0 none
+slot_t bss_end_slot = 0;          // the end marker's const slot, 0 none
 
-// Type tags for captures / symbols (high byte of word results)
-// Low 8 bits of a capture = slot or IMM; high 8 = type char.
+// cap_t: a capture (parse.c \1..\9, a rule's result): a slot and
+// its type, the type char above the slot
+// - host: 32 bits, the type << 16 (a slot_t is a word)
+// - cc65: a word, the type << 8
+//
+// Type chars:
 //   'c' char   'w' word   'C' char*   'W' word*   'P' struct*
 //   (P: no pointer arithmetic, see c.bnf rule b)
 // Pointer is uppercase (bit 5 of the type char clear).
-#define TY_WORD   ((word)(('w') << 8))   // 0x7700
-#define TY_CHAR   ((word)(('c') << 8))   // 0x6300
-#define TY_WORD_PTR ((word)(('W') << 8)) // 0x5700
-#define TY_CHAR_PTR ((word)(('C') << 8)) // 0x4300
+#ifdef BIN_BYTES
+  typedef word cap_t;
+  #define CAP_SHIFT 8
+#else
+  typedef uint32_t cap_t;
+  #define CAP_SHIFT 16
+#endif
+#define TY_OF(c)    ((cap_t)(uchar)(c) << CAP_SHIFT)
+#define TY_WORD     TY_OF('w')
+#define TY_CHAR     TY_OF('c')
+#define TY_WORD_PTR TY_OF('W')
+#define TY_CHAR_PTR TY_OF('C')
 
-#define CAP_SLOT(w)   ((uchar)((w) & 0xff))
-#define CAP_TYPE(w)   ((word)((w) & 0xff00))
-#define CAP_IS_PTR(w) ((((w) >> 8) & 0x20) == 0)
-#define MAKE_CAP(slot, ty) ((word)(((word)(uchar)(slot)) | (word)(ty)))
+#define CAP_SLOT(w)   ((slot_t)(w))
+#define CAP_TYPE(w)   ((w) & ~(cap_t)(slot_t)~0)
+#define CAP_TCHAR(w)  ((uchar)((w) >> CAP_SHIFT))
+#define CAP_IS_PTR(w) ((CAP_TCHAR(w) & 0x20) == 0)
+#define MAKE_CAP(slot, ty) ((cap_t)(slot_t)(slot) | (cap_t)(ty))
 
 #ifndef __CC65__
 uchar slots_show;               // parse.x -s: slots_dump before gen_pack
@@ -433,22 +563,24 @@ void slots_dump(void);
 
 // the compile summary (parse.c): slots before the pack, the globals
 // (-O: gen_pack's count, else 0xff: not told apart)
-uchar sum_slots, sum_glob = 0xff;
+slot_t sum_slots;
+uchar sum_glob = 0xff;
 
-uchar add_const_raw(unsigned int v, uchar reloc) {
-  uchar i, addr;
+slot_t add_const_raw(unsigned int v, uchar reloc) {
+  uchar i;
+  slot_t addr;
 
   // dedup only non-reloc (integer) values
   if (!reloc) {
     for (i = 0; i < (uchar)nconst; i++)
       if (!const_is_reloc[i] && const_pool[i] == v)
-        return (uchar)(CONST_TOP - i);
+        return (slot_t)(CONST_TOP - i);
   }
 
   if (nconst >= MAX_CONSTS)
     IVM_GEN_FAIL("constant pool full");
   // collide with real low-slot high-water (next_slot)
-  if ((uchar)(CONST_TOP - nconst) < next_slot) {
+  if ((slot_t)(CONST_TOP - nconst) < next_slot) {
     #ifndef __CC65__
     fprintf(stderr, "%%slots %u + consts %u > %u\n",
             (unsigned)next_slot, (unsigned)nconst + 1, CONST_TOP + 1);
@@ -463,7 +595,7 @@ uchar add_const_raw(unsigned int v, uchar reloc) {
   if (reloc) nreloc_const++;
 
   // give mem index
-  addr = (uchar)(CONST_TOP - nconst);
+  addr = (slot_t)(CONST_TOP - nconst);
   nconst++;
   constidx = addr;
 
@@ -475,7 +607,7 @@ uchar add_const_raw(unsigned int v, uchar reloc) {
 // a slot (-O lays out every frame one after another before gen_pack:
 // a slot over a const's would be taken for it)
 void slot_check(void) {
-  if (next_slot > (uchar)(CONST_TOP + 1 - nconst)) {
+  if (next_slot > (slot_t)(CONST_TOP + 1 - nconst)) {
     #ifndef __CC65__
     fprintf(stderr, "%%slots %u + consts %u > %u\n",
             (unsigned)next_slot, (unsigned)nconst, CONST_TOP + 1);
@@ -485,7 +617,7 @@ void slot_check(void) {
   }
 }
 
-uchar add_const(unsigned int v) {
+slot_t add_const(unsigned int v) {
   return add_const_raw(v, 0);
 }
 
@@ -523,15 +655,15 @@ word data_string_start(void) {
 }
 
 // Register a relocatable const pointing at data offset off (string start).
-uchar add_string_reloc(word off) {
+slot_t add_string_reloc(word off) {
   return add_const_raw((unsigned int)off, 1);
 }
 
 // A static array of n bytes: its const slot (the address after loading).
 // 256 bytes or more: page aligned (the loader aligns the bss), else word
-uchar add_bss_array(word n) {
+slot_t add_bss_array(word n) {
   word off;
-  uchar k;
+  slot_t k;
 
   data_string_start();                       // no 0 offset (0 ends reloc)
   off = n >= 256 ? (word)((bss_len + 255) & ~255u) : (word)((bss_len + 1) & ~1u);
@@ -544,30 +676,30 @@ uchar add_bss_array(word n) {
   return k;
 }
 
-#define isconst(a) ((uchar)(a) >= constidx && (uchar)(a) <= CONST_TOP)
-#define const_val(a) (const_pool[CONST_TOP - (uchar)(a)])
+#define isconst(a) ((slot_t)(a) >= constidx && (slot_t)(a) <= CONST_TOP)
+#define const_val(a) (const_pool[CONST_TOP - (slot_t)(a)])
 
 // 0 and 1 are special as '0' '1' byte code can generate
-#define IMM0 ((uchar)0xfe)
-#define IMM1 ((uchar)0xff)
+#define IMM0 ((slot_t)(CONST_TOP + 1))     // (CONST_NONE: IMM1, no const)
+#define IMM1 ((slot_t)(CONST_TOP + 2))
 
-int is_lit(uchar a) {
+int is_lit(slot_t a) {
   return a == IMM0 || a == IMM1 || isconst(a);
 }
 
-unsigned int lit_val(uchar a) {
+unsigned int lit_val(slot_t a) {
   if (a == IMM0) return 0;
   if (a == IMM1) return (unsigned int)-1;
   return const_val(a);
 }
 
-uchar as_addr(uchar a) {
-  if (a == IMM0) return (uchar)add_const(0);
-  if (a == IMM1) return (uchar)add_const((unsigned int)-1);
+slot_t as_addr(slot_t a) {
+  if (a == IMM0) return add_const(0);
+  if (a == IMM1) return add_const((unsigned int)-1);
   return a;
 }
 
-uchar lit_addr(unsigned int v) {
+slot_t lit_addr(unsigned int v) {
   // Real const-pool entry for every value, including 0.
   // (IMM0/IMM1 remain available as optional one-byte encodings later.)
   if (v == (unsigned int)-1) return IMM1;
@@ -605,11 +737,11 @@ typedef enum { SYM_VAR, SYM_FUNC, SYM_STRUCT } SymbolType;
 // ~15 bytes + name; shrink later if needed (pack flags into vtype etc.)
 typedef struct {
   char *name;          // malloc'd
-  uchar address;       // VAR: slot   FUNC: vector index
+  slot_t address;      // VAR: slot   FUNC: vector index
 
   // FUNC layout helpers (also frame_base[vec] in the blob)
-  uchar ret_slot;
-  uchar ret_addr_slot; // FUNC: frame base
+  slot_t ret_slot;
+  slot_t ret_addr_slot; // FUNC: frame base
 
   // is_ptr: prefer TY_PTR in typed captures; kept here for sym_find/decl
   uchar is_ptr;        // 1 if pointer type (still one cell)
@@ -643,7 +775,7 @@ word func_top;
 uchar func_nest;       // how deep: 0 a top level function
 static word sym_cap;
 
-Symbol *sym_add(const char *name, SymbolType type, uchar address) {
+Symbol *sym_add(const char *name, SymbolType type, slot_t address) {
   Symbol *s;
   char *nm;
   word n;
@@ -668,8 +800,8 @@ Symbol *sym_add(const char *name, SymbolType type, uchar address) {
   s->name = nm;
   s->type = type;
   s->address = address;
-  s->ret_slot = 0xff;
-  s->ret_addr_slot = 0xff;
+  s->ret_slot = SLOT_NONE;
+  s->ret_addr_slot = SLOT_NONE;
   s->is_ptr = 0;
   s->is_const = 0;     // was never set: realloc() garbage made random "const"
   s->vtype = 'w';
@@ -723,7 +855,8 @@ word sym_func(uchar v) {
 // - the constants, from CONST_TOP down: a number (SAFE: n << 1), a
 //   string, a symbol (a Lisp atom, xxx01), an array (bss)
 void slots_dump(void) {
-  uchar v, w, b, e, k, done[MAX_VECTORS];
+  uchar v, w, k, done[MAX_VECTORS];
+  slot_t b, e;
   word i, n, at = 0;
   const char *name;
 
@@ -743,7 +876,7 @@ void slots_dump(void) {
       if (frame_base[v] > b && frame_base[v] < e) e = frame_base[v];
 #ifdef IVM_OPT
     while (e > b && IS_GLOB(e - 1)) e--;          // -O: globals after it
-    if (IS_PROXY(w)) e = (uchar)(b + 4 + MAX_PARAMS);
+    if (IS_PROXY(w)) e = (slot_t)(b + 4 + MAX_PARAMS);
 #endif
 
     if (b > at)
@@ -849,7 +982,8 @@ void scope_leave(void) {
 // declare function name: new frame (4 header cells) + vector.
 // Returns the vector, 0xff if name is already a function here.
 uchar func_begin(const char *name) {
-  uchar base, vec;
+  slot_t base;
+  uchar vec;
   Symbol *s;
 
   // a struct too. "": a lambda (l.bnf), any number of them
@@ -886,7 +1020,7 @@ uchar func_begin(const char *name) {
 
 // next parameter of function v (base+4+k). NULL if declared twice.
 Symbol *param_add(uchar v, const char *name) {
-  uchar slot = next_slot;
+  slot_t slot = next_slot;
   Symbol *s;
 
   if (sym_find(name, SYM_VAR, 1) != SYM_NONE) return NULL;
@@ -918,12 +1052,13 @@ void params_end(uchar v) {
 //
 //   n  how many slots in a row (a frame: its header and params)
 void slot_past_proxy(uchar n) {
-  uchar b, e, k, v;
+  slot_t b, e;
+  uchar k, v;
   for (k = 0; k < 2; k++) {
     v = k ? apply_vec : recurse_vec;
     if (v == 0xff) continue;
     b = frame_base[v];
-    e = (uchar)(b + 4 + MAX_PARAMS);
+    e = (slot_t)(b + 4 + MAX_PARAMS);
     if (next_slot < e && (word)next_slot + n > b) next_slot = e;
   }
 }
@@ -941,7 +1076,7 @@ void apply_ensure(void) {
   fexcl[apply_vec] = 1;     // never shared (gen_pack)
   func_live[apply_vec] = 1;
   vectors[apply_vec] = 0xFFFF;
-  next_slot = (uchar)(next_slot + 4 + MAX_PARAMS);
+  next_slot = (slot_t)(next_slot + 4 + MAX_PARAMS);
   slot_check();
   nvector++;
 }
@@ -962,14 +1097,14 @@ void recurse_ensure(void) {
   // never called: no code entry
   vectors[recurse_vec] = 0xFFFF;
 
-  next_slot = (uchar)(next_slot + 4 + MAX_PARAMS);
+  next_slot = (slot_t)(next_slot + 4 + MAX_PARAMS);
   slot_check();
   nvector++;
 }
 
 // slot for argument b of a call to v (the last argument stays in ACC)
 
-uchar arg_slot(uchar v, uchar b) {
+slot_t arg_slot(uchar v, uchar b) {
   if ((word)(b + 1) >= frame_nparams[v]) IVM_GEN_FAIL("too many arguments");
   return frame_base[v] + 4 + b;
 }
@@ -1036,10 +1171,10 @@ void emit_recurse_call(uchar vec, uchar staged) {
 //   value 1            Y dest
 //   same src as last   S dest          (C leaves the value in ACC)
 //   else               C dest src
-void gen_ginit(uchar dest, uchar src) {
-  uchar *p = ginit_code + ginit_len;
+void gen_ginit(slot_t dest, slot_t src) {
+  bcell *p = ginit_code + ginit_len;
 
-  if (ginit_len > sizeof(ginit_code) - 3) IVM_GEN_FAIL("too many global inits");
+  if (ginit_len > MAX_GINIT * 2 - 3) IVM_GEN_FAIL("too many global inits");
 
   // (not a string: its value is a data offset, relocated at load)
   if (isconst(src) && const_val(src) <= 1 &&
@@ -1063,8 +1198,11 @@ void gen_ginit(uchar dest, uchar src) {
 void gen_reset(void) {
   bin_ptr = 0;
   nconst = 0;
-  constidx = 255;
+  constidx = CONST_NONE;
   next_reg = 0;
+#ifdef SLOT_RANGES
+  next_glob = SLOT_GLOB;
+#endif
   sum_glob = 0xff;
   nreloc_const = 0;
   data_len = 0;
@@ -1075,7 +1213,7 @@ void gen_reset(void) {
   main_vec = 0xff;
   main_offset = 0;
   ginit_len = 0;
-  ginit_acc = 0xff;
+  ginit_acc = SLOT_NONE;
   cur_func = 0xff;
   recurse_vec = 0xff;
   memset(fexcl, 0, sizeof(fexcl));
@@ -1104,7 +1242,7 @@ void gen_func_entry(uchar v) {
     main_offset = (word)bin_ptr;
     if (bin_ptr + ginit_len >= MAX_BIN_LEN - 1)
       IVM_GEN_FAIL("bytecode buffer overflow");
-    memcpy(bin + bin_ptr, ginit_code, ginit_len);
+    memcpy(bin + bin_ptr, ginit_code, ginit_len * sizeof(bcell));
     bin_ptr += ginit_len;
   }
 
@@ -1180,9 +1318,9 @@ static int gen_acc_dead(word pc) {
   for (k = 0; k < 64 && pc < (word)bin_ptr; k++) {   // (B loops: give up)
     op = bin[pc];
     if (op < 32 || strchr("LCUIJijH09Q@r'l([aKA`tuvnFV$D", op)) return 1;
-    if (op == 'B' || op == '_') { pc = ivm_jump(bin + pc, pc); continue; }
+    if (op == 'B' || op == '_') { pc = bin_jump(bin + pc, pc); continue; }
     if (!strchr(" \x7fONWYZ#\"", op)) return 0;
-    if (!(n = ivm_oplen(bin + pc))) return 0;
+    if (!(n = bin_oplen(bin + pc))) return 0;
     pc += n;
   }
   return pc >= (word)bin_ptr;
@@ -1191,7 +1329,8 @@ static int gen_acc_dead(word pc) {
 static void gen_peephole(void) {
   word pc, n, t, nb = (word)((bin_ptr >> 3) + 1);
   word kv = 0, kpc = 0;     // ACC == kv, loaded by the op at kpc (kn bytes)
-  uchar *a, op, kn = 0, kc = 0, dead = 0, pop = 0;   // pop: previous op
+  bcell *a;
+  uchar op, kn = 0, kc = 0, dead = 0, pop = 0;   // pop: previous op
   uchar a0, a1, a2, a3, t1, t2;
 
   gen_tgt = (uchar *)calloc(nb, 2);
@@ -1201,9 +1340,9 @@ static void gen_peephole(void) {
   // jump targets
   for (pc = 0; pc < (word)bin_ptr; pc += n) {
     a = bin + pc;
-    n = ivm_oplen(a);
+    n = bin_oplen(a);
     if (!n) n = 1;
-    t = ivm_jump(a, pc);
+    t = bin_jump(a, pc);
     if (t < (word)bin_ptr) SETBIT(gen_tgt, t);
   }
   // function entries are called, not jumped to: targets too (an empty
@@ -1225,7 +1364,7 @@ static void gen_peephole(void) {
     }
 
     a = bin + pc;
-    n = ivm_oplen(a);
+    n = bin_oplen(a);
     if (!n) n = 1;
 
     a0 =  a[0];
@@ -1316,14 +1455,15 @@ static word gen_dels(word lo, word hi) {
 // remove the DELs, fix all jumps, vectors[] and main_offset
 static void gen_squeeze(void) {
   word pc, n, t, r;
-  uchar *a, i, k;
+  bcell *a;
+  uchar i, k;
 
   // jumps: rel -= DELs between the jump and its target
   for (pc = 0; pc < (word)bin_ptr; pc += n) {
     a = bin + pc;
-    n = ivm_oplen(a);
+    n = bin_oplen(a);
     if (!n) n = 1;
-    t = ivm_jump(a, pc);
+    t = bin_jump(a, pc);
     if (t == 0xffff) continue;
 
     if ((uchar)(*a - OP_ZJP) < 64) { *a -= gen_dels(pc + 1, t); continue; }
@@ -1362,7 +1502,7 @@ static void gen_drop_unused(void) {
   uchar sp = 0, v, c;
   word pc, n, starts[MAX_VECTORS], ends[MAX_VECTORS];
   word nb;
-  uchar *a;
+  bcell *a;
   uchar any = 0;
 
   if (!nvector) return;
@@ -1406,7 +1546,7 @@ static void gen_drop_unused(void) {
     v = stack[--sp];
     for (pc = starts[v]; pc < ends[v]; ) {
       a = bin + pc;
-      n = ivm_oplen(a);
+      n = bin_oplen(a);
       if (!n) n = 1;
       if (*a >= 0xC0 || (*a == 'R' && (a[1] & 0x80))) {
         c = (uchar)((*a == 'R' ? a[1] : *a) & 0x3f);
@@ -1475,7 +1615,8 @@ static void gen_drop_unused(void) {
 // e f. Nothing changes then: the dead ones keep their slots and stubs.
 static uchar gen_vec_compact(uchar doit) {
   uchar map[MAX_VECTORS];
-  uchar v, k, n = 0, *a;
+  uchar v, k, n = 0;
+  bcell *a;
   word pc, w, nb, t;
   word i;
   Symbol *s;
@@ -1495,7 +1636,7 @@ static uchar gen_vec_compact(uchar doit) {
     if (fn_taken[v]) return nvector;
   for (pc = 0; pc < (word)bin_ptr; pc += w) {
     a = bin + pc;
-    if (!(w = ivm_oplen(a))) return nvector;
+    if (!(w = bin_oplen(a))) return nvector;
     if (*a == 'e' || *a == 'f') return nvector;
     if (*a == 'x' && (a[1] == XY_CLOSURE || a[1] == XY_CLOCOPY)) return nvector;
     if (*a == 'y' && (a[1] == XY_APPLY || a[1] == XY_RCALL)) return nvector;
@@ -1509,7 +1650,7 @@ static uchar gen_vec_compact(uchar doit) {
   // the code's vector operands
   for (pc = 0; pc < (word)bin_ptr; pc += w) {
     a = bin + pc;
-    w = ivm_oplen(a);
+    w = bin_oplen(a);
     if (*a >= 0xC0)
       *a = (uchar)(0xC0 | map[*a & 0x3f]);
     else if (*a == 'R' && (a[1] & 0x80))
@@ -1527,8 +1668,8 @@ static uchar gen_vec_compact(uchar doit) {
   gen_del = gen_tgt + nb;
   for (pc = 0; pc < (word)bin_ptr; pc += w) {
     a = bin + pc;
-    w = ivm_oplen(a);
-    t = ivm_jump(a, pc);
+    w = bin_oplen(a);
+    t = bin_jump(a, pc);
     if (t < (word)bin_ptr) SETBIT(gen_tgt, t);
   }
   for (v = 0; v < nvector; v++)
@@ -1592,7 +1733,8 @@ static uchar gen_vec_compact(uchar doit) {
 // Only lisp code has d, so only it has D.
 static void gen_lisp_slot(void) {
   word pc, n, t, pp, nb = (word)((bin_ptr >> 3) + 1);
-  uchar *a, *p, pn = 0, ld, x;
+  bcell *a, *p;
+  uchar pn = 0, ld, x;
 
   gen_tgt = (uchar *)calloc(nb, 2);
   if (!gen_tgt) IVM_GEN_FAIL("out of memory (peephole)");
@@ -1601,8 +1743,8 @@ static void gen_lisp_slot(void) {
   // jump targets, as gen_peephole
   for (pc = 0; pc < (word)bin_ptr; pc += n) {
     a = bin + pc;
-    if (!(n = ivm_oplen(a))) n = 1;
-    t = ivm_jump(a, pc);
+    if (!(n = bin_oplen(a))) n = 1;
+    t = bin_jump(a, pc);
     if (t < (word)bin_ptr) SETBIT(gen_tgt, t);
   }
   for (n = 0; n < nvector; n++)
@@ -1613,7 +1755,7 @@ static void gen_lisp_slot(void) {
   // load of x (dropped) or S x (kept). Not after a jump target
   for (pc = 0, pp = 0xffff; pc < (word)bin_ptr; pp = pc, pn = (uchar)n, pc += n) {
     a = bin + pc;
-    if (!(n = ivm_oplen(a))) n = 1;
+    if (!(n = bin_oplen(a))) n = 1;
     if (pp == 0xffff || TGT(pc) || a[2] != 'S' || TGT(pc + 2)) continue;
 
     // the slot ACC holds: a load's, an S's (I J U: theirs too)
@@ -1649,7 +1791,7 @@ static void gen_lisp_slot(void) {
   // the patterns
   for (pc = 0; pc < (word)bin_ptr; pc += n) {
     a = bin + pc;
-    if (!(n = ivm_oplen(a))) n = 1;
+    if (!(n = bin_oplen(a))) n = 1;
 
     // xx d -> D xx
     if (a[0] < 32 && a[1] == 'd' && !TGT(pc + 1)) {
@@ -1740,14 +1882,15 @@ static word fix_map(word x) {
 
 static void gen_fixipc(void) {
   word pc, n, c, k, t, nt, nr, np, rel, r;
-  uchar *a, i, op;
+  bcell *a;
+  uchar i, op;
 
   // where: before the op that would make the run too long
   fix_n = 0;
   for (pc = c = 0; pc < (word)bin_ptr; pc += n) {
     a = bin + pc;
     op = *a;
-    n = ivm_oplen(a);
+    n = bin_oplen(a);
     if (!n) n = 1;
     k = op == '"' ? 1 : n;                 // re-base on its 1st byte
     if (c + k > FIX_RUN) {
@@ -1764,9 +1907,9 @@ static void gen_fixipc(void) {
   // jumps: the rel spans the inserted DELs too
   for (pc = 0; pc < (word)bin_ptr; pc += n) {
     a = bin + pc;
-    n = ivm_oplen(a);
+    n = bin_oplen(a);
     if (!n) n = 1;
-    t = ivm_jump(a, pc);
+    t = bin_jump(a, pc);
     if (t == 0xffff) continue;
 
     nt = fix_map(t);
@@ -1816,7 +1959,7 @@ static void gen_fixipc(void) {
 // Backtracking: an entry is used only if its bytes are still there.
 #ifndef IVM_NO_VN
 #define VN_N 16
-static struct { word h, at; uchar len, t; } vn_t[VN_N];
+static struct { word h, at; uchar len; slot_t t; } vn_t[VN_N];
 
 // Does the code have this op?
 // Walks op by op, so operands and strings don't count.
@@ -1825,7 +1968,7 @@ uchar gen_has_op(uchar op) {
 
   for (pc = 0; pc < (word)bin_ptr; pc += n) {
     if (bin[pc] == op) return 1;
-    if (!(n = ivm_oplen(bin + pc))) n = 1;
+    if (!(n = bin_oplen(bin + pc))) n = 1;
   }
   return 0;
 }
@@ -1849,7 +1992,7 @@ static word vn_chain(word from, word to) {
   uchar op;
   for (pc = from; pc < to; pc += n) {
     op = bin[pc];
-    n = ivm_oplen(bin + pc);
+    n = bin_oplen(bin + pc);
     if (!n) return 0xffff;
     if (op < 32 || strchr("L([@rl09a", op)) st = pc;
     else if (!(strchr("+-*/%&|^{}<=>?~", op))) st = 0xffff;
@@ -1857,12 +2000,12 @@ static word vn_chain(word from, word to) {
   return pc == to ? st : 0xffff;
 }
 // [at, at + len[ is a chain that reads slot v? memory?
-static int vn_reads(word at, uchar len, uchar v, uchar mem) {
+static int vn_reads(word at, uchar len, slot_t v, uchar mem) {
   word pc, n;
-  const uchar *q;
+  const bcell *q;
   int r = 0;
   for (pc = at; pc < at + len; pc += n) {
-    n = ivm_oplen(bin + pc);
+    n = bin_oplen(bin + pc);
     if (bin[pc] < 32) { if (bin[pc] == v) r = 1; continue; }
     if (mem && strchr("([@rla", bin[pc])) r = 1;
     IVM_EACH_SLOT(bin + pc, q, { if (*q == v) r = 1; });
@@ -1872,7 +2015,7 @@ static int vn_reads(word at, uchar len, uchar v, uchar mem) {
 // "S" just emitted at bin_ptr - 1, a new temp to follow. Same value in a
 // slot already? -> that slot (the chain dropped, L slot emitted), else 0
 // after recording the chain for temp t. from: the alternative's start.
-uchar vn_temp(word from, uchar t) {
+slot_t vn_temp(word from, slot_t t) {
   word s = (word)(bin_ptr - 1), st = vn_chain(from, s), h, e, pc, n, w;
   uchar len, k, ok, risky = 0;
   if (st == 0xffff || s - st < 2 || s - st > 32) return 0;
@@ -1883,18 +2026,18 @@ uchar vn_temp(word from, uchar t) {
   ok = vn_t[k].h == h && vn_t[k].len == len &&
        e + len + 2 <= st && e >= vn_label && vn_label <= st &&
        bin[e + len] == 'S' && bin[e + len + 1] == vn_t[k].t &&
-       !memcmp(bin + e, bin + st, len);
+       !memcmp(bin + e, bin + st, len * sizeof(bcell));
   // nothing between changes it
   for (pc = e + len + 2; ok && pc < st; pc += n) {
     uchar op = bin[pc];
-    n = ivm_oplen(bin + pc);
+    n = bin_oplen(bin + pc);
     if (!n || op >= 0xC0 || strchr("tuvnBkxyzXQ;qRT", op)) { ok = 0; break; }
     if (op < 32 || op >= 0x80) continue;
     w = WRITES_VAR(op) ? bin[pc + 1] : 0xffff;
-    if (w == vn_t[k].t || (w != 0xffff && vn_reads(e, len, (uchar)w, 0)))
+    if (w == vn_t[k].t || (w != 0xffff && vn_reads(e, len, (slot_t)w, 0)))
       ok = 0;
     if (strchr(")]!w,AmbVxy", op)) {
-      if (vn_alias || vn_reads(e, len, 0xff, 1))
+      if (vn_alias || vn_reads(e, len, SLOT_NONE, 1))
         ok = 0;               // (& of a variable: a slot may be the target)
       else
         risky = 1;            // (unless an &x comes later: vn_risk)
@@ -1926,9 +2069,10 @@ uchar vn_temp(word from, uchar t) {
 // Else -1: the code stays.
 #define FOLD_TMPS 8
 
-int gen_fold(word from, uchar tmp) {
+int gen_fold(word from, slot_t tmp) {
   word v[FOLD_TMPS], acc = 0, b, pc, start = from;
-  uchar set = 0, op, a, i;
+  uchar set = 0, op, i;
+  slot_t a;
   int k;
 
   // main's entry: the global inits went in first, not ours
@@ -1952,6 +2096,9 @@ int gen_fold(word from, uchar tmp) {
       if (op < 32) { a = op; op = 'L'; }
       else a = bin[++pc];
       i = (uchar)(a - tmp);
+#ifndef BIN_BYTES
+      if ((slot_t)(a - tmp) >= FOLD_TMPS) i = FOLD_TMPS;   // a word apart
+#endif
 
       // temp store
       if (op == 'S') {
@@ -1997,8 +2144,8 @@ int gen_fold(word from, uchar tmp) {
 
 #ifdef IVM_CSE
 // "load x; OP y; S t" at pc? -> its length, x op y t
-static uchar cse_seq(word pc, uchar *x, uchar *op, uchar *y, uchar *t) {
-  const uchar *a = bin + pc;
+static uchar cse_seq(word pc, slot_t *x, uchar *op, slot_t *y, slot_t *t) {
+  const bcell *a = bin + pc;
   uchar l;
   if (a[0] < 32) { *x = a[0]; l = 1; }
   else if (a[0] == 'L') { *x = a[1]; l = 2; }
@@ -2006,7 +2153,7 @@ static uchar cse_seq(word pc, uchar *x, uchar *op, uchar *y, uchar *t) {
   if (pc + l + 4 > (word)bin_ptr) return 0;
   if (!strchr("+-*/%&|^", a[l]) || a[l + 2] != 'S') return 0;
   if (TGT(pc + l) || TGT(pc + l + 2)) return 0;
-  *op = a[l]; *y = a[l + 1]; *t = a[l + 3];
+  *op = (uchar)a[l]; *y = a[l + 1]; *t = a[l + 3];
   if (*t == *x || *t == *y) return 0;
   return (uchar)(l + 4);
 }
@@ -2015,21 +2162,22 @@ static uchar cse_seq(word pc, uchar *x, uchar *op, uchar *y, uchar *t) {
 // the load is dead (vn_temp's "L t1" before "( a t1")
 static int gen_deadload(void) {
   word pc, n, t, nb = (word)((bin_ptr >> 3) + 1), m;
-  uchar *a, hit = 0, k;
+  bcell *a;
+  uchar hit = 0, k;
 
   gen_tgt = (uchar *)calloc(nb, 2);
   if (!gen_tgt) IVM_GEN_FAIL("out of memory (deadload)");
   gen_del = gen_tgt + nb;
   for (pc = 0; pc < (word)bin_ptr; pc += n) {
     a = bin + pc;
-    n = ivm_oplen(a);
+    n = bin_oplen(a);
     if (!n) n = 1;
-    t = ivm_jump(a, pc);
+    t = bin_jump(a, pc);
     if (t < (word)bin_ptr) SETBIT(gen_tgt, t);
   }
   for (pc = 0; pc < (word)bin_ptr; pc += n) {
     a = bin + pc;
-    n = ivm_oplen(a);
+    n = bin_oplen(a);
     if (!n) n = 1;
     if (!(a[0] < 32 || a[0] == 'L') || pc + n >= (word)bin_ptr) continue;
     m = pc + n;
@@ -2057,7 +2205,8 @@ static int gen_deadload(void) {
 // A plain ( p k stays: one op, L p : 6k would be two.
 static int gen_field(void) {
   word pc, n, t, nb = (word)((bin_ptr >> 3) + 1);
-  uchar *a, *q, cnt[256], hit = 0;
+  bcell *a, *q;
+  uchar cnt[SLOT_N], hit = 0;
 
   gen_tgt = (uchar *)calloc(nb, 2);
   if (!gen_tgt) IVM_GEN_FAIL("out of memory (field)");
@@ -2067,8 +2216,8 @@ static int gen_field(void) {
   memset(cnt, 0, sizeof(cnt));
   for (pc = 0; pc < (word)bin_ptr; pc += n) {
     a = bin + pc;
-    if (!(n = ivm_oplen(a))) n = 1;
-    t = ivm_jump(a, pc);
+    if (!(n = bin_oplen(a))) n = 1;
+    t = bin_jump(a, pc);
     if (t < (word)bin_ptr) SETBIT(gen_tgt, t);
     if (a[0] < 32) { if (cnt[a[0]] < 3) cnt[a[0]]++; continue; }
     IVM_EACH_SLOT(a, q, { if (cnt[*q] < 3) cnt[*q]++; });
@@ -2081,7 +2230,7 @@ static int gen_field(void) {
                     const_val(k) < 16)
   for (pc = 0; pc < (word)bin_ptr; pc += n) {
     a = bin + pc;
-    if (!(n = ivm_oplen(a))) n = 1;
+    if (!(n = bin_oplen(a))) n = 1;
 
     // S t ( t k -> (S t) : 6k
     if (a[0] == 'S' && a[2] == '(' && a[3] == a[1] && FIELD(a[4]) &&
@@ -2110,16 +2259,18 @@ static int gen_field(void) {
 
 static int gen_swap(void) {
   word pc, n, t, nb = (word)((bin_ptr >> 3) + 1), q;
-  uchar *a, x, op, y, k = 0, m, ti, l, hit = 0, base, i;   // k: oscar64 warns
+  bcell *a;
+  slot_t x, y, k = 0, ti, base, i;   // k: oscar64 warns
+  uchar op, m, l, hit = 0;
 
   gen_tgt = (uchar *)calloc(nb, 2);
   if (!gen_tgt) IVM_GEN_FAIL("out of memory (swap)");
   gen_del = gen_tgt + nb;
   for (pc = 0; pc < (word)bin_ptr; pc += n) {
     a = bin + pc;
-    n = ivm_oplen(a);
+    n = bin_oplen(a);
     if (!n) n = 1;
-    t = ivm_jump(a, pc);
+    t = bin_jump(a, pc);
     if (t < (word)bin_ptr) SETBIT(gen_tgt, t);
   }
   // - 0xffff: the tail proxy (recurse_vec), no code to mark
@@ -2129,7 +2280,7 @@ static int gen_swap(void) {
 
   for (pc = 0; pc < (word)bin_ptr; pc += n) {
     a = bin + pc;
-    n = ivm_oplen(a);
+    n = bin_oplen(a);
     if (!n) n = 1;
     if (a[0] != '(' || pc + 5 > (word)bin_ptr || a[3] != 'S') continue;
     base = a[1]; i = a[2]; ti = a[4];
@@ -2156,7 +2307,7 @@ static int gen_swap(void) {
       for (z = pc + 1; z < e && !TGT(z); z++) ;
       if (z < e) continue;
       // rewrite: middle part first, then A a i k, S t, the rest DEL
-      memmove(bin + pc, bin + pc + 5, m);
+      memmove(bin + pc, bin + pc + 5, m * sizeof(bcell));
       z = pc + m;
       bin[z] = 'A'; bin[z + 1] = base; bin[z + 2] = i; bin[z + 3] = k;
       bin[z + 4] = 'S'; bin[z + 5] = ti;
@@ -2195,7 +2346,8 @@ static void reach_add(uchar v, uchar c) {
 // functions.
 static void gen_reach(void) {
   word pc, n, e, starts[MAX_VECTORS];
-  uchar v, c, k, x, *a, more;
+  uchar v, c, k, x, more;
+  bcell *a;
 
   memset(reach, 0, sizeof(reach));
   for (v = 0; v < nvector; v++)
@@ -2208,7 +2360,7 @@ static void gen_reach(void) {
       if (starts[c] > starts[v] && starts[c] < e) e = starts[c];
     for (pc = starts[v]; pc < e; pc += n) {
       a = bin + pc;
-      if (!(n = ivm_oplen(a))) n = 1;
+      if (!(n = bin_oplen(a))) n = 1;
       if (*a >= 0xC0 || (*a == 'R' && (a[1] & 0x80))) {
         c = (uchar)((*a == 'R' ? a[1] : *a) & 0x3f);
         if (c < nvector) reach_add(v, c);
@@ -2288,7 +2440,7 @@ static void frame_local_bits(uchar *m, uchar v) {
   word i;
   Symbol *y;
 
-  memset(m, 0, 32);
+  memset(m, 0, SLOT_N / 8);
   for (i = 0; i < nsym + nsym_dead; i++) {
     y = i < nsym ? &syms[i] : &sym_dead[i - nsym];
     if (y->type == SYM_VAR && y->func != 0xff && !y->nelem &&
@@ -2300,7 +2452,8 @@ static void frame_local_bits(uchar *m, uchar v) {
 #define FBIT(m, s) ((m)[(s) >> 3] & (1 << ((s) & 7)))
 
 static void frame_slots_note(void) {
-  uchar v, b, e, hdr, any[32], own[32];
+  uchar v, hdr, any[SLOT_N / 8], own[SLOT_N / 8];
+  slot_t b, e;
   word s;
 
   frame_local_bits(any, 0xff);
@@ -2319,7 +2472,7 @@ static void frame_slots_note(void) {
     }
 
     // its own locals, in its cells or not
-    for (s = 0; s < 256; s++)
+    for (s = 0; s < SLOT_N; s++)
       if (FBIT(own, s)) {
         frame_locals[v]++;
         if (s < b || s >= e || IS_GLOB(s)) frame_lout[v]++;
@@ -2348,17 +2501,19 @@ static void frame_slots_note(void) {
 // pack_band: frame (or proxy) v its own exclusive band from top, at the
 // same offsets (an R save copies the span): the new top. A proxy in a
 // frame (inner): mapped with it, nothing here
-static uchar pack_band(uchar *map, uchar v, uchar top, uchar inner) {
-  uchar s, b = frame_base[v], e = frame_end(v);
+static word pack_band(slot_t *map, uchar v, word top, uchar inner) {
+  slot_t s, b = frame_base[v], e = frame_end(v);
 
   if (IS_PROXY(v) && (inner & PROXY_BIT(v))) return top;
   for (s = b; s < e; s++)
-    if (!IS_GLOB(s)) map[s] = (uchar)(top + s - b);
-  return (uchar)(top + e - b);
+    if (!IS_GLOB(s)) map[s] = (slot_t)(top + s - b);
+  return (word)(top + e - b);
 }
 
-static uchar gen_pack(uchar *map) {
-  uchar s, v, f0, b, e, top, k, p, w;
+static word gen_pack(slot_t *map) {
+  slot_t s, b, e;
+  word f0, top;
+  uchar v, k, p, w;
   uchar placed = 0;     // bit k: proxy k placed (after its frame)
   uchar inner = 0;      // bit k: proxy k (tail, apply) is in a frame's cells
 
@@ -2385,7 +2540,7 @@ static uchar gen_pack(uchar *map) {
   for (s = 0; s < next_slot; s++)
     if (IS_GLOB(s) && !IS_REG(s)) map[s] = f0++;
   top = f0;
-  sum_glob = f0;
+  sum_glob = (uchar)f0;
 
   // frame of v starts fneed[v] cells above f0 (dead functions: no cells)
   for (v = 0; v < nvector; v++) {
@@ -2410,7 +2565,11 @@ static uchar gen_pack(uchar *map) {
 
   // temps allocated before the first frame: own cells on top
   e = nvector ? frame_base[0] : next_slot;
+#ifdef SLOT_RANGES
+  for (s = SLOT_FRAME; s < e; s++)
+#else
   for (s = 0; s < e; s++)
+#endif
     if (!IS_GLOB(s) && !in_proxy(s)) map[s] = top++;
 
   // tail proxy, straddled frames (fexcl): private cells, each its own
@@ -2444,7 +2603,7 @@ static uchar gen_pack(uchar *map) {
 #endif // IVM_OPT
 
 // after remap: frame bases and symbols follow map[] (also const aliases)
-static void gen_map_syms(uchar *map) {
+static void gen_map_syms(slot_t *map) {
   word i;
   Symbol *s;
 
@@ -2463,8 +2622,8 @@ static void gen_map_syms(uchar *map) {
       continue;
     }
     // FUNC: address is the vector
-    s->ret_slot = map[s->ret_slot];
-    s->ret_addr_slot = map[s->ret_addr_slot];
+    if (s->ret_slot < SLOT_N) s->ret_slot = map[s->ret_slot];
+    if (s->ret_addr_slot < SLOT_N) s->ret_addr_slot = map[s->ret_addr_slot];
   }
 }
 
@@ -2542,30 +2701,32 @@ uchar *build_blob(int *out_len) {
   // Map old slot -> new slot; rewrite only real slot *operands* in bin[]
   // (not a blind scan — that could hit opcodes / G-rel / string bytes).
   {
-    uchar *map; // old_slot -> new_slot
-    uchar nn = 0, n0 = nconst, os;
-    uchar used[32];   // const slots the code reads: a plain number nobody
-                      // reads (an unused #define, __MC65__) is left out
+    slot_t *map; // old_slot -> new_slot
+    uchar nn = 0, n0 = nconst;
+    slot_t os;
+    uchar used[SLOT_N / 8];   // const slots the code reads: a plain number
+                              // nobody reads (an unused #define, __MC65__)
+                              // is left out
     int k;
     word pc, w;
     uchar op;
 
-    map = (uchar *)malloc(256);
+    map = (slot_t *)malloc(SLOT_N * sizeof(slot_t));
     if (!map)
       IVM_GEN_FAIL("out of memory (const pack)");
-    for (i = 0; i < 256; i++) map[i] = (uchar)i;
+    for (i = 0; i < SLOT_N; i++) map[i] = (slot_t)i;
 
     // used: the slot operands (short loads: vars only)
     memset(used, 0, sizeof(used));
     for (pc = 0; pc < (word)bin_ptr; pc += w) {
-      uchar *a = bin + pc, *q;
+      bcell *a = bin + pc, *q;
 
-      if (!(w = ivm_oplen(a))) break;           // (the remap below fails)
+      if (!(w = bin_oplen(a))) break;           // (the remap below fails)
       if (*a < 32) continue;
       IVM_EACH_SLOT(a, q, used[*q >> 3] |= (uchar)(1 << (*q & 7)));
     }
     #define CONST_USED(i) \
-      (used[(uchar)(CONST_TOP - (i)) >> 3] & (1 << ((CONST_TOP - (i)) & 7)))
+      (used[(slot_t)(CONST_TOP - (i)) >> 3] & (1 << ((CONST_TOP - (i)) & 7)))
 
     // count packed length first (strings + zero + other used ints)
     for (i = 0; i < (int)n0; i++)
@@ -2577,11 +2738,11 @@ uchar *build_blob(int *out_len) {
     // the tail proxy's cells: a failed alt may have rolled next_slot
     // back below its end (see slot_past_proxy)
     if (recurse_vec != 0xff &&
-        next_slot < (uchar)(frame_base[recurse_vec] + 4 + MAX_PARAMS))
-      next_slot = (uchar)(frame_base[recurse_vec] + 4 + MAX_PARAMS);
+        next_slot < (slot_t)(frame_base[recurse_vec] + 4 + MAX_PARAMS))
+      next_slot = (slot_t)(frame_base[recurse_vec] + 4 + MAX_PARAMS);
     if (apply_vec != 0xff &&
-        next_slot < (uchar)(frame_base[apply_vec] + 4 + MAX_PARAMS))
-      next_slot = (uchar)(frame_base[apply_vec] + 4 + MAX_PARAMS);
+        next_slot < (slot_t)(frame_base[apply_vec] + 4 + MAX_PARAMS))
+      next_slot = (slot_t)(frame_base[apply_vec] + 4 + MAX_PARAMS);
 
 #ifndef __CC65__
     if (slots_show) slots_dump();
@@ -2594,11 +2755,16 @@ uchar *build_blob(int *out_len) {
       next_slot += 4;
     }
     sum_slots = next_slot;
+#ifdef SLOT_RANGES
+    if (optimize)                       // the ranges' slots, no gaps
+      sum_slots = (slot_t)(next_reg + next_glob - SLOT_GLOB +
+                           next_slot - SLOT_FRAME);
+#endif
 
     // vars: -O closes the gaps (gen_pack), consts right after (no gap)
     TIMING("setup", tclk);
 #ifdef IVM_OPT
-    constidx = optimize ? gen_pack(map) : next_slot;
+    constidx = optimize ? (slot_t)gen_pack(map) : next_slot;
   #ifdef SYMS
     frame_slots_note();                 // after gen_pack: its fexcl
   #endif
@@ -2606,7 +2772,7 @@ uchar *build_blob(int *out_len) {
     constidx = next_slot;
 #endif
     TIMING("pack", tclk);
-    if (constidx + nn > CONST_TOP + 1) IVM_GEN_FAIL("constants collided with frames");
+    if (constidx + nn > IMG_CONST_TOP + 1) IVM_GEN_FAIL("constants collided with frames");
     main_fp = map[main_fp];
     k = 0;
     // fill map and write words straight into the blob (no new_pool copy)
@@ -2615,8 +2781,8 @@ uchar *build_blob(int *out_len) {
     // 1) reloc strings (read only const_pool[]; write LE words into blob)
     for (i = 0; i < (int)n0; i++) {
       if (!const_is_reloc[i]) continue;
-      os = (uchar)(CONST_TOP - i);
-      map[os] = (uchar)(constidx + k);
+      os = (slot_t)(CONST_TOP - i);
+      map[os] = (slot_t)(constidx + k);
       v = const_pool[i];
       if (const_is_reloc[i] == 2) v = (word)(data_len + v);   // bss: past data
       p[0] = (uchar)v;
@@ -2627,7 +2793,7 @@ uchar *build_blob(int *out_len) {
     // 2) zero — reloc walk end + real 0 constant
     for (i = 0; i < (int)n0; i++) {
       if (!const_is_reloc[i] && const_pool[i] == 0) {
-        map[(uchar)(CONST_TOP - i)] = (uchar)(constidx + k);
+        map[(slot_t)(CONST_TOP - i)] = (slot_t)(constidx + k);
         break;
       }
     }
@@ -2638,8 +2804,8 @@ uchar *build_blob(int *out_len) {
     // 3) other integer consts (read by the code)
     for (i = 0; i < (int)n0; i++) {
       if (const_is_reloc[i] || const_pool[i] == 0 || !CONST_USED(i)) continue;
-      os = (uchar)(CONST_TOP - i);
-      map[os] = (uchar)(constidx + k);
+      os = (slot_t)(CONST_TOP - i);
+      map[os] = (slot_t)(constidx + k);
       v = const_pool[i];
       p[0] = (uchar)v;
       p[1] = (uchar)(v >> 8);
@@ -2664,10 +2830,10 @@ uchar *build_blob(int *out_len) {
   
     // Remap slot operands only (walk opcodes; skip string bodies / rel bytes)
     for (pc = 0; pc < (word)bin_ptr; pc += w) {
-      uchar *a = bin + pc, *q;
+      bcell *a = bin + pc, *q;
 
       op = *a;
-      w = ivm_oplen(a);
+      w = bin_oplen(a);
       if (!w) {
         printf("ivm-gen:FAIL: unknown opcode: %02x '%c'",
           op, isprint(op)?op:' ');
@@ -2677,7 +2843,7 @@ uchar *build_blob(int *out_len) {
       // a b ll ii (striped): the hi plane is const ll + 1 (created right
       // after ll: the reloc consts keep their order). Host builds check it
 #ifndef __CC65__
-      if ((op == 'a' || op == 'b') && map[a[1] - 1] != (uchar)(map[a[1]] + 1))
+      if ((op == 'a' || op == 'b') && map[a[1] - 1] != (slot_t)(map[a[1]] + 1))
         IVM_GEN_FAIL("striped: hi plane const not next to lo");
 #endif
 
@@ -2728,8 +2894,17 @@ uchar *build_blob(int *out_len) {
       entry_vec = 0;
   }
   
+  // the frame bases: a byte each (host: after the pack, slots < 256)
+#ifdef BIN_BYTES
   h.fp   = gen_memadd(body, &p, frame_base, (word)nv);
-  h.code = gen_memadd(body, &p, bin, (word)bin_ptr);
+#else
+  h.fp   = gen_memadd(body, &p, 0, (word)nv);
+  for (i = 0; i < (int)nv; i++) body[h.fp + i] = (uchar)frame_base[i];
+#endif
+  h.code = gen_memadd(body, &p, bin_bytes((word)bin_ptr), (word)bin_ptr);
+#ifndef BIN_BYTES
+  if (bin_big) IVM_GEN_FAIL("a slot > 255 after the pack");
+#endif
 
   // _start: call entry_vec, then q (X returns here — no FP_MAIN test)
   tramp[0] = (uchar)(0xC0 | (entry_vec & 0x3f));

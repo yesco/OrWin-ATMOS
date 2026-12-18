@@ -1,14 +1,13 @@
-// test-fun-many-slots.c - 32 leaf functions, 4 params each: too many slots
+// test-fun-many-slots.c - 32 leaf functions, 4 params each: many slots
 //
-// KNOWN BUG (to fix): ./mc fails, "out of slots". Slot numbers are a
-// uchar in parse.c: every function's params and locals get their own
-// slot while compiling, before layout overlaps the frames of functions
-// that are never live at the same time (the call tree). 32 leaves x 4
-// params + 8 middles + main run past the slot limit, though the frames
-// would fit once overlapped.
+// Every function's params and locals get their own slot while
+// compiling, before gen_pack overlaps the frames of functions that are
+// never live at the same time (the call tree). 32 leaves x 4 params + 8
+// middles + main: 331 slots before the pack, far fewer after.
 //
-// The fix: slots as a word inside parse.c (the type byte moves out of
-// the slot number), the final image still at most 255 - 16 slots.
+// -O on the host: slots are words while compiling (ivm-gen.c
+// SLOT_RANGES), packed to bytes in the image. -O0 doesn't pack: it
+// can't compile this (out of slots), as before.
 //
 // The call tree: main -> top -> m0..m7, each m calls 4 leaves l00..l31.
 // Each leaf mixes its 4 args with + - ^ and its own number, so a wrong
@@ -174,9 +173,9 @@ int top(int x) {
 int main(void) {
   int r;
 
-  putz("m0..m7:\t1016 23 49 241 869 465 621 57\n\t\t");
+  putz("m0..m7:\t1016 23 49 241 869 465 621 57\n\t");
   r = top(5);
-  putz("top:\t3346\n\t\t");
+  putz("top:\t3346\n\t");
   putnl(r);
   return 0;
 }

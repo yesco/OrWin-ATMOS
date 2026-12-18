@@ -7,7 +7,8 @@
 // size of frame v: distance to the next higher frame base, else the size
 // noted at alloc time (frame_sz), at least the 4 header cells
 static uchar frame_size(uchar v) {
-  uchar j, ob, sz = 0, fb = frame_base[v];
+  uchar j, sz = 0;
+  slot_t ob, fb = frame_base[v];
 
   for (j = 0; j < nvector; j++) {
     ob = frame_base[j];
@@ -124,7 +125,8 @@ static void sym_open(const char *path) {
 
 static void sym_write_all(void) {
   word i, j, pc, t;
-  uchar v, fb, sz, op;
+  uchar v, sz, op;
+  slot_t fb;
   char tbuf[12];
   Symbol *s;
   // reuse the static note_* arrays: 512 bytes less on the cc65 C stack
@@ -145,8 +147,8 @@ static void sym_write_all(void) {
   for (pc = 0; pc < (word)bin_ptr; ) {
 
     op = bin[pc];
-    j = ivm_oplen(bin + pc);
-    t = ivm_jump(bin + pc, pc);
+    j = bin_oplen(bin + pc);
+    t = bin_jump(bin + pc, pc);
     if (t != 0xffff) sym_jump(pc, t);
     pc += j ? j : 1;
 
@@ -191,7 +193,7 @@ static void sym_write_all(void) {
     // local): the frame is [frame_base[v], +frame_size(v)). Prints Vnn.
     for (v = 0; v < nvector; v++) {
       fb = frame_base[v];
-      if (s->address >= fb && s->address < (uchar)(fb + frame_size(v))) {
+      if (s->address >= fb && s->address < (slot_t)(fb + frame_size(v))) {
         fprintf(sym_fp, "  V%02x", v);
         break;
       }
@@ -208,7 +210,7 @@ static void sym_write_all(void) {
   for (i = 0; i < nsym; i++) {
     s = &syms[i];
     if (s->type != SYM_FUNC) continue;
-    v = s->address;
+    v = (uchar)s->address;                     // a FUNC's: its vector
     if (v >= nvector) continue;                // dropped (gen_vec_compact)
     fb = frame_base[v];
     sz = frame_size(v);
