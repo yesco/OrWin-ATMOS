@@ -420,6 +420,10 @@ static void *xrealloc(void *p, word n) {
 #define IVM_GEN_FAIL(msg) FAIL(msg)
 
 // ------------------------------------------------------------
+// TIMING("name", clk) laps, HOST only: see timing.c (-t, or env TIMING)
+#include "timing.c"
+
+// ------------------------------------------------------------
 #include "ivm-gen.c"
 
 
@@ -4459,6 +4463,7 @@ int main(int argc, char **argv) {
   
   verbose = 0;
   ignore_case = 1;
+  TIMING_INIT();        // the first lap starts here
 #ifdef IVM_OPT
   optimize = 0;
 #endif
@@ -4483,6 +4488,10 @@ int main(int argc, char **argv) {
         case 's': slots_show = 1;  continue;  // the slots, the consts
       #endif
       case 'i': ignore_case = 1; continue; // LOL
+      #ifdef HOST
+        case 't':                             // CPU us per stage (TIMING)
+        case 'T': timing_on = 1;   continue;  //   -T as ivm.c's (-t: its target)
+      #endif
       #ifdef BNF_TEXT
         case 'B': bnf_out = 1;     continue;  // write c.bnf.bin, that's all
       #endif
@@ -4490,7 +4499,7 @@ int main(int argc, char **argv) {
         case 'c': compile_only = 1; continue;  // just the .ivm, don't run it
         case 'q': quiet = 1;        continue;  // no --- lines: the output only
       #endif
-      default: ;// TODO: give error
+      default: ;                             // unknown: below
       }
 
     #ifdef BNF_TEXT
@@ -4500,6 +4509,12 @@ int main(int argc, char **argv) {
         continue;
       }
     #endif
+
+    // an unknown option: an error, never taken for a file
+    if (arg[0] == '-' && arg[1]) {
+      eprintf("%s: unknown option %s\n", argv[0], arg);
+      return 1;
+    }
 
     // Fill in args in order (default)
          if (!bnf)                   bnf = arg;
@@ -4511,6 +4526,9 @@ int main(int argc, char **argv) {
   #endif
   if (!bnf || !srcpath) {
     eprintf("usage: %s [-v ...] [-O] [-S] [-i] [-c] [-q] [-DNAME] c.bnf src.c\n", argv[0]);
+    #ifdef HOST
+      eprintf("       -t -T: CPU us per stage, and the compile total (or env TIMING)\n");
+    #endif
     #ifdef BNF_TEXT
       eprintf("       %s -B c.bnf    (writes c.bnf.bin)\n", argv[0]);
     #endif
@@ -4550,8 +4568,10 @@ int main(int argc, char **argv) {
 
   // setup: the grammar once, then the compile (again: vn_again)
   load_bnf(bnf);
+  TIMING_SKIP("grammar", tclk);
 again:
   init(srcpath);
+  TIMING_SKIP("init", tclk);
 
   #ifdef VERBOSE
     // TODO: move to extra module
@@ -4578,6 +4598,7 @@ again:
   // run until done
   while (run())
     ;
+  TIMING("parse", tclk);
 
   // TODO: just to be sure? lol
   // A: not needed for C: main's X returns into the _start trampoline's q.
@@ -4636,6 +4657,7 @@ again:
 #endif
 
   reg_last();
+  TIMING("finish", tclk);
   if (!QUIET) eprintf("--- ACCEPT ---\n");
 
 #ifdef VERBOSE
@@ -4653,6 +4675,7 @@ again:
   }
   if (bin_ptr & 15) eputc('\n');
 #endif
+  TIMING_SKIP("print", tclk);
 
   {
     word before = bin_ptr;
@@ -4660,6 +4683,7 @@ again:
     blen = 0;
     // frame_base[] (set by \f) goes into the blob's fp table
     blob = build_blob(&blen);
+    TIMING("blob", tclk);
 
     #ifdef VERBOSE
       // build_blob squeezed / remapped bin[] in place: what is saved
@@ -4691,6 +4715,7 @@ again:
         fwrite(blob, 1, (size_t)blen, of);
 
         fclose(of);
+        TIMING_SKIP("save", tclk);
 
         if (!QUIET) eprintf("--- SAVED %s (%d bytes) ---\n", out, blen);
         #ifndef __CC65__
@@ -4722,6 +4747,7 @@ again:
 
         // Nevm installs consts (reversed pool) + host soft_heap from data
         proc = Nevm(blob);
+        TIMING_SKIP("load", tclk);
         if (proc) {
 
           if (!QUIET) eprintf("--- RUN ---\n");
@@ -4729,6 +4755,9 @@ again:
             ivm_nops = 0;                 // not the compile time runs
           #endif
           ret = run_ivm(proc);
+          #ifdef GC_VERBOSE
+            gc_summary();                 // the GC's share of the run
+          #endif
           if (!QUIET) {
             #ifdef IVM_OPS
               eprintf("--- END acc=%u ops=%lu ---\n", ret, ivm_nops);
@@ -4736,6 +4765,7 @@ again:
               eprintf("--- END acc=%u ---\n", ret);
             #endif
           }
+          TIMING_SKIP("run", tclk);
           free(proc);
 
         }
@@ -4746,6 +4776,7 @@ again:
     }
   }
 
+  TIMING_TOTAL();
   shutdown();
 
   return 0;

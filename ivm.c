@@ -700,6 +700,9 @@ static word ivm_lib(uchar *m, uchar id, word a0, word a1, word a2) {
   #include "ivm-lisp-safe.c"
 #endif
 
+// TIMING laps (HOST): the JIT's stages, see timing.c
+#include "timing.c"
+
 #ifdef JIT
   #include "ivm-jit.c"
   #ifndef HOSTSIM
@@ -731,7 +734,9 @@ static word ivm_lib(uchar *m, uchar id, word a0, word a1, word a2) {
   extern word  ivmlib_dst;
   extern uchar ivmlib_bssp, ivmlib_bssr;   // bss: pages, rest
   extern word  ivmlib_entry, ivmlib_heap, ivmlib_heapend, ivmlib_zpsrc;
-  extern uchar ivmlib_consy;          // _opcons's next byte (0: no page yet)
+  extern uchar ivmlib_gcpages[];      // _opcons's pages: 0 for a new heap
+  extern word  ivmlib_gcr1, ivmlib_gcr1n, ivmlib_gcr2, ivmlib_gcr2n;
+  extern word  ivmlib_gctop;          // the GC's roots (jit_gcroots)
   extern uchar ivmlib_zpdst, ivmlib_zplen, ivmlib_spzp;
   extern uchar ivmlib_zpclen, ivmlib_zpcn, ivmlib_zpcdst;
   extern uchar ivmlib_zplo;           // -z mem[] from here up: the lib's zp below
@@ -996,8 +1001,7 @@ static ivmvar region_owner[256];
 
 #ifdef GC_ON
 
-// a SAFE image: a collection first (gc_cons); still none, or the GC
-// off: the stop (ivm_nomem)
+// a collection first (gc_cons); still none: the stop (ivm_nomem)
 ivmvar ivm_cons(ivmvar a, ivmvar d) {
   ivmvar c = gc_cons(a, d);
 
@@ -1745,14 +1749,18 @@ static void gc_roots(void) {
   ivm_rframe *rf;
   word a, i, n, p;
 
+  // gc_nwork: the words looked at, a block's at once (the R records'
+  // are most of a deep recursion's collection)
   for (a = SOFT_BASE; (word)(a + 1) < gc_static_hi; a++) mark_word(gw(a));
   mark_word(zp.acc);
+  gc_nwork += (word)(gc_static_hi - SOFT_BASE) + 1u + 256u;
 
   for (rf = recurse_stack; rf; rf = rf->prev) {
     n = (word)(rf->size + (rf->cfrom ? rf->dest + rf->size - rf->cfrom : 0) +
                (rf->nn > 1 ? rf->nn - 1 : 0));
     for (i = 0; i < n; i++) mark_word(rf->data[i]);
     mark_word(rf->owner);
+    gc_nwork += n + 1u;
   }
   for (i = 0; i < 256; i++) mark_word(region_owner[i]);
 
@@ -3627,6 +3635,27 @@ static uchar jit_lib_more(void) {
   return 1;
 }
 
+// IVMLIB_GCPAGES: the bytes of ivm-lib.asm's _ivmlib_gcpages, cleared
+// for a new heap: 35 =
+// - 3: gcfirst gclast gccur (page numbers)
+// - 32: gcpmap, a bit a page (256 pages): a cons page
+// ivm-lib.asm checks it (.assert): change both
+#define IVMLIB_GCPAGES 35
+
+// jit_gcroots: the lib's GC (ivm-lib.asm gcroots), a new heap: no pages
+// yet, the roots it scans besides the zero page and the stack.
+//   mem, memn    mem[] (-z: in the zero page, 0)
+//   data, datan  the image's data: the atoms
+//   top          malloc's first top: its blocks, the static arrays below
+static void jit_gcroots(word mem, word memn, word data, word datan, word top) {
+  memset(ivmlib_gcpages, 0, IVMLIB_GCPAGES);
+  ivmlib_gcr1 = mem;
+  ivmlib_gcr1n = memn;
+  ivmlib_gcr2 = data;
+  ivmlib_gcr2n = datan;
+  ivmlib_gctop = top;
+}
+
 // Decide mem_base / out_org (and const view) before ivm_jit(). 0 = error.
 static int jit_layout(Process *proc, uchar *base, word *mem_base, word *out_org) {
   BlobHeader *bh = &proc->h.hdr;
@@ -3709,7 +3738,9 @@ static int jit_layout(Process *proc, uchar *base, word *mem_base, word *out_org)
     if (n > 512) n -= 256;   // leave some for printf & co
     ivmlib_heap = (word)(unsigned)malloc(n);
     ivmlib_heapend = ivmlib_heap ? (word)((ivmlib_heap + n) & ~1) : 0;
-    ivmlib_consy = 0;           // a new heap: cons takes a new page
+    jit_gcroots(jit_force_zp ? 0 : (word)(unsigned)proc->h.mem,
+      jit_force_zp ? 0 : jit_membytes, (word)(unsigned)jit_data,
+      jit_datalen, ivmlib_heapend);   // static arrays (calloc'd): no roots
     // malloc bumps even blocks down from the end, pagealloc whole
     // pages up from here
     ivmlib_heap = (word)((ivmlib_heap + 0xFF) & ~0xFF);
@@ -3804,7 +3835,8 @@ static int jit_save(uchar *out, word size, word org) {
   ivmlib_entry   = org;
   ivmlib_heap    = (word)((end + 0xFF) & ~0xFF);   // page: no (zp),Y crossing
   ivmlib_heapend = jit_heapend;
-  ivmlib_consy = 0;
+  jit_gcroots(jit_force_zp ? 0 : jit_imgmem, jit_force_zp ? 0 : jit_membytes,
+    jit_imgdata, jit_datalen, jit_tg->heapend);
   if (ivmlib_heap >= ivmlib_heapend)
     printf("%%JIT: warning: no heap left ($%04X >= $%04X)\n",
       ivmlib_heap, ivmlib_heapend);
@@ -3873,7 +3905,8 @@ static void jit_load(uchar *out, word size, word org) {
   ivmlib_entry   = org;
   ivmlib_heap    = (word)((end + 0xFF) & ~0xFF);   // page: no (zp),Y crossing
   ivmlib_heapend = jit_heapend;
-  ivmlib_consy = 0;
+  jit_gcroots(jit_force_zp ? 0 : jit_imgmem, jit_force_zp ? 0 : jit_membytes,
+    jit_imgdata, jit_datalen, jit_tg->heapend);
   printf("--- JIT: load $%04X-$%04X, code $%04X, heap $%04X-$%04X ---\n",
     jit_imgmem, end - 1, org, ivmlib_heap, ivmlib_heapend);
   printf("\n--- RUN IVM ---\n");
@@ -4116,6 +4149,9 @@ static int run_loaded_blob(uchar *img, int len) {
     __asm__ ("stx %v+1", ret);
   #else
     ret = run_ivm(proc);
+    #ifdef GC_VERBOSE
+      gc_summary();                       // the GC's share of the run
+    #endif
   #endif
 
     printf("\n--- END ---\n");
@@ -4149,6 +4185,7 @@ int run_file(char* filename) {
   uchar *img= load_blob(filename, &len);
   
   if (!img) return -1;
+  TIMING_SKIP("load", tclk);
 #endif
     
 #ifdef MEMMAP
@@ -4158,6 +4195,7 @@ int run_file(char* filename) {
   arm_ivm = filename;                   // -tarm: its NAME.sym (types)
 #endif
   r = run_loaded_blob(img, len);
+  TIMING_TOTAL();
 #ifndef OSCAR64
   free(blob_raw);
 #endif
@@ -4186,6 +4224,9 @@ static const char usage[] =
 #endif
 #ifdef HOSTSIM
   " -Or[N]  arm: the hottest slots in registers (N of them, default 16)\n"
+#endif
+#ifdef HOST
+  " -T      CPU us per stage, and the compile total (or env TIMING)\n"
 #endif
   ;
 
@@ -4225,6 +4266,9 @@ int main(int argc, char** argv) {
       case 'o': jit_outfile = s + 2; break;
       case 't': jit_target = s + 2; break;
     #endif
+    #ifdef HOST
+      case 'T': timing_on = 1; break;     // CPU us per stage
+    #endif
     #ifdef HOSTSIM
       case 'O': if (s[2] == 'r')                  // -tarm: slots in registers
                   arm_nregs = s[3] ? atoi(s + 3) : ARM_NREG;
@@ -4235,6 +4279,7 @@ int main(int argc, char** argv) {
     }
 
   printf("ivm args done\n");
+  TIMING_INIT();
 
   #ifdef JIT_6502
     // code built for another address/file can't run here

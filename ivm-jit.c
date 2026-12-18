@@ -4533,7 +4533,7 @@ static word sim_malloc(word n) {
   memset(cpu_mem + sim_heapend, 0, n);
   return sim_heapend;
 }
-static uchar sim_consp, sim_consy;      // SIM_opcons: _opcons's consp consy
+static uchar sim_consp;                 // SIM_opcons: the page in use (0: none)
 static unsigned long sim_traps;
 static unsigned long sim_t_cyc, sim_t_xp;   // at the last #TIMED
 static word sim_t_pc;                       // code after the last #TIMED
@@ -4692,28 +4692,33 @@ static int sim_trap(Cpu6502 *c) {
     else memcpy(cpu_mem + a, sim_rec[i].d, nb);
     break;
   }
-  // JT = car, AX = cdr -> AX = the cell, as ivm-lib.asm _opcons: 63 cells
-  // a page ($XXFB down to $XX03), a new page (from the bottom, not zeroed:
-  // _oppagenew) when Y < 6.
-  // No memory: the dummy cell $0103, Y = 2 after it (the next one tries
-  // for a page again)
+
+// TODO: cons algorithm is in how many places, I mean ivm.cis ok and
+//   then asm lib, but here is a third?
+
+  // JT = car, AX = cdr -> AX = the cell, as ivm-lib.asm _opcons (ivm-gc.c's
+  // pages): 60 cells a page, $XX0F + 4k up (k: the bump at $XX03), a new
+  // page (from the bottom, its header $00-$0E zeroed) when one is used up.
+  // No GC here: no memory, the dummy cell $0103
+  //
+  // The third cons: ivm.c / ivm-gc.c (the VMs, the reference), ivm-lib.asm
+  // (the 6502 images), this (the host simulator: ptest's jit zit rows run
+  // the lib's routines here, in C). TODO: call ivm-gc.c on cpu_mem
+  // instead, then this one is the reference too (GC-DESIGN.md NEXT)
   case SIM_opcons:
-    if (sim_consy < 6) {
+    if (!sim_consp || cpu_mem[sim_consp << 8 | 3] >= 60) {
       if ((sim_heap >> 8) + 1 <= (sim_heapend >> 8)) {
         sim_consp = (uchar)(sim_heap >> 8);
         sim_heap = (word)(sim_heap + 256);
-        sim_consy = 0xFE;
-      } else {
-        sim_consp = 1;
-        sim_consy = 6;
-      }
+        memset(cpu_mem + (sim_consp << 8), 0, 15);
+      } else sim_consp = 0;
     }
-    t = (word)(sim_consp << 8 | (uchar)(sim_consy - 3));
+    t = sim_consp ? (word)(sim_consp << 8 | (0x0F + 4 * cpu_mem[sim_consp << 8 | 3]++))
+                  : 0x0103;
     cpu_mem[t] = (uchar)jt;
     cpu_mem[t + 1] = (uchar)(jt >> 8);
     cpu_mem[t + 2] = (uchar)ax;
     cpu_mem[t + 3] = (uchar)(ax >> 8);
-    sim_consy = (uchar)(sim_consy - 4);
     SIM_AX(c, t);
     break;
   // (nth n l) (nthcdr n l): JT = n (y: Y), AX = the list, as ivm-lib.asm
@@ -4874,6 +4879,7 @@ word sim_run_blob(uchar *blob, uchar zp, uchar zp_at, word org) {
   lc_kcut = (uchar)(cidx < memsz ? cidx : 0xff);
   size = ivm_jit(blob + hcode, code_len, out, JIT_OUT_MAX, map, code_len,
                  mem_base, org, vec_bc, blob + hfp, ncall, (uchar)hpvec);
+  TIMING("jit", tclk);
   for (i = 0; i < membytes / 2; i++) SIM_SETW(mem_base + 2 * i, img[i]);
   if (lc_kread) {
     printf("%%SIM: JIT code reads a const from mem[]\n");
@@ -4904,6 +4910,7 @@ word sim_run_blob(uchar *blob, uchar zp, uchar zp_at, word org) {
     memcpy(cpu_mem + SIM_opmemset, sim_memset, sizeof(sim_memset));
   }
 
+  TIMING("setup", tclk);
 #ifdef MEMMAP
   mm_area(MM_SLOTS, mem_base, membytes);
   mm_area(MM_DATA, data, (word)(len - hdata));
@@ -4922,12 +4929,13 @@ word sim_run_blob(uchar *blob, uchar zp, uchar zp_at, word org) {
          " (%u B), heap $%04X ---\n", (unsigned)mem_base, (unsigned)membytes,
          (unsigned)data, (unsigned)org, (unsigned)(org + size - 1),
          (unsigned)size, (unsigned)((org + size + 0xFF) & ~0xFF));
+  TIMING_SKIP("print", tclk);
 
   // run
   sim_heap = (word)((org + size + 0xFF) & ~0xFF);   // page: data alignment
                                           // must not change with code size
   sim_heapend = bss;                      // static arrays above
-  sim_consp = sim_consy = 0;
+  sim_consp = 0;
   sim_traps = 0;
   sim_t_cyc = sim_t_xp = 0;
   sim_t_pc = org;
@@ -4938,6 +4946,7 @@ word sim_run_blob(uchar *blob, uchar zp, uchar zp_at, word org) {
   cpu.s = 0xff;
   cpu.p = 0x24;
   r = cpu_call(&cpu, org, 0);
+  TIMING_SKIP("run", tclk);
   if (r < 0) {
     char buf[40];
     cpu_dis(cpu.pc, buf);

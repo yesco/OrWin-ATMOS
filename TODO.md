@@ -117,7 +117,6 @@ MANUAL UPDATE: ------------
     - ecl
 
 NEXT ---- C unsigned number "int" support?
-
     Plain ops (< > } / % * + - .): unsigned by default, every target.
     C uses only these (its signed int vs 0: the 0x7fff trick). Consts
     are 16 bit (arm loads them zero extended: no negative const there).
@@ -162,6 +161,29 @@ NEXT ---- C unsigned number "int" support?
     - arm, BLOB_SIGNED: the -O loop ops t u v still compare unsigned
     - \. of an unsigned image on arm: _opcsvprint is signed (no user)
     - consts: 16 bit, no negative one on arm (-3 is \- at run time)
+
+TODO ---- Lisp: let*, names with - (2026-12-16) ---
+    let*: each variable sees the ones before it. Not easy: each new
+    variable is a new scope, as nested lets:
+
+      (let* ((a 1) (b a)) ..)  =  (let ((a 1)) (let ((b a)) ..))
+
+    Today (let* ...) is "undefined function": write let + setq.
+
+    Symbol names: allow - in them, and the other chars CL's names use:
+
+      copy-list sort-list    -
+      *print-base*           *
+      1+ 1-                  + - (1+ 1- are there already)
+      string=? set!          = ? ! (scheme)
+      <= >= /=               < > = /
+      %internal &rest        % &
+
+    A name with a - (sort-list) today doesn't parse as one name:
+    "undefined function: sort", the error's offset far from it. A
+    number (-1, 1+) must still be told from a name: a token is a
+    number only if it's all digits (and a leading sign).
+
 
 TODO ---- the Atmos: a csv file for sql (2026-12-16) ---
 
@@ -214,6 +236,48 @@ NEXT ---- parse.c: string consts are never shared, nor taken back (2026-12-15) -
     goto_alt (careful: a const made before the alt and shared since
     must stay; only the ones past the alt's nconst go).
 
+NEXT --- Reclaim vectors - done, allow temporary more vectors till compile
+
+    What it frees: the slots are reclaimed in the output image, not during
+    compilation. Calls are still encoded as 0xC0|vec in the bytecode
+    buffer while compiling, so a source file still can't declare more than
+    63 functions, even if most get dropped. Raising that limit would need
+    a wider internal call encoding. I can look at that next if it's what
+    you're hitting.
+
+    How it works (in ivm-gen.c, only with -O, so nothing changes in the
+    cc65 ./parse build):
+
+    • It rewrites every place a vector number appears in the code:
+      plain calls (0xC0|v), both R forms, and T. It also renumbers the
+      per-function tables, the function symbols, main_vec and
+      recurse_vec.
+
+    • It runs in two steps in build_blob:
+
+      ◦ First it only counts the survivors, because the call table has
+        to be sized before the constants are written. The loader's
+        relocation pass reads straight from the vectors into the
+        strings.
+
+      ◦ The actual renumbering happens after gen_pack, which still
+        needs the dead functions' frames to pack correctly.
+
+    • The tail proxy (recurse_vec) is always kept. It has no code, so
+      gen_drop_unused never marks it live. Losing it broke
+      test-call-nested and test-pascal in my first try.
+
+    • Programs where a function number can sit inside a constant (#'f,
+      apply, closures, i.e. the Lisp side) are left as they are today.
+
+    • Smaller changes: frame_sz moved into ivm-gen.c so it gets
+      renumbered along with the other tables, and parse-syms.c skips
+      the dropped functions.
+
+    NEXT? ---- char* array --- 
+	FIX: char* a[]= {"ab","cd"} is now a compile error.
+	(see further down!)
+
 
 NEXT ---- Lisp: static lexical functions (2026-12-08) ---
     A defun inside a defun (flet / labels, then lambda): static, no
@@ -250,7 +314,7 @@ NEXT ---- Lisp: static lexical functions (2026-12-08) ---
     54 ms, sbcl 47 ms, node ~50 ms (+ 0.4 s to start). arm's malloc
     bumps in 1 MB chunks (it was 2 brk's a call: 291 ms), the swaps
     copy 32 bytes a step. Two allocations a closure (block, cell): the
-    GC to come (a generic cons, a heap array object) takes them.
+    GC takes them (the host VM; GC-DESIGN.md).
     TODO (maybe): the 6502's stack deeper: at a call (push time), S too
     low: copy the stack's top part out (the heap), move it up, push a
     return address to a routine that copies it back when it's returned
@@ -405,8 +469,8 @@ NEXT ---- Lisp: repl.l (./mclisp), the interpreter (2026-12-09) ---
     - -O compiles it now (globals and frames one bump, gen_pack sorts
       them out): ./mclisp could go -O (3699 bytecodes, not 4298)
     Open:
-    - GC: none. A closure call conses its bindings: (fib 15) runs out
-      of the 32K soft heap, cons then gives 0 and it goes on, wrong.
+    - GC: the host VM collects ((fib 18): 9 collections); -6502 -arm
+      not yet (GC-DESIGN.md).
     - strings: "text" is its address (a number); print princ know the
       ones read (strs), not in a list: (list "a") prints a number.
     - load: (load "read.l"), a real include in parse.c (file, line), so

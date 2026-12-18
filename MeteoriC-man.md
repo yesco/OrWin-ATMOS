@@ -62,6 +62,7 @@
   - [Memory, input, output](#memory-input-output)
   - [Silent differences to Common Lisp](#silent-differences-to-common-lisp)
   - [Errors](#errors-2)
+  - [GC: garbage collection](#gc-garbage-collection)
   - [Performance: MeteoriC vs SBCL and ECL](#performance-meteoric-vs-sbcl-and-ecl)
   - [All forms, A to Z](#all-forms-a-to-z)
 - [SQL (`sql.bnf`)](#sql-sqlbnf)
@@ -1677,7 +1678,7 @@ niche alongside historical systems Lisps such as **Lisp 1.5**, **ZIL
 | **Low-Level Access** | First-class (`peek`, `poke`, `deek`, `doke`, `aref`, C-strings) | FFI / implementation-specific | FFI / implementation-specific | Basic `peek`/`poke` primitives | Direct C/memory mapping |
 | **Execution Model** | Ahead-of-time native compiler (`l.bnf` -> IVM -> 6502/ARM) | Native compiler / bytecode | Native compiler / bytecode | Tree-walking interpreter | Compiles directly to C or native |
 | **Tail Call Optimization** | Guaranteed in tail positions (self-calls compile to loops) | Implementation-dependent | Mandatory | Supported | Mandatory |
-| **Memory Management** | Manual / static allocation / region copy (no GC) | Generational / tracing GC | Tracing GC | Mark-and-sweep GC | Manual / region-based (no GC) |
+| **Memory Management** | Manual / static allocation / region copy; mark-sweep GC (host VM) | Generational / tracing GC | Tracing GC | Mark-and-sweep GC | Manual / region-based (no GC) |
 
 ---
 
@@ -1743,7 +1744,8 @@ Every value is one 16 bit word, unsigned:
 - characters: `'a'` (C style) is the number 97.
 - strings: `"text"` is the address of the bytes (0 terminated).
 - a cons cell: 2 words, car and cdr, its address ends in binary `11`.
-  `cons` takes them from a heap; there is no garbage collector.
+  `cons` takes them from a heap; a garbage collector takes them back
+  (the host VM, [GC](#gc-garbage-collection)).
 
 The types are **static**, declared, as in C, not dynamic: there is no
 type tag at run time, so nothing dispatches on the type of a value. A
@@ -2061,8 +2063,10 @@ apply, McCarthy's LISP 1.5 page as its header).
       (cat test-byte-sieve-array.l; echo '(main)') | ./mclisp
 
   (the sieve: 4 s on the host VM, 27 s on sim65)
-- No GC: each closure call conses its bindings, (fib 15) runs out of
-  the host's 32K heap. A loop of primitives conses nothing.
+- Each closure call conses its bindings. On the host VM the GC takes
+  them back: (fib 18) is 9 collections (each prints its `[GC]` block,
+  `GC_VERBOSE`). `-6502` `-arm`: no GC yet, (fib 15) runs out. A loop
+  of primitives conses nothing.
 - Test: `./mclisp test-repl.in | diff - test-repl.out` (`-6502` too).
 
 **Compiled in:** `./mclisp foo.l bar.l` compiles foo.l and bar.l
@@ -2113,6 +2117,159 @@ statement). The message is usually:
 The name is the form whose arguments did not match: here `print`, as
 `lambda` is not known. The caret is the furthest point it got to.
 
+
+### GC: garbage collection
+
+A mark-sweep collector, non-moving: [`ivm-gc.c`](ivm-gc.c), its design
+[`GC-DESIGN.md`](GC-DESIGN.md). Today on the host VM (`./lc`,
+`parse.x`); the 6502 VMs, the 6502 JIT and arm are next. There it's
+still "out of memory", exit 255.
+
+- Nothing moves: a pointer can be in any word (a register, a frame,
+  the generated code).
+- Conservative: a word that looks like a pointer to a cell or an
+  object keeps it. Not a SAFE image (no tags, a number can look like
+  a pointer): it may keep some garbage, never frees a live one.
+- Conses: 256 byte pages of 60 cells, from the heap's top down. Each
+  page its own free list and bump: a cons is taken from the page in
+  use, then the next one (locality).
+- Objects (closure blocks): from the bottom up, a free list, reused
+  by the same size (a closure's block is the same size each call).
+- When: a cons or a block with no room. One collection; still none:
+  out of memory.
+
+Each collection prints the heap (`GC_VERBOSE`, on for now;
+`-DGC_QUIET` off), [`test-big-man-or-boy.l`](test-big-man-or-boy.l):
+
+    [GC] collection 298, not SAFE: conservative, live at most
+    [GC] conses:  1080 in 18 pages: 1035 handed out, 45 never
+    [GC]          handed out: 390 live, 645 garbage, 0 free
+    [GC] objects: 697 (11849 words): 294 live, 403 garbage, 0 free
+    [GC] heap:    32768 bytes: static 130, objects 28005, pages 4608, between 25
+    [GC] time:    0.104 ms, GC 13.542 ms of 175.709 ms cpu: 7.71%
+
+The time: `clock()` (cpu) around the mark and the sweep, the printing
+not counted. The run's end: `[GC] total: 299 collections, GC ... :
+7.59%`. ptest cuts the `[GC]` lines out of a run's output.
+
+#### How much heap: a budget that grows
+
+The cons pages have a budget: a collection when it's used up, then
+the budget doubled (`GC_GROW` 2) when the collection cost too much
+for the work the program did since the last one. Starts at 1 page
+(`GC_START`; 0: no budget, all the heap).
+
+- The cost: the words the mark looked at, the roots (the R records
+  too) and 2 per live cell or block.
+- The work: the conses made since the last collection.
+- It grows when the conses are fewer than `GC_K` (4) per word.
+
+`GC_K` is Go's `GOGC` (100: 1, a heap twice the live data) with the
+roots counted too: a tiny live set still costs (the roots), so the
+budget doesn't stay at a page. Not the sweep: it grows with the
+budget, as the conses do.
+
+The host VM's 32K heap, best of 3, `-DGC_K=`:
+
+| test       | GC_K       | collections | GC % | longest pause | pages at end |
+| ---------- | ---------- | ----------: | ---: | ------------: | -----------: |
+| gc1        | all (0)    |           2 | 1.85 |      0.034 ms |          127 |
+| gc1        | 1          |          45 | 5.67 |      0.007 ms |            8 |
+| gc1        | 2          |          24 | 4.34 |      0.009 ms |           16 |
+| gc1        | 4          |          14 | 3.37 |      0.013 ms |           32 |
+| gc1        | 8          |          10 | 2.90 |      0.023 ms |           64 |
+| gc1        | 16         |           8 | 2.54 |      0.030 ms |          127 |
+| churn      | all (0)    |          25 | 2.69 |      0.062 ms |          127 |
+| churn      | 4          |          31 | 3.04 |      0.062 ms |          127 |
+| man-or-boy | all (0)    |         299 | 6.59 |      0.114 ms |           18 |
+| man-or-boy | 4          |         303 | 6.67 |      0.137 ms |           18 |
+
+churn: [`test-lisp-gc-churn.l`](test-lisp-gc-churn.l), 200 numbers
+kept, copied, reversed and merge sorted 60 times (~120,000 conses).
+gc1: [`test-gc1.l`](test-gc1.l), 20,000 conses, 10 kept.
+
+- `GC_K` 4: the GC 3 - 4% of the time, gc1 in 32 pages, not 127.
+- All the heap (no budget) is the fastest: the fewest collections.
+  But it takes all of it, also for 10 live cells: on the 6502 the
+  heap shares the RAM with the R records (`malloc`), the stack.
+- The first rule tried, "more than half of it live", failed both
+  ways: gc1 stayed at 1 page (499 collections, 29%), churn at 64
+  pages (4.9%). A small live set is no reason for a small heap when
+  each collection's roots cost the same.
+- man-or-boy: its closure blocks take 28K of the 32K, most of its
+  collections are for them (the cons budget doesn't matter). 65% of
+  its GC time is the R records: 512 calls deep, ~3,200 words a
+  collection, mostly numbers.
+- The pauses hardly grow with the heap. The mark visits only the live
+  cells (and the roots): garbage is never touched. The sweep visits
+  each page's handed out cells, a bit test each: 127 pages 0.057 ms,
+  64 pages 0.045 ms. A copying GC (Cheney) skips the sweep too, but
+  moves the cells: we can't (untyped words).
+
+#### Writing programs for it
+
+What a program does decides what the GC costs: a collection costs
+the roots and the live data, never the garbage.
+
+| the program                            | conses           | the GC                                              |
+| -------------------------------------- | ---------------- | --------------------------------------------------- |
+| a loop, a tail call                    | none             | nothing to do                                       |
+| recursion (not a tail call)            | none             | each level an R record: roots, scanned every time   |
+| a list built, used, dropped            | one a cell       | cheap: the dropped cells are never looked at        |
+| a big list kept all the run            | once             | marked every collection: its size is the cost       |
+| a closure made each call (`#'b`)       | a block + a cons | blocks of one size, reused                          |
+| a closure returned (`make-adder`)      | a block + a cons | the same: the GC can't tell it from a passed one    |
+| no conses at all (C style, arrays)     | none             | never runs                                          |
+
+- Loops and tail calls are free: a self tail call is a loop (`op T`),
+  no frame saved.
+- Deep recursion makes every collection slower: each level's frame is
+  saved (an R record, `op R`) and scanned. man-or-boy, 512 deep: 65%
+  of its GC time.
+- Build a list at its tail (`rplacd` on the last cell) or `push` then
+  reverse it: both a cell an element, the reverse's cells garbage.
+- A function's frame is static: its variables keep their last values
+  after it returns, till it runs again. A big list in one is live
+  (conservative roots). `(setq l nil)` when done with it, if the
+  function won't run again for long.
+- Not SAFE: a number can look like a cons. Rarely, garbage is kept;
+  never a live cell freed. `-DSAFE` (tagged values): exact.
+- Out of memory: the live data doesn't fit (32K on the host): exit
+  255, the `[GC]` statistics printed first.
+- Only the host VM collects yet (`./lc`, `parse.x`, `./mclisp`). The
+  6502 VMs, the 6502 JIT, arm: out of memory, exit 255.
+
+#### SBCL and ECL
+
+SBCL: a generational copying GC, a nursery of 53 MB
+(`bytes-consed-between-gcs`) in a 1 GB heap. Our tests never fill it:
+no collection at all. Made small, as ours: the test compiled,
+`(setf (sb-ext:bytes-consed-between-gcs) N)`, the GCs counted by
+`sb-ext:*after-gc-hooks*`, `sb-ext:*gc-run-time*` of
+`get-internal-run-time`:
+
+| test       | nursery | GCs |  GC ms | run ms | GC % |
+| ---------- | ------: | --: | -----: | -----: | ---: |
+| churn      |    32 K |  19 |  55.75 |  69.87 | 79.8 |
+| churn      |   256 K |   5 |  14.07 |  20.70 | 68.0 |
+| churn      |     2 M |   1 |   2.79 |   7.45 | 37.5 |
+| churn      |    53 M |   0 |      0 |   3.90 |    0 |
+| man-or-boy |    32 K | 163 | 441.32 | 548.86 | 80.4 |
+| man-or-boy |   256 K |  55 | 142.36 | 196.68 | 72.4 |
+| man-or-boy |     2 M |   9 |  25.39 |  52.15 | 48.7 |
+| man-or-boy |    53 M |   0 |      0 |  29.92 |    0 |
+
+A collection costs SBCL ~2.5 ms however little is live: it scans its
+own roots and the heap's page tables, sized for 1 GB.
+
+ECL: Boehm's GC (mark-sweep, conservative, as ours), `GC_PRINT_STATS=1`.
+Its heap starts at ~11 MB, most of it ECL itself (live). man-or-boy:
+8 collections in main, 184 ms of 300 ms (23 ms each: it marks ECL's
+own 6 MB every time). `GC_INITIAL_HEAP_SIZE` small: 28, 625 ms of
+692. churn: 1 collection, 25 ms; gc1: none.
+
+The pause is the live set: ours is a few hundred cells, theirs
+megabytes of the system itself.
 
 ### Performance: MeteoriC vs SBCL and ECL
 
@@ -2224,7 +2381,7 @@ loads in a row. A local sits in a register:
 | `c[ad]{2,4}r`                  | yes | `caar` .. `cddddr`                                     |
 | `case` `typecase`              | no  | `cond`                                                 |
 | `cond`                         | yes |                                                        |
-| `cons`                         | yes | no GC                                                  |
+| `cons`                         | yes | a GC on the host VM, not yet the 6502 / arm            |
 | `decf` `incf`                  | yes | a variable                                             |
 | `defarray`                     | yes | not CL: `(defarray [:char] a N)`, `(defarray a '(..))` |
 | `defconstant`                  | yes | an expression of constants                             |

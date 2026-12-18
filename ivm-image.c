@@ -24,7 +24,7 @@ static word   hl_nsym;
 // the units (the .bin's tail, mklib): bytes that stay together. Unit 0
 // is the startup, it doesn't move; the others an image packs after it,
 // only those its code needs (and what they need)
-#define HL_NU 128
+#define HL_NU 192                // a unit number is a byte (the .bin's dep.b)
 static word   hl_nu, hl_ub[HL_NU], hl_ue[HL_NU];   // lib offsets: beg end
 static uchar  hl_und[HL_NU], *hl_udep[HL_NU];      // what each needs
 static uchar  hl_use[HL_NU];    // the code called into it
@@ -458,6 +458,7 @@ int host_image(uchar *blob, const char *target, uchar zp, uchar zp_at,
   if (!strcmp(target, "arm"))
     return arm_host_image(blob, outfile);
   if (!hl_load(target)) return 0;
+  TIMING_SKIP("lib", tclk);
   if (ncall > 64) ncall = 64;
   if (memsz > 256) { printf("%%JIT: memsz %u\n", (unsigned)memsz); goto done; }
 
@@ -553,10 +554,12 @@ int host_image(uchar *blob, const char *target, uchar zp, uchar zp_at,
     out[lc_jmp_at + 1] = (uchar)((at + lc_main_at) >> 8);
   }
 
+  TIMING("jit", tclk);
 #ifdef VERBOSE
   printf("--- DISASM ---\n");
   disasm((char *)out, (char *)(out + size), 2);
 #endif
+  TIMING_SKIP("print", tclk);
   printf("\n--- JIT: emitted %u bytes (BC: %u) of 6502 at org 0x%04X ---\n\n",
     (unsigned)size, (unsigned)code_len, (unsigned)at);
 
@@ -588,6 +591,13 @@ int host_image(uchar *blob, const char *target, uchar zp, uchar zp_at,
   hl_w("_ivmlib_entry", at);
   hl_w("_ivmlib_heap", heap);
   hl_w("_ivmlib_heapend", heapend);
+  // the GC's roots (ivm-lib.asm gcroots): mem[] (-z: the zero page),
+  // the data (the atoms), malloc's first top (its blocks, bss below)
+  hl_w("_ivmlib_gcr1", zp ? 0 : imgmem);
+  hl_w("_ivmlib_gcr1n", zp ? 0 : membytes);
+  hl_w("_ivmlib_gcr2", imgdata);
+  hl_w("_ivmlib_gcr2n", datalen);
+  hl_w("_ivmlib_gctop", tg->heapend);
   libbeg = hl_sym(bss_n ? "_ivmlib_init" : zp && membytes > n ? "_ivmlib_zpclr" :
                   n ? "_ivmlib_zpinit" : "_ivmlib_start");
 
@@ -612,6 +622,7 @@ int host_image(uchar *blob, const char *target, uchar zp, uchar zp_at,
     hn = 17;
   }
 
+  TIMING("image", tclk);
 #ifdef MEMMAP
   // the memory map (./jit): all it knows. The file, zero page, the lib
   // from its .bin's symbols, mem[], the strings, the code, the heap
@@ -634,6 +645,7 @@ int host_image(uchar *blob, const char *target, uchar zp, uchar zp_at,
   mm_head = hl_mm_head;
   mm_print((uchar)memsz);
 #endif
+  TIMING_SKIP("print", tclk);
 
   if (!(f = fopen(outfile, "wb"))) { printf("cannot write %s\n", outfile); goto done; }
   gap = (word)(at - (imgdata + datalen));
@@ -653,6 +665,7 @@ int host_image(uchar *blob, const char *target, uchar zp, uchar zp_at,
   fwrite(out, 1, size, f);
   if (zp) fwrite(mb, 1, imgbytes, f);
   fclose(f);
+  TIMING_SKIP("save", tclk);
   printf("--- JIT: wrote %s (%s) $%04X-$%04X, code $%04X, heap $%04X-$%04X ---\n",
     outfile, tg->name, libbeg, imgend - 1, at, heap, heapend);
   ok = 1;
@@ -833,6 +846,7 @@ int arm_host_image(uchar *blob, const char *outfile) {
     printf("%%JIT arm: run ./mklib arm first (need ivm-lib-arm.bin)\n");
     return 0;
   }
+  TIMING_SKIP("lib", tclk);
 
   memsz = bh->memsz; cidx = bh->constidx;
   hcall = bh->call; hcon = bh->con; hdata = bh->data;
@@ -866,7 +880,9 @@ int arm_host_image(uchar *blob, const char *outfile) {
   // - the blob's data (strings, char arrays) as is
   // - initialized word arrays (.sym w[n]), widened to 8 byte words
   // - bss: by raw address, each array its .sym size, else its raw x4
+  TIMING("prep", tclk);
   arm_syms();
+  TIMING_SKIP("sym", tclk);
   data_n = (word)(hdata < bh->len ? bh->len - hdata : 0);
   ms = memsz * 8u;
   dw = (ms + data_n + 7u) & ~7u;
@@ -944,7 +960,7 @@ int arm_host_image(uchar *blob, const char *outfile) {
     if (pass && (hl_nu ? hl_a16 : libend > hl_sym("_opmemset")))
       lib += (libbeg - arm_at) & (ARM_LOOPALIGN - 1);
 
-    if (pass == 1) arm_pick();
+    if (pass == 1) { arm_pick(); TIMING("pick", tclk); }
 
     // pass 2: the layout is known, relocate the address consts
     if (pass == 2) {
@@ -970,6 +986,7 @@ int arm_host_image(uchar *blob, const char *outfile) {
       }
       libend = hl_alayout();
     }
+    TIMING("pass", tclk);
   }
 
   // the lib: the startup, the units (the cut: as is)
@@ -1003,12 +1020,14 @@ int arm_host_image(uchar *blob, const char *outfile) {
   for (k = wide; k && !file[d + k - 1]; k--) ;
   size = k ? d + k : text;
   arm_elf(file, text, hdr, d, k, dmem);
+  TIMING("image", tclk);
 
   f = fopen(outfile, "wb");
   if (!f) { printf("%%JIT arm: cannot write %s\n", outfile); goto done; }
   fwrite(file, 1, size, f);
   fclose(f);
   chmod(outfile, 0755);
+  TIMING_SKIP("save", tclk);
 
   if (aj_bad) printf("%%JIT arm: some ops not done, it won't run right\n");
   printf("--- JIT: wrote %s (arm) %u B: lib %u B + code %u B ---\n",

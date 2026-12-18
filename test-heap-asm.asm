@@ -3,6 +3,10 @@
 ;;; A small heap, $6000-$6800, so it fills up. Each case prints the
 ;;; returned pointer in hex (0: failed) and a newline.
 ;;;
+;;; The addresses are fixed: the heap is, so each malloc / pagealloc /
+;;; cons result is known, and their bytes are read back from there
+;;; (e.g. the first cons cell: page $63, cell 0 at $0F: $630F).
+;;;
 ;;;   cl65 -t sim6502 -o test-heap-asm.sim test-heap-asm.asm ivm-lib.asm
 ;;;   sim65 test-heap-asm.sim | diff test-heap-asm.out -
 ;;;
@@ -15,9 +19,11 @@
 ;;;   pagenew, not cleared)
 ;;; - pagealloc of 0 or 128+ pages: 0
 ;;; - the two ends can meet exactly, not cross
-;;; - cons: 63 cells a page ($XXFB down to $XX03), car / cdr stored,
-;;;   a new page lazily on the 64th, through (zp04),Y
-;;; - cons with no memory: exit 255 (sim65; the Atmos: a dummy cell
+;;; - cons: 60 cells a page ($XX0F up to $XXFB, ivm-gc.c's pages), car /
+;;;   cdr stored, a new page lazily on the 61st, through (zp04),Y
+;;; - cons with no page left: a collection. A list rooted in the zero
+;;;   page stays; the cells nothing points to are taken again
+;;; - cons with all cells live: exit 255 (sim65; the Atmos: a dummy cell
 ;;;   $0103, never 0)
 
         .import _opmalloc, _oppagealloc, _opcons
@@ -26,6 +32,9 @@
         .export _main
 
         JT      = $FE
+        ;; the test's own list (PUSH): its head in the zero page, which
+        ;; the GC scans (a root), so the list is live. Not the GC's
+        HEAD    = $F0
         BOTTOM  = $6000
         TOP     = $6800
 
@@ -63,6 +72,19 @@
         lda     #<(cdr)
         ldx     #>(cdr)
         jsr     _opcons
+.endmacro
+
+;;; AX = cons(car, HEAD), the new HEAD: (push car HEAD), the test's list
+.macro  PUSH car
+        lda     #<(car)
+        sta     JT
+        lda     #>(car)
+        sta     JT+1
+        lda     HEAD
+        ldx     HEAD+1
+        jsr     _opcons
+        sta     HEAD
+        stx     HEAD+1
 .endmacro
 
 ;;; AX = the byte at adr
@@ -138,20 +160,20 @@ _main:
         PEEK    BOTTOM+$FF
         SHOW
 
-;;; cons: 63fb, its car 1111, cdr 2222; the next: 63f7
+;;; cons: 630f, its car 1111, cdr 2222; the next: 6313
         CONS    $1111, $2222
         SHOW
-        lda     $63FB
-        ldx     $63FC
+        lda     $630F
+        ldx     $6310
         SHOW
-        lda     $63FD
-        ldx     $63FE
+        lda     $6311
+        ldx     $6312
         SHOW
         CONS    3, 4
         SHOW
 
-;;; 61 more: the last 6303; the 64th: a new page, 64fb
-        ldy     #61
+;;; 58 more: the last 63fb; the 61st: a new page, 640f
+        ldy     #58
 @fill:  tya
         pha
         CONS    5, 6
@@ -181,17 +203,39 @@ _main:
         MALLOC  1
         SHOW
 
-;;; no memory: the 62 cells left in page $64, then cons: exit 255,
-;;; nothing more printed
-        ldy     #62
+;;; no page left: a list in the 59 cells left in page $64 (its head
+;;; in the zero page: a root), then cons: a collection. Page $63's
+;;; cells (nothing points to them) are free again: 630f, its cdr the
+;;; list's head kept, 64fb
+        lda     #0
+        sta     HEAD
+        sta     HEAD+1
+        ldy     #59
 @rest:  tya
         pha
-        CONS    5, 6
+        PUSH    5
         pla
         tay
         dey
         bne     @rest
-        CONS    $9999, $AAAA
+        PUSH    9
+        SHOW
+        lda     $6311
+        ldx     $6312
+        SHOW
+
+;;; all live: the 60 cells free (page $63's 59 left, 640f: cons 7 8
+;;; was no list's) on the list, then cons: exit 255, nothing more
+;;; printed
+        ldy     #60
+@live:  tya
+        pha
+        PUSH    5
+        pla
+        tay
+        dey
+        bne     @live
+        PUSH    $9999
         SHOW                            ;; not reached
 
         lda     #0
