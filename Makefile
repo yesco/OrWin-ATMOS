@@ -55,7 +55,7 @@ endif
 mc: host sim libs
 
 # the host's: compilers, the JIT, the counting / tracing VMs
-host: parse.x parse-sql.x mclisp.x mclisp-v.x ivm-jit.x ivm-count.x \
+host: parse.x parse-sql.x mclisp.x mclisp-v.x ivm-jit.x ivm-jit-t.x ivm-count.x \
   ivm-trace.x bnf2bin.x c.bnf.bin $(ARM_TOOLS)
 
 # cc65's, run on sim65: the VMs, the 6502 JIT, the compiler
@@ -91,6 +91,11 @@ mclisp-v.x: $(PARSE_SRC) $(MK)
 # jit zit zsim ztap, ./oric, ./mclisp
 ivm-jit.x: $(IVM_SRC) $(MK)
 	clang -DMEMMAP -DVERBOSE -DJIT -O2 -g ivm.c -o $@
+
+# ptest's timed one (jit zit zsim ztap): no VERBOSE, its listing is
+# printed inside the codegen and would be counted
+ivm-jit-t.x: $(IVM_SRC) $(MK)
+	clang -DMEMMAP -DJIT -O2 ivm.c -o $@
 
 # the arm JIT: ptest's arm rows, ./sql -arm, ./mclisp -arm
 jit-arm.x: $(IVM_SRC) $(MK)
