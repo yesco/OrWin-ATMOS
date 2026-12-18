@@ -414,3 +414,31 @@ frame_base[vec] at the definition: entry and frame wait on the symbol.
 
 Mostly lisp gets this big; arm should go bigger. The main reason:
 libraries compiled in, stripped when unused.
+
+### Done, the simple version (2026-12-18)
+
+test-fun-many-vectors (200 functions in a call tree) runs on ivm asm
+fix zsim jit zit arm arm-Or. What differs from the plan above:
+
+- the long call is `0xFF nn`, nn one byte < 240 (IVM_XVEC, ivm-blob.c),
+  not the 0xF0..0xFF nibble value yet. 240 functions at most in an
+  image (build_blob fails past it)
+- compiled long only past 62: `0xC0|v` for v < 63, `0xFF v` else. The
+  compaction keeps the order (numbers only go down): `0xFF v` -> one
+  byte when v drops below 63, a DEL, never an insert. So every test's
+  image is as before. Not yet: the most called get the short codes
+  (that one needs inserts)
+- host: MAX_VECTORS 255 (a uchar, 0xff none); vectors as words (more
+  while compiling, as slot_t) is the next step. 6502 builds: 64 as
+  before, only 0..62 called (63: a proxy), one byte calls: no change
+- R T e f, #'f: 6 bits, the first 64 functions only (VEC6_CHECK in
+  ivm-gen.c fails past them) until they are reformed
+- one helper: CALL_VEC(a) (ivm-gen.c), IVM_CALL_VEC(p) (ivm-walk.c,
+  the JITs), ivm_oplen(0xFF) = 2
+- VMs: ivm.c op_hibit reads nn. ivm-vm.asm, ivm-fixed.asm: subvecx,
+  its own copy of the call (callv + 256 for nn >= 128: Y = nn * 2).
+  The short call pays cpx/beq: asm +0.5% on test-dispatch-fun
+- JITs (6502, arm): the call sites read nn; their vector tables
+  (vec_bc, aj_vec, mm_fn) IVM_XVEC big. Later they can go past 240
+  (the nibble value: 4095 in principle), the interpreters need not
+- MAX_SYMBOLS: 4000 on the host (symi_t: a word), 250 on the 6502

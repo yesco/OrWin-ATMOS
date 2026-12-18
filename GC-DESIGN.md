@@ -295,7 +295,11 @@ ivm-gc.c, the host's: the reference the 6502 and arm versions follow
 ivm-lib.asm, for the JIT's images (zsim, ztap, the Atmos) and the
 6502's own JIT. In the lib's cut 4 with _opcons: an image that conses
 gets it (mklib: _opcons calls it), one that doesn't never sees it.
-`(gc)` is `:` 0 12 (ivm.c), the same here.
+`(gc x)` is `x 2` (ivm.c XY_GC, 2026-12-18; was `:` 0 12, the C VM's
+only): a collection now, x its kind (0 minor: none yet, a major one;
+else major), its value the live cons cells. Here _opgc; the asm VMs,
+the host sim and arm: 0 (no GC there). E.g. a REPL after printing its
+prompt: the pause while the user types.
 
 Step 1: conses only. Closure blocks, R records (CLO_RSTACK), interned
 symbols stay malloc'd (from the top down): roots, never freed.

@@ -125,7 +125,7 @@ static void sym_open(const char *path) {
 
 static void sym_write_all(void) {
   word i, j, pc, t;
-  uchar v, sz, op;
+  uchar v, sz, op, callee = 0;
   slot_t fb;
   char tbuf[12];
   Symbol *s;
@@ -147,6 +147,7 @@ static void sym_write_all(void) {
   for (pc = 0; pc < (word)bin_ptr; ) {
 
     op = bin[pc];
+    if (op >= 0xC0) callee = CALL_VEC(bin + pc);
     j = bin_oplen(bin + pc);
     t = bin_jump(bin + pc, pc);
     if (t != 0xffff) sym_jump(pc, t);
@@ -161,7 +162,7 @@ static void sym_write_all(void) {
     if (op == 'S' && wcnt[bin[pc - 1]] < 255) wcnt[bin[pc - 1]]++;
 
     if (op >= 0xC0) {
-      uchar callee = (uchar)(op - 0xC0), caller;
+      uchar caller;
       word at = (word)(pc - 1);
 
       if (callee < MAX_VECTORS && ccall[callee] < 255)

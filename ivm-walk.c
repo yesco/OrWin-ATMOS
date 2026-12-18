@@ -12,6 +12,8 @@
 #ifndef IVM_WALK_C
 #define IVM_WALK_C
 
+#include "ivm-blob.c"     // IVM_CALLX
+
 // Info byte per opcode ' '..DEL (ivm_optab[op - 32]):
 //
 //   bit 0..2  slot mask: operand byte 1, 2, 3 is a mem[] slot (shift out)
@@ -35,7 +37,8 @@
 // Not in the table (ivm_opinfo() gives 0, one byte, no operands):
 //   0x00..0x1f  one-byte load: the opcode IS the slot
 //   0x80..0xbf  zjp: the rel is in the opcode itself
-//   0xc0..0xff  call vector op - 0xc0
+//   0xc0..0xfe  call vector op - 0xc0 (0..62)
+//   0xff nn     call vector nn (2 bytes): the escape, see IVM_CALLX
 //   0x7f DEL    NOP; filler of the peephole, removed by gen_squeeze()
 
 // ACC contract (VM = truth; every impl must honour KEEP, the compiler and
@@ -118,11 +121,17 @@ static const uchar ivm_optab[96] = {
 #define ivm_opinfo(op) \
   ((uchar)((op) - 32) < 96 ? ivm_optab[(uchar)((op) - 32)] : 0)
 
+// the vector the call op at p calls (0xC0..0xFF: IVM_CALLX v too)
+#define IVM_CALL_VEC(p) \
+  (*(p) == IVM_CALLX ? (uchar)(p)[1] : (uchar)(*(p) - 0xC0))
+
 // bytes used by the op at p, opcode included; 0 = unknown opcode
 // TODO: 'k' (switch) when it is emitted: low n back... / 0xff n (c back)...
 static word ivm_oplen(const uchar *p) {
   uchar i = ivm_opinfo(*p);
   word n;
+
+  if (*p == IVM_CALLX) return 2;
 
   if (!(i & OPI_SPEC)) return 1 + OPI_NARGS(i);
 

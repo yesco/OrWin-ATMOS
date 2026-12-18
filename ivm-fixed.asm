@@ -60,6 +60,7 @@ FR_VAL  = 1
 FR_PREV = 2
 FR_ACC  = 3
 FP_MAIN = $FF
+IVM_CALLX = $FF                 ; a call of the vector in the next byte
 
 .data
 
@@ -204,6 +205,8 @@ rjp_no: NEXT
 
 subvec:
         FIXIPC
+        cpx     #IVM_CALLX
+        beq     subvecx
         txa
         and     #$3F
         tay
@@ -240,6 +243,64 @@ subvec:
         sta     _ivm_ipc
         iny
         lda     (_ivm_callv),y
+        sta     _ivm_ipc+1
+
+        ldy     #0
+        NEXT
+
+;;; IVM_CALLX nn — a call of vector nn (2 bytes, nn < 240: ivm-blob.c).
+;;; As subvec, v the byte after the op. Its own copy: the call table's
+;;; index v * 2 can pass 255 (callv + 256 then, through jmpvec).
+;;;
+;;; ipc is at nn (FIXIPC), leaves it past nn: the return address.
+subvecx:
+        ;; v = nn, ipc past it
+        lda     (_ivm_ipc),y
+        sta     tmp_hi
+        inc     _ivm_ipc
+        bne     :+
+        inc     _ivm_ipc+1
+:
+        ;; nfp = fptab[v]
+        tay
+        lda     (_ivm_fptab),y
+        sta     tmp_lo
+
+        ;; FR_RET:0 = ipc, FR_PREV:2 = old fp, FR_ACC:3 = acc
+        tay
+        lda     _ivm_ipc
+        sta     MEM_LO_BASE,y
+        lda     _ivm_ipc+1
+        sta     MEM_HI_BASE,y
+        iny
+        iny
+        lda     _ivm_fp
+        sta     MEM_LO_BASE,y
+        lda     #0
+        sta     MEM_HI_BASE,y
+        iny
+        lda     _ivm_acc
+        sta     MEM_LO_BASE,y
+        lda     _ivm_acc+1
+        sta     MEM_HI_BASE,y
+
+        ;; fp = nfp
+        lda     tmp_lo
+        sta     _ivm_fp
+
+        ;; ipc = callv[v]: jmpvec = callv (+ 256 when v >= 128), Y = v * 2
+        lda     tmp_hi
+        asl     a
+        tay
+        lda     _ivm_callv
+        sta     jmpvec
+        lda     _ivm_callv+1
+        adc     #0
+        sta     jmpvec+1
+        lda     (jmpvec),y
+        sta     _ivm_ipc
+        iny
+        lda     (jmpvec),y
         sta     _ivm_ipc+1
 
         ldy     #0
@@ -1232,8 +1293,28 @@ x_csvopen:
 .endif
 x_cbad: jmp     op_bad
 
+;;; x 2 .. x 15 a: ACC = 0 (x 2, (gc x): no GC here yet, its live cells
+;;; 0; the rest: none). Not x_c's: its ids from 16. pnext: past a
+x_none:
+        iny
+        sty     savey
+        lda     #0
+        sta     _ivm_acc
+        sta     _ivm_acc+1
+        jmp     pnext
+
+;;; x 1 a: ACC = the clock, ms (a unused). pnext: past a
+x_clock:
+        iny
+        sty     savey
+        jsr     _opclock
+        sta     _ivm_acc
+        stx     _ivm_acc+1
+        jmp     pnext
+
 ;;; x 0 name: #TIMED, nothing here (ACC kept)
 ;;; x 1 a: the clock, ACC = ms (x_clock)
+;;; x 2 .. x 15 a: ACC = 0 (x_none; x 2: (gc x), no GC here yet)
 ;;; x 16 a .. x 31 a: the C lib (x_c)
 ;;; x 32 a / x 33 a: nth / nthcdr, n = mem[a], into the : loop
 ;;; (C: 1 nthcdr). pnext: past a
@@ -1242,8 +1323,12 @@ op_x:
         beq     x_timed
         cmp     #XY_CLOCK
         beq     x_clock
+        cmp     #16                     ;; x 2 .. x 15: x_none
+        bcc     x_none
         cmp     #XY_LISP
-        bcc     x_c
+        bcs     :+
+        jmp     x_c                     ;; (far: x_none x_clock between)
+:
 .ifdef IVM_LISP
         cmp     #XY_CLOSURE
         beq     :+
@@ -1294,15 +1379,6 @@ x_libv: .word   _oplength, _opmember, _opassoc, _opequal
 .endif
 
 x_bad:  jmp     op_bad
-
-;;; x 1 a: ACC = the clock, ms (a unused). pnext: past a
-x_clock:
-        iny
-        sty     savey
-        jsr     _opclock
-        sta     _ivm_acc
-        stx     _ivm_acc+1
-        jmp     pnext
 
 x_timed:
         iny                         ; past 0 and the name's slot

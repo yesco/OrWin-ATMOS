@@ -1980,6 +1980,7 @@ Limits:
 | `(deek a)` `(doke a v)`   | a word at address `a`                                        |
 | `(exit n)` `(exit)`       | the program ends, `n` (0) its code                           |
 | `(clock)`                 | ms, 16 bits (SAFE 15): only a difference means anything      |
+| `(gc x)`                  | a collection now (x 0 minor: none yet, a major; else major): the live cons cells after it (0: no GC there) |
 
 `print` is not Common Lisp's: no leading newline, no quotes, no space
 after the value. `prin1` `princ`: nothing after it. No `format`.
@@ -2389,6 +2390,7 @@ loads in a row. A local sits in a register:
 | `case` `typecase`              | no  | `cond`                                                 |
 | `cond`                         | yes |                                                        |
 | `clock`                        | no  | `(clock)`: ms, not CL's `get-internal-run-time`        |
+| `gc`                           | no  | `(gc x)`: a collection now, the live cells             |
 | `cons`                         | yes | a GC on the host VM, not yet the 6502 / arm            |
 | `decf` `incf`                  | yes | a variable                                             |
 | `defarray`                     | yes | not CL: `(defarray [:char] a N)`, `(defarray a '(..))` |

@@ -2,6 +2,31 @@
 
 --- 
 
+## IVM: oscar folds the call tree, we don't (2026-12-18)
+
+./ptest fun-many-vectors (200 functions in a call tree, main calls it
+for 3 constant args):
+
+    oscar      5,341 cyc   500 B
+    zit       33,000 cyc  7358 B
+    zsim      38,205 cyc  7635 B
+    cc65     132,329 cyc  8324 B
+
+oscar's main has no call to f0 (TMP/test-fun-many-vectors.oscar.s): it
+ran the pure call tree at compile time, main prints 3 constants. Ours
+could too (peval, fold_call), but it is refused: "not folded: the
+slots don't fit in a byte image", 3 times. fold_map renumbers every
+slot of the program into a byte image: 1000+ before gen_pack. Only the
+slots the fold reaches won't do here: f0 reaches all 200 functions.
+
+TODO:
+- fold after gen_pack (build_blob, byte slots): the call's code
+  replaced by L const, squeezed. Or fold_call on word slots: a host VM
+  reading bin's cells, mem[SLOT_N]
+- then the rest: with no fold, how much bigger are we than oscar's own
+  non-folded code (its -O0, or args it can't fold)?
+- the 200 functions then go unused: gen_drop_unused drops them
+
 ## IVM: The GC: where it is (2026-12-18, c394bf6)
 
 ./ptest test-gc1.l test-lisp-gc-churn.l, by row:

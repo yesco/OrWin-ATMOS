@@ -69,6 +69,7 @@ FR_VAL  = 1
 FR_PREV = 2
 FR_ACC  = 3
 FP_MAIN = $FF
+IVM_CALLX = $FF                 ; a call of the vector in the next byte
 
 .data
 	
@@ -406,6 +407,8 @@ subvec:
 ;;; print trace nl
         ;; X = original op (NOT the ASL'd A — that was the vector-index bug)
         FIXIPC
+        cpx     #IVM_CALLX
+        beq     subvecx
 
 ;        .if TRACE
 ;        lda     #10     
@@ -474,6 +477,67 @@ subvec:
         lda     (_ivm_callv),y
         sta     _ivm_ipc+1
 
+
+        ;; new ipc
+        ldy     #0
+
+        jmp     xnext
+
+;;; IVM_CALLX nn — a call of vector nn (2 bytes, nn < 240: ivm-blob.c).
+;;; As subvec, v the byte after the op. Its own copy: the call table's
+;;; index v * 2 can pass 255 (callv + 256 then), subvec's v < 63 can't.
+;;;
+;;; ipc is at nn (FIXIPC), leaves it past nn: the return address.
+subvecx:
+        ;; v = nn, ipc past it
+        ldy     #0
+        lda     (_ivm_ipc),y
+        sta     tmp_hi
+        inc     _ivm_ipc
+        bne     :+
+        inc     _ivm_ipc+1
+:
+        ;; nfp = fptab[v]
+        tay
+        lda     (_ivm_fptab),y
+        sta     tmp_lo
+
+        ;; FR_RET:0 = ipc, FR_PREV:2 = old fp, FR_ACC:3 = acc
+        tay
+        lda     _ivm_ipc
+        sta     (_ivm_memlo),y
+        lda     _ivm_ipc+1
+        sta     (_ivm_memhi),y
+        iny
+        iny
+        lda     _ivm_fp
+        sta     (_ivm_memlo),y
+        lda     #0
+        sta     (_ivm_memhi),y
+        iny
+        lda     _ivm_acc
+        sta     (_ivm_memlo),y
+        lda     _ivm_acc+1
+        sta     (_ivm_memhi),y
+
+        ;; fp = nfp
+        lda     tmp_lo
+        sta     _ivm_fp
+
+        ;; ipc = callv[v]: swp2 = callv (+ 256 when v >= 128), Y = v * 2
+        lda     tmp_hi
+        asl     a
+        tay
+        lda     _ivm_callv
+        sta     swp2
+        lda     _ivm_callv+1
+        adc     #0
+        sta     swp2+1
+        lda     (swp2),y
+        sta     _ivm_ipc
+        iny
+        lda     (swp2),y
+        sta     _ivm_ipc+1
 
         ;; new ipc
         ldy     #0
@@ -1977,6 +2041,16 @@ op_x:   FIXIPC                          ; ipc -> id a
         jsr     _opclock
         sta     _ivm_acc
         stx     _ivm_acc+1
+        lda     #2
+        jmp     anext
+
+        ;; x 2 .. x 15 a: ACC = 0 (x 2, (gc x): no GC here yet, its live
+        ;; cells 0; the rest: none). Not lib_v's: its ids from 16
+:       cmp     #16
+        bcs     :+
+        lda     #0
+        sta     _ivm_acc
+        sta     _ivm_acc+1
         lda     #2
         jmp     anext
 :

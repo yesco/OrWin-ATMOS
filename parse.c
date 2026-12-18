@@ -571,9 +571,9 @@ typedef struct {
                       // params (\k), not the proxy: call_save, rdir_safe
   word rstart;        // bin_ptr at \i (rdirect: \v checks from there)
   word rkey;          // abs_pos at \i (rdirect: its place, if unsafe)
-  uchar rec;          // the symbol \i / \m matched here (0xff none): its
+  symi_t rec;         // the symbol \i / \m matched here (SYMI_NONE): its
                       // struct (ret_slot) is \m's start (here or parent)
-  uchar rec_save;     // rec at alt entry (a failed "\m\?c" alt: undone)
+  symi_t rec_save;    // rec at alt entry (a failed "\m\?c" alt: undone)
   uchar npatch;       // pending forward jumps (\x pushes, \y pops)
   word patch[4];
   word mark;          // \m loop start (for \z)
@@ -1129,12 +1129,11 @@ static uchar pure_code(word pc, word end, uchar self, slot_t tmp) {
     if (op == 'R') {
       v = p[1] & 0x3f;
       if (v == self || !(p[1] & 0x80)) continue;
-      op = (uchar)(0xC0 | v);
-    }
+    } else if (op >= 0xC0)
+      v = CALL_V(op, p);
 
     // call: only to an earlier pure one (asks it: once, then known)
-    if (op >= 0xC0) {
-      v = op & 0x3f;
+    if (op >= 0xC0 || op == 'R') {
       if (v >= (self != 0xff ? self : scope_depth ? cur_func : nvector) ||
           !pure_fun(v)) return 0;
       continue;
@@ -1372,7 +1371,7 @@ static uchar reaches(uchar v, uchar f) {
     for (pc = s; pc < e; pc += k) {
       op = bin[pc];
       if (!(k = bin_oplen(bin + pc))) k = 1;
-      if (op >= 0xC0) c = op & 0x3f;
+      if (op >= 0xC0) c = CALL_V(op, bin + pc);
       else if (op == 'R' && (bin[pc + 1] & 0x80)) c = bin[pc + 1] & 0x3f;
       else if (op == 'T') c = recurse_vec;          // @TAIL
       else continue;
@@ -1548,17 +1547,19 @@ static void call_check(uchar v) {
   if (v == 0xff || last_func_vec == 0xff) return;
   if (vectors[last_func_vec] > (word)bin_ptr) return;
 
-  // args staged for another function i (its calls after this one)
+  // args staged for another function i (its calls after this one):
+  // its params but the last, base + 4 on (the last one is in ACC,
+  // base + 3). After them its locals: stores there aren't staging
   for (i = 0; i < nvector; i++) {
     if (i == v || i == recurse_vec || fexcl[i]) continue;
     b = (slot_t)(frame_base[i] + 4);
-    e = (slot_t)(b + frame_nparams[i]);
+    e = (slot_t)(b + frame_nparams[i] - 1);
     for (pc = vectors[last_func_vec], k = 0; pc < (word)bin_ptr; pc += n) {
       op = bin[pc];
       if (!(n = bin_oplen(bin + pc))) n = 1;
       if (op == 'S' && bin[pc + 1] >= b && bin[pc + 1] < e)
         k++;
-      else if (op >= 0xC0 && (op & 0x3f) == i)
+      else if (op >= 0xC0 && CALL_V(op, bin + pc) == i)
         k = 0;                                   // its call: they're used
     }
     if (k) fexcl[i] = 1;
@@ -1726,7 +1727,7 @@ static uchar *run_production(uchar *p) {
           emit_self_tail(cur.func_vec);
           if (cur.rdirect) bin[bin_ptr - 2] = 1;   // T 1 f: nothing staged
         } else {
-          emitop(0xC0 | (cur.func_vec & 0x3f));
+          emit_call(cur.func_vec);
 #ifdef IVM_PEVAL
           if (p[1] == 'X') fold_return(cur.code_save, cur.slot_save);
 #endif
@@ -2226,7 +2227,7 @@ static void set_decl_type(Symbol *s) {
   uchar t = CAP_TCHAR(cur_type);
   s->is_ptr = isupper(t) ? 1 : 0; // haha: yes isupper can return any
   s->vtype = (uchar)tolower(t);
-  s->ret_slot = (uchar)last_sym;   // struct \i: its struct (for \m)
+  s->ret_slot = (slot_t)last_sym;  // struct \i: its struct (for \m)
 }
 
 // \1..\9 — like \i, but slot must equal capture n (same variable).
@@ -2323,7 +2324,7 @@ static uchar match_ident(void) {
     cur.func_vec = (uchar)s->address;       // a FUNC's: its vector
     clo_free(i);
 
-        cur.rec = (uchar)(i + 1);         // the ret value: its struct, mk()->x
+        cur.rec = (symi_t)(i + 1);        // the ret value: its struct, mk()->x
     slot = s->ret_slot;
 
   } else {
@@ -2332,7 +2333,7 @@ static uchar match_ident(void) {
     // is the first field's array (SoA), as a pointer it would be wrong)
     if (s->ret_addr_slot != SLOT_NONE && c != '[' && !any) return 0;
     cur.func_vec = 0xff;
-    cur.rec = (uchar)i;
+    cur.rec = (symi_t)i;
     clo_free(i);
     slot = s->address;
   }
@@ -2533,7 +2534,7 @@ static uchar match_ident_func_decl(const uchar *name, uchar n, uchar fix) {
   }
   vec = func_begin(id_buf);
   if (vec == 0xff) return 0;   // declared twice
-  syms[nsym - 1].ret_slot = (uchar)last_sym;   // struct pt *f(): its struct
+  syms[nsym - 1].ret_slot = (slot_t)last_sym;  // struct pt *f(): its struct
 
   #ifdef SYMS
     frame_sz[vec] = 4; // ret/val/prev/ACC at minimum
@@ -3149,14 +3150,14 @@ static slot_t soa_base(Symbol *a, uchar k) {
 //   + N (index them with i: a b ops)
 static uchar match_member(uchar soa) {
   Symbol *s, *a;
-  uchar r = cur.rec, t, i;
+  symi_t r = cur.rec, t, i;
 
-  if (r == 0xff && sp) r = stack[sp - 1].rec;
+  if (r == SYMI_NONE && sp) r = stack[sp - 1].rec;
   skip_ws();
   if (!got('.') && !(got('-') && got('>'))) return 0;
   if (!read_ident() || r >= nsym) return 0;
   a = syms + r;
-  t = (uchar)a->ret_slot;                // its struct's symbol + 1
+  t = (symi_t)a->ret_slot;               // its struct's symbol + 1
   if (!t || t >= nsym || syms[t - 1].type == SYM_VAR) return 0;
   if (soa != (a->ret_addr_slot != SLOT_NONE)) return 0;         // a[i]. a.
   for (i = t + 1, s = syms + i; i < nsym && s->pidx; i++, s++)
@@ -3564,7 +3565,7 @@ static void push(uchar r) {
 
   cur.rule = r;
   cur.func_vec = 0xff;
-  cur.rec = 0xff;
+  cur.rec = SYMI_NONE;
   cur.arg_i = 0;
   cur.rsave = 0;
   cur.npatch = 0;

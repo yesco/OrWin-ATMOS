@@ -125,8 +125,21 @@ extern void note_store(slot_t addr);
   #define MAX_PARAMS    6 // max arguments per function
 #endif
 
-#ifndef MAX_SYMBOLS
-  #define MAX_SYMBOLS   250
+// MAX_SYMBOLS: names, params of every function kept (about 3 a
+// function). symi_t: a symbol's index where one is kept in a struct
+// (parse.c rec, a struct's link in ret_slot), SYMI_NONE none
+#ifdef BIN_BYTES
+  typedef uchar symi_t;
+  #define SYMI_NONE 0xff
+  #ifndef MAX_SYMBOLS
+    #define MAX_SYMBOLS 250
+  #endif
+#else
+  typedef word symi_t;
+  #define SYMI_NONE 0xffff
+  #ifndef MAX_SYMBOLS
+    #define MAX_SYMBOLS 4000
+  #endif
 #endif
 
 // fail hook — tpi: #define IVM_GEN_FAIL(m) FAIL(m) before include
@@ -145,8 +158,26 @@ extern void note_store(slot_t addr);
 // Vectors / main
 // ---------------------------------------------------------------------------
 
+// MAX_VECTORS: functions while compiling (dead ones go before the image)
+// - host: 255 (a uchar, 0xff: none). TODO: a word, as slot_t: more
+//   functions while compiling (libraries), most dropped as unused
+// - 6502: 64
+// The image: 0..62 one byte calls, the rest IVM_CALLX nn (< IVM_XVEC).
+// R T e f and a function as a value (#'f): 0..63 only (their 6 bits)
 #ifndef MAX_VECTORS
-  #define MAX_VECTORS 64
+  #ifdef BIN_BYTES
+    #define MAX_VECTORS 64
+  #else
+    #define MAX_VECTORS 255
+  #endif
+#endif
+#define VEC6 64            // R T e f #'f: their vector in 6 bits
+// VEC6_CHECK: R T e f #'f name their vector in 6 bits (a 6502 build:
+// all vectors are)
+#ifdef BIN_BYTES
+  #define VEC6_CHECK(v, msg)
+#else
+  #define VEC6_CHECK(v, msg) if ((v) >= VEC6) IVM_GEN_FAIL(msg)
 #endif
 
 // TODO: desribe special value 0xffff - what does it mean?
@@ -215,7 +246,10 @@ uchar fregend[MAX_VECTORS];   // 1: a closure region ends at its frame (its
 #define XY_CLOCOPY 44      // x 44 d:     as 41, a new block: a copy
 #define Y_TAIL     0x80    // n: nn | tail | pv << 8
 uchar apply_vec = 0xff;   // apply's own proxy frame (\l in l.bnf), 0xff: none yet
-void gen_fn_taken(uchar v) { if (v < MAX_VECTORS) fn_taken[v] = 1; }
+void gen_fn_taken(uchar v) {
+  VEC6_CHECK(v, "a function as a value: one of the first 64");
+  fn_taken[v] = 1;
+}
 uchar func_live[MAX_VECTORS]; // 1 = reachable from main (set by gen_drop_unused)
 uchar cur_func;           // function being emitted (gen_func_entry), 0xff none
 slot_t next_slot; // frames/locals bump (and all slots when !optimize)
@@ -444,6 +478,30 @@ static void fneed_call(uchar c) {
     if (n > fneed[cur_func]) fneed[cur_func] = (uchar)n;
   }
 }
+
+// a call of vector v: 0xC0 + v, past 62 IVM_CALLX v (ivm-blob.c)
+// (the compaction makes it one byte when v drops below 63)
+//
+// A 6502 build: vectors 0..62 only (func_begin; 63: a proxy, never
+// called), one byte calls
+void emitop(uchar op);
+// CALL_V(op, a): the same, op = *a already loaded
+#ifdef BIN_BYTES
+  #define emit_call(v) emitop((uchar)(0xC0 | (v)))
+  #define CALL_VEC(a)  ((uchar)(*(a) & 0x3f))
+  #define CALL_V(op, a) ((uchar)((op) & 0x3f))
+#else
+  #define CALL_V(op, a) CALL_VEC(a)
+void emit_call(uchar v) {
+  if (v < IVM_CALLX - 0xC0) { emitop((uchar)(0xC0 | v)); return; }
+  emit(IVM_CALLX);
+  emit(v);
+  fneed_call(v);
+}
+
+// the vector the call op at a calls (0xC0..0xFF)
+#define CALL_VEC(a) (*(a) == IVM_CALLX ? (uchar)(a)[1] : (uchar)(*(a) & 0x3f))
+#endif
 
 void emitop(uchar op) {
   emit(op);
@@ -1124,6 +1182,8 @@ slot_t arg_slot(uchar v, uchar b) {
 // (op_T/op_R) that needs it.
 void emit_self_tail(uchar vec) {
   uchar nn = (vec < nvector) ? frame_nparams[vec] : 0;
+
+  VEC6_CHECK(vec, "a tail call: one of the first 64 functions");
   emit('T');
   emit(nn);
   emit(vec);
@@ -1143,6 +1203,7 @@ void emit_self_tail(uchar vec) {
 // proxy, as for T; emit_recurse_call makes the call. Its return puts
 // both back. See op_R in ivm.c.
 void emit_recurse_save(uchar vec, uchar fsz) {
+  VEC6_CHECK(vec, "a recursive call: one of the first 64 functions");
   emit('R');
   emit(vec);
   emit(frame_nparams[vec]);
@@ -1159,6 +1220,7 @@ void emit_recurse_save(uchar vec, uchar fsz) {
 // nn comes from the save above, its record on recurse_stack.
 // R vec|0xC0: the args are in vec's frame, only ACC goes in.
 void emit_recurse_call(uchar vec, uchar staged) {
+  VEC6_CHECK(vec, "a recursive call: one of the first 64 functions");
   emit('R');
   emit((uchar)(vec | (staged ? 0x80 : 0xC0)));
   fneed_call(vec);
@@ -1549,7 +1611,7 @@ static void gen_drop_unused(void) {
       n = bin_oplen(a);
       if (!n) n = 1;
       if (*a >= 0xC0 || (*a == 'R' && (a[1] & 0x80))) {
-        c = (uchar)((*a == 'R' ? a[1] : *a) & 0x3f);
+        c = *a == 'R' ? (uchar)(a[1] & 0x3f) : CALL_VEC(a);
         if (c < nvector && !func_live[c]) {
           func_live[c] = 1;
           stack[sp++] = c;
@@ -1647,20 +1709,6 @@ static uchar gen_vec_compact(uchar doit) {
   for (n = v = 0; v < nvector; v++)
     map[v] = VLIVE(v) ? n++ : 0xff;
 
-  // the code's vector operands
-  for (pc = 0; pc < (word)bin_ptr; pc += w) {
-    a = bin + pc;
-    w = bin_oplen(a);
-    if (*a >= 0xC0)
-      *a = (uchar)(0xC0 | map[*a & 0x3f]);
-    else if (*a == 'R' && (a[1] & 0x80))
-      a[1] = (uchar)((a[1] & 0xC0) | map[a[1] & 0x3f]);
-    else if (*a == 'R')
-      a[1] = map[a[1]];
-    else if (*a == 'T')
-      a[2] = map[a[2]];
-  }
-
   // kept bytes: jump targets, live entries, main
   nb = (word)((bin_ptr >> 3) + 1);
   gen_tgt = (uchar *)calloc(nb, 2);
@@ -1671,6 +1719,26 @@ static uchar gen_vec_compact(uchar doit) {
     w = bin_oplen(a);
     t = bin_jump(a, pc);
     if (t < (word)bin_ptr) SETBIT(gen_tgt, t);
+  }
+
+  // the code's vector operands. IVM_CALLX v below 63 now: one byte
+  for (pc = 0; pc < (word)bin_ptr; pc += w) {
+    a = bin + pc;
+    w = bin_oplen(a);
+    if (*a == IVM_CALLX) {
+      a[1] = map[a[1]];
+      if (a[1] < IVM_CALLX - 0xC0) {
+        *a = (uchar)(0xC0 | a[1]);
+        DEL(pc + 1);
+      }
+    } else if (*a >= 0xC0)
+      *a = (uchar)(0xC0 | map[*a & 0x3f]);
+    else if (*a == 'R' && (a[1] & 0x80))
+      a[1] = (uchar)((a[1] & 0xC0) | map[a[1] & 0x3f]);
+    else if (*a == 'R')
+      a[1] = map[a[1]];
+    else if (*a == 'T')
+      a[2] = map[a[2]];
   }
   for (v = 0; v < nvector; v++)
     if (VLIVE(v) && vectors[v] != 0xFFFF) SETBIT(gen_tgt, vectors[v]);
@@ -2322,7 +2390,7 @@ static int gen_swap(void) {
 
 #ifdef IVM_OPT
 // reach[v]: the functions v can call, a bit each
-#define NVBYTES (MAX_VECTORS / 8)
+#define NVBYTES ((MAX_VECTORS + 7) / 8)
 static uchar reach[MAX_VECTORS][NVBYTES];
 #define REACH(v, c) (reach[v][(c) >> 3] & (1 << ((c) & 7)))
 
@@ -2362,7 +2430,7 @@ static void gen_reach(void) {
       a = bin + pc;
       if (!(n = bin_oplen(a))) n = 1;
       if (*a >= 0xC0 || (*a == 'R' && (a[1] & 0x80))) {
-        c = (uchar)((*a == 'R' ? a[1] : *a) & 0x3f);
+        c = *a == 'R' ? (uchar)(a[1] & 0x3f) : CALL_VEC(a);
         if (c < nvector) reach_add(v, c);
       } else if (*a == 'y' && a[1] == XY_RCALL && isconst(a[3]) &&
                  const_val(a[3]) < nvector) {
@@ -2641,7 +2709,7 @@ uchar *build_blob(int *out_len) {
   int i;
   word v;
   uchar has0;
-  uchar tramp[2];
+  uchar tramp[3];
   
   // common subexpressions, array swaps (before the slot remap: also
   // without -O)
@@ -2670,13 +2738,16 @@ uchar *build_blob(int *out_len) {
   // Pascal program body has main_offset but no FUNC vector — add one for _start
   if (main_vec == (uchar)0xff && nv < (uchar)MAX_VECTORS)
     nv = (uchar)(nv + 1);
+#ifndef BIN_BYTES
+  if (nv > IVM_XVEC) IVM_GEN_FAIL("too many functions in the image (240)");
+#endif
 
   need = (unsigned)sizeof(BlobHeader)
        + (unsigned)nv * sizeof(word)
        + (unsigned)(nconst + 1) * sizeof(word) // reloc.. + 0 + ints (0 may already be in pool)
        + (unsigned)nv
        + (unsigned)bin_ptr
-       + 2 // _start: Vmain q
+       + 3 // _start: Vmain q (V: 1 or 2 bytes)
        + (unsigned)data_len + 16;
 
   body = (uchar *)malloc(need);
@@ -2907,9 +2978,19 @@ uchar *build_blob(int *out_len) {
 #endif
 
   // _start: call entry_vec, then q (X returns here — no FP_MAIN test)
-  tramp[0] = (uchar)(0xC0 | (entry_vec & 0x3f));
-  tramp[1] = 'q';
-  h.main = gen_memadd(body, &p, tramp, 2);
+#ifndef BIN_BYTES
+  if (entry_vec >= IVM_CALLX - 0xC0) {
+    tramp[0] = IVM_CALLX;
+    tramp[1] = entry_vec;
+    tramp[2] = 'q';
+    h.main = gen_memadd(body, &p, tramp, 3);
+  } else
+#endif
+  {
+    tramp[0] = (uchar)(0xC0 | entry_vec);
+    tramp[1] = 'q';
+    h.main = gen_memadd(body, &p, tramp, 2);
+  }
 
   // Data section (strings); reloc consts index into this from 0
   h.data = gen_memadd(body, &p, data_pool, data_len);
