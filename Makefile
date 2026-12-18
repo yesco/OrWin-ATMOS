@@ -11,6 +11,9 @@
 # One recipe a tool: before, each script had its own copy, and they
 # drifted (ivm-jit.x -g or -O2 -g, jit-arm.x with CSV_READ or not).
 #
+# CSV_READ: the host's builds have it by default (ivm.c); the cc65
+# ones only with -DCSV_READ (the VMs here: the sql tests)
+#
 # Later: orwin (the OS) gets its own target next to mc.
 
 .DEFAULT_GOAL := mc
@@ -35,6 +38,11 @@ LIB_SRC = ivm-lib.asm ivm-lisp.asm
 
 # a recipe changed: its target again (all of them: it's one file)
 MK = Makefile
+
+# make print-PARSE_SRC: a list's value (ptest-stamp: the files ptest
+# depends on)
+print-%:
+	@echo $($*)
 
 
 # ---- mc: MeteoriC's tools ----
@@ -67,9 +75,10 @@ libs: ivm-lib-sim6502.bin ivm-lib-atmos.bin
 parse.x: $(PARSE_SRC) $(MK)
 	clang -DSYMS -DRUN -DVERBOSE -DIVM_OPS -O3 parse.c -o $@
 
-# the same, csv_read in its VM: ./sql (./mc on a .sql)
+# ./sql's (./mc on a .sql): the same as parse.x now (the host has
+# CSV_READ by default, ivm.c). TODO: ./sql on parse.x, this one gone
 parse-sql.x: $(PARSE_SRC) sql.bnf $(MK)
-	clang -DSYMS -DRUN -DVERBOSE -DIVM_OPS -DCSV_READ -O3 parse.c -o $@
+	clang -DSYMS -DRUN -DVERBOSE -DIVM_OPS -O3 parse.c -o $@
 
 # ./mclisp's VM; -v: counting ops (25% slower)
 mclisp.x: $(PARSE_SRC) $(MK)
@@ -81,11 +90,11 @@ mclisp-v.x: $(PARSE_SRC) $(MK)
 # the JIT on the host's 6502 simulator, its -o images: ./jit, ptest's
 # jit zit zsim ztap, ./oric, ./mclisp
 ivm-jit.x: $(IVM_SRC) $(MK)
-	clang -DMEMMAP -DVERBOSE -DJIT -DCSV_READ -O2 -g ivm.c -o $@
+	clang -DMEMMAP -DVERBOSE -DJIT -O2 -g ivm.c -o $@
 
 # the arm JIT: ptest's arm rows, ./sql -arm, ./mclisp -arm
 jit-arm.x: $(IVM_SRC) $(MK)
-	clang -DJIT -DHOSTSIM -DCSV_READ -O2 ivm.c -o $@
+	clang -DJIT -DHOSTSIM -O2 ivm.c -o $@
 
 # ./ivm-count ./ivm-trace
 ivm-count.x: $(IVM_SRC) $(MK)

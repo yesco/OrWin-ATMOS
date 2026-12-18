@@ -1,4 +1,66 @@
-# OrWIN-ATMOS
+# OrWIN-ATMOS & MC
+
+--- 
+
+## IVM: The GC: where it is (2026-12-18, c394bf6)
+
+./ptest test-gc1.l test-lisp-gc-churn.l, by row:
+- collect, pass: pc-O0, safe (the host, ivm-gc.c), ivm (cc65's C VM,
+  ivm-gc.c), zsim (the JIT's sim65 image, ivm-lib.asm); ztap (Atmos)
+  matches with ./jit (oric), ptest: norun. lib: test-heap-asm passes
+- asm, fix: out of memory. Their op_c calls ivm.c's ivm_cons (jsr
+  _ivm_cons, ivm-vm.asm ivm-fixed.asm), the old block cons, no GC.
+  TODO: op_c calls ivm-lib.asm's _opcons, its roots the VM's (_ivm_acc,
+  mem[], the stack); the lib's .ifndef IVM_VM goes
+- jit, zit: wrong output (churn: 200 6 0 60 1 20 20). ivm-jit.c's
+  SIM_opcons (the host simulator) has no GC. TODO: it calls ivm-gc.c
+- mclisp: "not a function: push", not the GC's
+- arm: no GC
+
+THE PAUSE, cc65's ./ivm (ivm-gc.c), measured (a second mark + sweep a
+collection, the cycles' difference):
+- test-gc1: 4 collections, ~240K cycles each (0.24 s at 1 MHz)
+- churn: 45 collections, ~2.4M cycles each: 2.4 s. The target < 50 ms
+Likely (not yet measured apart): cc65's C marking (calls, its stack),
+gc_rescan over all pages whenever the marking passes GC_DEPTH 20, the
+roots: every byte of data, mem[], bss and region_owner's 256 words
+each collection. The JIT's asm GC: ~800K cycles a collection (0.8 s,
+ivm-lib.asm COSTS). TODO: profile, then a lazy sweep, the mark in asm
+(the lib's) for ./ivm too, an explicit mark stack not rescans.
+
+The [GC:freed/+pages] count costs the asm GC ~7 cycles a freed cell
+(churn +2.6%): per page instead (bump - live).
+
+Each collection's ms now ([GC:27ms4702/+42], x 1 clock, 2026-12-18):
+the pause above can be read off a run (../cc65's sim65).
+
+
+## IVM: the asm VMs' total size, all in (later)
+
+What ./ivm-asm (ivm-vm.asm) and ./ivm-fix (ivm-fixed.asm) cost on the
+6502, everything linked: the VM, ivm.c's C it still calls, cc65's
+runtime and libc, ivm-lib.asm (IVM_VM). First measure it: the .map,
+./psizes, ivm-noivm.sim (no VM) against ivm.sim.
+
+Things to consider:
+- GC: op_c onto ivm-lib.asm's _opcons and its GC, not ivm.c's old
+  block cons (no GC: out of memory today). The lib's .ifndef IVM_VM
+  goes, its roots the VM's (_ivm_acc, mem[], the stack). One GC for
+  the asm VMs and the JIT's images; ivm-gc.c then the host's and the
+  C VM's only
+- CSV_READ: csv_read csv_open in C, only for the sql tests. Off by
+  default on cc65 (2026-12-18: the host has it by default, ivm.c);
+  or ivm-lib's _opcsvread _opcsvopen (asm) instead of the C
+- the x 16.. C lib (lib_v: cc65's strcmp memcmp strcpy ..): ivm-lib's
+  _opstrcmp .. instead, one copy for the VMs and the JIT
+- printing: the lib's _opputnum _opputs _opputf*, not cc65's printf
+  (big) where the VM prints
+- clock (x 1): the lib's _opclock already
+- ivm.c's C the asm VMs never run (cc65 compiles all it sees): under
+  an #ifdef (measure: cc65 -S + ca65 -l)
+- parse-sql.x is parse.x now (CSV_READ on the host by default): ./sql
+  on parse.x, the Makefile's parse-sql.x gone
+
 
 --- SICP: try out all scheme programs?
     http://web.archive.org/web/20100206161439/http://mitpress.mit.edu/SICP/code/index.html
@@ -844,35 +906,6 @@ The -C (Check) Flag Cluster
 
 
 # MeteoriC-65 (parse.c c.bnf): next, after the manual (MeteoriC-man.md)
-
-## The GC: where it is (2026-12-18, c394bf6)
-
-./ptest test-gc1.l test-lisp-gc-churn.l, by row:
-- collect, pass: pc-O0, safe (the host, ivm-gc.c), ivm (cc65's C VM,
-  ivm-gc.c), zsim (the JIT's sim65 image, ivm-lib.asm); ztap (Atmos)
-  matches with ./jit (oric), ptest: norun. lib: test-heap-asm passes
-- asm, fix: out of memory. Their op_c calls ivm.c's ivm_cons (jsr
-  _ivm_cons, ivm-vm.asm ivm-fixed.asm), the old block cons, no GC.
-  TODO: op_c calls ivm-lib.asm's _opcons, its roots the VM's (_ivm_acc,
-  mem[], the stack); the lib's .ifndef IVM_VM goes
-- jit, zit: wrong output (churn: 200 6 0 60 1 20 20). ivm-jit.c's
-  SIM_opcons (the host simulator) has no GC. TODO: it calls ivm-gc.c
-- mclisp: "not a function: push", not the GC's
-- arm: no GC
-
-THE PAUSE, cc65's ./ivm (ivm-gc.c), measured (a second mark + sweep a
-collection, the cycles' difference):
-- test-gc1: 4 collections, ~240K cycles each (0.24 s at 1 MHz)
-- churn: 45 collections, ~2.4M cycles each: 2.4 s. The target < 50 ms
-Likely (not yet measured apart): cc65's C marking (calls, its stack),
-gc_rescan over all pages whenever the marking passes GC_DEPTH 20, the
-roots: every byte of data, mem[], bss and region_owner's 256 words
-each collection. The JIT's asm GC: ~800K cycles a collection (0.8 s,
-ivm-lib.asm COSTS). TODO: profile, then a lazy sweep, the mark in asm
-(the lib's) for ./ivm too, an explicit mark stack not rescans.
-
-The [GC:freed/+pages] count costs the asm GC ~7 cycles a freed cell
-(churn +2.6%): per page instead (bump - live).
 
 ## The VMs and memory: who gets what (2026-12-18)
 

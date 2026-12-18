@@ -9,16 +9,19 @@
 #   ./ptest-stamp --index    the staged files (githooks/pre-commit)
 #   ./ptest-stamp REV        a commit (githooks/pre-push)
 #
-# The files: the compiler ($PARSE_SRC in deps), c.bnf, the lib, the tests
-# and their .out, the scripts ptest runs. Docs (*.md, TODO.md) and other
+# The files: the compiler (the Makefile's PARSE_SRC), c.bnf, the lib, the
+# tests and their .out, the scripts ptest runs, the Makefile. Docs (*.md, TODO.md) and other
 # programs don't count: editing them doesn't make ptest.out stale.
 
 cd "$(git rev-parse --show-toplevel)" || exit 1
-. ./deps
+
+# the compiler's sources: the Makefile's list (empty: a broken stamp)
+PARSE_SRC=$(make -s --no-print-directory print-PARSE_SRC) || exit 1
+[ -n "$PARSE_SRC" ] || { echo "ptest-stamp: no PARSE_SRC" >&2; exit 1; }
 set -f                                     # the patterns are git's
 
 # what ptest depends on
-paths="$PARSE_SRC c.bnf ivm-lib.asm mklib ptest pc deps putn.c
+paths="$PARSE_SRC c.bnf ivm-lib.asm mklib ptest pc deps Makefile putn.c
  test-*.c test-*.asm test-*.out ptest-include/*"
 
 # "hash path" per file, sorted by path (git ls-files order)

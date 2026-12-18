@@ -322,6 +322,14 @@
   #define IVM_LISP
 #endif
 
+// CSV_READ: csv_read csv_open (x 24 26, sql.bnf's FROM 'file.csv').
+// - the host: on by default (./pc ./sql ./jit, the arm JIT)
+// - cc65: only when asked, -DCSV_READ (the ./ivm VMs: the sql tests);
+//   parse.sim, the JIT on the 6502 don't need it (its bytes)
+#if !defined(__CC65__) && !defined(CSV_READ)
+  #define CSV_READ
+#endif
+
 #ifndef IVMVARTYPE
   #define IVMVARTYPE uint16_t
   typedef IVMVARTYPE ivmvar;
