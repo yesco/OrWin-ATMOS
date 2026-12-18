@@ -96,8 +96,9 @@
 //
 // GC_STATS: the counts (collections, freed, live) and their printing,
 // gc_stats gc_report (out of memory). Each collection prints a line,
-// "[GC:freed/+pages]": the cells it freed, the pages made since the last
-// one (GC_VERBOSE: its statistics instead). -DGC_NO_STATS: off
+// "[GC:27ms4702/+42]": its time (ivm.c ivm_clock: cc65 sim65's cycles /
+// 1000, the Atmos 10 ms ticks), the cells it freed, the pages made since
+// the last one (GC_VERBOSE: its statistics instead). -DGC_NO_STATS: off
 //
 // GC_VERBOSE: each collection prints the counts and its time, the run's
 // end the GC's share (gc_summary). Needs GC_STATS, the host's (clock,
@@ -600,6 +601,9 @@ static void gc_collect(word a, word d) {
   clock_t t = clock(), p, one;
   char title[32];
   #endif
+  #if defined(GC_STATS) && !defined(GC_VERBOSE)
+  word t0 = ivm_clock();                  // its ms (ivm.c, wraps: a difference)
+  #endif
 
   gc_mark(a, d);
 
@@ -619,9 +623,11 @@ static void gc_collect(word a, word d) {
   gc_ncollect++;
   #endif
 
-  // a line a collection: the cells freed, the pages made since the last
+  // a line a collection: its ms, the cells freed, the pages made since
+  // the last (the time: before the printing)
   #if defined(GC_STATS) && !defined(GC_VERBOSE)
-    printf("[GC:%u/+%u]", (unsigned)gc_nfreed,
+    printf("[GC:%ums%u/+%u]", (unsigned)(word)(ivm_clock() - t0),
+      (unsigned)gc_nfreed,
       (unsigned)((gc_lastpg - GC_PG) / GC_PAGE));
     gc_lastpg = GC_PG;
   #endif

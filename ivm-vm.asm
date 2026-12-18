@@ -39,6 +39,8 @@ ALTCODE=1
 .import         _recurse_op, _recurse_pop
 
 .import         _opvmmul, _opvmdiv, _opvmmod, _opputnum, _opbsl
+.import         _opclock                ;; x 1: ACC = ms (ivm-lib.asm)
+XY_CLOCK  = 1                           ;; ivm.c XY_CLOCK
 .import         _putchar, _getchar
 ;.import         _malloc, _free
 .import         _ivm_zalloc, _ivm_free
@@ -1967,6 +1969,14 @@ op_x:   FIXIPC                          ; ipc -> id a
         ;; x 0 name: #TIMED, nothing here (ACC kept)
         lda     (_ivm_ipc),y
         bne     :+
+        lda     #2
+        jmp     anext
+        ;; x 1 a: ACC = the clock, ms (a unused)
+:       cmp     #XY_CLOCK
+        bne     :+
+        jsr     _opclock
+        sta     _ivm_acc
+        stx     _ivm_acc+1
         lda     #2
         jmp     anext
 :

@@ -15,6 +15,14 @@ IVM_SRC="ivm.c ivm-gc.c timing.c ivm-blob.c ivm-lisp-safe.c ivm-jit.c ivm-walk.c
 # parse.c and what it #includes (ivm.c too)
 PARSE_SRC="parse.c bnf2bin.c ivm-gen.c parse-syms.c $IVM_SRC"
 
+# SIM65: ../cc65's sim65 when built: its peripherals, a cycle counter at
+# $FFC0 (ivm-lib.asm _opclock: x 1, the GC's [GC:..ms..]). Else PATH's
+# (2.18: none, always 0 ms). SIM65=sim65 ./ivm foo: PATH's anyway
+if [ -z "$SIM65" ]; then
+  SIM65=../cc65/bin/sim65
+  [ -x "$SIM65" ] || SIM65=sim65
+fi
+
 # stale TARGET DEP...: true if TARGET must be (re)built. It is removed
 # then, so a failed build doesn't leave the old one to run.
 stale() {

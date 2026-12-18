@@ -776,6 +776,11 @@ R=getchar()[K]
 |strcpy($E[S\j],$E)[x\#15\2]
 |strncpy($E[S\j],$E[S\j],$E)[y\#16\2\4]
 |write(stdout,$E[S\j],$E)[x\#17\2]
+# clock(): x 1 (slot 0 unused), ms, 16 bits: wraps every 65.5 s, so
+#   only a difference (t = clock(); ... clock() - t) means anything
+#   (CLOCKS_PER_SEC is 1000 here). sim65: its cycles / 1000 (~/GIT/cc65's
+#   sim65; 2.18: always 0), the Atmos 10 ms ticks, the host its cpu time
+|clock()[x\#01\#00]
 # a call: \== runs it in the compiler if it can (pure, constant arguments),
 #   then \l2 loads the value, the call is gone
 |\i($Z)[\v]\==[\l2]$x

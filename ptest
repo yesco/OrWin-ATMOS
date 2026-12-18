@@ -155,6 +155,11 @@ RUN_TIMEOUT = 10  # -host: a test's run (pc's VM, sim65, the arm binary).
                 # The longest real one ~1.2 s (test-dispatch-loop zsim);
                 # a hang costs this a variant. parse.x is built before
                 # (the build step), so ./pc only compiles and runs
+# sim65: ../cc65's when built (its cycle counter at $FFC0: the GC's ms,
+# x 1, ivm-lib.asm _opclock), else PATH's (2.18: none, 0 ms). As deps
+SIM65 = os.environ.get("SIM65") or (
+    os.path.abspath("../cc65/bin/sim65")
+    if os.access("../cc65/bin/sim65", os.X_OK) else "sim65")
 OSCAR64 = os.environ.get("OSCAR64",
                          os.path.expanduser("~/GIT/oscar64/bin/oscar64"))
 RAX = "../oricCompilerBenchmark/playground"
@@ -370,11 +375,12 @@ def unglue(text):
 def no_gc(text):
     """A GC's output cut out: its statistics ("[GC] ..." lines, ivm-gc.c
     gc_stats: from where they start, mid-line too; the line they split
-    joined again), a collection's "[GC:freed/+pages]" (ivm-gc.c,
-    ivm-lib.asm: inline, no newlines; alone on a line: the line too)"""
+    joined again), a collection's "[GC:27ms4702/+42]" (its ms, the
+    cells freed, the pages made; ivm-gc.c, ivm-lib.asm: inline, no
+    newlines; alone on a line: the line too)"""
     text = re.sub(r"(\[GC\][^\n]*\n)+", "", text)
-    text = re.sub(r"(?m)^(\[GC:\d+/[+-]\d+\])+\n", "", text)
-    return re.sub(r"\[GC:\d+/[+-]\d+\]", "", text)
+    text = re.sub(r"(?m)^(\[GC:\d+ms\d+/[+-]\d+\])+\n", "", text)
+    return re.sub(r"\[GC:\d+ms\d+/[+-]\d+\]", "", text)
 
 
 def between(text, start, end):
@@ -467,7 +473,7 @@ def repro(name, t):
         "ivm":   "./ivm {t}",
         "asm":   "./ivm-asm {t}",
         "fix":   "./ivm-fix {t}",
-        "zsim":  "./ivm-jit.x -z -tsim6502 -o{t}.jit.sim {t}.ivm && sim65 -c {t}.jit.sim",
+        "zsim":  "./ivm-jit.x -z -tsim6502 -o{t}.jit.sim {t}.ivm && " + SIM65 + " -c {t}.jit.sim",
         "ztap":  "./ivm-jit.x -z -tatmos -o{t}.tap {t}.ivm",
         "jit":   "./ivm-jit.x {t}.ivm",
         "zit":   "./ivm-jit.x -z {t}.ivm",
@@ -475,9 +481,9 @@ def repro(name, t):
         "arm-Or": "./jit-arm.x -tarm -Or -o{t}.arm-Or.x {t}.ivm && {t}.arm-Or.x",
         "clang": "clang -O2 -s -w -o {t}.clang.x {t}.c putn.c '-Dputz(s)=fputs(s,stdout)' && {t}.clang.x",
         "clang.s": "clang -O2 -s -w -static -nostdlib -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro -o {t}.clang.s.x {t}.c putn.c clang-mini.c '-Dputz(s)=fputs(s,stdout)' && llvm-objcopy --strip-sections {t}.clang.s.x && {t}.clang.s.x",
-        "cc65":  "cl65 -Dxputz=puts -Iptest-include -t sim6502 -Cl -Os -o {t}.sim {t}.c" + putn + " && sim65 -c {t}.sim",
+        "cc65":  "cl65 -Dxputz=puts -Iptest-include -t sim6502 -Cl -Os -o {t}.sim {t}.c" + putn + " && " + SIM65 + " -c {t}.sim",
         "oscar": "./oscar -O3 -Dxputz=puts -Os -ep" + putn + " {t}.c",
-        "lib":   "cl65 -t sim6502 -o {t}.sim {t}.asm ivm-lib.asm && sim65 -c {t}.sim",
+        "lib":   "cl65 -t sim6502 -o {t}.sim {t}.asm ivm-lib.asm && " + SIM65 + " -c {t}.sim",
         "Csyntax": shlex.join(CSYNTAX) + " {t}.c",
         "sbcl":  shlex.join(cl_build("sbcl", t)) + " && {t}.sbcl.x",
         "ecl":   shlex.join(cl_build("ecl", t)) + " && {t}.ecl",
@@ -739,7 +745,7 @@ def test(t):
         took["zsim"] = compile_cpu("zsim")
         s, o = "", None
         if os.path.exists(t + ".jit.sim"):
-            s = run(["sim65", "-c", t + ".jit.sim"], t + ".zsim.log",
+            s = run([SIM65, "-c", t + ".jit.sim"], t + ".zsim.log",
                     limit=running())
             o = sim_out(s)
         res.append(("zsim", last_int(r"^(\d+) cycles$", s),
@@ -821,7 +827,7 @@ def cc65(t, res, io, putn):
             t + ".cc65-build.log")
     took["cc65"] = ran_us
     if os.path.exists(t + ".sim"):
-        s = run(["sim65", "-c", t + ".sim"], t + ".cc65.log", limit=running())
+        s = run([SIM65, "-c", t + ".sim"], t + ".cc65.log", limit=running())
         res.append(("cc65", last_int(r"^(\d+) cycles$", s),
                     fsize(t + ".sim"), t + ".sim", sim_out(s),
                     t + ".cc65.log"))
@@ -1536,7 +1542,7 @@ def test_lib(t):
     if not had_o: rm("ivm-lib.o")               # (cl65's, here)
     s, o = "", None
     if os.path.exists(t + ".sim"):
-        s = run(["sim65", "-c", t + ".sim"], t + ".lib.log", limit=running())
+        s = run([SIM65, "-c", t + ".sim"], t + ".lib.log", limit=running())
         o = sim_out(s)
     res.append(("lib", last_int(r"^(\d+) cycles$", s), fsize(t + ".sim"),
                 t + ".sim", o, t + ".lib.log"))

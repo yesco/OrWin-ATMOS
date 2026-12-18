@@ -258,6 +258,7 @@
 //  xy  - library call "x id a", "y id a b": ACC = id(a, [b,] ACC), the
 //        last argument in ACC (as cc65's AX); ids from 16: ivm_libv
 //        "x 0 s": #TIMED, s the name (a string in data, 0: none); ACC kept
+//        "x 1 0": ACC = the clock, ms (16 bits, wraps), ivm_clock
 
 //  [ - read index byte array "[ bb ii"  => ACC
 //? '\' possible use instead of 'O'!!! \ is like literal... lol
@@ -694,6 +695,25 @@ static word ivm_lib(uchar *m, uchar id, word a0, word a1, word a2) {
 
   return (word)(int)r;                     // a compare: an int, its sign
 }
+
+// x 1 a: the clock, ACC = ms now, 16 bits (wraps each 65.5 s: take
+// differences), a unused. The GC's [GC:..ms..] too. cc65: ivm-lib.asm's
+// _opclock (sim65: its cycle counter / 1000, ~/GIT/cc65's sim65, 2.18
+// has none: 0; the Atmos: TIMER3 * 10), linked by ./ivm ./ivm-asm
+// ./ivm-fix ./ivm-jit; without the lib (NOIVM, parse's RUN) 0. The
+// host: its cpu time. (The JIT's REF(opclock) takes this one's address)
+#define XY_CLOCK 1
+#ifdef __CC65__
+  #if defined(NOIVM) || defined(RUN)
+    #define ivm_clock() ((word)0)
+  #else
+    extern word opclock(void);
+    #define ivm_clock() opclock()
+  #endif
+#else
+  #include <time.h>
+  #define ivm_clock() ((word)((unsigned long)clock() * 1000 / CLOCKS_PER_SEC))
+#endif
 
 // intern prin1 readline (x 38 39 40), the host's: its VM, the JIT's sim
 #if defined(IVM_LISP) && !defined(__CC65__)
@@ -3244,7 +3264,12 @@ ZL(op_k,   'k')  {
 
 // library calls (ivm_libv): x id a / y id a b, the last argument in ACC
 // x 0 name: #TIMED, nothing here (the JIT on the host sim times it)
+// x 1 a: ACC = the clock, ms (ivm_clock)
 ZL(op_x,   'x')
+                 if (zp.ipc[0] == XY_CLOCK) {
+                   zp.acc = ivm_clock();
+                   zp.ipc += 2; goto xnext;
+                 }
                  #ifdef IVM_LISP
                  if (zp.ipc[0] >= XY_LISP) {
                    if (zp.ipc[0] == XY_CLOSURE || zp.ipc[0] == XY_CLOCOPY)

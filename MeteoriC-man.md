@@ -1322,6 +1322,7 @@ brings into the image:
 | `strcpy`, `strncpy`           |     135 | both, the argument code 65                                                                                 |
 | `strchr`, `memchr`            |     115 | both, the argument code 64                                                                                 |
 | `memmove`                     |     151 | move 97, the argument code 54                                                                              |
+| `clock()`, `(clock)`          |      61 | clock (its / 1000); Atmos 46 (TIMER3 * 10)                                                                 |
 | a lisp cons (`.l`)            |         | the JIT's own routine + malloc                                                                             |
 
 
@@ -1978,6 +1979,7 @@ Limits:
 | `(peek a)` `(poke a v)`   | a byte at address `a`                                        |
 | `(deek a)` `(doke a v)`   | a word at address `a`                                        |
 | `(exit n)` `(exit)`       | the program ends, `n` (0) its code                           |
+| `(clock)`                 | ms, 16 bits (SAFE 15): only a difference means anything      |
 
 `print` is not Common Lisp's: no leading newline, no quotes, no space
 after the value. `prin1` `princ`: nothing after it. No `format`.
@@ -2149,7 +2151,12 @@ Each collection prints the heap (`GC_VERBOSE`, on for now;
     [GC] time:    0.104 ms, GC 13.542 ms of 175.709 ms cpu: 7.71%
 
 The time: `clock()` (cpu) around the mark and the sweep, the printing
-not counted. The run's end: `[GC] total: 299 collections, GC ... :
+not counted. Without `GC_VERBOSE` (cc65's `./ivm`, the 6502 JIT's
+images) a collection is one line, inline: `[GC:27ms4702/+42]`, its
+time in ms, the cells it freed, the pages made since the last one. The
+ms: `x 1` (`clock()`, `(clock)`), sim65's cycle counter / 1000
+(`../cc65`'s sim65; the pkg's 2.18 has none: 0ms), the Atmos's 10 ms
+ticks. The run's end: `[GC] total: 299 collections, GC ... :
 7.59%`. ptest cuts the `[GC]` lines out of a run's output.
 
 #### How much heap: a budget that grows
@@ -2381,6 +2388,7 @@ loads in a row. A local sits in a register:
 | `c[ad]{2,4}r`                  | yes | `caar` .. `cddddr`                                     |
 | `case` `typecase`              | no  | `cond`                                                 |
 | `cond`                         | yes |                                                        |
+| `clock`                        | no  | `(clock)`: ms, not CL's `get-internal-run-time`        |
 | `cons`                         | yes | a GC on the host VM, not yet the 6502 / arm            |
 | `decf` `incf`                  | yes | a variable                                             |
 | `defarray`                     | yes | not CL: `(defarray [:char] a N)`, `(defarray a '(..))` |

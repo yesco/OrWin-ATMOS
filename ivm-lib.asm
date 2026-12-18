@@ -197,17 +197,19 @@
 ;;;   Atmos:
 ;;;     _opputnum           51  (_opputchar _opputs_read)
 ;;;
-;;; --- CUT 3 ---  140 B code
+;;; --- CUT 3 ---  201 B code (Atmos: 186 B code)
 ;;;     _opmul              44  ()
 ;;;     _opmod               2  (_opdiv*)
 ;;;     _opdiv              94  ()
+;;;     _opclock            61  ()                    x 1, Atmos: 46
 ;;;
 ;;; --- CUT 4 ---  71 B vars, 1254 B code (IVM_VM: no cons, no GC)
 ;;;     _opmalloc           74  (_opmemset)
 ;;;     _oppagealloc        51  (_opmemset)  and _oppagenew: not zeroed
 ;;;     _opcons            126  (gcnewpage gccollect)  ivm-gc.c's pages
 ;;;     gcnewpage           64  (_oppagenew)
-;;;     gccollect           41  (gcmark gcroots gcrescan gcsweep)
+;;;     gccollect          122  (_opclock gcmark gcroots gcrescan gcsweep
+;;;                             _opprintstr _opputnum)
 ;;;     gcmark             157  ()                    recursive
 ;;;     gcroots             89  (gcscan*)
 ;;;     gcscan              42  (gcmark)
@@ -315,6 +317,7 @@
 .endif
 .endif
 .export _opputchar, _opgetchar, _opputs, _opprintstr
+.export _opclock                        ;; x 1, the GC's ms; ivm.c ivm_clock
 .export _opmalloc, _opfree, _oppagealloc, _oppagenew
 .ifndef IVM_VM
 .export _opcons
@@ -403,6 +406,7 @@ zp04 = $04
         .include "zeropage.inc"
         ROM_PRCHR  = $0238              ;; ROM 1.1: print char in X
         ROM_GETKEY = $023B              ;; ROM 1.1: get key (UNTESTED)
+        TIMER3     = $0276              ;; the ROM's 10 ms count, down (_opclock)
 .else
         .error "ivm-lib: only sim6502/sim65c02/atmos supported"
 .endif
@@ -1611,6 +1615,119 @@ _opdiv:
         rts
 
 
+;;; clock: AX = ms now, 16 bits: it wraps every 65.5 s, a time is a
+;;; difference (16 bit, wrapping: right up to 65.5 s).
+;;;
+;;; x 1 a (ivm.c XY_CLOCK, ivm_clock: the C VMs call this one too) and
+;;; gccollect's "[GC:27ms..]". Here, not by x / y's _ivmlib_libv (ids 16
+;;; on, cut 6): the GC (cut 4) needs it, and the 6502's own JIT's images
+;;; end at a cut (an x 1 brings cut 3: mul / div, printing, as wanted to
+;;; show a time anyway).
+;;;
+;;; Clobbers ptr1 ptr2 tmp3, Y. JT kept (gccollect: the car in flight).
+.ifdef SIM
+;;; sim65 (~/GIT/cc65's, the pkg's 2.18 has none): its peripherals at
+;;; $FFC0 (sim6502.cfg: RAM ends below): a write to the latch copies the
+;;; counters, the select picks one, its value at $FFC2.. (64 bits, little
+;;; endian). The clock cycles: 1 MHz as the Oric's, so / 1000 = ms.
+;;; sim65 2.18: no peripherals, $FF there: always the same ms (0 ms).
+;;; C: (sim65.h) peripherals.counter.latch = 0;
+;;; C:   peripherals.counter.select = COUNTER_SELECT_CLOCKCYCLE_COUNTER;
+;;; C:   return (word)(peripherals.counter.value32[0] / 1000);
+;;; 61 B; ~1250 c: 32 rounds ~37 c (45: a subtract)
+SIM_LATCH  = $FFC0
+SIM_SELECT = $FFC1
+SIM_VALUE  = $FFC2
+_opclock:
+        sta     SIM_LATCH               ;; any value: latch them all
+        lda     #0                      ;; 0: clock cycles
+        sta     SIM_SELECT
+        ldx     #3
+@cp:    lda     SIM_VALUE,x             ;; the low 32 bits (71 minutes)
+        sta     ptr1,x                  ;;   ptr1 ptr2: n, then n / 1000
+        dex
+        bpl     @cp
+        .assert ptr2 = ptr1 + 2, lderror, "_opclock: ptr1 ptr2 not one 4 byte run"
+
+        ;; n / 1000: a bit a round, the remainder (< 2000: 11 bits) in
+        ;; A (low) tmp3 (high), the quotient's bits into n's bottom
+        lda     #0
+        sta     tmp3
+        ldx     #32
+@l:     asl     ptr1
+        rol     ptr1+1
+        rol     ptr2
+        rol     ptr2+1
+        rol     a
+        rol     tmp3
+        tay
+        cmp     #<1000                  ;; rem >= 1000: subtract
+        lda     tmp3
+        sbc     #>1000
+        bcc     @n
+        sta     tmp3                    ;; C = 1: no borrow
+        tya
+        sbc     #<1000
+        tay
+        inc     ptr1                    ;; the quotient's bit
+@n:     tya
+        dex
+        bne     @l
+        .assert >* = >@l, warning, "_opclock: its loop crosses a page (+1 c a turn)"
+
+        lda     ptr1
+        ldx     ptr1+1
+        rts
+.else
+;;; The Atmos: the ROM's IRQ (the 6522's timer 1, every 10000 cycles)
+;;; counts TIMER3 down, so ms = -TIMER3 * 10 (cc65's clock(): -TIMER3,
+;;; CLOCKS_PER_SEC 100). The interrupt off while reading its two bytes.
+;;; C: return (word)(clock() * 10);
+;;; TODO: cycle precision: the 6522's T1 counter ($0304 lo, $0305 hi,
+;;;   counting down from its latch, 10000, to the IRQ): cycles =
+;;;   -TIMER3 * 10000 + (10000 - T1). Needs: T1 lo before hi (reading lo
+;;;   latches nothing: hi can tick between, read hi lo hi again), the
+;;;   IRQ due but not run yet (T1 wrapped, TIMER3 not counted: the IFR's
+;;;   bit 6), and 32 bit math (* 10000, / 1000) for ms.
+;;; 46 B; ~75 c
+_opclock:
+        php
+        sei
+        lda     TIMER3
+        ldx     TIMER3+1
+        plp
+
+        ;; -t: ~t + 1
+        eor     #$FF
+        clc
+        adc     #1
+        sta     ptr1
+        txa
+        eor     #$FF
+        adc     #0
+
+        ;; * 10: * 2, kept, * 8, added
+        asl     ptr1
+        rol     a
+        sta     ptr1+1
+        ldx     ptr1                    ;; * 2: X lo, ptr1+1 hi
+        asl     ptr1
+        rol     a
+        asl     ptr1
+        rol     a
+        tay                             ;; * 8: ptr1 lo, Y hi
+        txa
+        clc
+        adc     ptr1
+        pha
+        tya
+        adc     ptr1+1
+        tax
+        pla
+        rts
+.endif
+
+
 
 
 ;;; ---- cut 4: ... no malloc/free ----
@@ -2004,6 +2121,12 @@ gcnewpage:
 ;;; its car JT is in the zero page), the roots; marked cells' children
 ;;; again while the marking ran out of stack (gcover) and finds more.
 gccollect:
+        ;; its time from here (_opclock: JT, the car in flight, kept)
+        ;;   C: (gc_collect, GC_STATS) word t0 = ivm_clock();
+        jsr     _opclock
+        sta     gct
+        stx     gct+1
+
         ;;   C: gc_overflow = 0; mark_word(a); mark_word(d); gc_roots();
         ;; (gcnfree: gcsweep counts, gc_sweep's gc_nfreed)
         lda     #0
@@ -2032,15 +2155,29 @@ gccollect:
         ;;   C: gc_sweep(); gc_cur = gc_first;  (_opcons sets gccur)
 @sweep: jsr     gcsweep
 
-        ;; a collection's line, "[GC:freed/+pages]": the cells freed, the
-        ;; pages made since the last one (no newlines: in the output's)
-        ;;   C: (gc_collect, GC_STATS) printf("[GC:%u/+%u]", gc_nfreed,
+        ;; a collection's line, "[GC:27ms4702/+42]": its ms (before the
+        ;; printing), the cells freed, the pages made since the last one
+        ;; (no newlines: in the output's)
+        ;;   C: (gc_collect, GC_STATS) printf("[GC:%ums%u/+%u]",
+        ;;   C:   (word)(ivm_clock() - t0), gc_nfreed,
         ;;   C:   (gc_lastpg - GC_PG) / GC_PAGE); gc_lastpg = GC_PG;
         ;; Clobbers the print's ptr1 tmp3 tmp4 (the lib's scratch); JT
-        ;; consd zp04's page: _opcons sets it again. ~3000 cycles (two
-        ;; numbers' divisions): nothing to a collection's
+        ;; consd zp04's page: _opcons sets it again. ~6000 cycles (the
+        ;; clock's / 1000, three numbers' divisions): nothing to a
+        ;; collection's
+        jsr     _opclock
+        sec
+        sbc     gct
+        sta     gct
+        txa
+        sbc     gct+1
+        tax
+        lda     gct
         jsr     _opprintstr
         .byte   "[GC:", 0
+        jsr     _opputnum               ;; AX: its ms
+        jsr     _opprintstr
+        .byte   "ms", 0
         lda     gcnfree
         ldx     gcnfree+1
         jsr     _opputnum
@@ -2437,6 +2574,7 @@ gcpmap:  .res   32                      ;; a bit a page: a cons page
 gcnpg:   .byte  0                       ;; pages made since the last collection
         .assert * - _ivmlib_gcpages = 36, lderror, "ivm-lib: _ivmlib_gcpages is not 36 bytes (ivm.c IVMLIB_GCPAGES)"
 gcnfree: .word  0                       ;; cells the sweep freed (gccollect prints)
+gct:     .word  0                       ;; gccollect: its start's ms, its ms
 gcbit:   .byte  1, 2, 4, 8, 16, 32, 64, 128
 consd:   .word  0                       ;; the cdr in flight (_opcons)
 gcdone:  .byte  0                       ;; collected in this cons

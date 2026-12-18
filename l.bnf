@@ -416,6 +416,13 @@ Y=aref \a\i\?\C$E[S\j])[\[\1\3]
 #else
 |length $E)[x\#22\#00]
 #endif
+# (clock): x 1 (slot 0 unused), ms, 16 bits (SAFE: 15, tagged): a
+# difference only, (- (clock) t). As C's clock() (c.bnf)
+#if SAFE
+|clock)[x\#01\#00:\#31]
+#else
+|clock)[x\#01\#00]
+#endif
 |member $E[S\t]$E)[x\#23\2]
 |assoc $E[S\t]$E)[x\#24\2]
 |equal $E[S\t]$E)[x\#25\2]

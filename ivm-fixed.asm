@@ -31,6 +31,8 @@ TRACE=0
 .import         _recurse_op, _recurse_pop
 
 .import         _opvmmul, _opvmdiv, _opvmmod, _opputnum, _opbsl
+.import         _opclock                ;; x 1: ACC = ms (ivm-lib.asm)
+XY_CLOCK  = 1                           ;; ivm.c XY_CLOCK
 .import         _putchar, _getchar
 .import         _ivm_zalloc, _ivm_free
 
@@ -1231,12 +1233,15 @@ x_csvopen:
 x_cbad: jmp     op_bad
 
 ;;; x 0 name: #TIMED, nothing here (ACC kept)
+;;; x 1 a: the clock, ACC = ms (x_clock)
 ;;; x 16 a .. x 31 a: the C lib (x_c)
 ;;; x 32 a / x 33 a: nth / nthcdr, n = mem[a], into the : loop
 ;;; (C: 1 nthcdr). pnext: past a
 op_x:
         lda     (_ivm_ipc),y
         beq     x_timed
+        cmp     #XY_CLOCK
+        beq     x_clock
         cmp     #XY_LISP
         bcc     x_c
 .ifdef IVM_LISP
@@ -1289,6 +1294,16 @@ x_libv: .word   _oplength, _opmember, _opassoc, _opequal
 .endif
 
 x_bad:  jmp     op_bad
+
+;;; x 1 a: ACC = the clock, ms (a unused). pnext: past a
+x_clock:
+        iny
+        sty     savey
+        jsr     _opclock
+        sta     _ivm_acc
+        stx     _ivm_acc+1
+        jmp     pnext
+
 x_timed:
         iny                         ; past 0 and the name's slot
         iny

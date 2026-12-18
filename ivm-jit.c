@@ -344,6 +344,7 @@ extern void opintern(void);   // JT = the anchor, AX = name -> AX (SAFE)
 extern void opprin1(void);    // AX = a value, printed (SAFE)
 extern void opreadline(void); // JT = buf, AX = size -> AX = its length
 extern void opclomake(void);  // closures: args in ivmlib_args -> AX
+// opclock: AX = ms (x 1, XY_CLOCK): ivm.c declares it (ivm_clock)
 extern void opcloin(void), oprcin(void), opcloout(void);
 extern void opmemset(void);   // A = fill, X = pages, Y = rest; see 'm'
 extern uchar opmemset_adr[];  // its STA $xxxx,Y operand (self-modified)
@@ -426,6 +427,7 @@ extern void   ivm_free(ivmvar p);
     SIM_oplength, SIM_opmember, SIM_opassoc, SIM_opequal,
     SIM_opintern, SIM_opprin1, SIM_opreadline,
     SIM_opclomake, SIM_opcloin, SIM_oprcin, SIM_opcloout,
+    SIM_opclock,
     SIM_end
   };
   #define SIM_ivmlib_args  0xFDF0        // their arguments (a0 a1 a2)
@@ -3783,6 +3785,18 @@ static word ivm_jit1(const uchar *code, word code_len,
       }
     #endif
 
+      // x 1 a: the clock, ACC = ms, a unused: ivm-lib's _opclock (cut 3;
+      // the host sim: its trap, the sim's cycles / 1000)
+      if (op == 'x' && p[0] == XY_CLOCK) {
+        r = REF(opclock);
+        acc_drop();
+        if (r > lc_libtop) lc_libtop = r;
+        ema(JSR, r);
+        acc_ax();
+        p += 2;
+        break;
+      }
+
       if (op == 'x' && !p[0]) {
       #ifdef HOSTSIM
         if (!hl_lib) {
@@ -4773,6 +4787,10 @@ static int sim_trap(Cpu6502 *c) {
                 (word)SIM_W(SIM_ivmlib_args), (word)SIM_W(SIM_ivmlib_args + 2),
                 (word)SIM_W(SIM_ivmlib_args + 4));
     SIM_AX(c, t);
+    break;
+  // x 1: the clock, ms: the sim's cycles / 1000 (as sim65's _opclock)
+  case SIM_opclock:
+    SIM_AX(c, (word)(c->cycles / 1000));
     break;
   case SIM_optimed: {                                 // JSR + name's address
     // since the last #TIMED (or the start): cycles without this JSR's 6,
@@ -6404,6 +6422,20 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
         continue;
       }
       aj_bad = 1;
+      continue;
+    }
+
+    // x 1 a: the clock, ACC = ms (a unused), inline: the generic
+    // timer's count / (its frequency / 1000), x10 x11 scratch. 64 bits:
+    // no 16 bit wrap here (a difference is right either way)
+    if (op == 'x' && w == XY_CLOCK) {
+      acc_drop();
+      arm_em(0xD53BE040u);                  // mrs  x0, cntvct_el0
+      arm_em(0xD53BE00Au);                  // mrs  x10, cntfrq_el0
+      arm_movi(11, 1000);                   // mov  x11, #1000
+      arm_em(0x9ACB094Au);                  // udiv x10, x10, x11
+      arm_em(0x9ACA0800u);                  // udiv x0, x0, x10
+      acc_ax();
       continue;
     }
 

@@ -13,7 +13,7 @@ fi
 
 #ca65 -t sim6502 ivm-vm.asm -l ivm-vm.lst # 2>/dev/null 1>/dev/null
 
-sim65 -c ivm-asm.sim $name.ivm
+$SIM65 -c ivm-asm.sim $name.ivm
 
 echo
 echo

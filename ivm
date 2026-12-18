@@ -13,7 +13,7 @@ if stale ivm-noivm.sim $IVM_SRC ivm; then
   cl65 -DNOIVM -vm -C sim6502.cfg -Oirs -t sim6502 -m ivm.map -o ivm-noivm.sim ivm.c || exit 1
 fi
 
-sim65 -c ivm.sim $* $name.ivm
+$SIM65 -c ivm.sim $* $name.ivm
 
 echo
 echo
