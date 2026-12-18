@@ -367,11 +367,20 @@ def unglue(text):
     return "\n".join(lines) + "\n"
 
 
+def no_gc(text):
+    """A GC's output cut out: its statistics ("[GC] ..." lines, ivm-gc.c
+    gc_stats: from where they start, mid-line too; the line they split
+    joined again), a collection's "[GC:freed/+pages]" (ivm-gc.c,
+    ivm-lib.asm: inline, no newlines; alone on a line: the line too)"""
+    text = re.sub(r"(\[GC\][^\n]*\n)+", "", text)
+    text = re.sub(r"(?m)^(\[GC:\d+/[+-]\d+\])+\n", "", text)
+    return re.sub(r"\[GC:\d+/[+-]\d+\]", "", text)
+
+
 def between(text, start, end):
     """Lines after the first line matching start, before one matching end.
-    A GC's statistics ("\\n[GC] ..." lines, ivm-gc.c gc_stats) cut out:
-    the line they split joined again"""
-    text = re.sub(r"\n(\[GC\][^\n]*\n)+", "", text)
+    no_gc: the GC's output cut out"""
+    text = no_gc(text)
     lines, on = [], False
     for l in text.splitlines():
         if on and re.match(end, l): return lines
@@ -432,8 +441,8 @@ def ivm_out(text):
 
 
 def sim_out(text):
-    # sim65 run: all lines but the trailing "N cycles"
-    return [l for l in text.splitlines()
+    # sim65 run: all lines but the trailing "N cycles", no GC's (no_gc)
+    return [l for l in no_gc(text).splitlines()
             if not re.match(r"^\d+ cycles$", l)]
 
 

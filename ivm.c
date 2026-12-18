@@ -965,18 +965,21 @@ void ivm_free(ivmvar p) {
 #endif
 
 // IVM_GC: cons pages + a mark-sweep GC (ivm-gc.c, see its header). On
-// by default, -DIVM_NO_GC: off. The host's soft heap only, for now
-#if defined(IVM_LISP) && defined(SOFT_HEAP) && !defined(IVM_NO_GC)
+// by default, -DIVM_NO_GC: off. The host's soft heap, cc65's ./ivm (the
+// C VM). Not ./ivm-asm ./ivm-fix ./ivm-jit: their cons is ivm-lib.asm's
+// (_opcons, its GC; TODO: the asm VMs' op_c still calls ivm_cons below)
+#if defined(IVM_LISP) && !defined(IVM_NO_GC) && (defined(SOFT_HEAP) || \
+    (defined(__CC65__) && !defined(IVMASM) && !defined(FIXED) && !defined(JIT)))
   #define GC_ON
   #include "ivm-gc.c"
 #endif
 
 // ivm_nomem: out of memory, a hard stop, exit 255: the heap's statistics
-// first (GC_ON: gc_report), then what ran out
+// first (GC_STATS: gc_report), then what ran out
 //   what  conses, a closure block, an R record
 //   a, d  the values in flight (roots too)
 static void ivm_nomem(const char *what, word a, word d) {
-  #ifdef GC_ON
+  #ifdef GC_STATS
     gc_report(a, d);
   #else
     (void)a; (void)d;
@@ -1166,7 +1169,12 @@ ivmvar ivm_lisp(uchar id, ivmvar a, ivmvar l) {
     case XY_READLINE: return lisp_readline(IVM_MEM, a, l);
   #endif
   #ifdef IVMLIB_LISP
-    case XY_INTERN: case XY_PRIN1: case XY_READLINE:
+    case XY_INTERN:
+      #ifdef GC_ON
+        gc_anchor = a;              // the atoms' chain: roots (their values)
+      #endif
+      return ivm_lisplib(id, a, l);
+    case XY_PRIN1: case XY_READLINE:
       return ivm_lisplib(id, a, l);
   #endif
   }
@@ -1549,6 +1557,10 @@ static void bss_move(ivmvar *m, word end, word at) {
     if (*m >= end) *m = (ivmvar)(at + (*m - end));
 }
 
+#if defined(GC_ON) && !defined(SOFT_HEAP)
+static word gc_bss, gc_bssn;      // cc65: the bss block, its size (Nevm)
+#endif
+
 Process* Nevm(uchar *loaded) {
   Process *p;
   unsigned int cells, bytes;
@@ -1566,6 +1578,9 @@ Process* Nevm(uchar *loaded) {
   }
 
   memcpy(&p->h.hdr, loaded, sizeof(BlobHeader));
+  #if defined(GC_ON) && !defined(SOFT_HEAP)
+    gc_bss = gc_bssn = 0;             // none yet (the bss block below)
+  #endif
 
   #ifdef IVM_ABS
     p->h.ipc = (uchar *)(unsigned)p->h.hdr.main;
@@ -1666,6 +1681,10 @@ Process* Nevm(uchar *loaded) {
           b = (uchar *)calloc(1, n + 255);
           if (!b) { printf("bss: calloc fail %u\n", n); free(p); return NULL; }
           bss_move(m, end, (word)(((unsigned)b + 255) & ~255u));
+          #ifdef GC_ON
+            gc_bss = (word)b;             // a root range (gc_init's)
+            gc_bssn = (word)(n + 255);
+          #endif
         }
       }
       #endif
@@ -1678,9 +1697,20 @@ Process* Nevm(uchar *loaded) {
   }
 
   #ifdef GC_ON
-    // the cons pages + objects start here: what is below (image, atoms,
-    // mem[], bss) is the roots' static part
-    gc_init((uchar)(bh->flags & BLOB_SAFE));
+    // the host: the cons pages + objects start here, what is below
+    // (image, atoms, mem[], bss) is the roots' static part. cc65: the
+    // GC's region, the roots the image's data (static atoms), mem[], bss
+    if (!gc_init((uchar)(bh->flags & BLOB_SAFE))) {
+      printf("\n[IVM] GC: no memory for its heap\n");
+      free(p);
+      return NULL;
+    }
+    #ifndef SOFT_HEAP
+      memset(region_owner, 0, sizeof region_owner);   // the last run's blocks
+      if (bh->data) gc_static(bh->data, (word)((unsigned)loaded + bh->len));
+      gc_static((word)p->mem, (word)(p->mem + cells));
+      gc_static(gc_bss, (word)(gc_bss + gc_bssn));
+    #endif
   #endif
 
   return p;
@@ -1738,9 +1768,10 @@ static ivm_rframe *recurse_stack;
 #ifdef GC_ON
 // gc_roots: everything that can hold a lisp value, besides the arguments in
 // flight (gc_collect's):
-// - the static part of the soft heap [SOFT_BASE, gc_static_hi): the image
-//   (the atoms' values), mem[] (registers, frames, variables, consts), bss.
-//   Conservative, every byte offset (an atom's car is at xxx01)
+// - the static ranges (gc_static): the image (the atoms' values), mem[]
+//   (registers, frames, variables, consts), bss. The host: the soft
+//   heap's [SOFT_BASE, its objects). Conservative, every byte (an atom's
+//   car is at xxx01)
 // - ACC
 // - recurse_stack: the frames' saved words, a closure's block
 // - region_owner: the regions' current blocks
@@ -1748,19 +1779,29 @@ static ivm_rframe *recurse_stack;
 static void gc_roots(void) {
   ivm_rframe *rf;
   word a, i, n, p;
+  uchar s;
 
-  // gc_nwork: the words looked at, a block's at once (the R records'
-  // are most of a deep recursion's collection)
-  for (a = SOFT_BASE; (word)(a + 1) < gc_static_hi; a++) mark_word(gw(a));
+  // gc_nwork (GC_BUDGET): the words looked at, a block's at once (the R
+  // records' are most of a deep recursion's collection)
+  for (s = 0; s < gc_nstatic; s++) {
+    for (a = gc_slo[s]; (word)(a + 1) < gc_shi[s]; a++) mark_word(gw(a));
+    #ifdef GC_BUDGET
+    gc_nwork += (word)(gc_shi[s] - gc_slo[s]);
+    #endif
+  }
   mark_word(zp.acc);
-  gc_nwork += (word)(gc_static_hi - SOFT_BASE) + 1u + 256u;
+  #ifdef GC_BUDGET
+  gc_nwork += 1u + 256u;
+  #endif
 
   for (rf = recurse_stack; rf; rf = rf->prev) {
     n = (word)(rf->size + (rf->cfrom ? rf->dest + rf->size - rf->cfrom : 0) +
                (rf->nn > 1 ? rf->nn - 1 : 0));
     for (i = 0; i < n; i++) mark_word(rf->data[i]);
     mark_word(rf->owner);
+    #ifdef GC_BUDGET
     gc_nwork += n + 1u;
+    #endif
   }
   for (i = 0; i < 256; i++) mark_word(region_owner[i]);
 
@@ -3636,11 +3677,12 @@ static uchar jit_lib_more(void) {
 }
 
 // IVMLIB_GCPAGES: the bytes of ivm-lib.asm's _ivmlib_gcpages, cleared
-// for a new heap: 35 =
+// for a new heap: 36 =
 // - 3: gcfirst gclast gccur (page numbers)
 // - 32: gcpmap, a bit a page (256 pages): a cons page
+// - 1: gcnpg, pages made since the last collection (its [GC:..] line)
 // ivm-lib.asm checks it (.assert): change both
-#define IVMLIB_GCPAGES 35
+#define IVMLIB_GCPAGES 36
 
 // jit_gcroots: the lib's GC (ivm-lib.asm gcroots), a new heap: no pages
 // yet, the roots it scans besides the zero page and the stack.

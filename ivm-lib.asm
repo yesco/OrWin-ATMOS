@@ -1953,6 +1953,7 @@ gcnewpage:
         jsr     _oppagenew
         tax
         beq     @none
+        inc     gcnpg                   ;; made since the last collection
 
         ;; the header: $00-$0E
         ;;   C: memset(soft_heap + pg, 0, GC_PAGE);  (the host: all of it)
@@ -2004,8 +2005,11 @@ gcnewpage:
 ;;; again while the marking ran out of stack (gcover) and finds more.
 gccollect:
         ;;   C: gc_overflow = 0; mark_word(a); mark_word(d); gc_roots();
+        ;; (gcnfree: gcsweep counts, gc_sweep's gc_nfreed)
         lda     #0
         sta     gcover
+        sta     gcnfree
+        sta     gcnfree+1
         lda     consd
         ldx     consd+1
         jsr     gcmark
@@ -2026,7 +2030,28 @@ gccollect:
         bne     @over
 
         ;;   C: gc_sweep(); gc_cur = gc_first;  (_opcons sets gccur)
-@sweep: jmp     gcsweep
+@sweep: jsr     gcsweep
+
+        ;; a collection's line, "[GC:freed/+pages]": the cells freed, the
+        ;; pages made since the last one (no newlines: in the output's)
+        ;;   C: (gc_collect, GC_STATS) printf("[GC:%u/+%u]", gc_nfreed,
+        ;;   C:   (gc_lastpg - GC_PG) / GC_PAGE); gc_lastpg = GC_PG;
+        ;; Clobbers the print's ptr1 tmp3 tmp4 (the lib's scratch); JT
+        ;; consd zp04's page: _opcons sets it again. ~3000 cycles (two
+        ;; numbers' divisions): nothing to a collection's
+        jsr     _opprintstr
+        .byte   "[GC:", 0
+        lda     gcnfree
+        ldx     gcnfree+1
+        jsr     _opputnum
+        jsr     _opprintstr
+        .byte   "/+", 0
+        lda     gcnpg
+        ldx     #0
+        stx     gcnpg
+        jsr     _opputnum
+        lda     #']'
+        jmp     _opputchar
 
 
 ;;; gcmark: a word, marked if it's a cell, its car and cdr too.
@@ -2311,8 +2336,9 @@ gcrescan:
 ;;; marked one go back to the bump, below it onto the free list.
 gcsweep:
         lda     gcfirst
-@page:  beq     @done
-        sta     zp04+1
+@page:  bne     :+                      ;; (beq @done: out of range)
+        rts
+:       sta     zp04+1
         ldy     #GC_BUMP
         lda     (zp04),y
         sta     gck2
@@ -2354,7 +2380,10 @@ gcsweep:
         ;;   C: cell = (word)(pg + GC_CELL0 + 4 * k);
         ;;   C: gsetw((word)(cell + 2), head); head = cell;
         ;; (the host also writes car = GC_FREE: not here)
-@free:  lda     gcbump
+@free:  inc     gcnfree                 ;; C: gc_nfreed++ (to the bump too)
+        bne     :+
+        inc     gcnfree+1
+:       lda     gcbump
         beq     @cell
         lda     gck2
         asl
@@ -2392,18 +2421,22 @@ gcsweep:
         ldy     #GC_NEXT
         lda     (zp04),y
         jmp     @page
-@done:  rts
 
 
-;;; the GC's state. _ivmlib_gcpages .. gcpmap's end: 35 bytes (gcfirst
-;;; gclast gccur: 3, gcpmap: 32), 0 for a new heap: ivm.c jit_gcroots
+;;; the GC's state. _ivmlib_gcpages .. gcnpg: 36 bytes (gcfirst gclast
+;;; gccur: 3, gcpmap: 32, gcnpg: 1), 0 for a new heap: ivm.c jit_gcroots
 ;;; clears them (IVMLIB_GCPAGES there: keep it the same)
 _ivmlib_gcpages:
 gcfirst: .byte  0                       ;; the first page (0: none)
 gclast:  .byte  0                       ;; the last page
+;;; gclast could go (as ivm-gc.c's gc_last): gcnewpage linking the page
+;;; in first; + a byte and its stores, - cons refills the newest page
+;;; first, not the oldest's holes (see ivm-gc.c). The 36 would change
 gccur:   .byte  0                       ;; the page cons takes from
 gcpmap:  .res   32                      ;; a bit a page: a cons page
-        .assert * - _ivmlib_gcpages = 35, lderror, "ivm-lib: _ivmlib_gcpages is not 35 bytes (ivm.c IVMLIB_GCPAGES)"
+gcnpg:   .byte  0                       ;; pages made since the last collection
+        .assert * - _ivmlib_gcpages = 36, lderror, "ivm-lib: _ivmlib_gcpages is not 36 bytes (ivm.c IVMLIB_GCPAGES)"
+gcnfree: .word  0                       ;; cells the sweep freed (gccollect prints)
 gcbit:   .byte  1, 2, 4, 8, 16, 32, 64, 128
 consd:   .word  0                       ;; the cdr in flight (_opcons)
 gcdone:  .byte  0                       ;; collected in this cons

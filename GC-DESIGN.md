@@ -378,7 +378,7 @@ NEXT:
   root already, no RAM
 - each asm routine's sections: the C lines of ivm-gc.c it does, as
   comments
-- IVMLIB_GCPAGES (35: gcfirst gclast gccur + the 32 byte map) is a
+- IVMLIB_GCPAGES (36: gcfirst gclast gccur, the 32 byte map, gcnpg) is a
   number in ivm.c: from the lib instead (a symbol at its end)
 - cons is in three places: ivm.c / ivm-gc.c, ivm-lib.asm, ivm-jit.c's
   SIM_opcons (the host simulator: jit, zit). SIM_opcons could call

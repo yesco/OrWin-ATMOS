@@ -845,6 +845,37 @@ The -C (Check) Flag Cluster
 
 # MeteoriC-65 (parse.c c.bnf): next, after the manual (MeteoriC-man.md)
 
+## The VMs and memory: who gets what (2026-12-18)
+
+Today each piece takes memory on its own, as if it ran alone:
+- cc65 ./ivm (ivm-gc.c): gc_init takes all of malloc's heap but
+  GC_RESERVE (3K): its region, cons pages from the top, objects from
+  the bottom. Never given back (until the next run)
+- malloc beside it: R records (each R save), intern's 1K blocks, bss,
+  M (calloc), the image itself, mem[]
+- the JIT images (ivm-lib.asm): pagealloc bumps up from the bottom
+  (cons pages among them), malloc bumps down from the top; the GC's
+  roots the zero page, the stack, mem[], data and malloc's blocks
+- the host: one soft heap, 32K
+
+The cooperative window system (README: a process is a window, up to
+16, event driven) will run several VMs / programs side by side. They
+must coexist:
+- a program's memory its own, given back when it ends (or is killed)
+- no "take all": a budget per program (ivm-gc.c's GC_BUDGET is one:
+  pages as needed, a collection first), growing on demand, a floor
+  kept for the system (the windows, the terminal)
+- give back: whole empty cons pages after a sweep (none today), a
+  shrinking region
+- one page allocator for all (ivm-lib.asm's pagealloc?), pages
+  owned by a process; malloc's blocks the same
+- a collection is a pause for that program only: between events (a
+  yield point), its time bounded (GC-DESIGN.md: < 50 ms, lazy sweep)
+- roots: per process (its mem[], stack, data), not the zero page's all
+
+Decide before the window system's processes: the allocator's API, the
+budget, what "out of memory" does to one program (not the system).
+
 ## Lib units: packing ivm-lib into images (2026-12-07)
 
 Done: a host -o image has the startup, then only the lib units its code
