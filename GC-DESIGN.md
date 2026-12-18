@@ -434,7 +434,12 @@ Measured after (2026-12-18):
   1.8 s: the C mark, ~1.6 ms a live cell
 - the host: churn's GC 1.98 -> 1.02 ms, man-or-boy 21.5 -> 16.9 ms
 - the lib's GC: 764 B (was 834): gcsweep 133 gone, gcunmark 26, cons
-  +22 cons: about as now (~15 - 25 cycles finding a 0
+  +22
+- cons's cursor (ivm-lib.asm, 2026-12-18): kept as the cell's low
+  byte, its mark byte's offset, a rotating bit (no k / 8 and bit table
+  a cons), the cells 60 - 63 marked always (no end test a cell). cons
+  ~137 cycles (the first cursor ~155, the bump 135). zsim against the
+  bump: test-lisp-cons-many (no collection) +2%, gc1 -12%, churn -15% cons: about as now (~15 - 25 cycles finding a 0
 bit, no list to unlink). The heap's size nearly stops mattering to
 the pause (8 bytes a page): a big heap, few collections, each a mark.
 

@@ -40,8 +40,9 @@ No sweep (2026-12-18, GC-DESIGN.md): cons walks the mark bits.
   its stale car / cdr, a false root hit (every byte offset) keeps its
   dead list. TODO: the roots' scan at even offsets where it can (mem[],
   the data: word aligned?), what it saves
-- cons is ~20 cycles slower (the cursor: k / 8, the bit each time):
-  no-GC programs 2 - 8%. NEXT: a rotating bit mask, the byte kept
+- cons's cursor: a rotating bit mask, the byte kept, no end test
+  (2026-12-18): no-GC programs +1 - 2% against the old bump (was
+  +2 - 8%), churn -15%, gc1 -12%
 - next, maybe: generational, sticky mark bits (GC-DESIGN.md: its
   write barrier)
 

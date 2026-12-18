@@ -206,17 +206,18 @@
 ;;; --- CUT 4 ---  71 B vars, 1254 B code (IVM_VM: no cons, no GC)
 ;;;     _opmalloc           74  (_opmemset)
 ;;;     _oppagealloc        51  (_opmemset)  and _oppagenew: not zeroed
-;;;     _opcons            148  (gcnewpage gccollect)  ivm-gc.c's pages
-;;;     gcnewpage           72  (_oppagenew)
-;;;     gccollect          122  (_opclock gcunmark gcmark gcroots gcrescan
+;;;     _opcons            165  (gcnewpage gccollect gccurs0)  ivm-gc.c's
+;;;     gcnewpage           76  (_oppagenew gccurs0)
+;;;     gccurs0             16  ()
+;;;     gccollect          120  (_opclock gcunmark gcmark gcroots gcrescan
 ;;;                             _opprintstr _opputnum _opputchar)
 ;;;     gcmark             163  ()                    recursive
 ;;;     gcroots             92  (gcscan*)
 ;;;     gcscan              42  (gcmark)
 ;;;     gcrescan            99  (gcmark)
-;;;     gcunmark            26  ()                    (was gcsweep, 133)
+;;;     gcunmark            28  ()                    (was gcsweep, 133)
 ;;;       _ivmlib_gcpages   36  var: the pages: first, last, cur, a map, n
-;;;       gcck .. gcc       25  var: the GC's state
+;;;       gccl .. gcc       27  var: the GC's state
 ;;;       _ivmlib_gcr1 ..   10  var: the roots' ranges (the image writer)
 ;;;     _opnthy              6  (_opnth*)
 ;;;     _opnth              10  (_opnthcdr)
@@ -1898,13 +1899,18 @@ pagenull:
 ;;; COSTS (cycles, counted from the code; 1 MHz: 1000 cycles a ms)
 ;;;
 ;;;   cons, JSR to RTS (the cursor on the mark bits):
-;;;     a free cell at the cursor            ~155
-;;;     each marked cell passed              +45
-;;;     a $FF mark byte (8 marked) passed    +40
-;;;     a page used up: the next one         +35
-;;;     a new page (gcnewpage), each 60th    +350 (+6 a cons)
+;;;     a free cell at the cursor            ~137
+;;;     each marked cell passed              +32
+;;;     a mark byte change (each 8 cells)    +26
+;;;     a $FF mark byte (8 marked) skipped   +40 (not 8 x 32)
+;;;     a page used up: the next one         +60
+;;;     a new page (gcnewpage), each 60th    +370 (+6 a cons)
 ;;;     the old cons (63 cells, no GC)        80
-;;;     (with the free list and the bump, before 2026-12-18: 131 / 135)
+;;;     (with the free list and the bump, before 2026-12-18: 131 / 135;
+;;;     the first cursor, k / 8 and a bit table a cons: ~155)
+;;;   Measured (zsim): test-lisp-cons-many (600 conses, no collection)
+;;;   224K cycles, the bump's 220K (+2%); with collections faster: gc1
+;;;   -12%, churn -15%
 ;;;
 ;;;   a collection (gccollect), roughly:
 ;;;
@@ -1935,6 +1941,9 @@ GC_NCELL = 60                           ;; cells a page
 GC_CELL0 = $0F                          ;; cell 0's low byte
 GC_NEXT  = 1                            ;; the page header's bytes ($02 $03
 GC_BITS  = 4                            ;;   spare: were the free list, bump)
+GC_PHANTOM = $F0                        ;; mark byte 7 ($0B): cells 60 - 63 (none)
+                                        ;;   always marked: _opcons's cursor
+                                        ;;   needs no end test (ivm-gc.c: 0)
 GC_SPMIN = $40                          ;; marking recurses while S >= this
 
 
@@ -1994,58 +2003,66 @@ consfull:
         bne     consput                 ;; always
 .endif
 
-        ;; its cells from the cursor on: X = k
+        ;; its cells from the cursor on. The cursor (ivm-gc.c: gc_ck, a
+        ;; cell k) kept as what a cell needs, no k / 8 or bit table a
+        ;; cons: gccl its cell's low byte ($0F + 4k), gcmy its mark
+        ;; byte's offset ($04 + k / 8: in Y), gcmb its bit (rotating).
+        ;; No end test a cell: the 4 cells past the last (60 - 63, mark
+        ;; byte 7's high bits, GC_PHANTOM) are always marked, the end
+        ;; is a byte change to $0C
         ;;   C: for (k = gc_ck; k < GC_NCELL; k++) {
 conspage:
         stx     zp04+1
-        ldx     gcck
-conscell:
-        cpx     #GC_NCELL
-        bcs     conspgnext
+        ldy     gcmy
 
-        ;; its mark byte: $04 + k / 8
-        ;;   C: m = GC_MARKS(pg, k);
-        txa
-        lsr
-        lsr
-        lsr
-        clc
-        adc     #GC_BITS
-        tay
-        lda     (zp04),y
-
-        ;; 8 marked ($FF): to the next byte's first
-        ;;   C: if (m == 0xFF) { k |= 7; continue; }
-        cmp     #$FF
-        bne     consbit
-        txa
-        ora     #7
-        tax
-        inx
-        bne     conscell                ;; always
-
-        ;; its bit: 0, this one; 1, the next
+        ;; its bit: 0, this one
         ;;   C: if (!(m & GC_KBIT(k))) { gc_ck = k + 1; return GC_CELL(pg, k); }
-consbit:
-        sta     gcm
-        txa
-        and     #7
-        tay
-        lda     gcbit,y
-        and     gcm
+conscell:
+        lda     (zp04),y
+        and     gcmb
         beq     consfree
-        inx
-        bne     conscell                ;; always
 
-        ;; the cell: $0F + 4k, the cursor past it
+        ;; marked: the next cell, its bit
+        lda     gccl
+        clc
+        adc     #4
+        sta     gccl
+        asl     gcmb
+        bne     conscell
+
+        ;; past the byte's 8th bit: bit 0 of the next byte (C = 1 from
+        ;; the asl); past the last byte: the next page. A byte of 8
+        ;; marked ($FF) skipped whole (C = 1 from the cmp: + 31 + 1, 8
+        ;; cells)
+        ;;   C: if (m == 0xFF) { k |= 7; continue; }
+        rol     gcmb
+consbyte:
+        iny
+        cpy     #GC_BITS+8
+        beq     conspgnext
+        sty     gcmy
+        lda     (zp04),y
+        cmp     #$FF
+        bne     conscell
+        lda     gccl
+        adc     #8*4-1
+        sta     gccl
+        bne     consbyte                ;; always (> $0F, no wrap: byte 7's
+                                        ;;   low cells end at $FB)
+
+        ;; this one: the cursor past it (the same steps), A its low byte
 consfree:
-        txa
-        inx
-        stx     gcck
-        asl
-        asl
-        adc     #GC_CELL0               ;; C clear: 4k < 256
-        bne     consput                 ;; always
+        lda     gccl
+        tax
+        clc
+        adc     #4
+        sta     gccl
+        asl     gcmb
+        bne     :+
+        rol     gcmb
+        inc     gcmy
+:       txa
+        jmp     consput
 
         ;; used up: the next page, its first cell
         ;;   C: gc_cur = GB(pg + GC_H_NEXT) << 8; gc_ck = 0;
@@ -2053,8 +2070,7 @@ conspgnext:
         ldy     #GC_NEXT
         lda     (zp04),y
         sta     gccur
-        lda     #0
-        sta     gcck
+        jsr     gccurs0
         jmp     consnext
 
         ;; A = the cell's low byte: car, cdr
@@ -2095,7 +2111,8 @@ gcnewpage:
         beq     @none
         inc     gcnpg                   ;; the pages (the line's @42)
 
-        ;; the header: $00-$0E, its marks 0: all its cells free
+        ;; the header: $00-$0E, its marks 0: all its cells free (the
+        ;; phantom cells 60 - 63 marked)
         ;;   C: memset(soft_heap + pg, 0, GC_PAGE);  (the host: all of it)
         stx     zp04+1
         lda     #0
@@ -2103,6 +2120,9 @@ gcnewpage:
 @clr:   sta     (zp04),y
         dey
         bpl     @clr
+        lda     #GC_PHANTOM
+        ldy     #GC_BITS+7
+        sta     (zp04),y
 
         ;; linked: after the last one, or the first
         ;;   C: if (gc_last) GB(gc_last + GC_H_NEXT) = (uchar)(pg >> 8);
@@ -2118,8 +2138,7 @@ gcnewpage:
 @first: stx     gcfirst
 @link:  stx     gclast
         stx     gccur
-        lda     #0                      ;; C: gc_cur = pg; gc_ck = 0;
-        sta     gcck
+        jsr     gccurs0                 ;; C: gc_cur = pg; gc_ck = 0;
 
         ;; a cons page: its bit (the host: by range, its pages alone at
         ;; the top; here pagealloc's other pages are among them)
@@ -2138,6 +2157,19 @@ gcnewpage:
         sta     gcpmap,y
         txa
 @none:  rts
+
+
+;;; gccurs0: cons's cursor at a page's first cell: cell 0 ($0F), its
+;;; mark byte $04, bit 0. A clobbered, X Y kept.
+;;;   C: gc_ck = 0;
+gccurs0:
+        lda     #GC_CELL0
+        sta     gccl
+        lda     #GC_BITS
+        sta     gcmy
+        lda     #1
+        sta     gcmb
+        rts
 
 
 ;;; gccollect: the pages' marks cleared, then the mark from the roots.
@@ -2185,8 +2217,7 @@ gccollect:
 
         ;; cons from the first page's first cell (_opcons sets gccur)
         ;;   C: gc_cur = gc_first; gc_ck = 0;
-@done:  lda     #0
-        sta     gcck
+@done:  jsr     gccurs0
 
         ;; a collection's line, "[GC27ms4711@42]": its ms (before the
         ;; printing), the live cons cells, the pages (60 cells each: the
@@ -2513,9 +2544,10 @@ gcunmark:
 @page:  bne     :+                      ;; (beq @done: out of range)
         rts
 :       sta     zp04+1
-        lda     #0
+        lda     #GC_PHANTOM             ;; byte 7: the phantom cells marked
         ldy     #GC_BITS+7
 @clr:   sta     (zp04),y
+        lda     #0
         dey
         cpy     #GC_BITS
         bcs     @clr
@@ -2537,8 +2569,9 @@ gccur:   .byte  0                       ;; the page cons takes from
 gcpmap:  .res   32                      ;; a bit a page: a cons page
 gcnpg:   .byte  0                       ;; the pages made (the line's @42)
         .assert * - _ivmlib_gcpages = 36, lderror, "ivm-lib: _ivmlib_gcpages is not 36 bytes (ivm.c IVMLIB_GCPAGES)"
-gcck:    .byte  0                       ;; cons's cursor: gccur's cell k (gcnewpage
-                                        ;;   sets it: not in the 36)
+gccl:    .byte  0                       ;; cons's cursor on gccur: its cell's low byte,
+gcmy:    .byte  0                       ;;   its mark byte's offset, its bit (gccurs0
+gcmb:    .byte  0                       ;;   sets them, gcnewpage: not in the 36)
 gclive:  .word  0                       ;; cells the mark marked (gccollect prints)
 gct:     .word  0                       ;; gccollect: its start's ms, its ms
 gcbit:   .byte  1, 2, 4, 8, 16, 32, 64, 128

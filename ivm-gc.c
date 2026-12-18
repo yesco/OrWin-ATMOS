@@ -372,7 +372,12 @@ static word gc_new_page(void) {
 // gc_take: a free cell's address, 0: none. The cursor (gc_cur, gc_ck)
 // walks the mark bits: a 0 bit is a free cell (dead at the last
 // collection, or never handed out). Not marked when handed out: the
-// cursor only goes forward till the next collection
+// cursor only goes forward till the next collection.
+//
+// ivm-lib.asm keeps the cursor as what a cell needs (its low byte, its
+// mark byte's offset, a rotating bit): no k / 8 a cons. And cells 60 -
+// 63 (none) marked always (GC_PHANTOM): no end test a cell, the end is
+// the mark byte past the last
 static word gc_take(void) {
   word pg;
   uchar k, m;
