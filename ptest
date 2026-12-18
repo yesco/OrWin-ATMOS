@@ -1867,28 +1867,13 @@ def main():
         say("= src " + subprocess.run(["./ptest-stamp"], capture_output=True,
                                       text=True).stdout.strip())
 
-    # the host compiler and its lib (ivm-jit.x, jit-arm.x), and parse.x
-    # (./pc's, so its step only compiles and runs): when a source changed.
-    # Both targets' .bin need checking, not just sim6502's (see ./jit,
-    # which has the same check): a one-target-only rebuild leaves the
-    # other stale with nothing to catch it next time.
-    run(["bash", "-c", ". ./deps; "
-         "if stale parse.x $PARSE_SRC pc; then "
-         "clang -DSYMS -DRUN -DVERBOSE -DIVM_OPS -O3 parse.c -o parse.x || exit 1; fi; "
-         "if [ -f sql.bnf ] && stale parse-sql.x $PARSE_SRC sql.bnf sql; then "
-         "clang -DSYMS -DRUN -DVERBOSE -DIVM_OPS -DCSV_READ -O3 parse.c "
-         "-o parse-sql.x || exit 1; fi; "
-         "if stale ivm-jit.x $IVM_SRC jit; then "
-         "clang -DMEMMAP -DVERBOSE -DJIT -DCSV_READ -O2 -g ivm.c -o ivm-jit.x || exit 1; fi; "
-         "if stale ivm-lib-sim6502.bin ivm-lib.asm mklib || "
-         "stale ivm-lib-atmos.bin ivm-lib.asm mklib; then ./mklib; fi"
-         + ("; if stale jit-arm.x $IVM_SRC; then "
-            "clang -DJIT -DHOSTSIM -DCSV_READ -O2 ivm.c -o jit-arm.x || exit 1; fi; "
-            "if stale ivm-lib-arm.bin ivm-lib-arm.asm mklib; then "
-            "./mklib arm; fi" if ARM else "")],
-        os.path.join(TMP, "ptest-build.log"), limit=900)   # 4 -O3 builds: > 30 s
+    # every tool a row runs, built when a source changed: the Makefile's
+    # mc (the host's, cc65's .sim VMs, the lib's .bin; arm on aarch64).
+    # Once, here: before, only the host's were, a stale ivm.sim ran on
+    run(["make", "-s", "mc"], os.path.join(TMP, "ptest-build.log"),
+        limit=1800)                     # from nothing: the -O3 and cc65 builds
     # built: a test's own script (./sql ./pc) doesn't build again (deps'
-    # stale), a source changed during the run or not (its time limit)
+    # mk), a source changed during the run or not (its time limit)
     os.environ["PTEST_BUILT"] = "1"
 
     # copies in TMP: everything they make lands there

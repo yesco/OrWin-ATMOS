@@ -3,30 +3,17 @@ case "${name##*/}" in ?*.*) name="${name%.*}";; esac  # PROG, PROG.c, PROG.ivm a
 shift
 echo "ARGS: $*"
 
-. ./deps   # stale: rebuild only when a source changed
-if stale ivm-jit.x $IVM_SRC jit; then
-  clang -DMEMMAP -DVERBOSE -DJIT -DCSV_READ -g ivm.c -o ivm-jit.x || exit 1
-fi
-
+. ./deps   # mk: its tools (the Makefile), SIM65
 # -o: an image for the target (-t sim6502|atmos), ivm-lib from mklib's .bin
 #   ./jit test-swap -z -otest-swap.sim      ./jit test-swap -tatmos -ox.tap
-#
-# Both targets' .bin need checking, not just sim6502's: ./mklib builds
-# both in one go, but a one-target-only rebuild (./mklib sim6502, done
-# while iterating on just that target) leaves the other stale with no
-# further sign of it - the next run here would see sim6502 fresh and
-# skip rebuilding atmos too.
-if stale ivm-lib-sim6502.bin ivm-lib.asm mklib ||
-   stale ivm-lib-atmos.bin ivm-lib.asm mklib; then
-  ./mklib || exit 1
-fi
+mk ivm-jit.x ivm-lib-sim6502.bin ivm-lib-atmos.bin
 
 time ./ivm-jit.x -tsim6502 -z -o$name.sim $name.ivm $*
 time ./ivm-jit.x -tatmos   -z -o$name.tap $name.ivm $*
 
 echo
 echo "--- SIMRUN ---"
-sim65 -c $name.sim | tee $name.sim.log
+$SIM65 -c $name.sim | tee $name.sim.log
 echo "--- ENDRUN ---"
 echo
 

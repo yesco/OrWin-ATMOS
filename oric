@@ -443,10 +443,7 @@ def build_tap(name, extra):
                 os.path.getmtime(src[0]) > os.path.getmtime(name + ".ivm")):
         build += "bash ./%s %s -c >/dev/null || exit 1; " % (
             "pc" if src[0].endswith(".c") else "mc", src[0])
-    build += ("if stale ivm-jit.x $IVM_SRC jit; then clang -DMEMMAP -DVERBOSE"
-              " -DJIT -DCSV_READ -g ivm.c -o ivm-jit.x || exit 1; fi; "
-              "if stale ivm-lib-atmos.bin ivm-lib.asm mklib; then ./mklib"
-              " || exit 1; fi; "
+    build += ("mk ivm-jit.x ivm-lib-atmos.bin; "
               "./ivm-jit.x -tatmos -o%s.tap %s.ivm %s" % (name, name, extra))
     print("$ ./ivm-jit.x -tatmos -o%s.tap %s.ivm %s > %s.oric-build.log"
           % (name, name, extra, name), file=sys.stderr)

@@ -3,12 +3,10 @@ case "${name##*/}" in ?*.*) name="${name%.*}";; esac  # PROG, PROG.c, PROG.ivm a
 shift
 echo "ARGS: $*"
 
-. ./deps   # stale: rebuild only when a source changed
+. ./deps   # mk: its tools (the Makefile), SIM65
 
 # recreate .lst asm and merge C force comments (also ivm-lib.o)
-if stale ivm-jit.sim $IVM_SRC ivm-lib.asm cafix cafix.py ivm-jit; then
-  ./cafix || exit 1
-fi
+mk ivm-jit.sim
 
 $SIM65 -c ivm-jit.sim -z -j $* $name.ivm | grep cycles | sed 's/ cycles//' > $name.cycles.jit
 $SIM65 -c ivm-jit.sim -z $* $name.ivm | tee $name.log

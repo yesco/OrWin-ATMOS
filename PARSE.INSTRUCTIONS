@@ -265,6 +265,14 @@ JIT / IMAGE STATE
   - Results: test-empty.ivm.sim 33 B (cl65 191, Oscar 137), test-const
     63 B, test-byte-sieve-array 437 B.
 
+BUILDING
+  The Makefile builds every tool (make: its default, mc). Each run
+  script builds its own with one line (deps' mk: mk ivm.sim), ptest
+  runs make mc first. A tool's recipe lives only there: a new tool or
+  flag goes in the Makefile, not in a script.
+    make            mc: MeteoriC's tools (orwin: its own, later)
+    make ivm.sim    one; FORCE=1 ./ivm foo: make -B
+
 TESTS
   While working on a change (Claude: always):
     - first the tests the change is about: ./ptest NAME (a few, a glob),

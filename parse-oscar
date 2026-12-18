@@ -6,18 +6,13 @@ name=$1
 case "${name##*/}" in ?*.*) name="${name%.*}";; esac  # PROG, PROG.c, PROG.ivm all ok
 echo "NAME: $name"
 
-. ./deps   # stale: rebuild only when a source changed
+. ./deps   # mk: its tools (the Makefile), SIM65
 rm -f $name.ivm
 
 echo "--oscar build--"
 #./oscar -v2 -dRUN -dOSCAR64 -dNOFLOAT -dNOLONG -Os -o=parse.prg parse.c 
 # the grammar built in (#embed c.bnf.bin): no file to load
-if stale bnf2bin.x bnf2bin.c parse-oscar; then
-  clang -O2 bnf2bin.c -o bnf2bin.x || exit 1
-fi
-if stale c.bnf.bin c.bnf bnf2bin.x; then
-  ./bnf2bin.x c.bnf || exit 1
-fi
+mk c.bnf.bin
 ./oscar -Os -dOSCAR64 -dNOFLOAT -dNOLONG -dBNF_EMBED parse.c
 ls -l parse.prg
 

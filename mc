@@ -57,17 +57,15 @@ if [ -f "$ext-pre.awk" ]; then
   src="$name.pp"
 fi
 
-. ./deps   # stale: rebuild only when a source changed
+. ./deps   # mk: its tools (the Makefile), SIM65
 
 # the compiler: a .sql's has csv_read in its VM (parse-sql.x, as ./sql)
 px=parse.x
 if [ "$ext" = sql ]; then
   px=parse-sql.x
-  if stale parse-sql.x $PARSE_SRC sql.bnf sql; then
-    clang -DSYMS -DRUN -DVERBOSE -DIVM_OPS -DCSV_READ -O3 parse.c -o parse-sql.x || exit 1
-  fi
-elif stale parse.x $PARSE_SRC mc; then
-  clang -DSYMS -DRUN -DVERBOSE -DIVM_OPS -O3 parse.c -o parse.x || exit 1
+  mk parse-sql.x
+else
+  mk parse.x
 fi
 
 shift 2>/dev/null   # the rest: parse.x options, e.g. -c: don't run it

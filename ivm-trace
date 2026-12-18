@@ -1,11 +1,9 @@
-. ./deps   # stale: rebuild only when a source changed
+. ./deps   # mk: its tools (the Makefile), SIM65
 
 name=$1
 case "${name##*/}" in ?*.*) name="${name%.*}";; esac  # PROG, PROG.c, PROG.ivm all ok
 
-if stale ivm-trace.x $IVM_SRC ivm-trace; then
-  clang -DTRACE -g ivm.c -o ivm-trace.x || exit 1
-fi
+mk ivm-trace.x
 
 time ./ivm-trace.x $name.ivm
 

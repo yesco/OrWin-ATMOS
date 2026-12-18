@@ -23,15 +23,13 @@
 
 
 
-. ./deps   # stale: rebuild only when a source changed
+. ./deps   # mk: its tools (the Makefile), SIM65
 
 # name: NAME, NAME.sql all ok
 name="${1:-test-sql}"; [ $# -gt 0 ] && shift
 
 # the compiler, csv_read in its VM
-if stale parse-sql.x $PARSE_SRC sql.bnf sql; then
-  clang -DSYMS -DRUN -DVERBOSE -DIVM_OPS -DCSV_READ -O3 parse.c -o parse-sql.x || exit 1
-fi
+mk parse-sql.x
 
 # a query (a space in it): ./sql 'select a, 3 + b from ..' runs it, its
 # rows only (or what didn't parse). Its file: TMP/q.sql (parse.x: short
@@ -42,10 +40,7 @@ case "$name" in
     printf '%s\n' "$name" > TMP/q.sql
     rm -f TMP/q.ivm
     if [ "$(uname -m)" = aarch64 ]; then
-      if stale jit-arm.x $IVM_SRC; then
-        clang -DJIT -DHOSTSIM -DCSV_READ -O2 ivm.c -o jit-arm.x || exit 1
-      fi
-      if stale ivm-lib-arm.bin ivm-lib-arm.asm mklib; then ./mklib arm >/dev/null || exit 1; fi
+      mk jit-arm.x ivm-lib-arm.bin
       ./parse-sql.x -O -c "$@" sql.bnf TMP/q.sql < /dev/null > TMP/q.log 2>&1
       if [ -f TMP/q.ivm ]; then
         ./jit-arm.x -tarm -Or -oTMP/q.x TMP/q.ivm > TMP/q.jit.log 2>&1 &&
