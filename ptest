@@ -375,12 +375,12 @@ def unglue(text):
 def no_gc(text):
     """A GC's output cut out: its statistics ("[GC] ..." lines, ivm-gc.c
     gc_stats: from where they start, mid-line too; the line they split
-    joined again), a collection's "[GC:27ms4702/+42]" (its ms, the
-    cells freed, the pages made; ivm-gc.c, ivm-lib.asm: inline, no
+    joined again), a collection's "[GC27ms4711@42]" (its ms, the
+    live cells, the pages; ivm-gc.c, ivm-lib.asm: inline, no
     newlines; alone on a line: the line too)"""
     text = re.sub(r"(\[GC\][^\n]*\n)+", "", text)
-    text = re.sub(r"(?m)^(\[GC:\d+ms\d+/[+-]\d+\])+\n", "", text)
-    return re.sub(r"\[GC:\d+ms\d+/[+-]\d+\]", "", text)
+    text = re.sub(r"(?m)^(\[GC\d+ms\d+@\d+\])+\n", "", text)
+    return re.sub(r"\[GC\d+ms\d+@\d+\]", "", text)
 
 
 def between(text, start, end):

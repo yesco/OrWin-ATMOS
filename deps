@@ -9,7 +9,7 @@
 #                       source changed since)
 
 # SIM65: ../cc65's sim65 when built: its peripherals, a cycle counter at
-# $FFC0 (ivm-lib.asm _opclock: x 1, the GC's [GC:..ms..]). Else PATH's
+# $FFC0 (ivm-lib.asm _opclock: x 1, the GC's [GC..ms..]). Else PATH's
 # (2.18: none, always 0 ms). SIM65=sim65 ./ivm foo: PATH's anyway
 if [ -z "$SIM65" ]; then
   SIM65=../cc65/bin/sim65

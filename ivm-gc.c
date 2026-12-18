@@ -20,7 +20,7 @@
 // Not a SAFE image: the values aren't tagged, a number can look like a
 // pointer. It collects too, conservatively:
 // - a number that hits a cell or an object keeps it (garbage kept)
-// - a cell's car GC_FREE (5) can be a number: it's not "free" then
+// - a dead cell a number hits: marked, its stale car / cdr followed
 // - an object only by its start (gc_ostart): a mark never lands in a body
 //
 // The heap has two ends. From the bottom: OBJECTS bumping up (GC_TOP; the
@@ -34,13 +34,12 @@
 // (so every cell address is ...11, the last at $FB)
 //   $00        spare
 //   $01        next page's number (0: none)
-//   $02        free list head: the low byte of the first free cell (0: none)
-//   $03        bump: cells 0..bump-1 have been handed out; the rest are
-//              untouched (no page init needed)
+//   $02-$03    spare (were the free list and the bump: GC-DESIGN.md "No
+//              sweep")
 //   $04-$0B    mark bits, cell k: byte $04 + k / 8, bit k % 8
 //   $0C-$0E    spare
 //   $FF        hi XOR GC_MAGIC (checked with GC_XOR)
-// A free cell: car GC_FREE, cdr the next free cell (an address), 0: last.
+// A free cell: its mark bit 0. No list: cons finds them by the bits.
 //
 // An OBJECT: p ...01, 4 aligned base, p = base + 5; the body at p (no offset
 // needed to index it, as with a cons)
@@ -56,15 +55,17 @@
 //
 // MARKING mark_word(w): the one entry, roots and children alike. Checks,
 // cheap and selective first, memory reads last:
-//   cons:  range, lo >= $0F, [GC_XOR], index < bump, not marked,
-//          car != FREE (SAFE only)
+//   cons:  range, lo >= $0F, [GC_XOR], k < 60, not marked
 //   object: range, a start (gc_ostart), type bits, not marked
 // Recursion on the car, a loop on the cdr, bounded (GC_DEPTH): too deep ->
 // the child is left, gc_overflow set; then marked cells' children are
 // re-marked until no new cell comes (gc_rescan).
 //
-// SWEEP: each page: the free list is rebuilt from the unmarked cells below
-// the last marked one, bump lowered to just above it, marks cleared.
+// NO SWEEP (GC-DESIGN.md): a collection clears the pages' mark bits,
+// then marks; the bits are then the allocation map. cons walks them with
+// a cursor (gc_cur, gc_ck): a 0 bit is a free cell. It doesn't set the
+// bit: the cursor doesn't come back before the next collection, which
+// marks the cell if it's live. Objects are swept as before (few).
 //
 // ROOTS: gc_roots() in ivm.c (needs the VM's state), the static ranges
 // (gc_static: the image's data, mem[], bss) scanned a byte at a time.
@@ -77,11 +78,8 @@
 #define GC_NCELL   60
 #define GC_CELL0   15
 #define GC_H_NEXT  1
-#define GC_H_FREE  2
-#define GC_H_BUMP  3
 #define GC_H_BITS  4
 #define GC_H_XOR   0xFF
-#define GC_FREE    0x0005       // never a live car: an odd word in the nil/t area
 #define GC_MAGIC   ('G' ^ 'C')
 
 // a cell's mark bit: cell k of page pg, its byte and its bit
@@ -107,11 +105,12 @@
 
 // The GC itself needs only its core state (below). The rest is optional:
 //
-// GC_STATS: the counts (collections, freed, live) and their printing,
-// gc_stats gc_report (out of memory). Each collection prints a line,
-// "[GC:27ms4702/+42]": its time (ivm.c ivm_clock: cc65 sim65's cycles /
-// 1000, the Atmos 10 ms ticks), the cells it freed, the pages made since
-// the last one (GC_VERBOSE: its statistics instead). -DGC_NO_STATS: off
+// GC_STATS: the counts (collections, live) and their printing, gc_stats
+// gc_report (out of memory). Each collection prints a line,
+// "[GC27ms4711@42]": its time (ivm.c ivm_clock: cc65 sim65's cycles /
+// 1000, the Atmos 10 ms ticks), the live cons cells, the pages (60
+// cells each) (GC_VERBOSE: its statistics instead).
+// -DGC_NO_STATS: off
 //
 // GC_VERBOSE: each collection prints the counts and its time, the run's
 // end the GC's share (gc_summary). Needs GC_STATS, the host's (clock,
@@ -225,6 +224,7 @@ static void gsetw(word a, word v) {
 // after a collection, would try the newest (emptiest, least swept-into)
 // page first instead of the oldest, so the old pages' holes refill later
 static word gc_first, gc_last, gc_cur;   // pages: addresses, 0 none
+static uchar gc_ck;              // cons's cursor: cell gc_ck of page gc_cur
 static word gc_obj_lo;           // objects start here
 static word gc_ohead, gc_ofree;  // newest object, a free one
 #ifdef SOFT_HEAP
@@ -251,9 +251,7 @@ static unsigned long gc_nwork;   // words the last mark looked at
 #endif
 #ifdef GC_STATS
 static word gc_ncollect;         // collections
-static word gc_nfreed;           // cells freed by the last collection
-static word gc_nlive;            // ... live
-static word gc_lastpg;           // GC_PG at the last collection's end
+static word gc_nlive;            // cells the last collection marked
 #endif
 #ifdef GC_TRACE
 static unsigned gc_trace = 1;
@@ -283,6 +281,7 @@ static uchar gc_init(uchar safe) {
 
   // nothing yet: no pages, no objects, no roots
   gc_first = gc_last = gc_cur = 0;
+  gc_ck = 0;
   gc_ohead = gc_ofree = 0;
   gc_nstatic = 0;
   gc_anchor = 0;
@@ -329,7 +328,6 @@ static uchar gc_init(uchar safe) {
   #endif
   #ifdef GC_STATS
   gc_ncollect = 0;
-  gc_lastpg = GC_PG;
   #endif
   #ifdef GC_BUDGET
   gc_npage = 0;
@@ -371,10 +369,13 @@ static word gc_new_page(void) {
   return pg;
 }
 
-// a free cell's address, 0: none (from gc_cur on; a new page at the end)
+// gc_take: a free cell's address, 0: none. The cursor (gc_cur, gc_ck)
+// walks the mark bits: a 0 bit is a free cell (dead at the last
+// collection, or never handed out). Not marked when handed out: the
+// cursor only goes forward till the next collection
 static word gc_take(void) {
-  word pg, cell, next;
-  uchar b;
+  word pg;
+  uchar k, m;
 
   for (;;) {
 
@@ -382,25 +383,26 @@ static word gc_take(void) {
     if (!(pg = gc_cur)) {
       if (!(pg = gc_new_page())) return 0;
       gc_cur = pg;
+      gc_ck = 0;
     }
 
-    // its free list first: the head off it (a cell's cdr: the next
-    // free one, on the same page, so its low byte is enough; 0: last)
-    if (GB(pg + GC_H_FREE)) {
-      cell = pg | GB(pg + GC_H_FREE);
-      next = gw(cell + 2);
-      GB(pg + GC_H_FREE) = next;
-      return cell;
-    }
+    // its cells from the cursor on
+    for (k = gc_ck; k < GC_NCELL; k++) {
+      m = GC_MARKS(pg, k);
 
-    // then its bump: the next cell never handed out
-    if ((b = GB(pg + GC_H_BUMP)) < GC_NCELL) {
-      GB(pg + GC_H_BUMP) = b + 1;
-      return GC_CELL(pg, b);
+      // 8 marked (a byte $FF): to the next byte's first
+      if (m == 0xFF) { k |= 7; continue; }
+
+      // a 0 bit: this one, the cursor past it
+      if (!(m & GC_KBIT(k))) {
+        gc_ck = k + 1;
+        return GC_CELL(pg, k);
+      }
     }
 
     // used up: the next page (0: past the last)
     gc_cur = GB(pg + GC_H_NEXT) << 8;
+    gc_ck = 0;
   }
 }
 
@@ -450,21 +452,23 @@ static void mark_word(word w) {
         if (GB(pg + GC_H_XOR) != ((w >> 8) ^ GC_MAGIC)) return;
       #endif
 
-      // its cell k: never handed out (at or above the bump) is no cell
+      // its cell k: past the last cell ($FF) is no cell
       k = (lo - GC_CELL0) >> 2;
-      if (k >= GB(pg + GC_H_BUMP)) return;
+      if (k >= GC_NCELL) return;
 
       // marked already: done (a shared tail, a cycle)
       bit = GC_KBIT(k);
       if (GC_MARKS(pg, k) & bit) return;
 
-      // a free cell (SAFE only: without tags a live car can be 5 too)
-      car = gw(w);
-      if (gc_safe && car == GC_FREE) return;
-
-      // marked; its car deeper, its cdr next round
+      // marked; its car deeper, its cdr next round. (A dead cell a
+      // conservative pointer hits: marked too, its stale car and cdr
+      // followed. Garbage kept, nothing broken: nothing moves)
       GC_MARKS(pg, k) |= bit;
       gc_nmarked++;
+      #ifdef GC_STATS
+      gc_nlive++;
+      #endif
+      car = gw(w);
       mark_child(car);
       w = gw(w + 2);
       continue;
@@ -507,7 +511,7 @@ static void gc_rescan(void) {
 
   // each page's marked cells: their car and cdr
   for (pg = gc_first; pg; pg = GB(pg + GC_H_NEXT) << 8)
-    for (k = 0, n = GB(pg + GC_H_BUMP); k < n; k++)
+    for (k = 0, n = GC_NCELL; k < n; k++)
       if (GC_MARKS(pg, k) & GC_KBIT(k)) {
         word c = GC_CELL(pg, k);
         mark_child(gw(c));
@@ -523,58 +527,25 @@ static void gc_rescan(void) {
   }
 }
 
-// ---- sweep ----------------------------------------------------------------
+// ---- the bits, the objects' sweep -----------------------------------------
 
-// gc_sweep: after the mark. What's not marked is free again, the marks
-// cleared for the next collection
-static void gc_sweep(void) {
-  word pg, p, head, cell;
-  int k, last;
+// gc_unmark: the pages' mark bits cleared, before a mark (8 bytes a page:
+// what a sweep was, ~4000 cycles a page on the 6502, is gone). After
+// it, till the mark's end, the bits mean nothing to cons
+static void gc_unmark(void) {
+  word pg;
 
-  #ifdef GC_STATS
-  gc_nfreed = gc_nlive = 0;
-  #endif
-
-  for (pg = gc_first; pg; pg = GB(pg + GC_H_NEXT) << 8) {
-
-    // its last marked cell (-1: none), the live ones counted
-    last = -1;
-    for (k = 0; k < GB(pg + GC_H_BUMP); k++)
-      if (GC_MARKS(pg, k) & GC_KBIT(k)) {
-        last = k;
-        #ifdef GC_STATS
-        gc_nlive++;
-        #endif
-      }
-
-    // the free list: the unmarked cells below the last live one, built
-    // from the top down so it runs up (car GC_FREE, cdr the next)
-    head = 0;
-    for (k = last; k >= 0; k--) {
-      if (GC_MARKS(pg, k) & GC_KBIT(k)) continue;
-      cell = GC_CELL(pg, k);
-      gsetw(cell, GC_FREE);
-      gsetw(cell + 2, head);
-      head = cell;
-      #ifdef GC_STATS
-      gc_nfreed++;
-      #endif
-    }
-
-    // above the last live one: not a list, the bump lowered to it (those
-    // cells count as freed too)
-    #ifdef GC_STATS
-    gc_nfreed += GB(pg + GC_H_BUMP) - (last + 1);
-    #endif
-    GB(pg + GC_H_FREE) = head;             // its low byte, 0: none
-    GB(pg + GC_H_BUMP) = last + 1;
-
-    // the marks cleared
+  for (pg = gc_first; pg; pg = GB(pg + GC_H_NEXT) << 8)
     memset(GC_MEM + pg + GC_H_BITS, 0, 8);
-  }
+}
 
-  // objects: a marked one stays (its mark cleared); an unmarked one,
-  // not free already (kind 0), goes on the free list as kind 0
+// gc_sweep: after the mark, the objects only (the cells need none: their
+// bits are cons's map). A marked one stays (its mark cleared); an
+// unmarked one, not free already (kind 0), goes on the free list as
+// kind 0
+static void gc_sweep(void) {
+  word p;
+
   for (p = gc_ohead; p; p = gw(p - GC_O_LINK)) {
     uchar t = GB(p - GC_O_TYPE);
 
@@ -587,8 +558,8 @@ static void gc_sweep(void) {
   }
 }
 
-// mark all that's reachable. a, d: the values in flight (a cons's
-// arguments), roots too
+// gc_mark: all that's reachable marked, the pages' bits cleared first.
+//   a, d  the values in flight (a cons's arguments), roots too
 static void gc_mark(word a, word d) {
   word before;
 
@@ -598,6 +569,10 @@ static void gc_mark(word a, word d) {
   gc_depth = 0;
   gc_overflow = 0;
   gc_nmarked = 0;
+  #ifdef GC_STATS
+  gc_nlive = 0;
+  #endif
+  gc_unmark();
 
   // the values in flight, then the roots (ivm.c)
   mark_word(a);
@@ -630,22 +605,16 @@ static void gc_mark(word a, word d) {
 // Each line starts a new one ("[GC] ..."): ptest cuts the block out of
 // a run's output, the line it split joined again
 static void gc_stats(const char *title) {
-  word pg, p, cell, npg = 0;
-  unsigned long given = 0, live = 0, nfree = 0, fresh = 0;
+  word pg, p, npg = 0;
+  unsigned long live = 0;
   unsigned long nobj = 0, olive = 0, ofree = 0, owords = 0;
-  uchar k, n;
+  uchar k;
 
-  // the pages: handed out (bump), of them live (marked), on the free
-  // list (walked: a car GC_FREE can be a number, not a SAFE image)
+  // the pages: their cells live (marked), the rest free
   for (pg = gc_first; pg; pg = GB(pg + GC_H_NEXT) << 8) {
     npg++;
-    n = GB(pg + GC_H_BUMP);
-    given += n;
-    fresh += GC_NCELL - n;
-    for (k = 0; k < n; k++)
+    for (k = 0; k < GC_NCELL; k++)
       if (GC_MARKS(pg, k) & GC_KBIT(k)) live++;
-    for (cell = GB(pg + GC_H_FREE); cell; cell = GB(pg + cell + 2))
-      nfree++;
   }
 
   // the objects: live (marked), free (on the free list), the rest garbage
@@ -660,10 +629,9 @@ static void gc_stats(const char *title) {
 
   printf("[GC] %s, %s\n", title,
     gc_safe ? "SAFE" : "not SAFE: conservative, live at most");
-  printf("[GC] conses:  %lu in %u pages: %lu handed out, %lu never\n",
-    (unsigned long)npg * GC_NCELL, (unsigned)npg, given, fresh);
-  printf("[GC]          handed out: %lu live, %lu garbage, %lu free\n",
-    live, given - live - nfree, nfree);
+  printf("[GC] conses:  %lu in %u pages: %lu live, %lu free\n",
+    (unsigned long)npg * GC_NCELL, (unsigned)npg, live,
+    (unsigned long)npg * GC_NCELL - live);
   printf("[GC] objects: %lu (%lu words): %lu live, %lu garbage, %lu free\n",
     nobj, owords, olive, nobj - olive - ofree, ofree);
   printf("[GC] heap:    to %u: objects from %u, %u bytes, pages %u, between %u\n",
@@ -725,20 +693,20 @@ static void gc_collect(word a, word d) {
     gc_tprint += t - p;
   #endif
 
-  // the sweep; cons takes from the first page again (its holes first)
+  // the objects' sweep; cons from the first page's first cell again
   gc_sweep();
   gc_cur = gc_first;
+  gc_ck = 0;
   #ifdef GC_STATS
   gc_ncollect++;
   #endif
 
-  // a line a collection: its ms, the cells freed, the pages made since
-  // the last (the time: before the printing)
+  // a line a collection: "[GC27ms4711@42]" its ms, the live cons
+  // cells, the pages (60 cells each: the free ones, a %, from these).
+  // The time: before the printing
   #if defined(GC_STATS) && !defined(GC_VERBOSE)
-    printf("[GC:%ums%u/+%u]", (unsigned)(word)(ivm_clock() - t0),
-      (unsigned)gc_nfreed,
-      (unsigned)((gc_lastpg - GC_PG) / GC_PAGE));
-    gc_lastpg = GC_PG;
+    printf("[GC%ums%u@%u]", (unsigned)(word)(ivm_clock() - t0),
+      (unsigned)gc_nlive, (unsigned)((GC_HI - GC_PG) / GC_PAGE));
   #endif
 
   // this one's time, the GC's so far
@@ -754,27 +722,28 @@ static void gc_collect(word a, word d) {
 
   #ifdef GC_TRACE
   if (gc_trace)
-    fprintf(stderr, "[GC %u: %u live, %u freed, pages %u, objects to %u]\n",
-      (unsigned)gc_ncollect, (unsigned)gc_nlive, (unsigned)gc_nfreed,
+    fprintf(stderr, "[GC %u: %u live, pages %u, objects to %u]\n",
+      (unsigned)gc_ncollect, (unsigned)gc_nlive,
       (unsigned)((GC_HI - GC_PG) / GC_PAGE), (unsigned)GC_TOP);
   #endif
 }
 
 #ifdef GC_STATS
 // gc_report: the heap's statistics, printed (out of memory). A mark, the
-// counts, the marks cleared: nothing freed, nothing changed.
+// counts; nothing freed.
 //   a, d   the values in flight, as gc_mark
 static void gc_report(word a, word d) {
-  word pg, p;
+  word p;
   char title[32];
 
   gc_mark(a, d);
   sprintf(title, "out of memory, %u collections", (unsigned)gc_ncollect);
   gc_stats(title);
 
-  // the marks cleared: the pages', the objects'
-  for (pg = gc_first; pg; pg = GB(pg + GC_H_NEXT) << 8)
-    memset(GC_MEM + pg + GC_H_BITS, 0, 8);
+  // the pages' bits: a full mark's, cons's map as after a collection
+  // (the cursor back to the first page). The objects' marks cleared
+  gc_cur = gc_first;
+  gc_ck = 0;
   for (p = gc_ohead; p; p = gw(p - GC_O_LINK))
     GB(p - GC_O_TYPE) &= ~GC_OMARK;
 }

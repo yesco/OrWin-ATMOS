@@ -705,7 +705,7 @@ static word ivm_lib(uchar *m, uchar id, word a0, word a1, word a2) {
 }
 
 // x 1 a: the clock, ACC = ms now, 16 bits (wraps each 65.5 s: take
-// differences), a unused. The GC's [GC:..ms..] too. cc65: ivm-lib.asm's
+// differences), a unused. The GC's [GC..ms..] too. cc65: ivm-lib.asm's
 // _opclock (sim65: its cycle counter / 1000, ~/GIT/cc65's sim65, 2.18
 // has none: 0; the Atmos: TIMER3 * 10), linked by ./ivm ./ivm-asm
 // ./ivm-fix ./ivm-jit; without the lib (NOIVM, parse's RUN) 0. The
@@ -3713,7 +3713,7 @@ static uchar jit_lib_more(void) {
 // for a new heap: 36 =
 // - 3: gcfirst gclast gccur (page numbers)
 // - 32: gcpmap, a bit a page (256 pages): a cons page
-// - 1: gcnpg, pages made since the last collection (its [GC:..] line)
+// - 1: gcnpg, the pages made (its [GC..@42] line)
 // ivm-lib.asm checks it (.assert): change both
 #define IVMLIB_GCPAGES 36
 

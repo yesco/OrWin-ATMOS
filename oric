@@ -91,8 +91,8 @@ def sh(cmd, log):
 
 def norm(lines):
     """no whitespace (the screen's isn't the program's: tabs, the wrap),
-    no GC lines ("[GC:27ms4702/+42]", ivm-lib.asm's gccollect: inline)"""
-    lines = [re.sub(r"\[GC:\d+ms\d+/[+-]\d+\]", "", "".join(l.split()))
+    no GC lines ("[GC27ms4711@42]", ivm-lib.asm's gccollect: inline)"""
+    lines = [re.sub(r"\[GC\d+ms\d+@\d+\]", "", "".join(l.split()))
              for l in lines]
     return [l for l in lines if l]
 

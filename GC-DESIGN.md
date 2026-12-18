@@ -272,9 +272,9 @@ ivm-gc.c, the host's: the reference the 6502 and arm versions follow
   reads last. The car by recursion, the cdr a loop; the recursion
   bounded (GC_DEPTH, the 6502's stack): too deep, the child is left
   and marked cells are rescanned until nothing new comes.
-- Sweep: a page's free list rebuilt from its unmarked cells, its bump
-  lowered to its last live one. Objects: the unmarked to a free list
-  by size.
+- No sweep (2026-12-18, below): a collection clears the pages' mark
+  bits, then marks; cons's cursor walks the bits, a 0 bit a free
+  cell. Objects: swept, the unmarked to a free list by size.
 - When: a cons or an object with no room, once; still none: out of
   memory. The cons pages have a budget (GC_START 1 page): used up, a
   collection, then it doubles when the program made fewer than GC_K
@@ -317,9 +317,9 @@ Marking: as ivm-gc.c. The car by recursion, bounded by the stack
 (tsx, cpx), the cdr a loop; too deep: marked cells rescanned till
 nothing new.
 
-Sweep: per page, its free list from its unmarked cells, its marks
-cleared. _opcons takes from the page's free list first, then its
-bump (consy) as today.
+Sweep (step 1; gone 2026-12-18, "No sweep" below): per page, its free
+list from its unmarked cells, its marks cleared. _opcons took from the
+page's free list first, then its bump.
 
 When: _oppagenew fails (the pages meet malloc's blocks): a
 collection, then the next page with a free cell; none: out of memory
@@ -385,6 +385,116 @@ NEXT:
   ivm-gc.c on cpu_mem: the reference then checks itself
 - closures for other languages (js?): sql.bnf's nested functions use
   no closures (\`( \`), no \`v \`w \`r)
+
+## No sweep: cons from the mark bits (2026-12-18)
+
+The pause was the sweep. Churn on zsim: 226 pages (all made before the
+first collection: no budget on the 6502), ~650 live cells, ~12,900
+freed each time; 12 collections of 1.1 - 1.3 s, 14.2M of the run's
+63.0M cycles (22.5%). By the COSTS model ~85% of it the sweep
+(55 B + 50 F: every handed out cell looked at, every freed one
+written onto a list), growing with the heap, not with what's live.
+
+The design:
+- A collection: all the pages' mark bits cleared (8 bytes a page),
+  then the mark. No sweep: the bits are the allocation map, a 0 bit a
+  free cell (dead, or never handed out)
+- cons: a cursor (a page, its cell k) walks the bits: a set bit is
+  skipped, a $FF byte skips 8 cells; a 0 bit: that cell, k + 1. It
+  doesn't set the bit: the cursor never comes back to it before the
+  next collection, and that one marks it if it's live. A page used up:
+  the next one (the chain's order, first made first); past the last:
+  a new page (the budget's), none: a collection, the cursor back at
+  the first page
+- Safe: after a full mark an unmarked cell is unreachable (every
+  root, the conservative ones too, was followed); handing it out
+  before the next collection is fine. A conservative pointer into a
+  dead cell marks it and follows its stale car / cdr: garbage kept,
+  nothing broken (nothing moves, those words are cells or numbers)
+- Gone: the free lists, the bump ($02 $03 spare), GC_FREE (and
+  mark_word's car == GC_FREE check; k < 60 instead of k < bump)
+- Objects: as before (their marks cleared by walking the objects)
+- The line: [GC27ms4711@42]: its ms, 4711 live cells, in 42 pages
+  (60 cells each: free ones, a %, from these). A % printed needed mul
+  and div: +132 B in every image that conses
+
+Measured before (zsim, churn, the mark's ms printed apart): the mark
+155 - 387 ms (~250), the sweep ~915 ms each time (~4000 cycles a page,
+226 pages). Expected after: a collection ~ the mark, ~0.25 s.
+
+Measured after (2026-12-18):
+- zsim churn: 12 collections of 0.18 - 0.42 s (was 12 of 1.1 - 1.3 s),
+  the GC 3.4M of 57.0M cycles: 5.9% (was 14.2M of 63.0M, 22.5%)
+- "live" 475 - 1358 cells a collection (the old sweep's count ~650):
+  it moves with the image's layout (one with a % printed, mul and div
+  in it: ~1200, 0.26 - 0.5 s). A dead cell keeps its stale car and cdr
+  now (the sweep's free list links cut them): a false root hit
+  (gcscan: a word at every byte offset) keeps a whole dead list
+- cc65's ./ivm (ivm-gc.c in C): gc1 135 ms (was 2709), churn 1.0 -
+  1.8 s: the C mark, ~1.6 ms a live cell
+- the host: churn's GC 1.98 -> 1.02 ms, man-or-boy 21.5 -> 16.9 ms
+- the lib's GC: 764 B (was 834): gcsweep 133 gone, gcunmark 26, cons
+  +22 cons: about as now (~15 - 25 cycles finding a 0
+bit, no list to unlink). The heap's size nearly stops mattering to
+the pause (8 bytes a page): a big heap, few collections, each a mark.
+
+What's left is the mark, growing with the live data. Its ~260 cycles
+a live cell look heavy for asm (~0.1 s possible).
+
+### Generational? Sticky mark bits (OPEN, after the above)
+
+Keep the bits over a collection (marked = old, unmarked = young or
+free): a minor collection traces from the roots and stops at what's
+marked already, the survivors become old. A major one clears the bits
+first (the collection above). Demers et al. 1990's sticky mark bits:
+fits a non-moving conservative GC.
+
+Its costs, what's missing:
+- A write barrier: a young pointer stored into an old cell (rplaca,
+  rplacd, setf car) would be missed and the young cell reused while
+  reachable. "On the spot": a store into a marked cell marks the
+  value. In every store path: the C VM, the asm VMs, the 6502 JIT's
+  inline car / cdr stores, each a test and a call. One missed: a
+  heap corrupted, in some programs only
+- Objects rescanned each minor one: the closures' frames are written
+  into their blocks all the time (slice_io); their words as roots
+- gc_rescan (after an overflow) walks every marked cell: all of the
+  old in a minor one. Needs an explicit mark stack instead
+- Tenured after one survival: what dies later is kept till a major
+  one. When: free after a minor one (cells - marked: counted) under
+  ~1/4: a major; still under: a page more (or out of memory)
+- Conservative: a number that hits the old keeps it till a major one
+- The gain: a minor one = roots + objects + the young survivors, maybe
+  50 - 100 ms for churn, against ~0.2 s for the above. The big step
+  (1.2 s to 0.2 s) is the above's; this one adds the barrier
+  everywhere. Measure first, then decide.
+
+Notes (2026-12-18, the discussion):
+- rplaca / rplacd: mostly the interpreter, and building a list at its
+  tail (churn's copy). "On the spot" is the price of the nasty thing:
+  no new x id, the barrier is in the store paths (a test of the
+  target's mark bit, a call to mark the value; the JIT: a jsr instead
+  of the inline stores)
+- word arrays (objects): the same, a store into a marked object marks
+  the value (it traces what hangs off it). The value it replaces: only
+  found by a major one (floating garbage)
+- closures: marked when the frames are copied back into the block
+  (slice_io out); in between the frames are in mem[], a root. Static
+  closures: their regions in mem[], roots already
+- a "changed" bit an object (card marking): the write op sets it, the
+  same store as marking on the spot; on the spot is simpler
+- a mark stack of N entries: full, the child left and the overflow
+  flag set, as gc_rescan today: it takes longer, never gives up. It
+  frees marking from the 6502's stack (256 B of RAM: 128 entries,
+  against ~45 levels of jsr now). Only bushy trees need it (a list's
+  cdr is a loop); an object needs no entries, a scan pointer and its
+  count (nothing points into a body: gc_ostart)
+- the mark stack needs no RAM of its own: the gap between the pages
+  (bumping down) and the objects / malloc's blocks (up) is free during
+  a collection, usually a page at least. Its size: the gap; none (the
+  heap full): the overflow and the rescan, as today
+- the line: a major collection prints [GC27ms4711@42], a minor one
+  [gc27ms4711@42]
 
 ## The cc65 VMs' GC (PLAN, from TODO.md 2026-12-10)
 

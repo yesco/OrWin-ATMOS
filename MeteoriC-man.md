@@ -2152,8 +2152,8 @@ Each collection prints the heap (`GC_VERBOSE`, on for now;
 
 The time: `clock()` (cpu) around the mark and the sweep, the printing
 not counted. Without `GC_VERBOSE` (cc65's `./ivm`, the 6502 JIT's
-images) a collection is one line, inline: `[GC:27ms4702/+42]`, its
-time in ms, the cells it freed, the pages made since the last one. The
+images) a collection is one line, inline: `[GC27ms4711@42]`, its
+time in ms, the live cons cells, the pages (60 cells each). The
 ms: `x 1` (`clock()`, `(clock)`), sim65's cycle counter / 1000
 (`../cc65`'s sim65; the pkg's 2.18 has none: 0ms), the Atmos's 10 ms
 ticks. The run's end: `[GC] total: 299 collections, GC ... :

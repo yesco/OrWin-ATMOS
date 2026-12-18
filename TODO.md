@@ -28,11 +28,22 @@ each collection. The JIT's asm GC: ~800K cycles a collection (0.8 s,
 ivm-lib.asm COSTS). TODO: profile, then a lazy sweep, the mark in asm
 (the lib's) for ./ivm too, an explicit mark stack not rescans.
 
-The [GC:freed/+pages] count costs the asm GC ~7 cycles a freed cell
-(churn +2.6%): per page instead (bump - live).
-
-Each collection's ms now ([GC:27ms4702/+42], x 1 clock, 2026-12-18):
+Each collection's ms now ([GC27ms4711@42], x 1 clock, 2026-12-18):
 the pause above can be read off a run (../cc65's sim65).
+
+No sweep (2026-12-18, GC-DESIGN.md): cons walks the mark bits.
+- zsim churn: 0.18 - 0.42 s a collection (was 1.1 - 1.3), the GC 5.9%
+  of the run (was 22.5%)
+- cc65's ./ivm: gc1 135 ms (was 2709), churn 1.0 - 1.8 s: its C mark
+  (~1.6 ms a live cell). TODO: the mark in asm for ./ivm too
+- "live" 475 - 1358, moving with the image's layout: a dead cell keeps
+  its stale car / cdr, a false root hit (every byte offset) keeps its
+  dead list. TODO: the roots' scan at even offsets where it can (mem[],
+  the data: word aligned?), what it saves
+- cons is ~20 cycles slower (the cursor: k / 8, the bit each time):
+  no-GC programs 2 - 8%. NEXT: a rotating bit mask, the byte kept
+- next, maybe: generational, sticky mark bits (GC-DESIGN.md: its
+  write barrier)
 
 
 ## IVM: the asm VMs' total size, all in (later)
