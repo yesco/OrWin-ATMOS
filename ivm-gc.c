@@ -84,13 +84,26 @@
 #define GC_FREE    0x0005       // never a live car: an odd word in the nil/t area
 #define GC_MAGIC   ('G' ^ 'C')
 
-#define GC_OHDR    5            // object header bytes before p
+// a cell's mark bit: cell k of page pg, its byte and its bit
+#define GC_MARKS(pg, k)  GB((pg) + GC_H_BITS + ((k) >> 3))
+#define GC_KBIT(k)       (1 << ((k) & 7))
+#define GC_CELL(pg, k)   ((pg) + GC_CELL0 + 4 * (k))
+
+// an object's header: bytes before its body p
+#define GC_OHDR    5            // all of it
+#define GC_O_LINK  5            // p-5: the next older object (a word)
+#define GC_O_LEN   3            // p-3: body words
+#define GC_O_TYPE  1            // p-1: mark, type bits, kind
+
+// the type byte (p-1)
+#define GC_OMARK   0x80         // marked
 #define GC_OT_MASK 0x70
-#define GC_OT_BITS 0x60
-#define GC_K_FREE  0
-#define GC_K_VEC   1
-#define GC_K_RAW   2
-#define GC_K_CLO   3
+#define GC_OT_BITS 0x60         // an object, not an atom
+#define GC_OKIND   0x0F         // the kind:
+#define GC_K_FREE  0            //   free: body[0] the next free one
+#define GC_K_VEC   1            //   words, scanned
+#define GC_K_RAW   2            //   bytes, not scanned
+#define GC_K_CLO   3            //   a closure block, scanned
 
 // The GC itself needs only its core state (below). The rest is optional:
 //
@@ -267,27 +280,40 @@ static void gc_static(word lo, word hi) {
 // ivm.c's (gc_static). 0: no memory for it
 //   safe  a SAFE image (tagged values)
 static uchar gc_init(uchar safe) {
+
+  // nothing yet: no pages, no objects, no roots
   gc_first = gc_last = gc_cur = 0;
   gc_ohead = gc_ofree = 0;
   gc_nstatic = 0;
   gc_anchor = 0;
   gc_safe = safe;
+
+  // the host: the soft heap. Its pages from the top down, the objects
+  // from soft_top up, all below it (the image, mem[], bss) a root
   #ifdef SOFT_HEAP
     soft_pg = SOFT_HEAP_MAX;
     gc_obj_lo = soft_top;
     gc_static(SOFT_BASE, soft_top);
     memset(gc_ostart, 0, sizeof(gc_ostart));
+
+  // cc65: a region of malloc's heap, n bytes at b:
+  // - its bottom: gc_ostart, n / 32 + 2 bytes (a bit per 4 bytes)
+  // - then the objects, from the next 32 aligned address
+  // - the pages from its top, 256 aligned, down
   #else
   {
-    // the region: n bytes at b. gc_ostart its first n / 32 + 2 bytes (a
-    // bit per 4 of them), the objects from the next 32 aligned address
     word n = _heapmaxavail(), b, olen;
 
+    // a gc_init again (a new run): the old region back first
     if (gc_region) free(gc_region);
     gc_region = 0;
+
+    // too small for 2 pages after GC_RESERVE (malloc's): no GC
     if (n < GC_RESERVE + 2 * GC_PAGE) return 0;
     n -= GC_RESERVE;
     if (!(gc_region = malloc(n))) return 0;
+
+    // the region's parts
     b = (word)gc_region;
     olen = (n >> 5) + 2;
     gc_ostart = (uchar *)b;
@@ -296,6 +322,8 @@ static uchar gc_init(uchar safe) {
     gc_hi = gc_pg = (b + n) & ~(GC_PAGE - 1);
   }
   #endif
+
+  // the optional parts' counts
   #ifdef GC_TRACE
   fprintf(stderr, "[GC init: safe=%u obj_lo=%u]\n", (unsigned)safe, (unsigned)GC_TOP);
   #endif
@@ -319,17 +347,24 @@ static uchar gc_init(uchar safe) {
 static word gc_new_page(void) {
   word pg;
 
+  // the budget used up (0: none): no page, gc_cons collects
   #ifdef GC_BUDGET
   if (gc_budget && gc_npage >= gc_budget) return 0;
   #endif
+
+  // no room: the page would go below 0, or down into the objects
   if (GC_PG < GC_PAGE || GC_PG - GC_PAGE < GC_TOP) return 0;
   #ifdef GC_BUDGET
   gc_npage++;
   #endif
+
+  // the page below the lowest one: zeroed, its check byte
   pg = GC_PG - GC_PAGE;
   GC_PG = pg;
   memset(GC_MEM + pg, 0, GC_PAGE);
   GB(pg + GC_H_XOR) = (pg >> 8) ^ GC_MAGIC;
+
+  // linked in last (the first page: it starts the chain)
   if (gc_last) GB(gc_last + GC_H_NEXT) = pg >> 8;
   else gc_first = pg;
   gc_last = pg;
@@ -342,20 +377,29 @@ static word gc_take(void) {
   uchar b;
 
   for (;;) {
+
+    // past the last page (or none yet): a new one, none: no room
     if (!(pg = gc_cur)) {
       if (!(pg = gc_new_page())) return 0;
       gc_cur = pg;
     }
+
+    // its free list first: the head off it (a cell's cdr: the next
+    // free one, on the same page, so its low byte is enough; 0: last)
     if (GB(pg + GC_H_FREE)) {
       cell = pg | GB(pg + GC_H_FREE);
       next = gw(cell + 2);
-      GB(pg + GC_H_FREE) = next;      // same page: the low byte, 0: last
+      GB(pg + GC_H_FREE) = next;
       return cell;
     }
+
+    // then its bump: the next cell never handed out
     if ((b = GB(pg + GC_H_BUMP)) < GC_NCELL) {
       GB(pg + GC_H_BUMP) = b + 1;
-      return pg + GC_CELL0 + 4 * b;
+      return GC_CELL(pg, b);
     }
+
+    // used up: the next page (0: past the last)
     gc_cur = GB(pg + GC_H_NEXT) << 8;
   }
 }
@@ -364,79 +408,125 @@ static word gc_take(void) {
 
 static void mark_word(word w);
 
+// mark_child: a cell's car, an object's word. One level deeper, unless
+// that's too deep: then it's left, gc_rescan marks it later
 static void mark_child(word w) {
+
+  // a number (...0): nothing to mark, no call
   if (!(w & 1)) return;
+
+  // too deep: left, gc_mark rescans
   if (gc_depth >= GC_DEPTH) { gc_overflow = 1; return; }
+
   gc_depth++;
   mark_word(w);
   gc_depth--;
 }
 
-// the cdr loop, the car by mark_child
+// mark_word: w, if it's a cell or an object, marked, and what it holds.
+// A cons: its car by mark_child (recursion), its cdr by this loop (a
+// list's length costs no stack). An object: its words by mark_child.
+//
+// The checks: cheap ones first, memory reads last. Any "no": it's not
+// ours (a number, an atom, a pointer elsewhere), or marked already
 static void mark_word(word w) {
   for (;;) {
+
+    // a number (...0)
     if (!(w & 1)) return;
 
-    // a cons
+    // ---- a cons (...11) ----
     if ((w & 3) == 3) {
       word pg = w & ~0xFF, car;
       uchar lo = w, k, bit;
 
+      // not on a page: outside the pages' range, or in a page's
+      // header (the cells start at $0F)
       if (w < GC_PG || w >= GC_HI || lo < GC_CELL0) return;
+
+      // not a page after all: its check byte (GC_XOR: off by default,
+      // the range is enough as pages and objects never mix)
       #ifdef GC_XOR
         if (GB(pg + GC_H_XOR) != ((w >> 8) ^ GC_MAGIC)) return;
       #endif
+
+      // its cell k: never handed out (at or above the bump) is no cell
       k = (lo - GC_CELL0) >> 2;
       if (k >= GB(pg + GC_H_BUMP)) return;
-      bit = 1 << (k & 7);
-      if (GB(pg + GC_H_BITS + (k >> 3)) & bit) return;
+
+      // marked already: done (a shared tail, a cycle)
+      bit = GC_KBIT(k);
+      if (GC_MARKS(pg, k) & bit) return;
+
+      // a free cell (SAFE only: without tags a live car can be 5 too)
       car = gw(w);
       if (gc_safe && car == GC_FREE) return;
-      GB(pg + GC_H_BITS + (k >> 3)) |= bit;
+
+      // marked; its car deeper, its cdr next round
+      GC_MARKS(pg, k) |= bit;
       gc_nmarked++;
       mark_child(car);
       w = gw(w + 2);
       continue;
     }
 
-    // an object (an atom, static: below gc_obj_lo, is ignored)
+    // ---- an object (...01) ----
+    // (an atom is ...01 too: static, below gc_obj_lo, so ignored)
     {
       uchar t, len;
       word i;
 
+      // not in the objects' range (its header must fit above gc_obj_lo)
       if (w < gc_obj_lo + GC_OHDR || w >= GC_TOP) return;
+
+      // not an object's start: a pointer into a body, or no object
       if (!(GC_OSTART(w) & GC_OBIT(w))) return;
-      t = GB(w - 1);
-      if (!(t & 0x0F) || (t & 0x80)) return;
-      len = GB(w - 3);
-      GB(w - 1) = t | 0x80;
+
+      // a free one (kind 0), or marked already
+      t = GB(w - GC_O_TYPE);
+      if (!(t & GC_OKIND) || (t & GC_OMARK)) return;
+
+      // marked; its words (not a raw one's: bytes, no pointers)
+      len = GB(w - GC_O_LEN);
+      GB(w - GC_O_TYPE) = t | GC_OMARK;
       gc_nmarked++;
-      if ((t & 0x0F) != GC_K_RAW)
+      if ((t & GC_OKIND) != GC_K_RAW)
         for (i = 0; i < len; i++) mark_child(gw(w + 2 * i));
       return;
     }
   }
 }
 
-// children of everything marked, again (after an overflow)
+// gc_rescan: the children of everything marked, again. After an
+// overflow (mark_child too deep) a marked cell or object may have a
+// child left unmarked: this finds it. gc_mark repeats it till no new
+// mark comes
 static void gc_rescan(void) {
   word pg, p, i;
   uchar k, n;
 
+  // each page's marked cells: their car and cdr
   for (pg = gc_first; pg; pg = GB(pg + GC_H_NEXT) << 8)
     for (k = 0, n = GB(pg + GC_H_BUMP); k < n; k++)
-      if (GB(pg + GC_H_BITS + (k >> 3)) & (1 << (k & 7))) {
-        word c = pg + GC_CELL0 + 4 * k;
+      if (GC_MARKS(pg, k) & GC_KBIT(k)) {
+        word c = GC_CELL(pg, k);
         mark_child(gw(c));
         mark_child(gw(c + 2));
       }
-  for (p = gc_ohead; p; p = gw(p - 5))
-    if ((GB(p - 1) & 0x80) && (GB(p - 1) & 0x0F) != GC_K_RAW && (GB(p - 1) & 0x0F))
-      for (i = 0; i < GB(p - 3); i++) mark_child(gw(p + 2 * i));
+
+  // each marked object's words (not a raw one's, not a free one's)
+  for (p = gc_ohead; p; p = gw(p - GC_O_LINK)) {
+    uchar t = GB(p - GC_O_TYPE);
+
+    if ((t & GC_OMARK) && (t & GC_OKIND) != GC_K_RAW && (t & GC_OKIND))
+      for (i = 0; i < GB(p - GC_O_LEN); i++) mark_child(gw(p + 2 * i));
+  }
 }
 
 // ---- sweep ----------------------------------------------------------------
 
+// gc_sweep: after the mark. What's not marked is free again, the marks
+// cleared for the next collection
 static void gc_sweep(void) {
   word pg, p, head, cell;
   int k, last;
@@ -446,20 +536,23 @@ static void gc_sweep(void) {
   #endif
 
   for (pg = gc_first; pg; pg = GB(pg + GC_H_NEXT) << 8) {
+
+    // its last marked cell (-1: none), the live ones counted
     last = -1;
     for (k = 0; k < GB(pg + GC_H_BUMP); k++)
-      if (GB(pg + GC_H_BITS + (k >> 3)) & (1 << (k & 7))) {
+      if (GC_MARKS(pg, k) & GC_KBIT(k)) {
         last = k;
         #ifdef GC_STATS
         gc_nlive++;
         #endif
       }
 
-    // the free list from the unmarked cells below the last live one
+    // the free list: the unmarked cells below the last live one, built
+    // from the top down so it runs up (car GC_FREE, cdr the next)
     head = 0;
     for (k = last; k >= 0; k--) {
-      if (GB(pg + GC_H_BITS + (k >> 3)) & (1 << (k & 7))) continue;
-      cell = pg + GC_CELL0 + 4 * k;
+      if (GC_MARKS(pg, k) & GC_KBIT(k)) continue;
+      cell = GC_CELL(pg, k);
       gsetw(cell, GC_FREE);
       gsetw(cell + 2, head);
       head = cell;
@@ -467,21 +560,27 @@ static void gc_sweep(void) {
       gc_nfreed++;
       #endif
     }
+
+    // above the last live one: not a list, the bump lowered to it (those
+    // cells count as freed too)
     #ifdef GC_STATS
     gc_nfreed += GB(pg + GC_H_BUMP) - (last + 1);
     #endif
-    GB(pg + GC_H_FREE) = head;             // 0: none
+    GB(pg + GC_H_FREE) = head;             // its low byte, 0: none
     GB(pg + GC_H_BUMP) = last + 1;
+
+    // the marks cleared
     memset(GC_MEM + pg + GC_H_BITS, 0, 8);
   }
 
-  // objects: the marked stay, the unmarked go on the free list
-  for (p = gc_ohead; p; p = gw(p - 5)) {
-    uchar t = GB(p - 1);
+  // objects: a marked one stays (its mark cleared); an unmarked one,
+  // not free already (kind 0), goes on the free list as kind 0
+  for (p = gc_ohead; p; p = gw(p - GC_O_LINK)) {
+    uchar t = GB(p - GC_O_TYPE);
 
-    if (t & 0x80) GB(p - 1) = t & 0x7F;
-    else if (t & 0x0F) {
-      GB(p - 1) = GC_OT_BITS;
+    if (t & GC_OMARK) GB(p - GC_O_TYPE) = t & ~GC_OMARK;
+    else if (t & GC_OKIND) {
+      GB(p - GC_O_TYPE) = GC_OT_BITS;
       gsetw(p, gc_ofree);
       gc_ofree = p;
     }
@@ -499,15 +598,22 @@ static void gc_mark(word a, word d) {
   gc_depth = 0;
   gc_overflow = 0;
   gc_nmarked = 0;
+
+  // the values in flight, then the roots (ivm.c)
   mark_word(a);
   mark_word(d);
   gc_roots();
+
+  // too deep somewhere: rescan till a round marks nothing new (a round
+  // can overflow again, deeper down)
   while (gc_overflow) {
     before = gc_nmarked;
     gc_overflow = 0;
     gc_rescan();
     if (gc_nmarked == before) break;
   }
+
+  // the collection's cost: each marked cell or object 2 words
   #ifdef GC_BUDGET
   gc_nwork += 2ul * gc_nmarked;
   #endif
@@ -537,19 +643,19 @@ static void gc_stats(const char *title) {
     given += n;
     fresh += GC_NCELL - n;
     for (k = 0; k < n; k++)
-      if (GB(pg + GC_H_BITS + (k >> 3)) & (1 << (k & 7))) live++;
+      if (GC_MARKS(pg, k) & GC_KBIT(k)) live++;
     for (cell = GB(pg + GC_H_FREE); cell; cell = GB(pg + cell + 2))
       nfree++;
   }
 
   // the objects: live (marked), free (on the free list), the rest garbage
-  for (p = gc_ohead; p; p = gw(p - 5)) {
-    uchar t = GB(p - 1);
+  for (p = gc_ohead; p; p = gw(p - GC_O_LINK)) {
+    uchar t = GB(p - GC_O_TYPE);
 
     nobj++;
-    owords += GB(p - 3);
-    if (t & 0x80) olive++;
-    else if (!(t & 0x0F)) ofree++;
+    owords += GB(p - GC_O_LEN);
+    if (t & GC_OMARK) olive++;
+    else if (!(t & GC_OKIND)) ofree++;
   }
 
   printf("[GC] %s, %s\n", title,
@@ -595,7 +701,8 @@ static void gc_summary(void) {
 }
 #endif
 
-// collect. a, d: as gc_mark
+// gc_collect: a collection, a mark and a sweep, and its line printed
+//   a, d  the values in flight, as gc_mark
 static void gc_collect(word a, word d) {
   #ifdef GC_VERBOSE
   clock_t t = clock(), p, one;
@@ -605,6 +712,7 @@ static void gc_collect(word a, word d) {
   word t0 = ivm_clock();                  // its ms (ivm.c, wraps: a difference)
   #endif
 
+  // the mark
   gc_mark(a, d);
 
   // the statistics (their time not counted)
@@ -617,6 +725,7 @@ static void gc_collect(word a, word d) {
     gc_tprint += t - p;
   #endif
 
+  // the sweep; cons takes from the first page again (its holes first)
   gc_sweep();
   gc_cur = gc_first;
   #ifdef GC_STATS
@@ -663,34 +772,38 @@ static void gc_report(word a, word d) {
   sprintf(title, "out of memory, %u collections", (unsigned)gc_ncollect);
   gc_stats(title);
 
-  // the marks cleared
+  // the marks cleared: the pages', the objects'
   for (pg = gc_first; pg; pg = GB(pg + GC_H_NEXT) << 8)
     memset(GC_MEM + pg + GC_H_BITS, 0, 8);
-  for (p = gc_ohead; p; p = gw(p - 5))
-    GB(p - 1) &= 0x7F;
+  for (p = gc_ohead; p; p = gw(p - GC_O_LINK))
+    GB(p - GC_O_TYPE) &= ~GC_OMARK;
 }
 
 #endif // GC_STATS
 
 // ---- allocation -----------------------------------------------------------
 
-// ivm_cons: (car . cdr), 0: no room. A collection when out
+// gc_cons (ivm_cons): (car . cdr), its cell; 0: no room (out of
+// memory). No cell free: a collection, then again
 static ivmvar gc_cons(ivmvar a, ivmvar d) {
   word cell = gc_take();
 
   if (!cell) {
     gc_collect(a, d);
 
-    // the budget grows: too few conses for the collection's cost
+    // the budget doubles when the program made too few conses for what
+    // the collection cost (not past all the heap's pages)
     #ifdef GC_BUDGET
     if (gc_budget && gc_nalloc < (unsigned long)GC_K * gc_nwork &&
         gc_budget <= GC_MAXPAGE / GC_GROW)
       gc_budget *= GC_GROW;
     gc_nalloc = 0;
     #endif
+
     cell = gc_take();
 
-    // none free: a page over the budget (no room: out of memory)
+    // still none, all live: one page over the budget (budget 0: any),
+    // the budget then what there is. No room for it: out of memory
     #ifdef GC_BUDGET
     if (!cell && gc_budget) {
       gc_budget = 0;
@@ -700,6 +813,8 @@ static ivmvar gc_cons(ivmvar a, ivmvar d) {
     #endif
   }
   if (!cell) return 0;
+
+  // the cell: car, cdr
   #ifdef GC_BUDGET
   gc_nalloc++;
   #endif
@@ -708,39 +823,48 @@ static ivmvar gc_cons(ivmvar a, ivmvar d) {
   return cell;
 }
 
-// an object of len words (1..255), zeroed: p, 0: no room
+// gc_obj: an object of len words (1..255), zeroed: its p; 0: no room.
+//   kind  GC_K_VEC GC_K_RAW GC_K_CLO
 static ivmvar gc_obj(uchar len, uchar kind) {
   word p, prev, base;
   int again;
 
   if (!len) return 0;
+
+  // twice: the second time after a collection
   for (again = 0; again < 2; again++) {
 
-    // a free one of this len
+    // a free one of the same len: off the free list (prev: the one
+    // before it, 0: it's the head), its kind, zeroed
     for (prev = 0, p = gc_ofree; p; prev = p, p = gw(p)) {
-      if (GB(p - 3) != len) continue;
+      if (GB(p - GC_O_LEN) != len) continue;
       if (prev) gsetw(prev, gw(p)); else gc_ofree = gw(p);
-      GB(p - 1) = GC_OT_BITS | kind;
+      GB(p - GC_O_TYPE) = GC_OT_BITS | kind;
       memset(GC_MEM + p, 0, 2u * len);
       return p;
     }
 
-    // a new one, the top of the objects
+    // else a new one on top of the objects (4 aligned), if it stays
+    // below the pages
     base = (GC_TOP + 3) & ~3;
     if ((unsigned long)base + GC_OHDR + 2u * len <= GC_PG) {
       p = base + GC_OHDR;
       memset(GC_MEM + base, 0, GC_OHDR + 2u * len);
+
+      // its header: link (the chain's newest), len, check byte, type
       gsetw(base, gc_ohead);
       GB(base + 2) = len;
       GB(base + 3) = (p >> 8) ^ GC_MAGIC;
       GB(base + 4) = GC_OT_BITS | kind;
       gc_ohead = p;
+
+      // its start bit (mark_word: a pointer here is an object), the top
       GC_OSTART(p) |= GC_OBIT(p);
       GC_TOP = p + 2 * len;
       return p;
     }
 
-    // out: collect once, look again
+    // no room: collect once, look again
     if (again) break;
     gc_collect(0, 0);
   }
