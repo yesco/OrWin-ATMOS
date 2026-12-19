@@ -8,7 +8,7 @@
 // 200), f100..f199 are leaves. Each mixes its arg with i % 16 and
 // i / 16: a pair of its own, so a wrong vector (a call to the wrong
 // function) shows in the sums. Few consts (an image holds < 240
-// slots, consts too). main calls the tree for 3 args.
+// slots, consts too). main calls the tree for 3 args (globals).
 // Expected: clang on this file.
 //
 // -O0 doesn't pack: 200 frames don't fit in byte slots, fixed or not.
@@ -217,10 +217,15 @@ int f2(int x) { return (f5(x + 2) + (f6(x ^ 0) & 255)) & 4095; }
 int f1(int x) { return (f3(x + 1) + (f4(x ^ 0) & 255)) & 4095; }
 int f0(int x) { return (f1(x + 0) + (f2(x ^ 0) & 255)) & 4095; }
 
+// the args from globals: no peval (it would fold the tree away, the
+// calls wouldn't run: test-peval-tree does that)
+int a1, a2, a3;
+
 int main(void) {
+  a1 = 1; a2 = 2; a3 = 3;
   putz("f0:\t733 609 657\n\t");
-  putn(f0(1));
-  putn(f0(2));
-  putnl(f0(3));
+  putn(f0(a1));
+  putn(f0(a2));
+  putnl(f0(a3));
   return 0;
 }

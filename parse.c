@@ -1161,14 +1161,19 @@ static uchar pure_code(word pc, word end, uchar self, slot_t tmp) {
   return 1;
 }
 
-// the property of (finished) function v: scanned once
-static uchar pure_fun(uchar v) {
-  word start = vectors[v], end;
+// the end of (finished) function v's code: the next one's entry (the
+// last one's: the expression's code, fold_from)
+static word fun_end(uchar v) {
   uchar w = (uchar)(v + 1);
 
   // - 0xffff: the tail proxy (recurse_vec), it has no code
   while (w < nvector && vectors[w] == 0xFFFF) w++;
-  end = w < nvector ? vectors[w] : fold_from;
+  return w < nvector ? vectors[w] : fold_from;
+}
+
+// the property of (finished) function v: scanned once
+static uchar pure_fun(uchar v) {
+  word start = vectors[v], end = fun_end(v);
 
   if (!fun_pure[v])
     fun_pure[v] = start != 0xFFFF && end > start &&
@@ -1204,9 +1209,106 @@ static word fold_map(slot_t *map) {
   return n;
 }
 
-// fold_code: bin's code into img as bytes, its slots through map
+// fold_map_reach: the whole program doesn't fit (fold_map). Only what
+// the fold runs, packed as gen_pack would: its code (from on), the
+// functions it calls and theirs, their frames v's at fneed[v] over the
+// globals (callees below: two never live at once share cells). Then
+// fexcl frames, the proxies (an R, a T), the consts, each its own.
+// Then the slots the code names that aren't yet: the expression's
+// temps. A 200 function call tree 8 deep: 8 frames, not 200.
 //
-// Returns: 0 a slot not mapped, or a short load's not < 32 (no fold)
+//   map   slot -> its byte (SLOT_NONE: not run)
+//   from  the expression's code, to bin_ptr
+//
+// Returns: how many slots; over 256: they don't fit (no fold). Also
+// for what it doesn't handle: a nested function, a proxy in a frame
+static word fold_map_reach(slot_t *map, word from) {
+  uchar seen[(MAX_VECTORS + 7) / 8], st[MAX_VECTORS], sp = 0, v, c;
+  uchar prx = 0;
+  word pc, e, n, top, f0;
+  slot_t s, b, fe;
+  const bcell *p, *q;
+#define SEEN(v) (seen[(v) >> 3] & (1 << ((v) & 7)))
+#define NOFIT   0xffff
+
+  // the functions it runs: from the expression's calls on
+  memset(seen, 0, sizeof(seen));
+  for (pc = from, e = (word)bin_ptr;;) {
+    for (; pc < e; pc += n) {
+      p = bin + pc;
+      if (!(n = bin_oplen(p))) return NOFIT;
+      if (*p == 'R' || *p == 'T') prx = 1;
+      c = 0xff;
+      if (*p >= 0xC0) c = CALL_VEC(p);
+      else if (*p == 'R' && (p[1] & 0x80)) c = (uchar)(p[1] & 0x3f);
+      if (c < nvector && !SEEN(c)) {
+        seen[c >> 3] |= (uchar)(1 << (c & 7));
+        st[sp++] = c;
+      }
+    }
+    if (!sp) break;
+    v = st[--sp];
+    if (fouter[v] != 0xff) return NOFIT;
+    pc = vectors[v];
+    e = fun_end(v);
+    if (pc == 0xFFFF || e <= pc) return NOFIT;
+  }
+
+  // registers, globals: as they are
+  for (s = 0; s < SLOT_N; s++) map[s] = SLOT_NONE;
+  n = 0;
+  for (s = 0; s < next_reg; s++) map[s] = (slot_t)n++;
+  for (s = SLOT_GLOB; s < next_glob; s++) map[s] = (slot_t)n++;
+
+  // the frames: shared, by the call tree
+  f0 = top = n;
+  for (v = 0; v < nvector; v++) {
+    if (!SEEN(v) || fexcl[v] || IS_PROXY(v)) continue;
+    b = frame_base[v];
+    fe = frame_end(v);
+    for (s = b; s < fe; s++) map[s] = (slot_t)(f0 + fneed[v] + s - b);
+    if (f0 + fneed[v] + fe - b > top) top = (word)(f0 + fneed[v] + fe - b);
+  }
+
+  // fexcl frames, the proxies: their own cells
+  for (v = 0; v < nvector; v++) {
+    if (!(IS_PROXY(v) ? prx : SEEN(v) && fexcl[v])) continue;
+    b = frame_base[v];
+    fe = frame_end(v);
+    for (s = b; s < fe; s++) {
+      if (map[s] != SLOT_NONE) return NOFIT;       // (a proxy in a frame)
+      map[s] = (slot_t)(top + s - b);
+    }
+    top = (word)(top + fe - b);
+  }
+
+  // the consts
+  for (s = (slot_t)(CONST_TOP + 1 - nconst); s <= CONST_TOP; s++)
+    map[s] = (slot_t)top++;
+
+  // what the expression names besides: its temps
+  for (pc = from, e = (word)bin_ptr, v = 0;; ) {
+    for (; pc < e; pc += n) {
+      p = bin + pc;
+      if (!(n = bin_oplen(p))) return NOFIT;
+      if (*p < 32) { if (map[*p] == SLOT_NONE) map[*p] = (slot_t)top++; }
+      else IVM_EACH_SLOT(p, q, { if (map[*q] == SLOT_NONE) map[*q] = (slot_t)top++; });
+    }
+    while (v < nvector && !SEEN(v)) v++;
+    if (v >= nvector) break;
+    pc = vectors[v];
+    e = fun_end(v);
+    v++;
+  }
+  return top;
+#undef SEEN
+#undef NOFIT
+}
+
+// fold_code: bin's code into img as bytes, its slots through map. A
+// slot not mapped: code the fold doesn't run (fold_map_reach), 0
+//
+// Returns: 0 a slot past a byte, or a short load's not < 32 (no fold)
 static uchar fold_code(uchar *img, slot_t *map) {
   word pc, w, j;
   bcell *a, *q;
@@ -1222,8 +1324,9 @@ static uchar fold_code(uchar *img, slot_t *map) {
       continue;
     }
     IVM_EACH_SLOT(a, q, {
-      if (map[*q] > 255) ok = 0;
-      img[pc + (q - a)] = (uchar)map[*q];
+      if (map[*q] == SLOT_NONE) img[pc + (q - a)] = 0;
+      else if (map[*q] > 255) ok = 0;
+      else img[pc + (q - a)] = (uchar)map[*q];
     });
   }
   return ok;
@@ -1264,7 +1367,9 @@ static int fold_call(word from, slot_t tmp) {
   // the slots as bytes: renumbered (see fold_map)
   if (!map) map = (slot_t *)malloc(SLOT_N * sizeof(slot_t));
   if (!map) FAIL("out of memory (compile time call)");
-  if (fold_map(map) > 256 || !fold_code(img + code, map)) {
+  i = fold_map(map);
+  if (i > 256) i = fold_map_reach(map, from);
+  if (i > 256 || !fold_code(img + code, map)) {
     at = abs_pos();
     if (!vn_again && at >= warn_fold) {
       warn_fold = (word)(at + 1);

@@ -2,6 +2,36 @@
 
 --- 
 
+## NEXT: call_check skips the function's own params (2026-12-19)
+
+call_check (parse.c) is the straddle guard: a store into another
+function i's param slots (its base + 4 on), not followed by a call of
+i, means args staged for i while something else runs (f(x, g(y)): x
+in f's frame while g runs). Then i gets fexcl: its own cells, -O
+doesn't share them.
+
+It skips i == v (the callee being called now), not i == last_func_vec
+(the function being compiled). A function storing its own params
+looks like args staged for itself, a call that never comes:
+
+- repl.l's prim: (decf j) on its own first param, 40 times. prim
+  becomes exclusive, its band above everything: slots 62..75, not
+  11..24 (shared over shr shl, what it calls)
+- ev: the same ((setq e ..) in its tail loop), no cost: exclusive
+  already (the tail proxy is in its frame)
+- ./mclisp: 158 -> 145 of 254 slots (LISP.md)
+
+The fix (tried in a copy, test-repl.in the same output; not in):
+
+    if (i == v || i == last_func_vec || i == recurse_vec || fexcl[i]) continue;
+
+A self call staging its own args is R's (call_save, call_unstage),
+not call_check's. TODO:
+- the fix, and a test: a function writing its own param, then
+  calling another: -v frame line not exclusive, the slots fewer
+- ptest the straddle tests (test-fun-straddle*, test-lisp-msort.l)
+  and the Lisp ones: nothing worse
+
 ## HANDOVER (2026-12-19): where it stands, what's next
 
 Done (1f1add1, 915e983): parse.c call_unstage (a self R in a plain
@@ -51,12 +81,12 @@ compaction).
 
 ## IVM: ev blows up 7x on the 6502 (2026-12-19)
 
-repl.l's ev (./mclisp, -O): 1806 B of bytecode, 13196 B of 6502 (the
+repl.l's ev (./mclisp, -O): 1817 B of bytecode, 13238 B of 6502 (the
 JIT's map, ivm-jit.x -tsim6502). The rest of the REPL: about 3x.
 
-    ev         1806 BC   13196 B 6502   65% of all code (20454 B)
-    prim        757 BC    2426 B        3.2x
-    the reader  825 BC    3271 B        4.0x (read.l: rd rdatom ...)
+    ev         1817 BC   13238 B 6502   64% of all code (20616 B)
+    prim        757 BC    2489 B        3.3x
+    the reader  825 BC    3273 B        4.0x (read.l: rd rdatom ...)
 
 Why 7.3x, not 3x? Guesses, not measured:
 - ev recurses and holds the tail proxy (exclusive, R saves): each call
@@ -73,7 +103,7 @@ TODO:
 ## Lisp: a small native reader, linked only if used (2026-12-19)
 
 read.l's reader (more peekc skipws skipwsl delim rdstr rdatom rd): 825
-B of bytecode, 3271 B of 6502, and its frames are the stack under
+B of bytecode, 3273 B of 6502, and its frames are the stack under
 main (slots 4..56 at -O, LISP.md). Native already: readline (x 40,
 112 B), intern (x 38, 227 B), prin1 (x 39, 148 B).
 
@@ -91,10 +121,10 @@ TODO:
 - frees the reader's frames: main's base drops, the stack about 50
   slots lower
 
-## IVM: oscar folds the call tree, we don't (2026-12-18)
+## IVM: oscar folds the call tree, now we do too (2026-12-18, -19)
 
 ./ptest fun-many-vectors (200 functions in a call tree, main calls it
-for 3 constant args):
+for 3 constant args; that version is test-peval-tree.c now):
 
     oscar      5,341 cyc   500 B
     zit       33,000 cyc  7358 B
@@ -108,13 +138,47 @@ slots don't fit in a byte image", 3 times. fold_map renumbers every
 slot of the program into a byte image: 1000+ before gen_pack. Only the
 slots the fold reaches won't do here: f0 reaches all 200 functions.
 
-TODO:
-- fold after gen_pack (build_blob, byte slots): the call's code
-  replaced by L const, squeezed. Or fold_call on word slots: a host VM
-  reading bin's cells, mem[SLOT_N]
-- then the rest: with no fold, how much bigger are we than oscar's own
-  non-folded code (its -O0, or args it can't fold)?
-- the 200 functions then go unused: gen_drop_unused drops them
+Done (fold_map_reach, parse.c): when fold_map's whole program won't
+fit, map only what the fold runs:
+- the functions the expression calls, and theirs (a walk of the call
+  ops from its code)
+- their frames shared as gen_pack would: each at fneed over the
+  globals, callees below (a 200 function tree 8 deep: 8 frames)
+- fexcl frames, the proxies (an R or T seen), the consts: own cells
+- then the expression's temps. A slot of code not run: unmapped, 0
+  in the image (fold_code)
+- not handled (no fold, as before): a nested function, a proxy
+  inside a frame
+
+./ptest peval-tree peval fun-many-vectors fun-many-slots (2026-12-19):
+test-peval as ptest.result; test-peval-tree folds: main prints 3
+constants, the 200 functions dropped. 350 B 4,440 cyc on zsim, oscar
+500 B 5,341 cyc (was 7635 B 38,205 cyc). pc-O0: FAIL, as the headers
+say (-O0: no peval, no pack).
+
+Not folded (test-fun-many-vectors: the args from globals), we're
+3.7x bigger, 3.3x slower:
+
+    oscar     11,706 cyc  2039 B
+    zit       33,006 cyc  7358 B
+    zsim      38,285 cyc  7640 B
+
+oscar inlines: each fi is called from one place, all 200 go into one
+f0 (the whole program: 16 JSRs). No calls, no frames. It also saw
+"a1 = 1;" before the call: LDA #$01 for the arg.
+
+NEXT (peval-tree, the rest of oscar's lead):
+- a global stored just before a call: its value known (value
+  numbering across the store). test-fun-many-vectors' a1 = 1; f0(a1)
+  then folds as test-peval-tree does: oscar's LDA #$01, and more
+- inline a function called from one place (the bytecode: its frame's
+  cells become the caller's, X / ; a jump to the end). gen_pack then
+  has fewer frames too: the unfolded tree (test-fun-many-vectors) as
+  oscar's one f0, 2039 B
+- fold_map_reach's NOFIT cases: a nested function (fouter), a proxy
+  in a frame (a recursive fold). Lisp folds hit them first
+- fold_map first, fold_map_reach only past 256: maybe always the
+  reach one (smaller images, faster folds); measure test-peval
 
 ## IVM: The GC: where it is (2026-12-18, c394bf6)
 
