@@ -112,7 +112,7 @@
 #          -DSAFE"), not test-big-*
 # Named tests only (./ptest NAME, not all), a .l, at the end:
 #   mclisp a .l in our Lisp REPL, interpreted: repl.l JIT compiled for
-#          arm (./mclisp -arm), its input (setq *echo* nil), the test,
+#          arm (./mclisp -tarm), its input (setq *echo* nil), the test,
 #          (main). us: CPU, its start (an empty input's) less, the
 #          least of 3 runs, as sbcl-i ecl-i. The tail: how many
 #          times arm-Or's (the same program compiled). Not on arm: the
@@ -1434,7 +1434,7 @@ def cl_interp(name, t, res):
                 t + ".cl.lisp", o, "%s.%s.log" % (t, name)))
 
 
-mclisp_x = None  # the REPL's arm binary (./mclisp -arm), built once a run
+mclisp_x = None  # the REPL's arm binary (./mclisp -tarm), built once a run
 mclisp_0 = 0     # its start (codes, intern): CPU us, an empty input
 
 
@@ -1454,7 +1454,7 @@ def cpu_us(x, inp, n):
 
 def mclisp(t, res):
     """mclisp: the .l in our REPL, interpreted: repl.l JIT compiled for
-    arm (./mclisp -arm: TMP/mclisp.arm.x, built once), its input
+    arm (./mclisp -tarm: TMP/mclisp.arm.x, built once), its input
     t.mclisp.in: (setq *echo* nil) (no prompt, no values: the program's
     output), the test, (main). Its output after the one prompt before
     that setq; us: CPU, the least of 3 runs less its start (an empty
@@ -1466,7 +1466,7 @@ def mclisp(t, res):
         f.write("(setq *echo* nil)\n" +
                 open(t + ".l", encoding="latin-1").read() + "\n(main)\n")
     if ARM and mclisp_x is None:
-        run(["bash", "./mclisp", "-arm", "/dev/null"],
+        run(["bash", "./mclisp", "-tarm", "/dev/null"],
             os.path.join(TMP, "mclisp-build.log"))
         mclisp_x = os.path.join(TMP, "mclisp.arm.x")
         with open(os.path.join(TMP, "mclisp-empty.in"), "w") as f:

@@ -1820,7 +1820,9 @@ All forms have a value (an `if` without else, `when` that is false:
 (dolist (x list) body ...)            ; the value 0
 ```
 
-- `let` and `let*` are the same: one binding after the other.
+- `let` and `let*` are the same: one binding after the other. Not
+  Common Lisp's `let`: `(let ((x 2) (y x)) y)` is 2 here, 1 in CL (y
+  gets the outer x). Write the bindings so it doesn't matter (TODO).
 - A binding needs a value: `(let ((x 0)) ...)`, not `(let (x) ...)`.
 - `dotimes` filling an array is a `memset` (one op):
   `(dotimes (i n) (setf (aref buf i) 0))`, see [memset loops](#memset-loops).
@@ -2073,9 +2075,12 @@ apply, McCarthy's LISP 1.5 page as its header).
   (the sieve: 4 s on the host VM, 27 s on sim65)
 - Each closure call conses its bindings. On the host VM the GC takes
   them back: (fib 18) is 9 collections (`./mclisp -v`: each prints its
-  `[GC]` block, `GC_VERBOSE`; without -v none). `-6502` `-arm`: no GC yet, (fib 15) runs out. A loop
-  of primitives conses nothing.
-- Test: `./mclisp test-repl.in | diff - test-repl.out` (`-6502` too).
+  `[GC]` block, `GC_VERBOSE`; without -v none). `-tarm`: no GC yet,
+  a big heap (test-lisp-GOL-sparse-R-pm.l's `(run)`, 200 generations:
+  1.8 s); `-tsim6502`: (fib 15) runs out. A loop of primitives conses
+  nothing.
+- Test: `./mclisp test-repl.in | diff - test-repl.out` (`-thost`
+  `-tsim6502` too).
 
 **Compiled in:** `./mclisp foo.l bar.l` compiles foo.l and bar.l
 into the REPL (-DSAFE): each `defun` is callable from the prompt, at
@@ -2101,10 +2106,13 @@ read.l / repl.l use too is an error (pos line mem ev ...). Test:
 `./mclisp test-fun-recurse.l test-repl-compiled.in | diff -
 test-repl-compiled.out`.
 
-Where it runs: `./mclisp` the host VM; `-arm` repl.l JIT compiled for
-arm (the sieve interpreted: 0.23 s, the host VM 4.2 s); `-6502` the
-6502 JIT's image on sim65 (27 s); `-atmos` writes `TMP/mclisp.tap` for
-the Oric (22K: not run).
+Where it runs, `-tTARGET` (as `ivm-jit.x` `jit-arm.x`), none: arm on
+an arm machine, else host: `-tarm` repl.l JIT compiled for arm (the
+sieve interpreted: 0.23 s, the host VM 4.2 s; 64 bits, signed);
+`-thost` the host VM (16 bits; `-v` its ops and `[GC]` lines too);
+`-tsim6502` the 6502 JIT's image on sim65 (27 s); `-tatmos` writes
+`TMP/mclisp.tap` for the Oric (22K: not run). The old `-arm` `-6502`
+`-atmos` still work.
 
 **ptest:** a named .l test (`./ptest NAME`) ends with its
 interpreted rows: `mclisp` (our REPL, JIT compiled for arm; CPU us

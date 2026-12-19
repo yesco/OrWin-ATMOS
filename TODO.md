@@ -588,6 +588,32 @@ NEXT ---- Lisp: repl.l (./mclisp), the interpreter (2026-12-09) ---
     - ./mclisp FOO.l: callc 4 args at most; FOO.l's globals (defvar)
       not seen by the REPL; its names clash with read.l / repl.l's
       (prefix those?); the slots: 193 + 56 consts of 254 with fib fac.
+    - callc is a cond, (zerop (decf j)) per function: linear. arm, 2M
+      calls (2026-12-19): the loop 0.10 s, (f1 i) 0.20, (f10 i) 0.27,
+      (f20 i) 0.30 (20 functions). Instead: the symbol's value the
+      function itself (#'f, a vector), ev calls it (funcall: e / f),
+      every one as f1. Then they're fn_taken (no vector compaction),
+      and called dynamically: their frames need R's save (below)
+    - dynamic calls (funcall apply, #'f in a variable) can re-enter a
+      running function: its one static frame (test-lisp-apply-recurse.l
+      fails, at -O0 too). Fix: the call saves the callee's frame and
+      puts it back after, as R. Static calls (a defun's own calls by
+      name) are known at compile time: R already does it there
+    - signed: the 6502 (ivm-lib.asm pr_one) and the host VM
+      (ivm-lisp-safe.c lisp_prin1) print unsigned, < > / % unsigned:
+      SAFE 15 bits, 0..32767; the REPL's codes (30100...) need it.
+      arm is signed (l.bnf #signed, _opprin1 asr). Signed there too:
+      codes below 16384 (or untagged), then prin1 asr + a -
+    - a top level (main) in a .l: an error ("trailing input", only
+      defun defvar defconstant defarray there). Skip it in l.bnf:
+      one file for ./mc, ./mclisp and SBCL (which needs it)
+    - let is let* (one binding after the other): (let ((x 2) (y x)) y)
+      is 2, CL 1 (y the outer x). Compiled and repl.l alike. Real let:
+      the values to temps first, then bound (MeteoriC-man.md says so)
+    - the 6502 JIT: recursion deeper than ~41 (merge-lists, 6 bytes a
+      level) blows the hardware stack, no check (test-lisp-recurse-deep.l,
+      test-lisp-GOL-sparse-R-pm.l on zsim). A check at the call, or R's
+      saves in memory as the VMs
 
 ---- VM sizes - minimize (2026-12-10) ---
     The cc65 VMs link all of ivm-lib.asm for x 38..40 (intern prin1

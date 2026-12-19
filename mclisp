@@ -1,5 +1,5 @@
 #!/bin/sh
-# Usage: ./mclisp [-arm | -6502 | -atmos | -v] [FOO.l ...] [FILE]
+# Usage: ./mclisp [-tTARGET | -v] [FOO.l ...] [FILE]
 #   the MeteoriC Lisp REPL: repl.l
 #
 # Reads a line, evaluates each form in it, prints its value (a list goes
@@ -21,26 +21,35 @@
 # "constants collided with frames"). A name in FOO.l and read.l /
 # repl.l: an error.
 #
-# Where it runs:
-# - (none)  the host VM: mclisp.x, parse.x without VERBOSE, -q (the
-#           program's output only: no [GC] lines either)
-# - -arm    the arm JIT's binary, TMP/mclisp.arm.x (jit-arm.x -Or,
-#           ivm-lib-arm.asm): native, the sieve 0.23 s (the host VM 4.2)
-# - -6502   the 6502 JIT's image on sim65 (ivm-jit.x, ivm-lib.asm)
-# - -atmos  writes TMP/mclisp.tap for the Oric Atmos (not run)
-# - -v      the host VM, its --- RUN / --- END ops= lines too (ptest),
-#           each collection's [GC] block, the run's GC total
+# Where it runs, -tTARGET (as ivm-jit.x jit-arm.x -t); none: arm on an
+# arm machine (uname -m aarch64), else host:
+# - -tarm      the arm JIT's binary, TMP/mclisp.arm.x (jit-arm.x -Or,
+#              ivm-lib-arm.asm): native, the sieve 0.23 s (the host VM
+#              4.2), 64 bits signed
+# - -thost     the host VM: mclisp.x, parse.x without VERBOSE, -q (the
+#              program's output only: no [GC] lines either), 16 bits
+# - -tsim6502  the 6502 JIT's image on sim65 (ivm-jit.x, ivm-lib.asm)
+# - -tatmos    writes TMP/mclisp.tap for the Oric Atmos (not run)
+# - -v         the host VM, its --- RUN / --- END ops= lines too
+#              (ptest), each collection's [GC] block, the run's GC total
+# The old names: -arm -6502 -atmos
 #
 
 . ./deps   # mk: its tools (the Makefile), SIM65
 
 target=host
+[ "`uname -m`" = aarch64 ] && target=arm
 q=-q x=mclisp.x ops=
 case "$1" in
-  -v)     q= x=mclisp-v.x ops=-DIVM_OPS; shift;;
+  -v)     target=host q= x=mclisp-v.x ops=-DIVM_OPS; shift;;
   -arm)   target=arm; shift;;
-  -6502)  target=6502; shift;;
+  -6502)  target=sim6502; shift;;
   -atmos) target=atmos; shift;;
+  -t*)    target="${1#-t}"; shift;;
+esac
+case $target in
+  host|arm|sim6502|atmos) ;;
+  *) echo "%mclisp: -t$target: host arm sim6502 atmos"; exit 1;;
 esac
 
 # FOO.l ...: their defuns (top level, "(defun name (params)"), main as
@@ -105,6 +114,7 @@ fi
 mk parse.x ivm-jit.x ivm-lib-sim6502.bin ivm-lib-atmos.bin
 ./parse.x -c -O -DSAFE l.bnf TMP/mclisp.l > TMP/mclisp.log 2>&1 ||
   { tail -20 TMP/mclisp.log; exit 1; }
+grep -A2 "^TMP/mclisp.l:[0-9]*: warning" TMP/mclisp.log >&2  # as the host's
 
 if [ $target = arm ]; then
   mk jit-arm.x ivm-lib-arm.bin

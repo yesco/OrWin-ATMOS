@@ -37,6 +37,11 @@
       (cons a b)
       (split (cdr lst) b (cons (car lst) a))))
 
+;;; Recursion a list deep (not a tail call): on the compiled 6502
+;;; (zsim) it blows the 256 byte hardware stack at ~41 deep (no check:
+;;; a crash, or memory overwritten). Gen 1 merges 48. Fine there: with
+;;; an accumulator, (cons (car a) acc) a tail call, then (rev acc nil)
+;;; at the end
 (defun merge-lists (a b)
   (cond ((null a) b)
         ((null b) a)
