@@ -107,9 +107,13 @@
 //
 // GC_STATS: the counts (collections, live) and their printing, gc_stats
 // gc_report (out of memory). Each collection prints a line,
-// "[GC27ms4711@42]": its time (ivm.c ivm_clock: cc65 sim65's cycles /
-// 1000, the Atmos 10 ms ticks), the live cons cells, the pages (60
-// cells each) (GC_VERBOSE: its statistics instead).
+// "[GCms27o3/120c+1/3@42]" (GC_VERBOSE: its statistics instead):
+// - ms27     its time (ivm.c ivm_clock: cc65 sim65's cycles / 1000, the
+//            Atmos 10 ms ticks)
+// - o3/120   the objects: live / all (the rest: free, reused)
+// - c+1/3    the cons cells: live now against the last collection's
+//            (+1 more, -3 fewer) / live
+// - @42      the cons pages (60 cells each)
 // -DGC_NO_STATS: off
 //
 // GC_VERBOSE: each collection prints the counts and its time, the run's
@@ -253,6 +257,8 @@ static unsigned long gc_nwork;   // words the last mark looked at
 #ifdef GC_STATS
 static word gc_ncollect;         // collections
 static word gc_nlive;            // cells the last collection marked
+static word gc_olive, gc_onum;   // objects it kept, all of them (gc_sweep)
+static word gc_plive;            // the collection before's gc_nlive (the line)
 #endif
 #ifdef GC_TRACE
 static unsigned gc_trace = 1;
@@ -553,9 +559,16 @@ static void gc_unmark(void) {
 static void gc_sweep(void) {
   word p;
 
+  #ifdef GC_STATS
+  gc_olive = gc_onum = 0;
+  #endif
   for (p = gc_ohead; p; p = gw(p - GC_O_LINK)) {
     uchar t = GB(p - GC_O_TYPE);
 
+    #ifdef GC_STATS
+    gc_onum++;
+    if (t & GC_OMARK) gc_olive++;
+    #endif
     if (t & GC_OMARK) GB(p - GC_O_TYPE) = t & ~GC_OMARK;
     else if (t & GC_OKIND) {
       GB(p - GC_O_TYPE) = GC_OT_BITS;
@@ -710,12 +723,19 @@ static void gc_collect(word a, word d) {
   gc_ncollect++;
   #endif
 
-  // a line a collection: "[GC27ms4711@42]" its ms, the live cons
-  // cells, the pages (60 cells each: the free ones, a %, from these).
+  // a line a collection: "[GCms27o3/120c+1/3@42]" its ms, the objects
+  // live / all, the cons cells live against the last collection's /
+  // live, the pages (60 cells each: the free ones, a %, from these).
   // The time: before the printing
   #if defined(GC_STATS) && !defined(GC_VERBOSE)
-    printf("[GC%ums%u@%u]", (unsigned)(word)(ivm_clock() - t0),
+    printf("[GCms%uo%u/%uc%c%u/%u@%u]", (unsigned)(word)(ivm_clock() - t0),
+      (unsigned)gc_olive, (unsigned)gc_onum,
+      gc_nlive >= gc_plive ? '+' : '-',
+      (unsigned)(gc_nlive >= gc_plive ? gc_nlive - gc_plive : gc_plive - gc_nlive),
       (unsigned)gc_nlive, (unsigned)((GC_HI - GC_PG) / GC_PAGE));
+  #endif
+  #ifdef GC_STATS
+  gc_plive = gc_nlive;
   #endif
 
   // this one's time, the GC's so far

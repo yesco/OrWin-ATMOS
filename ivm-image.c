@@ -598,6 +598,7 @@ int host_image(uchar *blob, const char *target, uchar zp, uchar zp_at,
   hl_w("_ivmlib_gcr1n", membytes);
   hl_w("_ivmlib_gcr2", imgdata);
   hl_w("_ivmlib_gcr2n", datalen);
+  hl_w("_ivmlib_gcr3", heapend);          // the static arrays: to gctop
   hl_w("_ivmlib_gctop", tg->heapend);
   libbeg = hl_sym(bss_n ? "_ivmlib_init" : zp && membytes > n ? "_ivmlib_zpclr" :
                   n ? "_ivmlib_zpinit" : "_ivmlib_start");

@@ -770,7 +770,7 @@ static word ivm_lib(uchar *m, uchar id, word a0, word a1, word a2) {
   extern word  ivmlib_entry, ivmlib_heap, ivmlib_heapend, ivmlib_zpsrc;
   extern uchar ivmlib_gcpages[];      // _opcons's pages: 0 for a new heap
   extern word  ivmlib_gcr1, ivmlib_gcr1n, ivmlib_gcr2, ivmlib_gcr2n;
-  extern word  ivmlib_gctop;          // the GC's roots (jit_gcroots)
+  extern word  ivmlib_gcr3, ivmlib_gctop;  // the GC's roots (jit_gcroots)
   extern uchar ivmlib_zpdst, ivmlib_zplen, ivmlib_spzp;
   extern uchar ivmlib_zpclen, ivmlib_zpcn, ivmlib_zpcdst;
   extern uchar ivmlib_zplo;           // -z mem[] from here up: the lib's zp below
@@ -3722,25 +3722,30 @@ static uchar jit_lib_more(void) {
 }
 
 // IVMLIB_GCPAGES: the bytes of ivm-lib.asm's _ivmlib_gcpages, cleared
-// for a new heap: 36 =
+// for a new heap: 48 =
 // - 3: gcfirst gclast gccur (page numbers)
 // - 32: gcpmap, a bit a page (256 pages): a cons page
 // - 1: gcnpg, the pages made (its [GC..@42] line)
+// - 10: gcohead gcofree gcostart gcobase gcanchor (the objects: words)
+// - 2: gcplive, the last collection's live cells (the line's c+1)
 // ivm-lib.asm checks it (.assert): change both
-#define IVMLIB_GCPAGES 36
+#define IVMLIB_GCPAGES 48
 
 // jit_gcroots: the lib's GC (ivm-lib.asm gcroots), a new heap: no pages
 // yet, the roots it scans besides the zero page and the stack.
 //   mem, memn    mem[] (-z: in the zero page: the lib scans only its
 //                own zp, not this)
 //   data, datan  the image's data: the atoms
-//   top          malloc's first top: its blocks, the static arrays below
-static void jit_gcroots(word mem, word memn, word data, word datan, word top) {
+//   arr, top     the static arrays: [arr, top), malloc's first top
+//                (its blocks below arr: roots by name, not all)
+static void jit_gcroots(word mem, word memn, word data, word datan,
+                        word arr, word top) {
   memset(ivmlib_gcpages, 0, IVMLIB_GCPAGES);
   ivmlib_gcr1 = mem;
   ivmlib_gcr1n = memn;
   ivmlib_gcr2 = data;
   ivmlib_gcr2n = datan;
+  ivmlib_gcr3 = arr;
   ivmlib_gctop = top;
 }
 
@@ -3828,7 +3833,8 @@ static int jit_layout(Process *proc, uchar *base, word *mem_base, word *out_org)
     ivmlib_heapend = ivmlib_heap ? (word)((ivmlib_heap + n) & ~1) : 0;
     jit_gcroots(jit_force_zp ? jit_zp : (word)(unsigned)proc->h.mem,
       jit_membytes, (word)(unsigned)jit_data,
-      jit_datalen, ivmlib_heapend);   // static arrays (calloc'd): no roots
+      jit_datalen, ivmlib_heapend, ivmlib_heapend);  // static arrays
+                                      // (calloc'd): no roots
     // malloc bumps even blocks down from the end, pagealloc whole
     // pages up from here
     ivmlib_heap = (word)((ivmlib_heap + 0xFF) & ~0xFF);
@@ -3924,7 +3930,7 @@ static int jit_save(uchar *out, word size, word org) {
   ivmlib_heap    = (word)((end + 0xFF) & ~0xFF);   // page: no (zp),Y crossing
   ivmlib_heapend = jit_heapend;
   jit_gcroots(jit_force_zp ? jit_zp : jit_imgmem, jit_membytes,
-    jit_imgdata, jit_datalen, jit_tg->heapend);
+    jit_imgdata, jit_datalen, jit_heapend, jit_tg->heapend);
   if (ivmlib_heap >= ivmlib_heapend)
     printf("%%JIT: warning: no heap left ($%04X >= $%04X)\n",
       ivmlib_heap, ivmlib_heapend);
@@ -3994,7 +4000,7 @@ static void jit_load(uchar *out, word size, word org) {
   ivmlib_heap    = (word)((end + 0xFF) & ~0xFF);   // page: no (zp),Y crossing
   ivmlib_heapend = jit_heapend;
   jit_gcroots(jit_force_zp ? jit_zp : jit_imgmem, jit_membytes,
-    jit_imgdata, jit_datalen, jit_tg->heapend);
+    jit_imgdata, jit_datalen, jit_heapend, jit_tg->heapend);
   printf("--- JIT: load $%04X-$%04X, code $%04X, heap $%04X-$%04X ---\n",
     jit_imgmem, end - 1, org, ivmlib_heap, ivmlib_heapend);
   printf("\n--- RUN IVM ---\n");

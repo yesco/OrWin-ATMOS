@@ -1434,8 +1434,10 @@ _opcloout:
 // then it grows GC_GROW times when the program made fewer than GC_K
 // conses for each word the mark looked at.
 //
-// A collection prints "[GC27ms4711@42]": its ms, the live cells, the
-// pages (252 cells each), as the 6502's (ptest cuts it out).
+// A collection prints "[GCms27o0/0c+1/3@42]": its ms, the objects live /
+// all (none yet: 0/0), the cons cells live against the last
+// collection's (+1 more, -3 fewer) / live, the pages (252 cells each),
+// as ivm-gc.c's and the 6502's (ptest cuts it out).
 //
 // GC_STRESS=N (MKLIB_DEFINES="GC_STRESS=N" ./mklib arm): a collection
 // every Nth cons. A root the GC misses shows as wrong output, fast.
@@ -1485,6 +1487,7 @@ _opcloout:
 	.equ	GS_RW, 96			// the RW segment's bytes (from x19)
 	.equ	GS_BRK, 104			// brk at the start: malloc's above
 	.equ	GS_STRESS, 112			// GC_STRESS: conses since the last
+	.equ	GS_PLIVE, 120			// the last collection's live cells
 
 	// Linux
 	.equ	SYS_MMAP, 222
@@ -1852,23 +1855,38 @@ _gccollect:
 	add	x27, x27, x25, lsl #1
 	str	x27, [x20, #GS_NWORK]
 
-	// its line, "[GC27ms4711@42]": its ms (before the printing), the
-	// live cells, the pages. No newlines: in the output's
-	//   C: printf("[GC%ums%u@%u]", ms, gc_nlive, npg);
+	// its line, "[GCms27o0/0c+1/3@42]": its ms (before the printing),
+	// the objects (none yet), the cons cells live against the last
+	// collection's / live, the pages. No newlines: in the output's
+	//   C: printf("[GCms%uo%u/%uc%c%u/%u@%u]", ms, gc_olive, gc_onum,
+	//   C:   sign, diff, gc_nlive, npg); gc_plive = gc_nlive;
 	mrs	x0, cntvct_el0
 	sub	x0, x0, x26
 	mov	x9, #1000
 	mul	x0, x0, x9
 	mrs	x9, cntfrq_el0
-	udiv	x26, x0, x9
+	udiv	x0, x0, x9
 	bl	_opprintstr
-	.asciz	"[GC"
+	.asciz	"[GCms"
 	.align	2
-	mov	x0, x26
 	bl	_opputnum
 	bl	_opprintstr
-	.asciz	"ms"
+	.asciz	"o0/0c"
 	.align	2
+
+	// + or -, the difference; / live, the next line's "before"
+	ldr	x9, [x20, #GS_PLIVE]
+	str	x25, [x20, #GS_PLIVE]
+	subs	x26, x25, x9
+	mov	w0, #'+'
+	b.hs	1f
+	neg	x26, x26
+	mov	w0, #'-'
+1:	bl	_opputchar
+	mov	x0, x26
+	bl	_opputnum
+	mov	w0, #'/'
+	bl	_opputchar
 	mov	x0, x25
 	bl	_opputnum
 	mov	w0, #'@'

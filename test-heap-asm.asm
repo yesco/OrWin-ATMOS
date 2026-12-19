@@ -32,8 +32,10 @@
         .export _main
 
         JT      = $FE
-        ;; the test's own list (PUSH): its head in the zero page, which
-        ;; the GC scans (a root), so the list is live. Not the GC's
+        ;; the test's own list (PUSH): its head kept here. Not a root
+        ;; (the GC scans only its own zero page, ivm-lib.asm gcroots):
+        ;; the list is live as the cdr in flight of each PUSH's cons
+        ;; (consd), the head being that cdr. Not the GC's
         HEAD    = $F0
         BOTTOM  = $6000
         TOP     = $6800
@@ -204,7 +206,7 @@ _main:
         SHOW
 
 ;;; no page left: a list in the 59 cells left in page $64 (its head
-;;; in the zero page: a root), then cons: a collection. Page $63's
+;;; the cons's cdr in flight: a root), then cons: a collection. Page $63's
 ;;; cells (nothing points to them) are free again: 630f, its cdr the
 ;;; list's head kept, 64fb
         lda     #0

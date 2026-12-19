@@ -203,22 +203,36 @@
 ;;;     _opdiv              94  ()
 ;;;     _opclock            61  ()                    x 1, Atmos: 46
 ;;;
-;;; --- CUT 4 ---  71 B vars, 1254 B code (IVM_VM: no cons, no GC)
+;;; --- CUT 4 ---  101 B vars, 1986 B code (IVM_VM: no cons, no GC)
 ;;;     _opmalloc           74  (_opmemset)
 ;;;     _oppagealloc        51  (_opmemset)  and _oppagenew: not zeroed
 ;;;     _opcons            165  (gcnewpage gccollect gccurs0)  ivm-gc.c's
+;;;     _opgc               24  (gccollect)               x 2: (gc x)
 ;;;     gcnewpage           76  (_oppagenew gccurs0)
 ;;;     gccurs0             16  ()
-;;;     gccollect          120  (_opclock gcunmark gcmark gcroots gcrescan
-;;;                             _opprintstr _opputnum _opputchar)
-;;;     gcmark             163  ()                    recursive
-;;;     gcroots             92  (gcscan*)
-;;;     gcscan              42  (gcmark)
-;;;     gcrescan            99  (gcmark)
+;;;     gccollect          217  (_opclock gcunmark gcmark gcroots gcrescan
+;;;                             gcsweep _opprintstr _opputnum _opputchar)
+;;;     gcmark             170  (gcmarko)               recursive
+;;;     gcroots            169  (gcscan gcrange gcstack gcmark)
+;;;     gcrange             12  (gcscan)
+;;;     gcstack             16  (gcscan)
+;;;     gcscan              46  (gcmark)
+;;;     gcrescan           101  (gcmark gcrescano)
 ;;;     gcunmark            28  ()                    (was gcsweep, 133)
-;;;       _ivmlib_gcpages   36  var: the pages: first, last, cur, a map, n
-;;;       gccl .. gcc       27  var: the GC's state
-;;;       _ivmlib_gcr1 ..   10  var: the roots' ranges (the image writer)
+;;;     gcobj              332  (gcobits gcobit gcobase0 _opmalloc
+;;;                             gccollect)            ivm-gc.c gc_obj
+;;;     gcobits             53  (_opmalloc)           the start bitmap
+;;;     gcobit              54  ()
+;;;     gcobase0            16  ()
+;;;     gcmarko            107  (gcobit gcobase0 gcowords)
+;;;     gcowords            61  (gcmark)              recursive
+;;;     gcrescano           90  (gcobase0 gcowords)
+;;;     gcsweep            108  (gcobase0)            the objects only
+;;;       _ivmlib_gcpages   48  var: the pages (first, last, cur, a map,
+;;;                             n), the objects' (head, free, bitmap,
+;;;                             its base), intern's anchor, c+1's before
+;;;       gccl .. gconum    41  var: the GC's state
+;;;       _ivmlib_gcr1 ..   12  var: the roots' ranges (the image writer)
 ;;;     _opnthy              6  (_opnth*)
 ;;;     _opnth              10  (_opnthcdr)
 ;;;     _opnthcdry           6  (_opnthcdr*)
@@ -323,12 +337,12 @@
 .ifndef IVM_VM
 .export _opcons, _opgc
 .export _ivmlib_gcpages, _ivmlib_gcr1, _ivmlib_gcr1n, _ivmlib_gcr2, _ivmlib_gcr2n
-.export _ivmlib_gctop
+.export _ivmlib_gctop, _ivmlib_gcr3
+.export _opclomake, _opcloin, _oprcin, _opcloout
 .endif
 .export _opnth, _opnthy, _opnthcdr, _opnthcdry
 .export _oplength, _opmember, _opassoc, _opequal
 .export _opintern, _opprin1, _opreadline
-.export _opclomake, _opcloin, _oprcin, _opcloout
 .export _opmemset, _opmemset_adr
 .export _ivmlib_cut5, _ivmlib_args, _ivmlib_libv
 .export _ivmlib_cut7
@@ -2250,19 +2264,25 @@ gccollect:
         lda     gcnew
         bne     @over
 
+        ;; the objects swept: the unmarked onto the free list
+        ;;   C: (gc_collect) gc_sweep();
+@done:  jsr     gcsweep
+
         ;; cons from the first page's first cell (_opcons sets gccur)
         ;;   C: gc_cur = gc_first; gc_ck = 0;
-@done:  jsr     gccurs0
+        jsr     gccurs0
 
-        ;; a collection's line, "[GC27ms4711@42]": its ms (before the
-        ;; printing), the live cons cells, the pages (60 cells each: the
-        ;; free ones, a %, from these; no mul / div here: +132 B in an
-        ;; image). No newlines: in the output's
-        ;;   C: (gc_collect, GC_STATS) printf("[GC%ums%u@%u]", ms,
-        ;;   C:   gc_nlive, npg);
+        ;; a collection's line, "[GCms27o3/120c+1/3@42]": its ms (before
+        ;; the printing), the objects live / all (gcsweep's counts), the
+        ;; cons cells live against the last collection's (+1 more, -3
+        ;; fewer) / live, the pages (60 cells each: the free ones, a %,
+        ;; from these; no mul / div here: +132 B in an image). No
+        ;; newlines: in the output's
+        ;;   C: (gc_collect, GC_STATS) printf("[GCms%uo%u/%uc%c%u/%u@%u]",
+        ;;   C:   ms, gc_olive, gc_onum, sign, diff, gc_nlive, npg);
         ;; Clobbers the print's ptr1 tmp3 tmp4 (the lib's scratch); JT
-        ;; consd kept; zp04's page: _opcons sets it again. ~5000 cycles
-        ;; (the clock's / 1000, two numbers printed): nothing to a
+        ;; consd kept; zp04's page: _opcons sets it again. ~8000 cycles
+        ;; (the clock's / 1000, five numbers printed): nothing to a
         ;; collection's
         jsr     _opclock
         sec
@@ -2273,15 +2293,59 @@ gccollect:
         tax
         lda     gct
         jsr     _opprintstr
-        .byte   "[GC", 0
+        .byte   "[GCms", 0
         jsr     _opputnum               ;; AX: its ms
-        jsr     _opprintstr
-        .byte   "ms", 0
 
-        ;; the live ones @ the pages
-        lda     gclive
-        ldx     gclive+1
+        ;; the objects: live / all
+        lda     #'o'
+        jsr     _opputchar
+        lda     gcolive
+        ldx     gcolive+1
         jsr     _opputnum
+        lda     #'/'
+        jsr     _opputchar
+        lda     gconum
+        ldx     gconum+1
+        jsr     _opputnum
+
+        ;; the cons cells: live against the last collection's, + or -
+        ;; and the difference (gct: its ms printed already)
+        ;;   C: gc_nlive >= gc_plive ? '+' : '-', |gc_nlive - gc_plive|
+        lda     #'c'
+        jsr     _opputchar
+        sec
+        lda     gclive
+        sbc     gcplive
+        sta     gct
+        lda     gclive+1
+        sbc     gcplive+1
+        sta     gct+1
+        lda     #'+'
+        bcs     @sign
+        sec                             ;; fewer: its negative
+        lda     #0
+        sbc     gct
+        sta     gct
+        lda     #0
+        sbc     gct+1
+        sta     gct+1
+        lda     #'-'
+@sign:  jsr     _opputchar
+        lda     gct
+        ldx     gct+1
+        jsr     _opputnum
+
+        ;; / live, the next line's "before"
+        ;;   C: gc_plive = gc_nlive;
+        lda     #'/'
+        jsr     _opputchar
+        lda     gclive
+        sta     gcplive
+        ldx     gclive+1
+        stx     gcplive+1
+        jsr     _opputnum
+
+        ;; @ the pages
         lda     #'@'
         jsr     _opputchar
         lda     gcnpg
@@ -2308,7 +2372,13 @@ gcmark:
         and     #3
         cmp     #3
         beq     @cons
+
+        ;; an object: ..01 (mark_word's other half)
+        ;;   C: if ((w & 3) == 3) { ... } else { an object }
+        cmp     #1
+        beq     @obj
         rts
+@obj:   jmp     gcmarko
 @cons:  txa
         and     #7
         tay
@@ -2480,22 +2550,75 @@ gcroots:
         ldx     _ivmlib_gcr2n+1
         jsr     gcscan
 
-        ;; malloc's blocks and the static arrays: heapend .. gctop
-        ;;   C: (the host: recurse_stack, region_owner, the atoms' chain)
-        lda     _ivmlib_heapend
+        ;; the static arrays: gcr3 .. gctop (bss, below malloc's first top)
+        ;;   C: (gc_static: the image, mem[], bss)
+        lda     _ivmlib_gcr3
         sta     ptr1
-        lda     _ivmlib_heapend+1
+        lda     _ivmlib_gcr3+1
         sta     ptr1+1
-        sec
         lda     _ivmlib_gctop
+        ldx     _ivmlib_gctop+1
+        jsr     gcrange
+
+        ;; the closures' call records: clo_rbase .. clo_rsp (the region's
+        ;; saved frames, the owners before)
+        ;;   C: for (rf = recurse_stack; rf; rf = rf->prev) mark rf's words
+        lda     clo_rbase
+        sta     ptr1
+        lda     clo_rbase+1
+        sta     ptr1+1
+        lda     clo_rsp
+        ldx     clo_rsp+1
+        jsr     gcrange
+
+        ;; the atoms' values: the chain from intern's anchor (the interned
+        ;; ones are malloc'd: not in the data). Not malloc's blocks as a
+        ;; whole: closure blocks are objects (a dead one is no root)
+        ;;   C: if (gc_anchor) for (p = gw(gc_anchor + 2); p; p = gw(p + 2))
+        ;;   C:   mark_word(gw(p));
+        ;; no anchor (no intern yet): none. Not left to nil's cdr at
+        ;; $02: only an image's startup zeroes it (test-heap-asm: not)
+        lda     gcanchor
+        ldx     gcanchor+1
+        bne     @atom
+        rts
+@atom:  sta     ptr1
+        stx     ptr1+1
+        ldy     #2
+        lda     (ptr1),y
+        tax
+        iny
+        lda     (ptr1),y
+        beq     @hi0
+@next:  stx     ptr1                    ;; the next symbol: its value
+        sta     ptr1+1
+        ldy     #1
+        lda     (ptr1),y
+        tax
+        dey
+        lda     (ptr1),y
+        jsr     gcmark
+        lda     ptr1
+        ldx     ptr1+1
+        jmp     @atom
+@hi0:   cpx     #0                      ;; (a symbol below $100: none)
+        bne     @next
+        rts
+
+
+;;; gcrange: [ptr1, AX) scanned (gcscan); none when it ends below its
+;;; start (not set: 0).
+;;;
+;;;   ptr1  the start
+;;;   AX    the end
+gcrange:
+        sec
         sbc     ptr1
         pha
-        lda     _ivmlib_gctop+1
+        txa
         sbc     ptr1+1
         tax
         pla
-
-        ;; top below heapend (not set: 0): none
         bcs     gcscan
         rts
 
@@ -2608,7 +2731,7 @@ gcrescan:
 @next:  ldy     #GC_NEXT
         lda     (zp04),y
         jmp     @page
-@done:  rts
+@done:  jmp     gcrescano
 
 
 ;;; gcunmark: each page's marks cleared, before a mark (8 bytes a page).
@@ -2634,7 +2757,534 @@ gcunmark:
         jmp     @page
 
 
-;;; the GC's state. _ivmlib_gcpages .. gcnpg: 36 bytes (gcfirst gclast
+;;; ===========================================================================
+;;; Objects: ivm-gc.c's (gc_obj), in asm. Closure blocks (GC_K_CLO) today.
+;;;
+;;; An object: p ...01, its base 4 aligned, p = base + 5, the body at p:
+;;;   p-5  link: the next older object (0: none), all objects are chained
+;;;   p-3  len: body words, 1..255
+;;;   p-2  hi XOR GC_MAGIC
+;;;   p-1  type: bit 7 mark, bits 6..4 = 110, bits 3..0 the kind
+;;;        0 free (body[0]: the next free one), 1 vector, 2 raw, 3 closure
+;;;
+;;; They bump down from the top with malloc's other blocks (symbols, the
+;;; closure records' stack): as ivm-gc.c's objects with ivm_zalloc's. A
+;;; start bitmap (a bit per 4 bytes, from gcobase up to gcr3) says which
+;;; are objects: a word that hits a body, or another block, marks nothing.
+;;; Freed objects stay in the chain and go on the free list: a new one of
+;;; the same len takes one first.
+;;; ===========================================================================
+
+GC_OHDR    = 5                          ;; the header's bytes before p
+GC_O_LINK  = 0                          ;; from the base (p - 5): the link,
+GC_O_LEN   = 2                          ;;   len,
+GC_O_XOR   = 3                          ;;   the check byte,
+GC_O_TYPE  = 4                          ;;   the type
+GC_OMARK   = $80                        ;; the type: marked
+GC_OT_BITS = $60                        ;;   an object (not an atom's len)
+GC_OKIND   = $0F                        ;;   the kind:
+GC_K_FREE  = 0                          ;;     free: body[0] the next free one
+GC_K_VEC   = 1                          ;;     words, scanned
+GC_K_RAW   = 2                          ;;     bytes, not scanned
+GC_K_CLO   = 3                          ;;     a closure's block, scanned
+GC_MAGIC   = 'G' ^ 'C'                  ;; the check byte: p's hi XOR it
+
+
+;;; gcobj: a new object, zeroed -> AX = its p (...01); 0: no room.
+;;;
+;;;   A   its words (len, 1..255)
+;;;   X   its kind (GC_K_VEC GC_K_RAW GC_K_CLO)
+;;;
+;;; ivm-gc.c gc_obj: a free one of the same len first, else a new one on
+;;; top (here: malloc's, down); no room: a collection, once, again.
+;;; ptr1 ptr2 lost.
+gcobj:
+        sta     gcolen
+        stx     gcokind
+        lda     #0
+        sta     gcodone
+
+        ;; the start bits: made with the first object
+        lda     gcostart+1
+        bne     @again
+        jsr     gcobits
+        lda     gcostart+1
+        bne     @again
+        jmp     @none
+
+        ;; a free one of the same len: off the free list (gcoprev: the
+        ;; one before it, 0: it's the head)
+        ;;   C: for (prev = 0, p = gc_ofree; p; prev = p, p = gw(p)) {
+        ;;   C:   if (GB(p - GC_O_LEN) != len) continue;
+@again: lda     #0
+        sta     gcoprev
+        sta     gcoprev+1
+        lda     gcofree
+        ldx     gcofree+1
+@flist: sta     gcop
+        stx     gcop+1
+        ora     gcop+1
+        beq     @new
+        jsr     gcobase0
+        ldy     #GC_O_LEN
+        lda     (ptr2),y
+        cmp     gcolen
+        beq     @take
+        lda     gcop
+        sta     gcoprev
+        lda     gcop+1
+        sta     gcoprev+1
+        ldy     #GC_OHDR+1
+        lda     (ptr2),y
+        tax
+        dey
+        lda     (ptr2),y
+        jmp     @flist
+
+        ;; unlinked: the one before it points past it (or the head)
+        ;;   C: if (prev) gsetw(prev, gw(p)); else gc_ofree = gw(p);
+@take:  ldy     #GC_OHDR
+        lda     (ptr2),y
+        pha
+        iny
+        lda     (ptr2),y
+        tax
+        pla
+        ldy     gcoprev+1
+        bne     @prev
+        sta     gcofree
+        stx     gcofree+1
+        jmp     @kind
+@prev:  sty     ptr1+1
+        ldy     gcoprev
+        sty     ptr1
+        ldy     #0
+        sta     (ptr1),y
+        iny
+        txa
+        sta     (ptr1),y
+
+        ;; its kind, its body zeroed
+        ;;   C: GB(p - GC_O_TYPE) = GC_OT_BITS | kind;
+        ;;   C: memset(GC_MEM + p, 0, 2u * len);
+@kind:  lda     #GC_OT_BITS
+        ora     gcokind
+        ldy     #GC_O_TYPE
+        sta     (ptr2),y
+        lda     gcop
+        sta     ptr1
+        lda     gcop+1
+        sta     ptr1+1
+        ldx     gcolen
+        ldy     #0
+        tya
+@zero:  sta     (ptr1),y
+        iny
+        sta     (ptr1),y
+        iny
+        bne     :+
+        inc     ptr1+1
+:       dex
+        bne     @zero
+        jmp     @ret
+
+        ;; else a new one: 5 + 2 len bytes from malloc (zeroed), 2 more:
+        ;; its base 4 aligned (malloc's are even)
+        ;;   C: base = (GC_TOP + 3) & ~3;
+        ;;   C: if (base + GC_OHDR + 2u * len <= GC_PG) {
+@new:   lda     gcolen
+        asl
+        tay
+        lda     #0
+        rol
+        tax
+        tya
+        clc
+        adc     #GC_OHDR+2
+        bcc     :+
+        inx
+:       jsr     _opmalloc
+        sta     ptr2
+        stx     ptr2+1
+        ora     ptr2+1
+        beq     @full
+        lda     ptr2
+        and     #2
+        beq     @base
+        clc
+        lda     ptr2
+        adc     #2
+        sta     ptr2
+        bcc     @base
+        inc     ptr2+1
+
+        ;; its header: link (the chain's newest), len, check byte, type
+        ;;   C: gsetw(base, gc_ohead); GB(base + 2) = len;
+        ;;   C: GB(base + 3) = (p >> 8) ^ GC_MAGIC;
+        ;;   C: GB(base + 4) = GC_OT_BITS | kind; gc_ohead = p;
+@base:  clc
+        lda     ptr2
+        adc     #GC_OHDR
+        sta     gcop
+        lda     ptr2+1
+        adc     #0
+        sta     gcop+1
+        ldy     #GC_O_LINK
+        lda     gcohead
+        sta     (ptr2),y
+        iny
+        lda     gcohead+1
+        sta     (ptr2),y
+        ldy     #GC_O_LEN
+        lda     gcolen
+        sta     (ptr2),y
+        iny
+        lda     gcop+1
+        eor     #GC_MAGIC
+        sta     (ptr2),y
+        iny
+        lda     #GC_OT_BITS
+        ora     gcokind
+        sta     (ptr2),y
+        lda     gcop
+        sta     gcohead
+        lda     gcop+1
+        sta     gcohead+1
+
+        ;; its start bit (gcmarko: a pointer here is an object)
+        ;;   C: GC_OSTART(p) |= GC_OBIT(p);
+        lda     gcop
+        sta     gcw
+        lda     gcop+1
+        sta     gcw+1
+        jsr     gcobit
+        ora     (ptr2),y
+        sta     (ptr2),y
+
+@ret:   lda     gcop
+        ldx     gcop+1
+        rts
+
+        ;; no room: collect once (nothing in flight: consd 0), look again
+        ;;   C: if (again) break; gc_collect(0, 0);
+@full:  lda     gcodone
+        bne     @none
+        inc     gcodone
+        lda     #0
+        sta     consd
+        sta     consd+1
+        jsr     gccollect
+        lda     gcfirst
+        sta     gccur
+        jmp     @again
+@none:  lda     #0
+        tax
+        rts
+
+
+;;; gcobits: the objects' start bitmap, malloc'd: a bit per 4 bytes from
+;;; the pages' end now (gcobase: the objects stay above it) to gcr3 (the
+;;; static arrays). 0 in gcostart: no room.
+;;;   C: (gc_init) olen = (n >> 5) + 2; memset(gc_ostart, 0, olen);
+gcobits:
+        lda     _ivmlib_heap
+        sta     gcobase
+        lda     _ivmlib_heap+1
+        sta     gcobase+1
+        sec
+        lda     _ivmlib_gcr3
+        sbc     gcobase
+        sta     ptr1
+        lda     _ivmlib_gcr3+1
+        sbc     gcobase+1
+        ldy     #5
+@sh:    lsr
+        ror     ptr1
+        dey
+        bne     @sh
+        tax
+        inc     ptr1                    ;; + 1: the last bits' byte
+        bne     :+
+        inx
+:       lda     ptr1
+        jsr     _opmalloc
+        sta     gcostart
+        stx     gcostart+1
+        rts
+
+
+;;; gcobit: gcw's start bit -> ptr2 = its byte, A = its bit, Y = 0.
+;;;   C: GC_OSTART(w) = gc_ostart[(w - GC_OBASE) >> 5]
+;;;   C: GC_OBIT(w)   = 1 << ((w >> 2) & 7)
+gcobit:
+        sec
+        lda     gcw
+        sbc     gcobase
+        sta     ptr2
+        lda     gcw+1
+        sbc     gcobase+1
+        sta     ptr2+1
+        lda     ptr2                    ;; the bit (gcobase: 4 aligned)
+        lsr
+        lsr
+        and     #7
+        tay
+        lda     gcbit,y
+        pha
+        ldy     #5                      ;; the byte
+@sh:    lsr     ptr2+1
+        ror     ptr2
+        dey
+        bne     @sh
+        clc
+        lda     ptr2
+        adc     gcostart
+        sta     ptr2
+        lda     ptr2+1
+        adc     gcostart+1
+        sta     ptr2+1
+        pla
+        rts
+
+
+;;; gcobase0: ptr2 = gcop - 5, its base (the header from y 0).
+gcobase0:
+        sec
+        lda     gcop
+        sbc     #GC_OHDR
+        sta     ptr2
+        lda     gcop+1
+        sbc     #0
+        sta     ptr2+1
+        rts
+
+
+;;; gcmarko: gcw an object? Marked, its words too (gcmark's other half).
+;;;
+;;; ivm-gc.c mark_word's object part: in the objects' range, an object's
+;;; start (the bitmap), not free, not marked yet; then its words, not a
+;;; raw one's. ptr2 lost.
+;;;   C: if (w < gc_obj_lo + GC_OHDR || w >= GC_TOP) return;
+gcmarko:
+        ;; no objects yet (no bitmap)
+        lda     gcostart+1
+        beq     @ret
+
+        ;; below the static arrays (the objects' top)
+        lda     gcw
+        cmp     _ivmlib_gcr3
+        lda     gcw+1
+        sbc     _ivmlib_gcr3+1
+        bcs     @ret
+
+        ;; its header above malloc's bottom: w - 5 >= heapend
+        sec
+        lda     gcw
+        sbc     #GC_OHDR
+        tay
+        lda     gcw+1
+        sbc     #0
+        cpy     _ivmlib_heapend
+        sbc     _ivmlib_heapend+1
+        bcc     @ret
+
+        ;; an object's start: its bit
+        ;;   C: if (!(GC_OSTART(w) & GC_OBIT(w))) return;
+        jsr     gcobit
+        and     (ptr2),y
+        beq     @ret
+
+        ;; not free (kind 0), not marked: marked
+        ;;   C: t = GB(w - GC_O_TYPE);
+        ;;   C: if (!(t & GC_OKIND) || (t & GC_OMARK)) return;
+        ;;   C: GB(w - GC_O_TYPE) = t | GC_OMARK; gc_nmarked++;
+        lda     gcw
+        sta     gcop
+        lda     gcw+1
+        sta     gcop+1
+        jsr     gcobase0
+        ldy     #GC_O_TYPE
+        lda     (ptr2),y
+        bmi     @ret
+        tax
+        and     #GC_OKIND
+        beq     @ret
+        txa
+        ora     #GC_OMARK
+        sta     (ptr2),y
+        lda     #1
+        sta     gcnew
+
+        ;; its words (not a raw one's: bytes)
+        ;;   C: if ((t & GC_OKIND) != GC_K_RAW)
+        ;;   C:   for (i = 0; i < len; i++) mark_child(gw(w + 2 * i));
+        txa
+        and     #GC_OKIND
+        cmp     #GC_K_RAW
+        beq     @ret
+        ldy     #GC_O_LEN
+        lda     (ptr2),y
+        ldy     gcop
+        sty     ptr2
+        ldy     gcop+1
+        sty     ptr2+1
+        jmp     gcowords
+@ret:   rts
+
+
+;;; gcowords: an object's words marked (mark_child each).
+;;;
+;;;   ptr2  its body (p)
+;;;   A     its words (1..255)
+;;;
+;;; The count and ptr2 on the stack across each word's gcmark; the stack
+;;; too low (GC_SPMIN, as the cons's car): the word left, gcover set
+;;; (gcrescan walks the marked objects again).
+gcowords:
+@word:  pha
+        ldy     #0
+        lda     (ptr2),y
+        lsr                             ;; a number (..0): nothing
+        bcc     @next
+        tsx
+        cpx     #GC_SPMIN
+        bcc     @deep
+        lda     ptr2
+        pha
+        lda     ptr2+1
+        pha
+        iny
+        lda     (ptr2),y
+        tax
+        dey
+        lda     (ptr2),y
+        jsr     gcmark
+        pla
+        sta     ptr2+1
+        pla
+        sta     ptr2
+        jmp     @next
+@deep:  lda     #1
+        sta     gcover
+@next:  clc
+        lda     ptr2
+        adc     #2
+        sta     ptr2
+        bcc     :+
+        inc     ptr2+1
+:       pla
+        sec
+        sbc     #1
+        bne     @word
+        rts
+
+
+;;; gcrescano: each marked object's words marked again (gcrescan's second
+;;; half: a word left when the stack was too low).
+;;;   C: for (p = gc_ohead; p; p = gw(p - GC_O_LINK)) {
+;;;   C:   uchar t = GB(p - GC_O_TYPE);
+;;;   C:   if ((t & GC_OMARK) && (t & GC_OKIND) != GC_K_RAW && (t & GC_OKIND))
+;;;   C:     for (i = 0; i < GB(p - GC_O_LEN); i++) mark_child(gw(p + 2 * i));
+gcrescano:
+        lda     gcohead
+        ldx     gcohead+1
+@obj:   sta     gcrp
+        stx     gcrp+1
+        ora     gcrp+1
+        beq     @done
+        lda     gcrp
+        sta     gcop
+        lda     gcrp+1
+        sta     gcop+1
+        jsr     gcobase0
+        ldy     #GC_O_TYPE
+        lda     (ptr2),y
+        bpl     @next
+        and     #GC_OKIND
+        beq     @next
+        cmp     #GC_K_RAW
+        beq     @next
+        ldy     #GC_O_LEN
+        lda     (ptr2),y
+        ldy     gcrp
+        sty     ptr2
+        ldy     gcrp+1
+        sty     ptr2+1
+        jsr     gcowords
+
+        ;; the next (gcop: gcowords' gcmark may have changed it)
+@next:  lda     gcrp
+        sta     gcop
+        lda     gcrp+1
+        sta     gcop+1
+        jsr     gcobase0
+        ldy     #GC_O_LINK+1
+        lda     (ptr2),y
+        tax
+        dey
+        lda     (ptr2),y
+        jmp     @obj
+@done:  rts
+
+
+;;; gcsweep: after the mark, the objects only (the cells need none: their
+;;; bits are cons's map). A marked one stays (its mark cleared); an
+;;; unmarked one, not free already, goes on the free list as kind 0.
+;;;   C: for (p = gc_ohead; p; p = gw(p - GC_O_LINK)) {
+;;;   C:   uchar t = GB(p - GC_O_TYPE);
+;;;   C:   if (t & GC_OMARK) GB(p - GC_O_TYPE) = t & ~GC_OMARK;
+;;;   C:   else if (t & GC_OKIND) {
+;;;   C:     GB(p - GC_O_TYPE) = GC_OT_BITS; gsetw(p, gc_ofree); gc_ofree = p; } }
+gcsweep:
+        ;; the counts: the line's (C: GC_STATS gc_olive gc_onum)
+        lda     #0
+        sta     gcolive
+        sta     gcolive+1
+        sta     gconum
+        sta     gconum+1
+        lda     gcohead
+        ldx     gcohead+1
+@obj:   sta     gcop
+        stx     gcop+1
+        ora     gcop+1
+        beq     @done
+        inc     gconum
+        bne     :+
+        inc     gconum+1
+:       jsr     gcobase0
+        ldy     #GC_O_TYPE
+        lda     (ptr2),y
+        bpl     @dead
+        inc     gcolive
+        bne     :+
+        inc     gcolive+1
+:       and     #<~GC_OMARK
+        sta     (ptr2),y
+        jmp     @next
+@dead:  and     #GC_OKIND
+        beq     @next
+        lda     #GC_OT_BITS
+        sta     (ptr2),y
+        ldy     #GC_OHDR
+        lda     gcofree
+        sta     (ptr2),y
+        iny
+        lda     gcofree+1
+        sta     (ptr2),y
+        lda     gcop
+        sta     gcofree
+        lda     gcop+1
+        sta     gcofree+1
+@next:  ldy     #GC_O_LINK+1
+        lda     (ptr2),y
+        tax
+        dey
+        lda     (ptr2),y
+        jmp     @obj
+@done:  rts
+
+
+;;; the GC's state. _ivmlib_gcpages .. gcplive: 48 bytes (gcfirst gclast
 ;;; gccur: 3, gcpmap: 32, gcnpg: 1), 0 for a new heap: ivm.c jit_gcroots
 ;;; clears them (IVMLIB_GCPAGES there: keep it the same)
 _ivmlib_gcpages:
@@ -2646,7 +3296,13 @@ gclast:  .byte  0                       ;; the last page
 gccur:   .byte  0                       ;; the page cons takes from
 gcpmap:  .res   32                      ;; a bit a page: a cons page
 gcnpg:   .byte  0                       ;; the pages made (the line's @42)
-        .assert * - _ivmlib_gcpages = 36, lderror, "ivm-lib: _ivmlib_gcpages is not 36 bytes (ivm.c IVMLIB_GCPAGES)"
+gcohead: .word  0                       ;; the newest object (0: none)
+gcofree: .word  0                       ;; the free ones' list
+gcostart: .word 0                       ;; the start bitmap (0: none yet)
+gcobase: .word  0                       ;;   its first bit's address
+gcanchor: .word 0                       ;; intern's anchor (0: none)
+gcplive: .word  0                       ;; the last collection's live cells (c+1)
+        .assert * - _ivmlib_gcpages = 48, lderror, "ivm-lib: _ivmlib_gcpages is not 48 bytes (ivm.c IVMLIB_GCPAGES)"
 gccl:    .byte  0                       ;; cons's cursor on gccur: its cell's low byte,
 gcmy:    .byte  0                       ;;   its mark byte's offset, its bit (gccurs0
 gcmb:    .byte  0                       ;;   sets them, gcnewpage: not in the 36)
@@ -2667,6 +3323,14 @@ gcnew:   .byte  0                       ;; a cell marked (rescan: again)
 gcpg:    .byte  0                       ;; rescan: the page
 gck2:    .byte  0                       ;;   the cell
 gcc:     .byte  0                       ;;   its low byte
+gcop:    .word  0                       ;; an object (gcobj gcmarko gcsweep)
+gcoprev: .word  0                       ;; gcobj: the free one before it
+gcolen:  .byte  0                       ;;   its len
+gcokind: .byte  0                       ;;   its kind
+gcodone: .byte  0                       ;;   collected in this one
+gcrp:    .word  0                       ;; gcrescano: the object
+gcolive: .word  0                       ;; gcsweep: objects kept (the line)
+gconum:  .word  0                       ;;   all of them
 
 ;;; the roots (the image writer: ivm-image.c, ivm.c)
 _ivmlib_gcr1:  .word 0                  ;; mem[] (not -z): from
@@ -2675,6 +3339,7 @@ _ivmlib_gcr2:  .word 0                  ;; the data (the atoms): from
 _ivmlib_gcr2n: .word 0                  ;;   bytes
 _ivmlib_gctop: .word 0                  ;; malloc's first top: the blocks
                                         ;; and static arrays below it
+_ivmlib_gcr3:  .word 0                  ;; the static arrays: from (to gctop)
 
 .endif ; IVM_VM
 
@@ -2809,8 +3474,18 @@ in_link:
         pla
         jmp     in_link
 
-        ;; LA - 5: the same y for its name and a symbol's (+5)
+        ;; the GC's anchor: the chain is linked from here on (before, its
+        ;; cdrs are data offsets). gcroots marks each symbol's value
+        ;;   C: (ivm.c x 38) gc_anchor = anchor;
 in_find:
+.ifndef IVM_VM
+        lda     LK
+        sta     gcanchor
+        lda     LK+1
+        sta     gcanchor+1
+.endif
+
+        ;; LA - 5: the same y for its name and a symbol's (+5)
         lda     LA
         sec
         sbc     #5
@@ -3040,13 +3715,19 @@ pr_close:
         jmp     _opputchar
 
 
+.ifndef IVM_VM
+
 ;;; ===========================================================================
 ;;; Closures (ivm.c XY_CLOSURE; ivm-jit.c's sim traps the same in C)
 ;;;
 ;;; A region's descriptor (the JIT's): its address in mem[], its bytes,
 ;;; its owner (the block it holds now, 0: none). A block: the
-;;; descriptor, then its copy of the region. A closure: 4 bytes, its
-;;; vector, its block (the heap: above 255, a vector is less).
+;;; descriptor, then its copy of the region: a GC object (GC_K_CLO,
+;;; gcobj). A closure: a cons, (vector . block) (_opcons; above 255, a
+;;; vector is less), as ivm.c's clo_make.
+;;;
+;;; Not in the cc65 VMs (IVM_VM: their closures are ivm.c's clo_op; no
+;;; _opcons here then).
 ;;;
 ;;; A call's record, on a stack of its own (CLO_RSTACK bytes, malloc'd
 ;;; at the first): the owner before, the descriptor (0: a vector's),
@@ -3095,6 +3776,8 @@ clopush:
         jsr     _opmalloc
         sta     clo_rsp
         stx     clo_rsp+1
+        sta     clo_rbase
+        stx     clo_rbase+1
 @have:  jsr     clodesc
         lda     clo_rsp
         sta     clo_r
@@ -3173,6 +3856,9 @@ clofix:
 
 ;;; x 41 / x 44: AX = the vector, a0 = the descriptor, a1 = 1: its own
 ;;; block (a copy of the region now) -> AX = the closure (0: no memory)
+;;;
+;;; ivm.c clo_make: the block clo_block (gc_obj, GC_K_CLO), the closure
+;;; ivm_cons(vec, b) (b in flight: _opcons's cdr, a root).
 _opclomake:
         sta     clo_v
         stx     clo_v+1
@@ -3191,13 +3877,14 @@ _opclomake:
         sta     clo_b+1
         ora     clo_b
         bne     @cell
+        ;; a new block: the descriptor's word, the region's bytes
+        ;;   C: b = clo_block(n): gc_obj(n + 1, GC_K_CLO)  (n: words there)
 @new:   lda     clo_n
         clc
-        adc     #2
-        ldx     #0
-        bcc     @small
-        inx
-@small: jsr     _opmalloc
+        adc     #2+1                    ;; words: (2 + n + 1) / 2, 9 bits
+        ror
+        ldx     #GC_K_CLO
+        jsr     gcobj
         sta     clo_b
         stx     clo_b+1
         ora     clo_b+1
@@ -3235,27 +3922,27 @@ _opclomake:
         iny
         lda     clo_b+1
         sta     (ptr1),y
-@cell:  lda     #4
-        ldx     #0
-        jsr     _opmalloc
-        sta     ptr2
-        stx     ptr2+1
-        ora     ptr2+1
-        beq     @fail
-        ldy     #0
+        ;; the closure: (vector . block), a cons (JT the car: kept)
+        ;;   C: return ivm_cons(vec, b);
+@cell:  lda     JT+1
+        pha
+        lda     JT
+        pha
         lda     clo_v
-        sta     (ptr2),y
-        iny
+        sta     JT
         lda     clo_v+1
-        sta     (ptr2),y
-        iny
+        sta     JT+1
         lda     clo_b
-        sta     (ptr2),y
-        iny
-        lda     clo_b+1
-        sta     (ptr2),y
-        lda     ptr2
-        ldx     ptr2+1
+        ldx     clo_b+1
+        jsr     _opcons
+        sta     clo_x
+        stx     clo_x+1
+        pla
+        sta     JT
+        pla
+        sta     JT+1
+        lda     clo_x
+        ldx     clo_x+1
         rts
 @fail:  lda     #0
         tax
@@ -3293,6 +3980,8 @@ _opcloin:
         jsr     _opmalloc
         sta     clo_rsp
         stx     clo_rsp+1
+        sta     clo_rbase
+        stx     clo_rbase+1
 @have:  lda     clo_rsp
         sta     clo_r
         lda     clo_rsp+1
@@ -3555,6 +4244,9 @@ clo_r:   .word   0                     ;; a record
 clo_c:   .byte   0                     ;; a count
 clo_x:   .word   0                     ;; AX kept
 clo_rsp: .word   0                     ;; the records' top (0: none yet)
+clo_rbase: .word  0                     ;; their start (gcroots: roots)
+
+.endif ; IVM_VM (the closures)
 
 
 ;;; TODO: make it reuse, lol

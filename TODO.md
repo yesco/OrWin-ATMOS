@@ -226,6 +226,47 @@ No sweep (2026-12-18, GC-DESIGN.md): cons walks the mark bits.
   +2 - 8%), churn -15%, gc1 -12%
 - NEXT: ivm-gc.c's objects (gc_obj, closures a cons + a GC_K_CLO
   block) on the 6502 and arm, as the reference (GC-DESIGN.md "NEXT")
+  - 6502 (2026-12-20): ported (ivm-lib.asm gcobj gcmarko gcowords
+    gcrescano gcsweep). test-lisp-closure-churn.l: 4000 closures, HEAD
+    out of memory (a jump to $FFFF), now right: [GCms194o4/1253c..]
+  - the line (2026-12-20): "[GCms27o3/120c+1/3@42]": ms, objects live /
+    all, cons cells live against the last collection's (+1 / -3) /
+    live, the pages. ivm-gc.c, ivm-lib.asm, ivm-lib-arm.asm (o0/0)
+  - size (with the new line): every image that conses +640 B (the
+    objects' code comes with the GC unit), closures' images +1036; one
+    with closures but no cons of its own +2064 (test-lisp-man-or-boy.l:
+    its closures are conses now, the whole GC comes). Idea: the object
+    code only with gcobj (a vector gcmark / gccollect call, set by gcobj)
+- TODO (Jonas): closures as an option of the build. Either
+  - by use: the images get the objects' code (gcobj gcmarko gcsweep
+    ..) only when the program makes closures (x 41 / x 44); the units
+    do the rest (above: the vector)
+  - or a flag: closures off by default (l.bnf: a nested function
+    reading an outer name then an error, not a closure), on to enable
+    them; the cons GC alone then
+  The first needs no flag; the second also drops the start bitmap
+  (1.8 KB on sim65) and the ~19 K cycles of its zeroing
+  - a collection with 1253 objects, 3 live cells: ~194 ms. Where it
+    goes (the sweep, 1253 objects; the roots' scan) not measured yet
+  - 4 objects live where 3 are expected (a5's, a10's, mkadd's region
+    owner): the 4th not traced (a conservative hit?)
+- TODO (Jonas): a final GC (at the end, when nothing should be live)
+  lists the addresses of the live objects and cells, and where the
+  root that kept each was (the zero page, the stack, mem[], ...).
+  Guess: stale stack slots, never cleaned, still found by the scan
+  (the 6502's 4 - 5 live where ivm-gc.c has 3). A debug build, as
+  GC_STRESS
+- FUTURE (Jonas): count the conses since the last collection (the
+  budget's gc_nalloc has it on the host). Few: the conses are under no
+  pressure, a collection for the objects alone could skip their part
+  (the unmark, the cursor's reset). But the objects are reached
+  through conses (a closure is a cons): their live ones are traced
+  anyway
+- IDEA (Jonas): a closure its own type, an object with a header,
+  chained as all objects: enumerable (all closures, their vectors).
+  Today (ivm.c clo_make, the reference) it is a cons (vector . block),
+  only its block is an object (GC_K_CLO, in the chain). A change:
+  ivm-gc.c first (GC-DESIGN.md: the reference)
 - NEXT-2: minor collections, sticky mark bits (GC-DESIGN.md "NEXT-2":
   its write barrier)
 
