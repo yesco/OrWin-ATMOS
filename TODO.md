@@ -49,6 +49,48 @@ compaction).
 
 ---
 
+## IVM: ev blows up 7x on the 6502 (2026-12-19)
+
+repl.l's ev (./mclisp, -O): 1806 B of bytecode, 13196 B of 6502 (the
+JIT's map, ivm-jit.x -tsim6502). The rest of the REPL: about 3x.
+
+    ev         1806 BC   13196 B 6502   65% of all code (20454 B)
+    prim        757 BC    2426 B        3.2x
+    the reader  825 BC    3271 B        4.0x (read.l: rd rdatom ...)
+
+Why 7.3x, not 3x? Guesses, not measured:
+- ev recurses and holds the tail proxy (exclusive, R saves): each call
+  of ev copies its 35 cell frame, the copy inline at each call site?
+- its 12 locals: slots past 0..31, not the 1 byte loads
+- the T (tail) gotos copying args into the proxy, a copy each
+
+TODO:
+- the JIT's -v listing of ev: which ops make the bytes (count per op)
+- then: a save / restore as a lib call, not inline (R: a JSR and a
+  count), if that is it
+- see LISP.md (sizes, slots, the -O layout)
+
+## Lisp: a small native reader, linked only if used (2026-12-19)
+
+read.l's reader (more peekc skipws skipwsl delim rdstr rdatom rd): 825
+B of bytecode, 3271 B of 6502, and its frames are the stack under
+main (slots 4..56 at -O, LISP.md). Native already: readline (x 40,
+112 B), intern (x 38, 227 B), prin1 (x 39, 148 B).
+
+TODO:
+- rd as an x call in ivm-lib.asm (and ivm-lib-arm.asm, ivm.c's): the
+  next form from line / pos, the value tagged (SAFE). Numbers,
+  "strings" with \ escapes (kept in strs), |sym| \x, 'x, 'c', ( ...),
+  ; comments, nil t; a list not closed: readline more
+- its own lib unit: the image links it only if the code calls it (as
+  intern prin1 readline: Lib units, below). A program not reading
+  pays nothing
+- estimate 400-600 B of 6502 (not measured)
+- read.l stays: the interpreted / C VM path, and the test of the
+  native one (test-repl.in: both the same output)
+- frees the reader's frames: main's base drops, the stack about 50
+  slots lower
+
 ## IVM: oscar folds the call tree, we don't (2026-12-18)
 
 ./ptest fun-many-vectors (200 functions in a call tree, main calls it
