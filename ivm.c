@@ -1272,9 +1272,13 @@ ivmvar ivm_colon(word bits, ivmvar acc, ivmvar p) {
 //       2 = stringpIF oo (not malloc:ed)
 //      (3 = otherpIF  oo)
 //
-// The rest of : 0n is nothing, on every backend (ivm-vm.asm: "0#
-// nothing"), no grammar emits it: free. The old plan for it (length
-// member assoc equal ..) became x 34 .. 37; the GC is x 2 (XY_GC)
+// 0 .. 3: RESERVED, the plan: a type test that jumps (oo forward if
+// not true) in an if / cond, not a 1 / 0 then a zero jump (l.bnf's
+// SAFE numberp consp .. TODO). Not done anywhere: here empty, nothing
+// emits them.
+// 4 .. 15: nothing, on every backend (ivm-vm.asm: "0# nothing"), free.
+// The old plan for them (length member assoc equal ..) became x 34 ..
+// 37; the GC is x 2 (XY_GC)
     }
     return acc;
 

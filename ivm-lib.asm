@@ -1916,8 +1916,9 @@ pagenull:
 ;;;
 ;;;     T = 80 R + 260 L + 40 P
 ;;;
-;;;     R  root bytes: the zero page 256, the stack above S, mem[], the
-;;;        data, malloc's blocks (gcscan: a word at each byte offset)
+;;;     R  root bytes: our zero page (12 / 30), the stack above S (twice:
+;;;        LE, BE), mem[], the data, malloc's blocks (gcscan: a word at
+;;;        each byte offset)
 ;;;     L  live cells (gcmark: marked, the car a number)
 ;;;     P  cons pages (gcunmark: 8 bytes each)
 ;;;
@@ -1971,6 +1972,20 @@ _opcons:
         stx     consd+1
         lda     #0
         sta     gcdone
+
+        ;; GC_STRESS=N (a test build: MKLIB_DEFINES="GC_STRESS=N" ./mklib):
+        ;; a collection every Nth cons, the cursor at the first page
+        ;; again. A root the GC misses shows as wrong output, fast
+.ifdef GC_STRESS
+        dec     gcstress
+        bne     :+
+        lda     #GC_STRESS
+        sta     gcstress
+        jsr     gccollect
+        ldx     gcfirst
+        stx     gccur
+:
+.endif
 
         ;; the page in use (0: none, a new one)
         ;;   C: if (!(pg = gc_cur)) {
@@ -2433,17 +2448,19 @@ gcroots:
         jsr     gcscan
 .endif
 
-        ;; the stack: $100 + S + 1 .. $1FF, S eor $FF bytes
+        ;; the stack: $100 + S + 1 .. $1FF, S eor $FF bytes. Twice: as
+        ;; little endian words, then big endian. A word pushed low byte
+        ;; first (pha lo, pha hi: the JIT's R saves, AX's pha txa pha)
+        ;; lies big endian in memory, the stack growing down; the first
+        ;; scan never sees it (GC_STRESS found it: test-lisp-cxr's tree,
+        ;; the left subtree on the stack across the right one's conses)
         ;;   C: (the host: none; ACC, R's records: by name)
-        tsx
-        txa
-        eor     #$FF
-        inx
-        stx     ptr1
-        ldx     #1
-        stx     ptr1+1
-        ldx     #0
-        jsr     gcscan
+        jsr     gcstack
+        lda     #0                      ;; big endian: the high byte at +0
+        sta     gchi
+        jsr     gcstack
+        lda     #1
+        sta     gchi
 
         ;; mem[], the data
         ;;   C: for (a = SOFT_BASE; (word)(a + 1) < gc_static_hi; a++) mark_word(gw(a));
@@ -2483,10 +2500,25 @@ gcroots:
         rts
 
 
+;;; gcstack: the stack page above S scanned (gcscan, gchi's order).
+gcstack:
+        tsx
+        txa
+        eor     #$FF
+        inx
+        stx     ptr1
+        ldx     #1
+        stx     ptr1+1
+        ldx     #0
+        jmp     gcscan
+
+
 ;;; gcscan: the words at every byte offset of a range, marked.
 ;;;
 ;;;   ptr1  the range
 ;;;   AX    its bytes (0: none; the last byte alone is no word)
+;;;   gchi  the high byte's offset: 1 little endian (the rule), 0 big
+;;;         endian (the stack's second scan)
 gcscan:
         sta     tmp3
         stx     tmp4
@@ -2499,10 +2531,12 @@ gcscan:
         lda     tmp3
         ora     tmp4
         beq     @done
-        ldy     #1
+        ldy     gchi
         lda     (ptr1),y
         tax
-        dey
+        tya
+        eor     #1
+        tay
         lda     (ptr1),y
         jsr     gcmark
         inc     ptr1
@@ -2617,10 +2651,14 @@ gccl:    .byte  0                       ;; cons's cursor on gccur: its cell's lo
 gcmy:    .byte  0                       ;;   its mark byte's offset, its bit (gccurs0
 gcmb:    .byte  0                       ;;   sets them, gcnewpage: not in the 36)
 gclive:  .word  0                       ;; cells the mark marked (gccollect prints)
+gchi:    .byte  1                       ;; gcscan: the high byte's offset (1: LE)
 gct:     .word  0                       ;; gccollect: its start's ms, its ms
 gcbit:   .byte  1, 2, 4, 8, 16, 32, 64, 128
 consd:   .word  0                       ;; the cdr in flight (_opcons)
 gcdone:  .byte  0                       ;; collected in this cons
+.ifdef GC_STRESS
+gcstress: .byte GC_STRESS               ;; conses till the next forced one
+.endif
 gcw:     .word  0                       ;; gcmark: the word
 gck:     .byte  0                       ;;   its cell's k
 gcm:     .byte  0                       ;;   a bit

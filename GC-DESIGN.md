@@ -513,6 +513,74 @@ Notes (2026-12-18, the discussion):
 - the line: a major collection prints [GC27ms4711@42], a minor one
   [gc27ms4711@42]
 
+## B: one GC for the JIT's images and the asm VMs (PLAN, 2026-12-18)
+
+The asm VMs (./ivm-asm: meant to run many VMs at once, cooperatively;
+./ivm-fix: its overhead, maybe a code packer) cons with ivm.c's old
+block allocator: no GC, out of memory. The plan: the lib's asm GC
+(_opcons, gccollect) for them too, the .ifndef IVM_VM gone. One GC
+for the JIT's images and both VMs; the asm mark ~0.36 ms a live cell
+(the C one in cc65 ~1.6).
+
+What differs in a VM, and how:
+
+1. The slots are split: slice_lo[] slice_hi[] (ivm-vm.asm through
+   _ivm_memlo / _ivm_memhi, a process's own; ivm-fix fixed). A word
+   at every byte offset never sees a pointer there. A second scan
+   kind: gcscan2, lo[i] with hi[i] (~30 B)
+2. Many VMs: the roots are not one mem[] but each VM's: its slices,
+   its saved zp block (ACC, PAR, ..; the running one's in the zero
+   page). A roots table instead of gcr1 / gcr2: up to N entries
+   (addr, bytes, kind: words / lo-hi pairs), the VM runner adds and
+   removes a VM's. The JIT's images: the same table, 2 entries (mem[],
+   the data) as today
+3. The zero page: cc65's in a VM (its ptr1 .., the VM's ZEROPAGE
+   block: _ivm_acc _ivm_par ..). Scanned: the VM's zp block (its
+   address and size from the linker: __ZEROPAGE_RUN__) and JT
+4. The C stack: op_c pushes the car there (pushax) before the call;
+   x calls push their args. op_c instead: JT = the car, AX = the cdr,
+   jsr _opcons (as the JIT does): nothing in flight on the C stack.
+   cc65's C stack scanned anyway (sp .. its top: a C function between
+   a cons and its use, as clo_op)
+5. The heap: the lib's pages from _ivmlib_heap up, its malloc down
+   from _ivmlib_heapend (intern's blocks). In a VM today: a 1K malloc'd
+   block for intern. Then: one big region from cc65's malloc for both
+   (gc_init's way, GC_RESERVE kept for C's own)
+6. ivm.c's other roots: R records (recurse_stack, C malloc),
+   region_owner[] (256 words), the atoms (intern's blocks). As ranges
+   in the table (region_owner: words), the records: walked by C
+   before a collection? No callback from asm: they are in C malloc's
+   blocks, so: a "C heap" entry, cc65's heap start .. its top, words
+   (conservative, as the JIT's malloc range today)
+
+Step 2, before or with it: closure blocks as GC objects in the lib
+(ivm-gc.c's gc_obj: a free list by size, the start bitmap, objects
+swept). The JIT's closures (_opclomake) and the VMs' (clo_op's
+clo_block) from it. Without it B leaks closures as the JIT does now
+(test-big-man-or-boy: no 6502 row). Then man-or-boy gets a zsim row
+(a 6502-sized one: fewer rounds).
+
+Proof: GC_STRESS (--asm-define): a collection every Nth cons (N 1 ..
+64). A missed root shows as wrong output fast; ptest's lisp tests on
+zsim and the VMs with it.
+
+Order:
+1. GC_STRESS, on the JIT's images first (prove today's roots). DONE
+   2026-12-18: MKLIB_DEFINES="GC_STRESS=N" ./mklib. With N 1 (a
+   collection every cons), the 49 lisp tests' zsim images: it found a
+   missed root. The JIT pushes a word low byte first (R's saves, AX's
+   pha txa pha): on the stack, growing down, it lies big endian; the
+   roots' scan (little endian words) never saw it. test-lisp-cxr's
+   tree lost its left subtree across the right one's conses, safe-eval
+   too. Now the stack is scanned twice (LE, BE). Then: 34 of 49 right
+   at N 1, the rest wrong or too slow with the normal lib too (big
+   ones, timeouts); churn right at N 16 (10,386 collections)
+2. the roots table (gcr1 / gcr2 into it), gcscan2
+3. the VMs: op_c -> _opcons, their roots registered, the heap region;
+   ivm.c's ivm_cons out of their build
+4. step 2: objects (closures) in the lib
+5. man-or-boy's zsim row
+
 ## The cc65 VMs' GC (PLAN, from TODO.md 2026-12-10)
 
 The target is ivm.sim, ivm-asm, ivm-fix (cc65), not the host: the

@@ -303,8 +303,12 @@ def mklib_6502(name):
     t, lib, base, zp, zpn = TARGETS_6502[name]
     d = tempfile.mkdtemp(prefix="mklib-")
     lst = os.path.join(d, "ivm-lib.lst")
-    run(["ca65", "-g", "-t", t, "-l", lst, "-o", os.path.join(d, "ivm-lib.o"),
-         "ivm-lib.asm"])
+    # MKLIB_DEFINES="GC_STRESS=1 ..": ca65 -D each (a test build, e.g.
+    # GC_STRESS: a collection every Nth cons, ivm-lib.asm _opcons)
+    defs = [a for d in os.environ.get("MKLIB_DEFINES", "").split()
+            for a in ("-D", d)]
+    run(["ca65", "-g", "-t", t] + defs + ["-l", lst, "-o",
+         os.path.join(d, "ivm-lib.o"), "ivm-lib.asm"])
     _, syms = link6502(d, t, lib, 0x1000, zp, zpn, True)
     org = base - (syms["_ivmlib_init"] - 0x1000)
     data, syms = link6502(d, t, lib, org, zp, zpn)
