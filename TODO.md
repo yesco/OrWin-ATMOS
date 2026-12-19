@@ -278,6 +278,36 @@ No sweep (2026-12-18, GC-DESIGN.md): cons walks the mark bits.
   Then: a record from the GC's region (a GC object, a scanned kind:
   it holds values), freed at its return, so the limit is the heap.
   ivm-gc.c first (gc_obj has no "free this one now"), then the asm
+- NEXT (Jonas, 2026-12-20): stale frames keep garbage. A returned
+  function's static frame (in mem[], a root) still points at its last
+  lists until it runs again. test-lisp-GOL-sparse-R-pm.l on arm, live
+  conses after a full collection at each generation's start:
+      gen   pop   live
+        0     5      5    (the board: a cons a cell)
+        1     6    178
+      100   121  4,236
+      150   214  7,722    (the host's 32 KB: 7,620 cells: mclc's 200
+      200   120  4,762     gens run out at ~106)
+  The board needs ~a cons a cell; the rest is kept by stale slots
+  (and, no sweep, a dead cell's old car / cdr keeps its list).
+  The design (Jonas): a frame with nothing to return to isn't active.
+  Not in the frame's own slots: packed frames (-O) aren't aligned, a
+  function's FR_RET slot is another's local while it isn't active
+  (Jonas). So a count a function, outside mem[]:
+  - a byte a vector (up to 240): +1 at its entry, -1 at its return or
+    a tail call to another function (a self tail call: none). A count,
+    not a flag: a recursive function is entered again while active (its
+    earlier frames' copies are in R's records: roots already)
+  - the GC scans mem[]'s globals, consts, and the frames (each
+    function's fp and size, from the image) of the functions counted
+    above 0
+  - 2 stores a call (6502: inc / dec abs,X or abs), the VM and the
+    JITs alike
+  - not: mapping each return address on the stack to its function (a
+    binary search a word, at each collection)
+  - under an #ifdef first (GC_ACTIVE_FRAMES?) to see its cost: the
+    stores a call, against the GC's kept garbage and its pauses
+  - ivm-gc.c / ivm.c first (gc_roots), then the 6502 and arm
 - TODO (Jonas): closures as an option of the build. Either
   - by use: the images get the objects' code (gcobj gcmarko gcsweep
     ..) only when the program makes closures (x 41 / x 44); the units
