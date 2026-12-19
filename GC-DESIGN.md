@@ -9,6 +9,70 @@ Keep it current: a change to the design, once agreed (committed), is
 written here in the same commit. Open questions are marked OPEN, what
 is decided DECIDED (with its date), what the code does today STATUS.
 
+## CURRENT SITUATION (2026-12-19)
+
+What the code does now. Only facts, checked in the code.
+
+Which GC where:
+
+| backend                          | conses          | closure cells / blocks        |
+| -------------------------------- | --------------- | ----------------------------- |
+| host VM (./pc ./lc), ivm-gc.c    | GC              | GC objects                    |
+| cc65's C VM ./ivm, ivm-gc.c      | GC              | GC objects                    |
+| 6502 JIT images (zsim, Oric)     | GC, ivm-lib.asm | malloc'd, never freed         |
+| ./ivm-asm ./ivm-fix              | no GC (old block cons, ivm.c ivm_cons) | malloc'd   |
+| arm, the host sim (jit zit rows) | no GC           | no GC                         |
+
+The 6502 JIT image's memory (the image writer's map, churn):
+
+| range            | sim65         | Oric          |
+| ---------------- | ------------- | ------------- |
+| zero page        | -z mem[] ($B4) | -z mem[] ($9C, below BASIC's) |
+| $0100-$01FF      | the 6502 stack: JSR returns, R's saves (pha), the mark's recursion (to S $40) | the same |
+| the image        | $0200-$0DA5   | $0500-$1039   |
+| the heap         | $0E00-$F000 (57.8 KB) | $1100-$9800 (34.5 KB) |
+
+In the heap, two bumpers toward each other, no free:
+- pages up from the bottom, 256 B (_oppagenew _oppagealloc): the cons
+  pages, csv's line buffer
+- malloc down from the top (_opmalloc): no header, no size, nothing
+  kept per block, _opfree does nothing. What uses it:
+  - a closure's cell, 4 B (vector, block), _opclomake. Not a cons: the
+    lib's closures (f25df71, 2026-12-09) are older than its cons pages
+    and GC (2026-12-16); the C VM's is a cons
+  - a closure's block (its descriptor, a copy of the region), n + 2 B
+  - a symbol (intern, x 38, SAFE only): one malloc each, len + 9 B
+    (car, cdr, len, the name; xxx01). No design beyond its comment
+  - the closure call records: one 2048 B block at the first closure
+    call, a bump stack in it, records pushed / popped (7 B + copies,
+    their size on top). Its bound is not checked
+- they meet: cons collects (the pages); malloc returns 0
+
+The 6502 GC (ivm-lib.asm): conses only, no sweep (cons walks the mark
+bits), its roots: our zero page (sim65 $08-$0D $FA-$FF, the Atmos
+$E2-$FF), the stack page twice (little and big endian: R's pha'd
+words lie big endian), mem[] and the data (gcr1 gcr2), malloc's range
+(heapend .. gctop). GC_STRESS=N (MKLIB_DEFINES) forces one every Nth
+cons. (gc x): x 2. Pauses on zsim churn ~0.2 - 0.4 s.
+
+Parked, not used: a roots' table for many VMs (ivm-gc-table-not-used.asm:
++100 B an image; instead a gc routine for the process structure).
+
+## PROPOSAL: closures on the 6502 (NOT AGREED, 2026-12-19)
+
+1. The closure cell a cons, as the C VM's: (vector . block) by
+   _opcons. No 4 B malloc a closure; the GC takes it
+2. The blocks: allocated in size classes (8 / 16 / 32 B), so freed
+   ones are reused. One idea: a class's own 256 B pages, like the cons
+   pages (32 x 8, 16 x 16, 8 x 32): an object at a fixed offset, its
+   page and class say where objects start (no start bitmap), its
+   marks in the page header. Bigger: malloc as now. To be written up
+   with its costs (bytes, cycles) before anything is built
+3. The call records' stack: its bound checked (out of memory, not a
+   silent overrun)
+4. Before 2: measure what closures make (count, sizes) on the tests
+   there are
+
 <!-- toc -->
 
 - [Principles](#principles)
