@@ -308,6 +308,28 @@ No sweep (2026-12-18, GC-DESIGN.md): cons walks the mark bits.
   - under an #ifdef first (GC_ACTIVE_FRAMES?) to see its cost: the
     stores a call, against the GC's kept garbage and its pauses
   - ivm-gc.c / ivm.c first (gc_roots), then the 6502 and arm
+  - measured (2026-12-20, host 32 KB, 200 gens): only the frames from
+    the current one up (its callers, one deeper: its callees' staged
+    args) scanned: 104 gens, HEAD 102. The GC runs in the leaves
+    (split rev: fp 0), all frames above them: the stale siblings too
+  - the active callers' slots hold the old values (run-life's cells,
+    msort's lst saved in each R record): live by the roots, dead by
+    the program. Only last use frees them
+- NEXT (Jonas, 2026-12-20): last use, as Rust's move. The compiler
+  finds each variable's last load, that load clears its slot (a "Z
+  slot": returns the old value, stores 0)
+  - the analysis: a count a variable, from the function's end
+    backwards, 0 at the start and at every return x / return f(x).
+    A load met at 0 is the last one
+  - loops: a backward jump counts its range's loads first (one inside
+    a loop isn't last if it goes around again)
+  - GOL: msort's lst, last at (split lst ..): the R saves before
+    (msort (car halves)) copy a nil, not the unsorted list
+  - where: -O, next to gen_deadload (ivm-gen.c). An op letter: ask
+  - others: HotSpot's interpreter (its oop maps: bytecode liveness at
+    a GC, no clearing), SML/NJ's "safe for space" (closures and frames
+    hold only live variables), Swift (a value released at its last
+    use), Rust (a move)
 - TODO (Jonas): closures as an option of the build. Either
   - by use: the images get the objects' code (gcobj gcmarko gcsweep
     ..) only when the program makes closures (x 41 / x 44); the units

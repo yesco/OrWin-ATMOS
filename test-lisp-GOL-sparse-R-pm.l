@@ -138,11 +138,8 @@
           0
           (run-life (+ gen 1) max-gens (step-life cells)))))
 
-;;; Entry point: main 10 generations (the test: the 6502 sims too),
-;;; run 200 (1103 is full stabilization). ./mclisp this.l: (run), or
-;;; (main) (the script makes it test-lisp-GOL-sparse-R-pm-main)
-(defun run ()
-  (run-life 0 200 (r-pentomino)))
-
+;;; Entry point: main, 200 generations (1103 is full stabilization).
+;;; The host's 32 KB heap runs out at ~102 today: stale frames keep
+;;; garbage (TODO.md)
 (defun main ()
-  (run-life 0 10 (r-pentomino)))
+  (run-life 0 200 (r-pentomino)))
