@@ -21,7 +21,7 @@ Which GC where:
 | cc65's C VM ./ivm, ivm-gc.c   | GC                                     | GC objects             | 4,847 + 64 vars (cc65)    |
 | 6502 JIT images (zsim, Oric)  | GC, ivm-lib.asm                        | a cons + a GC object   | 1,861 + 101 vars          |
 | ./ivm-asm ./ivm-fix           | no GC (old block cons, ivm.c ivm_cons) | malloc'd               | -                         |
-| arm (arm arm-Or rows)         | GC, ivm-lib-arm.asm                    | malloc'd, never freed  | 1,264 (its state: mmap'd) |
+| arm (arm arm-Or rows)         | GC, ivm-lib-arm.asm                    | a cons + a GC object   | 1,944 (its state: mmap'd) |
 | the host sim (jit zit rows)   | no GC                                  | no GC                  | -                         |
 
 The GC's code (2026-12-20), measured from the assembled sizes, the
@@ -34,9 +34,9 @@ line's objects and c+1 parts in:
   (the objects' part, gcobj .. gcsweep: 821; conses only it was 864).
   Its vars _ivmlib_gcpages .. _ivmlib_gcr3. Not counted: _opclock (the
   line's ms), _oppagenew, the printing it calls
-- ivm-lib-arm.asm: _opgcinit .. _gcrescan (conses only), clang. Its
-  state: 128 B in the region's first page. An image that conses: +1.1
-  - 1.3 KB (the old arm_cons[]: 96 B)
+- ivm-lib-arm.asm: _opgcinit .. _gcobj, clang: conses and objects
+  (2026-12-20; conses only it was 1,264). Its state: 176 B in the
+  region's first page
 - the 6502's images (zsim), against before the objects: every one that
   conses +572 B (the objects' code comes with the GC's unit, closures
   or not: TODO.md), a closure test's +968 (test-lisp-closure.l)
@@ -81,6 +81,63 @@ a root). GC_STRESS=N (MKLIB_DEFINES) forces one every Nth cons.
 
 Parked, not used: a roots' table for many VMs (ivm-gc-table-not-used.asm:
 +100 B an image; instead a gc routine for the process structure).
+
+## The ports against ivm-gc.c (checked 2026-12-20)
+
+ivm-gc.c is the reference; ivm-lib.asm (6502) and ivm-lib-arm.asm
+(arm) port it. Each part, what each does. "same": the reference's
+algorithm; "profile": only a size or a constant differs; "target":
+forced by the machine; "DIFFERS": a real divergence (below).
+
+| part                      | ivm-gc.c                                   | 6502                                          | arm                                      | kind    |
+| ------------------------- | ------------------------------------------ | --------------------------------------------- | ---------------------------------------- | ------- |
+| values, tags              | %0 number, %11 cons, %01 object            | same                                          | same                                     | same    |
+| cons page                 | 256 B, 60 cells at $0F + 4k, next, marks   | same                                          | 4 KB, 252 cells of 16 B at $33 + 16k     | profile |
+| page check byte ($FF)     | written (checked only with GC_XOR)         | not written                                   | not written                              | DIFFERS |
+| new page zeroed           | all of it                                  | its header only                               | none (fresh mmap: zero)                  | target  |
+| pages: where              | from the region's top down                 | pagealloc, up                                 | the region's bottom up                   | target  |
+| "a cons page"             | range                                      | a bit a page (gcpmap: csv's pages among them) | range                                    | target  |
+| chain                     | linked last                                | same                                          | same                                     | same    |
+| cons: gc_take             | a cursor on the mark bits, $FF skipped     | same, a rotating bit, phantom cells 60-63     | same, a word at a time, phantoms 252-255 | same    |
+| no sweep of cells         | yes                                        | same                                          | same                                     | same    |
+| budget (GC_START GC_K)    | host only (cc65: none)                     | none (as cc65)                                | the host's                               | same    |
+| mark_word, a cons         | range, cell, not marked; car deeper        | same                                          | same, + a cell's start (16 B cells)      | profile |
+| the depth bound           | a counter, GC_DEPTH 100 (cc65 20)          | the stack pointer (S >= $40)                  | a counter, 1000                          | target  |
+| overflow -> rescan        | gc_nmarked count                           | a flag (gcnew)                                | the count                                | same    |
+| objects: header           | link 2, len 1, check 1, type 1 (p = b + 5) | same                                          | link 8, len 2, check, type (p = b + 13)  | profile |
+| objects: where            | from the region's bottom up                | with malloc's, down                           | the region's top down                    | target  |
+| objects: start bitmap     | a bit per 4 B, the region, at init         | a bit per 4 B, at the first object            | a bit per 16 B, the region's end         | profile |
+| gc_obj                    | free list by len, else new, collect once   | same                                          | same                                     | same    |
+| gc_obj(0)                 | returns 0                                  | not checked (no caller passes 0)              | not checked                              | DIFFERS |
+| mark / rescan / sweep obj | yes                                        | same                                          | same                                     | same    |
+| closure                   | a cons (vector . block), block GC_K_CLO    | same                                          | same                                     | same    |
+| roots: static ranges      | image, mem[], bss, every byte              | mem[], data, static arrays, every byte        | the RW segment, every byte               | same    |
+| roots: registers, ACC     | zp.acc                                     | its zero page, the stack twice (LE, BE)       | the registers pushed, the stack          | target  |
+| roots: call records       | recurse_stack (a linked list)              | the 2 KB CLO_RSTACK block                     | on the stack                             | DIFFERS |
+| roots: region owners      | region_owner[]                             | in the descriptors (the data)                 | the owners table (RW)                    | same    |
+| roots: atoms              | the anchor chain                           | same                                          | same                                     | same    |
+| the line                  | [GCms27o3/120c+1/3@42]                     | same                                          | same                                     | same    |
+| out of memory             | gc_report, exit 255                        | sim65: exit 255; the Atmos: a dummy cell      | exit 255                                 | DIFFERS |
+| GC_STRESS                 | none                                       | yes                                           | yes                                      | DIFFERS |
+
+The divergences:
+- the page check byte: the reference writes it, the ports don't. It's
+  read only under GC_XOR (off): no effect. To match: 2 stores, or the
+  reference drops it
+- gc_obj(0): the reference returns 0, the ports don't check. No caller
+  passes 0 (a closure block is 1 + n words)
+- the call records: the reference's are a linked list (recurse_stack),
+  the 6502's one fixed 2 KB block (f25df71): not the design (TODO.md
+  NEXT). The list is required: many processes (VMs, different
+  programs) each have their own chain, one shared bump block mixes
+  their records. arm's are on the stack (the JIT's), a root as it is
+- out of memory: no statistics printed by the ports (gc_report); the
+  Atmos returns a dummy cell (no clean exit to BASIC yet)
+- GC_STRESS: the ports' test build. The reference could have it too
+  (one counter in gc_cons)
+- the 6502 keeps 4 - 5 objects live where the reference keeps 3
+  (test-lisp-closure-churn.l): more roots (its zero page, the stack
+  twice), likely stale words (TODO.md: a final GC listing them)
 
 ## GC_STRESS: testing the GC
 
@@ -153,7 +210,7 @@ freed. Port gc_obj as it is, on both:
   the host's a cons ending in %11: (consp f) differs. After it: the
   same on all three
 - what stays malloc'd, roots: interned symbols (x 38), R's records
-  (the host's recurse_stack; the 6502's closure call records, one
+  (the host's recurse_stack, a linked list; the 6502's closure call records, one
   2048 B block, its bound to check: out of memory, not an overrun)
 
 Where the objects go:
@@ -172,7 +229,23 @@ Measure first: what closures make (count, sizes) on the tests there
 are; after: bytes (an image that conses), cycles a collection.
 test-big-man-or-boy.l then gets a zsim row (a 6502-sized one).
 
-STATUS (2026-12-20): the 6502 done, arm next.
+STATUS (2026-12-20): the 6502 done (08d69a1), arm done.
+
+arm (ivm-lib-arm.asm), the same routines: _gcobj, _gcmarko _gcowords,
+the rescan's object part, _gcsweep. The objects in the GC's region,
+bumping down from its top (a start bitmap there, a bit per 16 bytes, 2
+MB of address space), the pages up: never mixed, as ivm-gc.c. An
+object: a base 16 aligned, p = base + 13 (%01), link 8 B, len 2 B (a
+block can be 256 words), the check byte, the type at p - 1. Closures
+(_opclomake): the block _gcobj(GC_K_CLO), the closure _opcons; the JIT
+calls _opgcinit when a program has closures too. Roots: intern's
+anchor chain, not malloc's chunks.
+- test-lisp-closure-churn.l (+ 2 (gc 1) at the end): [GCms0o4/253..]
+  .. [GCms0o4/2017c+0/3@8], at the end o3/2017: the reference's 3
+- GC_STRESS=1: all lisp tests as without it, arm and arm-Or (34
+  right, the 3 known 64-bit diffs; closure-churn 4002 collections)
+
+The 6502:
 - ivm-lib.asm: gcobj (gc_obj), gcobits (the start bitmap: malloc'd at
   the first object, a bit per 4 bytes from the pages' end to gcr3),
   gcmarko gcowords (mark_word's object half), gcrescano, gcsweep. The
@@ -213,6 +286,7 @@ its notes. After NEXT: the objects' marks and sweep change with it.
 <!-- toc -->
 
 - [CURRENT SITUATION (2026-12-19)](#current-situation-2026-12-19)
+- [The ports against ivm-gc.c (checked 2026-12-20)](#the-ports-against-ivm-gcc-checked-2026-12-20)
 - [GC_STRESS: testing the GC](#gc_stress-testing-the-gc)
 - [NEXT: ivm-gc.c's objects (gc_obj) on the 6502 and arm](#next-ivm-gccs-objects-gc_obj-on-the-6502-and-arm)
 - [NEXT-2: minor collections, sticky mark bits](#next-2-minor-collections-sticky-mark-bits)
@@ -728,8 +802,8 @@ Notes (2026-12-18, the discussion):
 ivm-lib-arm.asm: ivm-gc.c's design in arm64 asm, as the 6502's
 (ivm-lib.asm): the same routines (gc_take, mark_word, gc_rescan,
 gc_unmark, gc_roots), its C lines in the comments, no sweep (cons walks
-the mark bits). Only the constants differ. Conses only (step 1):
-malloc's blocks (closures, symbols) are roots, never freed.
+the mark bits). Only the constants differ. Conses and objects
+(2026-12-20, "NEXT"): closure blocks are GC objects, a closure a cons.
 
 Was: arm_cons[] (ivm-jit.c, 24 words emitted into every image that
 conses): 2048 B brk'd blocks, 126 cells each, no GC.
@@ -775,10 +849,10 @@ The roots, every byte offset (an atom's car is at xxx01):
   closure records
 - the RW segment: mem[], the data (the atoms), bss, the owners
   (aj_rwsz, ivm-image.c)
-- malloc's: its first chunk (brk's start at _opgcinit, rounded up to
-  1 MB) .. x18 (its next byte). Not brk's start .. brk now: ~2 MB of
-  zeros (the alignment, the chunk's unused end) at ~1 ns a byte, 3 ms
-  a collection (test-lisp-safe-eval.l 0.7 -> 5 ms a run, then back)
+- intern's anchor chain: each symbol's value (2026-12-20, as ivm.c
+  gc_roots). Malloc's chunks are no longer scanned (they were, as
+  roots: the closures' blocks were there; first brk's start .. brk now,
+  ~3 ms a collection of zeros, then the chunk's used part)
 
 The budget (DECIDED 2026-12-19): the host's (GC_BUDGET: GC_START 1
 page, x GC_GROW 2 while the program made fewer than GC_K 4 conses for

@@ -67,6 +67,23 @@ R vec nn fsz / R vec|0x80 (the callee known at run time: its fp and
 frame size from the blob's tables). Static calls (by name) stay as
 they are. See "Lisp: APPLY (e f) needs what R does" below.
 
+## NEXT: ptest calls the tools, not the scripts (2026-12-20)
+
+ptest's rows run ./pc ./lc ./tc ./mc ./sql (the scripts). Each call
+costs ~0.3 s; parse.x itself ~15 ms. The rest: the scripts' 3 ./wcode
+LOC counts (~0.09 s each, parse.c among them), ls, rm. Nobody reads
+them. pc and pc-O0 alone: ~118 s of a ptest-host's ~170 s of tests.
+(make per call: none already, ptest sets PTEST_BUILT after make mc.)
+
+Jonas: call the tools directly, e.g. ./parse.x -O -v c.bnf {t}.c. What
+the scripts do that ptest must do too:
+- lc: the flags from the source's ";; parse.x" line, -DIVM_SIGNED for
+  test-big-*
+- pc: -O0 means no -O
+- tc mc sql: their own (to read)
+Expected: ptest-host ~2 min faster. Its time after a source change:
+make mc's cc65 rebuilds (~1:40) stay (they check the code builds).
+
 ## NEXT-2: ./mclisp's callc dispatch
 
 repl.l calls a compiled function by its code (30200 + i) through
@@ -226,6 +243,10 @@ No sweep (2026-12-18, GC-DESIGN.md): cons walks the mark bits.
   +2 - 8%), churn -15%, gc1 -12%
 - NEXT: ivm-gc.c's objects (gc_obj, closures a cons + a GC_K_CLO
   block) on the 6502 and arm, as the reference (GC-DESIGN.md "NEXT")
+  - arm (2026-12-20): ported (ivm-lib-arm.asm _gcobj _gcmarko
+    _gcowords _gcsweep): the objects in the GC's region from its top
+    down. closure-churn: [GCms0o4/2017c+0/3@8], at the end o3/2017 (the
+    reference's 3). GC_STRESS=1: all lisp tests as without it
   - 6502 (2026-12-20): ported (ivm-lib.asm gcobj gcmarko gcowords
     gcrescano gcsweep). test-lisp-closure-churn.l: 4000 closures, HEAD
     out of memory (a jump to $FFFF), now right: [GCms194o4/1253c..]
@@ -237,6 +258,26 @@ No sweep (2026-12-18, GC-DESIGN.md): cons walks the mark bits.
     with closures but no cons of its own +2064 (test-lisp-man-or-boy.l:
     its closures are conses now, the whole GC comes). Idea: the object
     code only with gcobj (a vector gcmark / gccollect call, set by gcobj)
+- NEXT (Jonas: "I never liked the 2KB allocation and limit"; his
+  design was always a linked list of records): the call records a
+  linked list, each record its own allocation, its prev link, as
+  ivm.c's recurse_stack (rf->prev). A requirement, not a choice: many
+  processes (VMs running different programs, ivm-asm's cooperative
+  multitasking) each have their own chain, a switch swaps its head. One
+  shared bump block interleaves their records, a return pops another
+  process's. The 6502 port (f25df71, 2026-12-09) made it one fixed
+  block instead:
+  - ivm-lib.asm CLO_RSTACK: 2048 B at the first closure call, a bump
+    stack of records in it, its bound never checked (a deep closure
+    recursion overruns it silently). To go: a record malloc'd /
+    allocated per call, linked, freed at its return
+  - ivm.c (cc65 ./ivm): the list is right, but its records come from
+    C's malloc, outside the GC's region: only GC_RESERVE (3072 B) is
+    left them. test-big-man-or-boy.l: "[IVM] out of memory: an R
+    record" at 0 collections, 16.8 KB free in the region (2026-12-20)
+  Then: a record from the GC's region (a GC object, a scanned kind:
+  it holds values), freed at its return, so the limit is the heap.
+  ivm-gc.c first (gc_obj has no "free this one now"), then the asm
 - TODO (Jonas): closures as an option of the build. Either
   - by use: the images get the objects' code (gcobj gcmarko gcsweep
     ..) only when the program makes closures (x 41 / x 44); the units

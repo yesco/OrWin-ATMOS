@@ -6079,6 +6079,9 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
     if (aj_code[i] == ':' && (aj_code[i + 1] & 0x80 ||
         (uchar)((aj_code[i + 1] >> 4) - 4) < 2)) aj_lisp = 1;
   }
+  // closures: a cons and a GC object each (the lib's _opclomake): the
+  // GC too
+  if (aj_clo) aj_cons = 1;
   #endif
 
   // _start: x19 = mem[], the GC (x0 the RW segment's bytes: its

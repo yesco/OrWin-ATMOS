@@ -1097,6 +1097,14 @@ _opequal:
 _opintern:
 	stp	x29, x30, [sp, #-32]!
 	stp	x0, x1, [sp, #16]
+	// the GC's anchor (x20 0: no GC), its chain: roots
+	//   C: (ivm.c x 38) gc_anchor = anchor;
+	// (GS_ANCHOR is defined below: an offset register, clang takes no
+	// forward symbol as a load's offset)
+	cbz	x20, 1f
+	mov	x9, #GS_ANCHOR
+	str	x1, [x20, x9]
+1:
 	// n: the name's length
 	mov	x2, x0
 1:	ldrb	w3, [x2], #1
@@ -1240,6 +1248,9 @@ _opprin1v:
 
 // _opclomake: X0 = the vector, X1 = hdr, X2 = 1: its own block (a copy
 // of the region now), X4 the owners -> X0 = the closure (0: none)
+//
+// ivm.c clo_make: the block clo_block (gc_obj, GC_K_CLO: _gcobj), the
+// closure ivm_cons(vec, b) (_opcons; b in flight: its cdr, a root)
 _opclomake:
 	stp	x29, x30, [sp, #-48]!
 	stp	x0, x1, [sp, #16]
@@ -1250,10 +1261,10 @@ _opclomake:
 	cbnz	x2, 1f
 	cbnz	x0, 3f
 1:	str	x2, [sp, #32]
-	ubfx	x0, x1, #8, #8			// size + 1 words (malloc: x4)
+	ubfx	x0, x1, #8, #8			// size + 1 words: hdr, the region
 	add	x0, x0, #1
-	lsl	x0, x0, #1
-	bl	_opmalloc
+	mov	x1, #GC_K_CLO
+	bl	_gcobj
 	cbz	x0, 9f
 	ldp	x9, x1, [sp, #16]
 	str	x1, [x0]
@@ -1267,13 +1278,10 @@ _opclomake:
 	ubfx	x11, x1, #8, #8
 	add	x12, x0, #8
 4:	CLOCPY	x10, x12, x11
-3:	str	x0, [sp, #32]			// the block
-	mov	x0, #4				// the closure: 2 words
-	bl	_opmalloc
-	cbz	x0, 9f
-	ldr	x9, [sp, #16]
-	ldr	x10, [sp, #32]
-	stp	x9, x10, [x0]
+	// the closure: (vector . block), a cons (x1 car, x0 cdr)
+	//   C: return ivm_cons(vec, b);
+3:	ldr	x1, [sp, #16]
+	bl	_opcons
 9:	ldp	x29, x30, [sp], #48
 	ret
 
@@ -1412,30 +1420,34 @@ _opcloout:
 //
 // The pages: one mmap'd region (GC_REGION, reserved, not committed),
 // its first page the GC's state (x20 points at it), the cons pages
-// after it, bumping up. "A cons page" is its range alone: [the first
-// page, the top), as the host's (pages and other blocks never mix).
-// malloc's brk chunks are elsewhere.
+// after it, bumping up; the objects from its top (below their start
+// bitmap) down. "A cons page" is its range alone: [the first page, the
+// top), "an object" the objects' range and its start bit, as the
+// host's (pages and objects never mix). malloc's brk chunks are
+// elsewhere.
 //
 // x20: the state, for the whole program. The JIT's _start calls
-// _opgcinit when the program conses; nothing else touches x20.
+// _opgcinit when the program conses or makes closures; nothing else
+// touches x20.
 //
-// Conservative, not moving: any word that hits a cell of a cons page
-// keeps it. Step 1, as the 6502's: conses only. malloc's blocks
-// (closures, symbols, csv's) are roots, never freed.
+// Conservative, not moving: any word that hits a cell of a cons page,
+// or an object's start, keeps it. Conses and objects (closure blocks,
+// GC_K_CLO), as the 6502's; a closure is a cons (vector . block).
+// malloc's blocks (symbols, csv's) are never freed.
 //
 // The roots (ivm-gc.c gc_roots, the 6502's gcroots), every byte offset:
 // - the registers: pushed by _gccollect, then a part of the stack
 // - the stack: sp .. its top at _start (R's saves, closure records)
 // - the RW segment: mem[], the data (the atoms), bss, the owners
-// - malloc's: its first chunk .. x18 (closures' blocks, symbols)
+// - intern's anchor chain: each symbol's value (not malloc's chunks)
 //
 // The budget (ivm-gc.c GC_BUDGET, the host's; the 6502 has none): arm's
 // memory has no natural end. GC_START pages; used up, a collection,
 // then it grows GC_GROW times when the program made fewer than GC_K
 // conses for each word the mark looked at.
 //
-// A collection prints "[GCms27o0/0c+1/3@42]": its ms, the objects live /
-// all (none yet: 0/0), the cons cells live against the last
+// A collection prints "[GCms27o3/120c+1/3@42]": its ms, the objects live /
+// all, the cons cells live against the last
 // collection's (+1 more, -3 fewer) / live, the pages (252 cells each),
 // as ivm-gc.c's and the 6502's (ptest cuts it out).
 //
@@ -1485,9 +1497,40 @@ _opcloout:
 	.equ	GS_LIVE, 80			// cells the last mark marked
 	.equ	GS_SP, 88			// the stack's top (_start's sp)
 	.equ	GS_RW, 96			// the RW segment's bytes (from x19)
-	.equ	GS_BRK, 104			// brk at the start: malloc's above
+	.equ	GS_ANCHOR, 104			// intern's anchor (0: none)
 	.equ	GS_STRESS, 112			// GC_STRESS: conses since the last
 	.equ	GS_PLIVE, 120			// the last collection's live cells
+	.equ	GS_OHEAD, 128			// the newest object (0: none)
+	.equ	GS_OFREE, 136			// the free ones' list
+	.equ	GS_OBOT, 144			// the objects' bottom (they bump down)
+	.equ	GS_OEND, 152			// their top: the start bitmap's address
+	.equ	GS_OLIVE, 160			// objects the last sweep kept
+	.equ	GS_ONUM, 168			//   all of them
+
+	// Objects: ivm-gc.c's (gc_obj). A base 16 aligned, p = base + 13
+	// (ends in %01, as the reference's p = base + 5), the body at p:
+	//   p-13  link: the next older object (0: none), all are chained
+	//   p-5   len: body words (2 bytes: a block can be 256)
+	//   p-3   hi byte of p XOR GC_MAGIC (the check byte)
+	//   p-1   type: bit 7 mark, bits 6..4 = 110, bits 3..0 the kind
+	// In the region, bumping down from its top (the bitmap's start),
+	// the pages up from its bottom: never mixed, "an object" is the
+	// range and its bit in the start bitmap (a bit per 16 bytes).
+	.equ	GC_OHDR, 13			// base .. p
+	.equ	GC_O_LINK, 13			// p - 13: link (8 bytes)
+	.equ	GC_O_LEN, 5			// p - 5:  len (2)
+	.equ	GC_O_XOR, 3			// p - 3:  the check byte
+	.equ	GC_O_TYPE, 1			// p - 1:  the type
+	.equ	GC_OALIGN, 16			// a base's alignment, the bitmap's unit
+	.equ	GC_OMARK, 0x80
+	.equ	GC_OT_BITS, 0x60		// an object (not an atom's len)
+	.equ	GC_OKIND, 0x0F
+	.equ	GC_K_FREE, 0			// free: body[0] the next free one
+	.equ	GC_K_VEC, 1			// words, scanned
+	.equ	GC_K_RAW, 2			// bytes, not scanned
+	.equ	GC_K_CLO, 3			// a closure's block, scanned
+	.equ	GC_MAGIC, 0x47 ^ 0x43		// 'G' ^ 'C'
+	.equ	GC_OBITS, GC_REGION / GC_OALIGN / 8	// the bitmap's bytes (2 MB)
 
 	// Linux
 	.equ	SYS_MMAP, 222
@@ -1525,13 +1568,9 @@ _opgcinit:
 	b.hs	_gcoom
 	mov	x20, x0
 
-	// the roots' ranges: the stack's top, the RW segment, brk's start
+	// the roots' ranges: the stack's top, the RW segment
 	str	x9, [x20, #GS_SP]
 	str	x10, [x20, #GS_RW]
-	mov	x0, #0
-	mov	x8, #SYS_BRK
-	svc	#0
-	str	x0, [x20, #GS_BRK]
 
 	// the pages from the second one, the budget
 	//   C: gc_budget = GC_START;
@@ -1542,6 +1581,14 @@ _opgcinit:
 	str	x9, [x20, #GS_END]
 	mov	x9, #GC_START
 	str	x9, [x20, #GS_BUDGET]
+
+	// the objects: from the start bitmap (the region's last 2 MB) down
+	//   C: gc_obj_lo = GC_TOP (the host's: up; here down, to the pages)
+	ldr	x9, [x20, #GS_END]
+	mov	x10, #GC_OBITS
+	sub	x9, x9, x10
+	str	x9, [x20, #GS_OEND]
+	str	x9, [x20, #GS_OBOT]
 	ret
 
 
@@ -1711,9 +1758,10 @@ _gctake:
 	cmp	x12, x11
 	b.hs	9f
 6:	ldr	x9, [x20, #GS_TOP]
-	ldr	x11, [x20, #GS_END]
+	ldr	x11, [x20, #GS_OBOT]
+	sub	x11, x11, #GC_PAGE
 	cmp	x9, x11
-	b.hs	9f
+	b.hi	9f
 	add	x11, x9, #GC_PAGE
 	str	x11, [x20, #GS_TOP]
 	add	x12, x12, #1
@@ -1793,6 +1841,8 @@ _gccollect:
 
 	// the marking's registers
 	//   C: gc_nwork = 0; gc_depth = 0; gc_overflow = 0; gc_nmarked = 0;
+	// (x28 x7: the objects' range, as x21 x22 the pages'; x6 the
+	// objects marked)
 	add	x21, x20, #GC_PAGE
 	ldr	x22, [x20, #GS_TOP]
 	sub	x22, x22, x21
@@ -1800,6 +1850,10 @@ _gccollect:
 	mov	x24, #0
 	mov	x25, #0
 	mov	x27, #0
+	ldr	x28, [x20, #GS_OBOT]
+	ldr	x7, [x20, #GS_OEND]
+	sub	x7, x7, x28
+	mov	x6, #0
 
 	// the marks cleared, 4 words a page (the phantom cells marked)
 	//   C: gc_unmark(): for (pg = gc_first; pg; pg = next)
@@ -1822,41 +1876,49 @@ _gccollect:
 	ldr	x3, [x20, #GS_RW]
 	bl	_gcscan
 
-	// malloc's blocks: its first chunk (brk's start rounded up) .. x18,
-	// its next byte (0: none yet). Not brk's start .. brk now: up to
-	// ~2 MB of zeros (the 1 MB alignment, the chunk's unused end),
-	// ~3 ms a collection (test-lisp-safe-eval.l: 0.7 -> 5 ms a run).
-	// Below x18 only zero gaps and csv's blocks (strings) besides
-	ldr	x2, [x20, #GS_BRK]
-	mov	x9, #ARM_HEAP_CHUNK - 1
-	add	x2, x2, x9
-	bic	x2, x2, x9
-	subs	x3, x18, x2
-	csel	x3, xzr, x3, lo
-	bl	_gcscan
+	// the atoms' values: the chain from intern's anchor (interned
+	// symbols are malloc'd). Not malloc's chunks as a whole: as the
+	// reference's roots, by name (a closure block is an object now)
+	//   C: if (gc_anchor) for (p = gw(gc_anchor + 2); p; p = gw(p + 2))
+	//   C:   mark_word(gw(p));
+	ldr	x2, [x20, #GS_ANCHOR]
+	cbz	x2, 3f
+5:	ldr	x2, [x2, #8]
+	cbz	x2, 3f
+	ldr	x0, [x2]
+	bl	_gcmark
+	b	5b
 
-	// too deep somewhere: rescan till a round marks nothing new
+	// too deep somewhere: rescan till a round marks nothing new (the
+	// count: cells and objects, on the stack)
 	//   C: while (gc_overflow) { before = gc_nmarked; gc_overflow = 0;
 	//   C:   gc_rescan(); if (gc_nmarked == before) break; }
 3:	cbz	x24, 4f
 	mov	x24, #0
-	mov	x6, x25
+	add	x9, x25, x6
+	str	x9, [sp, #-16]!
 	bl	_gcrescan
-	cmp	x25, x6
+	ldr	x9, [sp], #16
+	add	x10, x25, x6
+	cmp	x10, x9
 	b.ne	3b
+
+	// the objects swept: the unmarked onto the free list
+	//   C: (gc_collect) gc_sweep();
+4:	bl	_gcsweep
 
 	// cons from the first page's first cell; the counts
 	//   C: gc_cur = gc_first; gc_ck = 0;
 	//   C: gc_nwork += 2 * gc_nmarked;
-4:	ldr	x9, [x20, #GS_FIRST]
+	ldr	x9, [x20, #GS_FIRST]
 	str	x9, [x20, #GS_CUR]
 	str	xzr, [x20, #GS_K]
 	str	x25, [x20, #GS_LIVE]
 	add	x27, x27, x25, lsl #1
 	str	x27, [x20, #GS_NWORK]
 
-	// its line, "[GCms27o0/0c+1/3@42]": its ms (before the printing),
-	// the objects (none yet), the cons cells live against the last
+	// its line, "[GCms27o3/120c+1/3@42]": its ms (before the printing),
+	// the objects live / all, the cons cells live against the last
 	// collection's / live, the pages. No newlines: in the output's
 	//   C: printf("[GCms%uo%u/%uc%c%u/%u@%u]", ms, gc_olive, gc_onum,
 	//   C:   sign, diff, gc_nlive, npg); gc_plive = gc_nlive;
@@ -1870,9 +1932,16 @@ _gccollect:
 	.asciz	"[GCms"
 	.align	2
 	bl	_opputnum
-	bl	_opprintstr
-	.asciz	"o0/0c"
-	.align	2
+	mov	w0, #'o'
+	bl	_opputchar
+	ldr	x0, [x20, #GS_OLIVE]
+	bl	_opputnum
+	mov	w0, #'/'
+	bl	_opputchar
+	ldr	x0, [x20, #GS_ONUM]
+	bl	_opputnum
+	mov	w0, #'c'
+	bl	_opputchar
 
 	// + or -, the difference; / live, the next line's "before"
 	ldr	x9, [x20, #GS_PLIVE]
@@ -1930,10 +1999,14 @@ _gcscan:
 	b.ls	9f
 	add	x3, x2, x3
 1:	ldr	x0, [x2], #1
-	and	x9, x0, #3
-	cmp	x9, #3
-	b.ne	2f
-	sub	x9, x0, x21
+	tbz	x0, #0, 2f			// a number
+	tbnz	x0, #1, 3f
+	sub	x9, x0, x28			// ..01: in the objects' range
+	cmp	x9, x7
+	b.hs	2f
+	bl	_gcmark
+	b	2f
+3:	sub	x9, x0, x21			// ..11: in the pages'
 	cmp	x9, x22
 	b.hs	2f
 	bl	_gcmark
@@ -1954,12 +2027,15 @@ _gcscan:
 // recursion (mark_child: below GC_DEPTH, else x24: _gcrescan), the cdr
 // a loop.
 _gcmark:
-	// a cons: ..11, on a cons page
+	// a cons: ..11, on a cons page; ..01: an object's (_gcmarko)
 	//   C: if ((w & 3) == 3) { if (w < GC_PG || w >= GC_HI) return;
 1:	and	x9, x0, #3
 	cmp	x9, #3
-	b.ne	9f
-	sub	x9, x0, x21
+	b.eq	4f
+	cmp	x9, #1
+	b.eq	_gcmarko
+	ret
+4:	sub	x9, x0, x21
 	cmp	x9, x22
 	b.hs	9f
 
@@ -2058,8 +2134,234 @@ _gcrescan:
 	b.lo	2b
 	ldr	x2, [x2, #GC_NEXT]
 	b	1b
-9:	ldp	x29, x30, [sp], #16
+
+	// each marked object's words (not a raw one's, not a free one's)
+	//   C: for (p = gc_ohead; p; p = gw(p - GC_O_LINK)) {
+	//   C:   if ((t & GC_OMARK) && kind != GC_K_RAW && kind)
+	//   C:     for (i = 0; i < len; i++) mark_child(gw(p + 2 * i)); }
+9:	ldr	x2, [x20, #GS_OHEAD]
+6:	cbz	x2, 8f
+	ldurb	w9, [x2, #-GC_O_TYPE]
+	tbz	w9, #7, 7f
+	and	w9, w9, #GC_OKIND
+	cmp	w9, #GC_K_RAW
+	b.eq	7f
+	cbz	w9, 7f
+	mov	x0, x2
+	ldurh	w11, [x2, #-GC_O_LEN]
+	bl	_gcowords
+7:	ldur	x2, [x2, #-GC_O_LINK]
+	b	6b
+8:	ldp	x29, x30, [sp], #16
 	ret
+
+
+// _gcmarko: x0 an object? Marked, its words too (mark_word's object
+// half). x0 x8-x12 lost; x6 counts the objects marked.
+//
+// ivm-gc.c mark_word: in the objects' range (x28 x7), at a base + 13,
+// its start bit set (not a pointer into a body), not free, not marked
+// yet; its words, not a raw one's.
+//   C: if (w < gc_obj_lo + GC_OHDR || w >= GC_TOP) return;
+//   C: if (!(GC_OSTART(w) & GC_OBIT(w))) return;
+_gcmarko:
+	sub	x9, x0, x28
+	cmp	x9, x7
+	b.hs	9f
+	and	x9, x0, #GC_OALIGN - 1
+	cmp	x9, #GC_OHDR
+	b.ne	9f
+
+	// its start bit: (w - x20) / 16, a bit of the bitmap (GS_OEND)
+	sub	x9, x0, x20
+	lsr	x9, x9, #4
+	ldr	x10, [x20, #GS_OEND]
+	lsr	x11, x9, #6
+	ldr	x11, [x10, x11, lsl #3]
+	lsr	x11, x11, x9			// (lsrv: the bit % 64)
+	tbz	x11, #0, 9f
+
+	// not free, not marked: marked
+	//   C: t = GB(w - GC_O_TYPE);
+	//   C: if (!(t & GC_OKIND) || (t & GC_OMARK)) return;
+	//   C: GB(w - GC_O_TYPE) = t | GC_OMARK; gc_nmarked++;
+	ldurb	w9, [x0, #-GC_O_TYPE]
+	tbnz	w9, #7, 9f
+	ands	w10, w9, #GC_OKIND
+	b.eq	9f
+	orr	w9, w9, #GC_OMARK
+	sturb	w9, [x0, #-GC_O_TYPE]
+	add	x6, x6, #1
+
+	// its words (not a raw one's: bytes)
+	cmp	w10, #GC_K_RAW
+	b.eq	9f
+	ldurh	w11, [x0, #-GC_O_LEN]
+	b	_gcowords
+9:	ret
+
+
+// _gcowords: an object's words marked (mark_child each).
+//   X0   its body (p)
+//   X11  its words
+// The depth as the cons's car (GC_DEPTH, x23; deeper: x24, the
+// rescan). x0 x8-x12 lost.
+_gcowords:
+	stp	x29, x30, [sp, #-32]!
+1:	cbz	x11, 9f
+	ldr	x9, [x0]
+	tbz	x9, #0, 3f			// a number: nothing
+	cmp	x23, #GC_DEPTH
+	b.hs	2f
+	stp	x0, x11, [sp, #16]
+	add	x23, x23, #1
+	mov	x0, x9
+	bl	_gcmark
+	sub	x23, x23, #1
+	ldp	x0, x11, [sp, #16]
+	b	3f
+2:	mov	x24, #1
+3:	add	x0, x0, #8
+	sub	x11, x11, #1
+	b	1b
+9:	ldp	x29, x30, [sp], #32
+	ret
+
+
+// _gcsweep: after the mark, the objects only (the cells need none: their
+// bits are cons's map). A marked one stays (its mark cleared); an
+// unmarked one, not free already, goes on the free list as kind 0.
+// The counts for the line. x9-x12 lost.
+//   C: for (p = gc_ohead; p; p = gw(p - GC_O_LINK)) {
+//   C:   if (t & GC_OMARK) GB(p - GC_O_TYPE) = t & ~GC_OMARK;
+//   C:   else if (t & GC_OKIND) {
+//   C:     GB(p - GC_O_TYPE) = GC_OT_BITS; gsetw(p, gc_ofree); gc_ofree = p; } }
+_gcsweep:
+	ldr	x9, [x20, #GS_OHEAD]
+	ldr	x10, [x20, #GS_OFREE]
+	mov	x11, #0				// live
+	mov	x12, #0				// all
+1:	cbz	x9, 9f
+	add	x12, x12, #1
+	ldurb	w8, [x9, #-GC_O_TYPE]
+	tbz	w8, #7, 2f
+	add	x11, x11, #1
+	and	w8, w8, #~GC_OMARK & 0xFF
+	sturb	w8, [x9, #-GC_O_TYPE]
+	b	3f
+2:	tst	w8, #GC_OKIND
+	b.eq	3f
+	mov	w8, #GC_OT_BITS
+	sturb	w8, [x9, #-GC_O_TYPE]
+	str	x10, [x9]
+	mov	x10, x9
+3:	ldur	x9, [x9, #-GC_O_LINK]
+	b	1b
+9:	str	x10, [x20, #GS_OFREE]
+	str	x11, [x20, #GS_OLIVE]
+	str	x12, [x20, #GS_ONUM]
+	ret
+
+
+// _gcobj: a new object, zeroed -> X0 = its p (...01); 0: no room.
+//   X0  its words (len, 1..65535)
+//   X1  its kind (GC_K_VEC GC_K_RAW GC_K_CLO)
+//
+// ivm-gc.c gc_obj: a free one of the same len first, else a new one
+// below the objects (the region's mmap'd memory: zero already); no
+// room (down to the pages): a collection, once, again. x0-x4 x8-x12
+// lost.
+_gcobj:
+	stp	x29, x30, [sp, #-32]!
+	stp	x0, x1, [sp, #16]
+	mov	x4, #0				// collected: not yet
+
+	// a free one of the same len: off the free list (x3 the one before
+	// it, 0: it's the head)
+	//   C: for (prev = 0, p = gc_ofree; p; prev = p, p = gw(p)) {
+	//   C:   if (GB(p - GC_O_LEN) != len) continue;
+1:	ldp	x0, x1, [sp, #16]
+	mov	x3, #0
+	ldr	x2, [x20, #GS_OFREE]
+2:	cbz	x2, 4f
+	ldurh	w9, [x2, #-GC_O_LEN]
+	cmp	x9, x0
+	b.eq	3f
+	mov	x3, x2
+	ldr	x2, [x2]
+	b	2b
+
+	// unlinked, its kind, its body zeroed
+	//   C: if (prev) gsetw(prev, gw(p)); else gc_ofree = gw(p);
+	//   C: GB(p - GC_O_TYPE) = GC_OT_BITS | kind; memset(p, 0, len words);
+3:	ldr	x9, [x2]
+	cbz	x3, 5f
+	str	x9, [x3]
+	b	6f
+5:	str	x9, [x20, #GS_OFREE]
+6:	orr	w9, w1, #GC_OT_BITS
+	sturb	w9, [x2, #-GC_O_TYPE]
+	mov	x9, x2
+7:	str	xzr, [x9], #8
+	subs	x0, x0, #1
+	b.ne	7b
+	mov	x0, x2
+	b	9f
+
+	// a new one: 13 + 8 len bytes, a base 16 aligned, below the
+	// objects' bottom, above the pages' top
+	//   C: base = (GC_TOP + 3) & ~3;
+	//   C: if (base + GC_OHDR + 2u * len <= GC_PG) {
+4:	lsl	x9, x0, #3
+	add	x9, x9, #GC_OHDR + GC_OALIGN - 1
+	and	x9, x9, #~(GC_OALIGN - 1)
+	ldr	x10, [x20, #GS_OBOT]
+	sub	x10, x10, x9			// its base
+	ldr	x11, [x20, #GS_TOP]
+	cmp	x10, x11
+	b.lo	8f
+	str	x10, [x20, #GS_OBOT]
+
+	// its header: link (the chain's newest), len, check byte, type
+	//   C: gsetw(base, gc_ohead); GB(base + 2) = len;
+	//   C: GB(base + 3) = (p >> 8) ^ GC_MAGIC; GB(base + 4) = GC_OT_BITS | kind;
+	add	x2, x10, #GC_OHDR
+	ldr	x9, [x20, #GS_OHEAD]
+	str	x9, [x10]
+	strh	w0, [x2, #-GC_O_LEN]
+	lsr	x9, x2, #8
+	eor	w9, w9, #GC_MAGIC
+	sturb	w9, [x2, #-GC_O_XOR]
+	orr	w9, w1, #GC_OT_BITS
+	sturb	w9, [x2, #-GC_O_TYPE]
+	str	x2, [x20, #GS_OHEAD]
+
+	// its start bit (_gcmarko: a pointer here is an object)
+	//   C: GC_OSTART(p) |= GC_OBIT(p);
+	sub	x9, x2, x20
+	lsr	x9, x9, #4
+	ldr	x10, [x20, #GS_OEND]
+	lsr	x11, x9, #6
+	add	x10, x10, x11, lsl #3
+	ldr	x11, [x10]
+	mov	x12, #1
+	lsl	x12, x12, x9
+	orr	x11, x11, x12
+	str	x11, [x10]
+	mov	x0, x2
+9:	ldp	x29, x30, [sp], #32
+	ret
+
+	// no room: collect once, look again
+	//   C: if (again) break; gc_collect(0, 0);
+8:	cbnz	x4, 10f
+	mov	x4, #1
+	str	x4, [sp, #-16]!
+	bl	_gccollect
+	ldr	x4, [sp], #16
+	b	1b
+10:	mov	x0, #0
+	b	9b
 
 // =====================================================================
 // Data the 6502 library exports (stubs so symbols resolve)
