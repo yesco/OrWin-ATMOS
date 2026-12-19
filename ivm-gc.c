@@ -114,7 +114,8 @@
 //
 // GC_VERBOSE: each collection prints the counts and its time, the run's
 // end the GC's share (gc_summary). Needs GC_STATS, the host's (clock,
-// double: not cc65). -DGC_QUIET: off
+// double: not cc65). -DGC_QUIET: off. gc_quiet (parse.x -q, ./mclisp
+// but -v): at run time, none printed (out of memory's gc_report still)
 //
 // GC_BUDGET: the cons pages' budget (GC_START, GC_K, below). Off: the
 // pages grow till they meet the objects. The host's (unsigned long
@@ -261,6 +262,7 @@ static clock_t gc_t0;            // gc_init's (the run's start)
 static clock_t gc_tgc;           // the collections' (mark, sweep)
 static clock_t gc_tprint;        // the printing's: not counted
 static clock_t gc_tmax;          // the longest collection
+static uchar gc_quiet;           // 1: no [GC] lines (parse.x -q)
 #endif
 
 static void gc_roots(void);      // ivm.c
@@ -663,7 +665,7 @@ static void gc_times(const char *what) {
 static void gc_summary(void) {
   char what[48];
 
-  if (!gc_ncollect) return;
+  if (!gc_ncollect || gc_quiet) return;
   sprintf(what, "total:   %u collections,", (unsigned)gc_ncollect);
   printf("\n");
   gc_times(what);
@@ -692,8 +694,10 @@ static void gc_collect(word a, word d) {
   #ifdef GC_VERBOSE
     p = clock();
     one = p - t;
-    sprintf(title, "collection %u", (unsigned)(gc_ncollect + 1));
-    gc_stats(title);
+    if (!gc_quiet) {
+      sprintf(title, "collection %u", (unsigned)(gc_ncollect + 1));
+      gc_stats(title);
+    }
     t = clock();
     gc_tprint += t - p;
   #endif
@@ -720,8 +724,10 @@ static void gc_collect(word a, word d) {
     one += p - t;
     gc_tgc += one;
     if (one > gc_tmax) gc_tmax = one;
-    sprintf(title, "time:    %.3f ms,", GC_MS(one));
-    gc_times(title);
+    if (!gc_quiet) {
+      sprintf(title, "time:    %.3f ms,", GC_MS(one));
+      gc_times(title);
+    }
     gc_tprint += clock() - p;
   #endif
 

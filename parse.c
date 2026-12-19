@@ -1461,6 +1461,7 @@ static void call_save(const uchar *a) {
   // not a call, or outside a function
   cur.rsave = 0;
   cur.rdirect = 0;
+  cur.rstart = (word)bin_ptr;                   // call_unstage: from here
   if (v == 0xff || last_func_vec == 0xff) return;
 
   // self: R, unless a tail call (T). Direct (rdir_safe): not nested in
@@ -1486,6 +1487,10 @@ static void call_save(const uchar *a) {
   for (j = 1; j < sp; j++) {
     f = stack[j - 1].func_vec;
     if (!stack[j].arg_i || f == 0xff || f == sf) continue;
+
+    // a self call (R) in a plain call's args: that call's \v moves its
+    // staged args to this frame's temps, R saves them (call_unstage)
+    if (sf == last_func_vec && !stack[j - 1].rsave) continue;
     if (f != v && !reaches(v, f)) {
 
       // a self call's args (T, R) are staged on the proxy: kept if v
@@ -1526,6 +1531,66 @@ static void call_save(const uchar *a) {
     bin[bin_ptr - 2] = 1;                       // nn 1: nothing staged
     cur.rstart = (word)bin_ptr;
   }
+}
+
+// call_unstage - f(x, (self y)): x staged in f's frame, then the self
+// call (R) runs this function again, its own f(...) staged over x.
+// mg(ms(a), ms(b)) in ms: ms(b) returned, mg ran with its inner a
+// (test-fun-straddle-recurse). R saves this frame, not f's.
+//
+// So: a plain call to f, at \v, its args done. The S to f's params
+// before the last self R go to temps of this frame (after it so far),
+// the self R saves cover them (fsz), then they go to f's params:
+//   S ta, L t0 S a0 ..., L ta, then the call (the moved ones: m)
+// as apply_unstage.
+//
+//   f  the function called
+static void call_unstage(uchar f) {
+  slot_t b = (slot_t)(frame_base[f] + 4), e = (slot_t)(b + frame_nparams[f] - 1);
+  slot_t ta = next_slot, fb = frame_base[last_func_vec], d;
+  word pc, len, last = 0;
+  uchar m = 0, i;
+  bcell *a;
+
+  if (b >= e || last_func_vec == 0xff || f == last_func_vec) return;
+
+  // the last self R call in the args
+  for (pc = cur.rstart; pc < (word)bin_ptr; pc += len) {
+    a = bin + pc;
+    if (*a == 'R' && (a[1] & 0x80) && (a[1] & 0x3f) == last_func_vec) last = pc;
+    if (!(len = bin_oplen(a))) len = 1;
+  }
+  if (!last) return;
+
+  // the S to f's params before it: to temps ta + 1 + (param - b)
+  for (pc = cur.rstart; pc < last; pc += len) {
+    a = bin + pc;
+    if (*a == 'S' && a[1] >= b && a[1] < e) {
+      m |= (uchar)(1 << (a[1] - b));
+      a[1] = (slot_t)(ta + 1 + (a[1] - b));
+    }
+    if (!(len = bin_oplen(a))) len = 1;
+  }
+  if (!m) return;
+  next_slot = (slot_t)(ta + 1 + (e - b));
+
+  // the self R saves (R vec nn fsz): this frame to the temps' end
+  d = (slot_t)(next_slot - fb);
+  for (pc = cur.rstart; pc < last; pc += len) {
+    a = bin + pc;
+    if (*a == 'R' && a[1] == last_func_vec && a[3] < d) a[3] = d;
+    if (!(len = bin_oplen(a))) len = 1;
+  }
+
+  // to f's params
+  emit('S'); emit(ta);
+  for (i = 0; i < (uchar)(e - b); i++) {
+    if (!(m & (1 << i))) continue;
+    emit('L'); emit((slot_t)(ta + 1 + i));
+    emit('S'); emit((slot_t)(b + i));
+  }
+  emit('L'); emit(ta);
+  acc_invalidate();
 }
 
 // call_check - the frames whose staged args stay live across this
@@ -1727,6 +1792,7 @@ static uchar *run_production(uchar *p) {
           emit_self_tail(cur.func_vec);
           if (cur.rdirect) bin[bin_ptr - 2] = 1;   // T 1 f: nothing staged
         } else {
+          call_unstage(cur.func_vec);
           emit_call(cur.func_vec);
 #ifdef IVM_PEVAL
           if (p[1] == 'X') fold_return(cur.code_save, cur.slot_save);
@@ -4642,7 +4708,11 @@ int main(int argc, char **argv) {
       #endif
       #ifdef RUN
         case 'c': compile_only = 1; continue;  // just the .ivm, don't run it
-        case 'q': quiet = 1;        continue;  // no --- lines: the output only
+        case 'q': quiet = 1;                   // no --- lines: the output only
+          #ifdef GC_VERBOSE
+            gc_quiet = 1;                      //   no [GC] lines either
+          #endif
+          continue;
       #endif
       default: ;                             // unknown: below
       }

@@ -2006,13 +2006,18 @@ Each of these compiles and runs, and gives another value than SBCL
 ### SAFE: tagged values (`-DSAFE`)
 
 `parse.x -DSAFE l.bnf prog.l` (or a line `;; parse.x -DSAFE` in the
-source, for `./lc` `./mc`): the same grammar, `#if SAFE` parts on. A
-value says what it is, in its low bits:
+source, for `./lc` `./mc` `./mclc`: that line's options are added to
+parse.x's, any of them; the first such line): the same grammar, `#if
+SAFE` parts on. A value says what it is, in its low bits:
+
+`./mclc foo.l`: compiled -DSAFE -O, run on the host VM, the output
+only (no dumps, no `[GC]` lines); diffed with foo.l.out or foo.out,
+none: saved as foo.out.
 
 ```
 bits    what
 ------  ------------------------------------------------
-xxxx0   a number, n << 1: 0..32767 (wraps at 15 bits)
+xxxx0   a number, n << 1: 0..32767 (15 bits); arm: signed, 63 bits
 xxx01   a symbol: car its value, cdr the next symbol
 xxx11   a cons
 0       nil (the number 0 too)
@@ -2067,15 +2072,18 @@ apply, McCarthy's LISP 1.5 page as its header).
 
   (the sieve: 4 s on the host VM, 27 s on sim65)
 - Each closure call conses its bindings. On the host VM the GC takes
-  them back: (fib 18) is 9 collections (each prints its `[GC]` block,
-  `GC_VERBOSE`). `-6502` `-arm`: no GC yet, (fib 15) runs out. A loop
+  them back: (fib 18) is 9 collections (`./mclisp -v`: each prints its
+  `[GC]` block, `GC_VERBOSE`; without -v none). `-6502` `-arm`: no GC yet, (fib 15) runs out. A loop
   of primitives conses nothing.
 - Test: `./mclisp test-repl.in | diff - test-repl.out` (`-6502` too).
 
 **Compiled in:** `./mclisp foo.l bar.l` compiles foo.l and bar.l
 into the REPL (-DSAFE): each `defun` is callable from the prompt, at
-compiled speed; only the user facing level is interpreted. Their
-`main` is `(main)`.
+compiled speed; only the user facing level is interpreted. foo.l's
+`main` is `foo-main` (the script renames it: `(defun main` ->
+`(defun foo-main`), `(foo-main)` runs it; one file: `(main)` too.
+A file can't call `(main)` at its top level (only defun defvar
+defconstant defarray there: an error), the REPL's prompt does.
 
     $ ./mclisp test-fun-recurse.l
     > (fib 15)
@@ -2142,7 +2150,7 @@ still "out of memory", exit 255.
   out of memory.
 
 Each collection prints the heap (`GC_VERBOSE`, on for now;
-`-DGC_QUIET` off), [`test-big-man-or-boy.l`](test-big-man-or-boy.l):
+`-DGC_QUIET` off; at run time `-q`, e.g. `./mclisp` but `-v`, none), [`test-big-man-or-boy.l`](test-big-man-or-boy.l):
 
     [GC] collection 298, not SAFE: conservative, live at most
     [GC] conses:  1080 in 18 pages: 1035 handed out, 45 never

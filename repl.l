@@ -196,7 +196,7 @@
       ; a primitive: its args in x y, the rest folded
       ((progn (setq f (ev (car e) a))
               (setq j (if (numberp f) (- f 30100) 1000))
-              (< j 100))
+              (and (>= f 30100) (< j 100)))
        (setq l (cdr e))
        (when l (setq x (ev (car l) a)) (setq l (cdr l)))
        (when l (setq y (ev (car l) a)) (setq l (cdr l)))

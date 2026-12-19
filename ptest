@@ -6,8 +6,10 @@
 #                        section: a test-NAME.l (Lisp: ./lc), test-NAME.p
 #                        (Pascal: ./tc), .b .panda (./mc), .sql (./sql,
 #                        test-NAME.csv its input) get their own
-#                        .ivm, all compared with the one test-NAME.out; no
-#                        cc65/oscar/clang for them), test-*-asm.asm,
+#                        .ivm, all compared with the one test-NAME.out, or
+#                        its own test-NAME.EXT.out (test-sieve.l.out) when
+#                        they differ; no cc65/oscar/clang for them),
+#                        test-*-asm.asm,
 #                        raxiss's samples
 #   ./ptest sieve.l      only the .l of test-sieve (sieve: .c .l .p .b all)
 #   ./ptest empty        test-empty.c        (test-empty.c, test-empty ok too)
@@ -255,6 +257,7 @@ LANGS = {"c": ("pc", ""), "l": ("lc", "-l"), "p": ("tc", "-p"),
          "sql": ("sql", "-sql")}
 LANG = {}                      # TMP stem -> its language ext (default c)
 MAXTIME = {}                   # TMP stem -> its test-NAME.maxtime (s)
+OUTSRC = {}                    # TMP stem -> the .out it has (test-NAME.EXT.out, .out)
 run_limit = None               # the current test's (test(): MAXTIME)
 LANG_EXT = r"\.(%s)$" % "|".join(LANGS)   # foo.c foo.panda: the ext
 
@@ -538,9 +541,14 @@ def to_tmp(src):
             f.write(text)
     else:
         shutil.copyfile(src, dest)
-    rm(t + ".out")      # the common test-NAME.out, one copy per language
-    if os.path.exists(name + ".out"):
-        shutil.copyfile(name + ".out", t + ".out")
+    # its .out: test-NAME.EXT.out (this language's own), else the common
+    # test-NAME.out, one copy per language
+    rm(t + ".out")
+    for o in (src + ".out", name + ".out"):
+        if os.path.exists(o):
+            shutil.copyfile(o, t + ".out")
+            OUTSRC[t] = os.path.basename(o)
+            break
 
     # its data: test-NAME.gen makes it (here, not in TMP: the query
     # names it, as ./sql runs it)
@@ -1572,8 +1580,7 @@ def results(t, res, have_ivm):
     if os.path.exists(t + ".out"):
         e = open(t + ".out", encoding="latin-1").read()
         ref = norm(ivm_out(e) or e.splitlines())
-        refname = re.sub(r"(%s)?$" % "|".join(v[1] for v in LANGS.values()
-                                              if v[1]), ".out", base(t))
+        refname = OUTSRC.get(t, base(t) + ".out")
     else:  # no .out: what most backends print (ties: the first, ivm);
            # no vote: a NORUN one (printed nothing), a failed one
            # (a crash's output: pc-O0 ivm alike outvoted arm-Or)

@@ -1,0 +1,60 @@
+#!/bin/sh
+# Usage: ./mclc FOO.l [parse.x options]
+#   a Lisp program compiled -DSAFE -O and run on the host VM, its output
+#   only (no dumps, no [GC] lines: mclisp.x -q), not in the REPL
+#
+# FOO.l: its defuns and main, as ./mc (no top level (main): main runs).
+# -DSAFE: tagged values, (print '(1 2)) prints a list. ";; parse.x ..."
+# in FOO.l: its own options too, as ./mc ./lc. -O0: no optimizations.
+#
+# The output: TMP/FOO.got, then
+# - FOO.l.out or FOO.out there: diffed with it (exit 1: they differ)
+# - none: saved as FOO.out (the expected one from then on: look at it!)
+#
+#   ./mclc test-lisp-msort.l        compare with test-lisp-msort.out
+#   ./mclc foo.l -O0                no -O
+#
+# ./mclisp FOO.l instead: FOO.l compiled into the REPL, (main) there.
+
+. ./deps   # mk: its tools (the Makefile)
+
+src="$1"
+case "$src" in
+  *.l) ;;
+  *) echo "Usage: ./mclc FOO.l [parse.x options]"; exit 1;;
+esac
+[ -f "$src" ] || { echo "%mclc: no $src"; exit 1; }
+shift
+name="${src%.l}"
+
+# -O0: none, else -O (as ./mc)
+opt=-O
+for a in "$@"; do
+  shift
+  if [ "$a" = -O0 ]; then opt=; else set -- "$@" "$a"; fi
+done
+flags=`sed -n 's/^;; parse\.x //p' "$src" | head -1`
+
+mk mclisp.x
+mkdir -p TMP
+got="TMP/${name##*/}.got"
+# the compiler's warnings ("FOO.l:12: ...", stdout too): shown on
+# stderr, not kept in the output
+./mclisp.x -q $opt -DSAFE $flags "$@" l.bnf "$src" > "$got.all" 2>&1
+rc=$?
+grep "^$src:[0-9]*:" "$got.all" >&2
+grep -v "^$src:[0-9]*:" "$got.all" > "$got"
+rm -f "$got.all"
+cat "$got"
+[ $rc = 0 ] || { echo "%mclc: exit $rc"; exit $rc; }
+
+for out in "$src.out" "$name.out"; do
+  if [ -f "$out" ]; then
+    diff "$out" "$got" > /dev/null && { echo "%mclc: same as $out"; exit 0; }
+    echo "%mclc: differs from $out:"
+    diff "$out" "$got"
+    exit 1
+  fi
+done
+cp "$got" "$name.out"
+echo "%mclc: saved as $name.out"

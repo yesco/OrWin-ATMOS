@@ -8,7 +8,8 @@
 #
 # FOO.l ...: compiled in (-DSAFE), each defun callable from the REPL:
 # its symbol's value a code (30200 + i), the REPL calls it (callc, up
-# to 4 args). Their main is umain, (main) calls it.
+# to 4 args). FOO.l's main is FOO-main: (FOO-main) calls it, (main) too
+# when it's the only FOO.l (a file can't call main itself).
 #
 #   ./mclisp test-repl.in | diff - test-repl.out     the test
 #   (cat test-byte-sieve-array.l; echo '(main)') | ./mclisp
@@ -16,17 +17,19 @@
 #
 # read.l, FOO.l ..., TMP/mclisp-bind.l (binds callc: made here), repl.l
 # into TMP/mclisp.l (no load yet: cat), compiled -DSAFE (tagged values),
-# -O0: -O lays out every frame before packing them, repl.l is too big
-# for that (TODO.md). A name in FOO.l and read.l / repl.l: an error.
+# -O: the frames packed (-O0 has no room for a FOO.l of 20 defuns:
+# "constants collided with frames"). A name in FOO.l and read.l /
+# repl.l: an error.
 #
 # Where it runs:
 # - (none)  the host VM: mclisp.x, parse.x without VERBOSE, -q (the
-#           program's output only)
+#           program's output only: no [GC] lines either)
 # - -arm    the arm JIT's binary, TMP/mclisp.arm.x (jit-arm.x -Or,
 #           ivm-lib-arm.asm): native, the sieve 0.23 s (the host VM 4.2)
 # - -6502   the 6502 JIT's image on sim65 (ivm-jit.x, ivm-lib.asm)
 # - -atmos  writes TMP/mclisp.tap for the Oric Atmos (not run)
-# - -v      the host VM, its --- RUN / --- END ops= lines too (ptest)
+# - -v      the host VM, its --- RUN / --- END ops= lines too (ptest),
+#           each collection's [GC] block, the run's GC total
 #
 
 . ./deps   # mk: its tools (the Makefile), SIM65
@@ -41,18 +44,23 @@ case "$1" in
 esac
 
 # FOO.l ...: their defuns (top level, "(defun name (params)"), main as
-# umain: binds (each symbol's code) and callc (j: a call of function j)
-srcs=
+# FOO-main: binds (each symbol's code) and callc (j: a call of function
+# j). One FOO.l: main is bound to its FOO-main too
+srcs= n=0
 while [ -n "$1" ] && [ "${1%.l}" != "$1" ]; do
   srcs="$srcs $1"
+  n=$((n + 1))
   shift
 done
 : > TMP/mclisp-user.l
+alias=
 for f in $srcs; do
-  sed 's/^(defun main /(defun umain /' "$f" >> TMP/mclisp-user.l || exit 1
+  m="`basename "$f" .l`-main"
+  grep -q '^(defun main ' "$f" && [ $n = 1 ] && alias=$m
+  sed "s/^(defun main /(defun $m /" "$f" >> TMP/mclisp-user.l || exit 1
   echo >> TMP/mclisp-user.l
 done
-awk '
+awk -v alias="$alias" '
   /^\(defun [^ ()]+ *\(/ {
     name = $2
     p = $0; sub(/^\(defun [^ ()]+ *\(/, "", p); sub(/\).*/, "", p)
@@ -67,8 +75,8 @@ awk '
     print "(defun binds ()"
     print "  (let ((k 30200))"
     for (i = 1; i <= m; i++) {
-      s = names[i] == "umain" ? "main" : names[i]
-      print "    (setf (car (intern \"" s "\")) k) (incf k)"
+      if (names[i] == alias) print "    (setf (car (intern \"main\")) k)"
+      print "    (setf (car (intern \"" names[i] "\")) k) (incf k)"
     }
     print "    0))"
     print "(defun callc (j a b c d)"
@@ -88,14 +96,14 @@ cat read.l TMP/mclisp-user.l TMP/mclisp-bind.l repl.l > TMP/mclisp.l || exit 1
 if [ $target = host ]; then
   mk $x
   if [ -n "$1" ]; then
-    exec ./$x $q -DSAFE l.bnf TMP/mclisp.l < "$1"
+    exec ./$x $q -O -DSAFE l.bnf TMP/mclisp.l < "$1"
   fi
-  exec ./$x $q -DSAFE l.bnf TMP/mclisp.l
+  exec ./$x $q -O -DSAFE l.bnf TMP/mclisp.l
 fi
 
 # the 6502, arm: parse.x -c (the .ivm), the JIT's image
 mk parse.x ivm-jit.x ivm-lib-sim6502.bin ivm-lib-atmos.bin
-./parse.x -c -DSAFE l.bnf TMP/mclisp.l > TMP/mclisp.log 2>&1 ||
+./parse.x -c -O -DSAFE l.bnf TMP/mclisp.l > TMP/mclisp.log 2>&1 ||
   { tail -20 TMP/mclisp.log; exit 1; }
 
 if [ $target = arm ]; then

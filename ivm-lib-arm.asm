@@ -1145,7 +1145,7 @@ _opintern:
 	b	9b
 
 // _opprin1: X0 a tagged value (l.bnf SAFE), printed. X0 kept
-// - a number (bit 0 clear): X0 >> 1
+// - a number (bit 0 clear): X0 >> 1, signed (l.bnf is #signed: -3)
 // - t (1): t
 // - a symbol (xx01): its name at +17 (_opintern)
 // - a list: (a b c), (a . b): a cell kept on the stack, a car by
@@ -1162,8 +1162,8 @@ _opprin1:
 _opprin1v:
 	stp	x29, x30, [sp, #-32]!
 	tbnz	x0, #0, 1f
-	lsr	x0, x0, #1
-	bl	_opputnum
+	asr	x0, x0, #1
+	bl	_opputsnum
 	b	9f
 1:	cmp	x0, #1
 	b.ne	2f

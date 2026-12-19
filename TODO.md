@@ -569,7 +569,8 @@ NEXT ---- Lisp: repl.l (./mclisp), the interpreter (2026-12-09) ---
     - the 6502 JIT: 19K of code (JIT_OUT_MAX was 8192). Atmos: 22K +
       the heap, not run.
     - -O compiles it now (globals and frames one bump, gen_pack sorts
-      them out): ./mclisp could go -O (3699 bytecodes, not 4298)
+      them out): ./mclisp is -O (2026-12-19; -O0 had no room for
+      test-lisp-GOL-sparse-R-pm.l: 237 of 254 at -O)
     Open:
     - GC: the host VM, cc65's ./ivm, the 6502 JIT images (zsim ztap)
       collect; not yet the others, arm (see "The GC: where it is").

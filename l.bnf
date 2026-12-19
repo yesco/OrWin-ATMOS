@@ -81,11 +81,10 @@
 #if SAFE
 #tagged
 #endif
-# parse.x -DIVM_SIGNED (ptest: a test-big-, ./lc): math signed (BLOB_SIGNED:
-# the tagged \ ops; arm: the plain < > } / % too). Else unsigned
-#if IVM_SIGNED
+# math is signed (BLOB_SIGNED: the tagged \ ops; arm: the plain < > } / %
+# too, prin1 too), as sql.bnf: (- 0 3) is -3 on arm (64 bits). The 16
+# bit VMs: < > / % and prin1 unsigned (SAFE: 15 bits, 0..32767)
 #signed
-#endif
 
 # - Top level
 # main: its body for the value (not in tail position), then Q: exit 0

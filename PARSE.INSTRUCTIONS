@@ -337,6 +337,13 @@ TESTS
   tested, why, the expected results; each case
      printf("name:\texpected\n\t\t");  then the actual values, printf("\n")
   gcc on the same file is the reference where possible.
+  A program written to check what really happens (a repro, a small
+  case, a C version of a .l or the reverse): not a scratch file, a
+  test. test-NAME.c / .l with its .out, in the format above, added
+  with the change (Claude: always).
+  test-NAME.out is shared by test-NAME.c .l .p .sql ...; one whose
+  output differs gets its own test-NAME.EXT.out (test-foo.l.out):
+  ptest takes that first.
 
 BUGS AND CHANGES (Claude: always)
   A bug found (even outside the task, even a known limitation):
