@@ -76,7 +76,7 @@ awk -v alias="$alias" '
     n = 0
     k = split(p, w, /[ \t]+/)
     for (i = 1; i <= k; i++) if (w[i] != "" && w[i] !~ /^:/) n++
-    if (n > 4) { print "%mclisp: " name ": " n " args, callc takes 4" > "/dev/stderr"; next }
+    if (n > 4) { print "%mclisp: " name ": " n " args: compiled in, not callable from the REPL (callc passes 4)" > "/dev/stderr"; next }
     names[++m] = name; nargs[m] = n
   }
   END {

@@ -2,6 +2,53 @@
 
 --- 
 
+## HANDOVER (2026-12-19): where it stands, what's next
+
+Done (1f1add1, 915e983): parse.c call_unstage (a self R in a plain
+call's args: test-fun-straddle-recurse.c .l, test-lisp-msort.l); l.bnf
+#signed (arm Lisp signed, 64 bits); ./mclisp -O, -tarm (default on
+arm) -thost -tsim6502 -tatmos, FOO.l's main is FOO-main ((main) too,
+one file); ./mclc (compile -DSAFE -O, run, diff / save the .out);
+ptest test-NAME.EXT.out; test-lisp-GOL-sparse-R-pm.l (main 10
+generations, run 200); test-lisp-funcall-mutual.l (known bug).
+
+Open, seen at the end:
+- ./ptest lisp-GOL-sparse-R-pm.l seems to wait (input?). Its mclisp
+  row (the arm REPL, interpreted) is 0.4 s and gets (main); look at
+  which backend hangs: ./ptest -v -v, TMP/ptest.log. zsim: the 6502
+  stack (merge-lists ~41 deep). A test-NAME.maxtime may be needed
+- "(main) doesn't work" in ./mclisp test-lisp-GOL-sparse-R-pm.l (the
+  user's), (run) does: not reproduced (echo '(main)' | ./mclisp
+  test-lisp-GOL-sparse-R-pm.l: 11 generations). FOO-main: mclisp's
+  sed + the main binding (TMP/mclisp-bind.l)
+- ./mclisp -e '(main)': forms from the command line (no stdin, no
+  prompt): runnable the same on every -t, by scripts and ptest
+- %mclisp: "collect-next: 5 args": compiled in, only not callable
+  from the REPL (callc passes 4)
+
+## NEXT: dynamic calls save the callee's frame
+
+funcall / apply / a function in a variable (e f, y 42) can re-enter a
+running function: its one static frame, nothing saves it (R does, for
+a direct self call only). test-lisp-funcall-mutual.l (mutual recursion
+via #'od: hangs, tail calls too), test-lisp-apply-recurse.l. Fix: the
+dynamic call saves the callee's frame and its return puts it back, as
+R vec nn fsz / R vec|0x80 (the callee known at run time: its fp and
+frame size from the blob's tables). Static calls (by name) stay as
+they are. See "Lisp: APPLY (e f) needs what R does" below.
+
+## NEXT-2: ./mclisp's callc dispatch
+
+repl.l calls a compiled function by its code (30200 + i) through
+callc, a cond (zerop (decf j)) per function: linear. arm, 2M calls:
+the loop 0.10 s, (f1 i) 0.20, (f10 i) 0.27, (f20 i) 0.30 (20
+functions). Instead: the symbol's value the function (#'f, a vector),
+ev calls it (funcall), every one as f1, any arg count (not callc's 4).
+Needs NEXT (a dynamic call) first; #'f makes it fn_taken (no vector
+compaction).
+
+---
+
 ## IVM: oscar folds the call tree, we don't (2026-12-18)
 
 ./ptest fun-many-vectors (200 functions in a call tree, main calls it
