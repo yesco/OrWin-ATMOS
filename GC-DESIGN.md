@@ -2,8 +2,8 @@
 
 The design of the lisp (l.bnf SAFE) heap and its garbage collector, for
 every backend: the 6502 first (the target), arm64, the host VM. The
-code: ivm-gc.c (the host's, the reference), later ivm-lib.asm and
-ivm-jit.c (arm).
+code: ivm-gc.c (the host's, the reference), ivm-lib.asm (the 6502's),
+ivm-lib-arm.asm (arm64's).
 
 Keep it current: a change to the design, once agreed (committed), is
 written here in the same commit. Open questions are marked OPEN, what
@@ -15,22 +15,37 @@ What the code does now. Only facts, checked in the code.
 
 Which GC where:
 
-| backend                          | conses          | closure cells / blocks        |
-| -------------------------------- | --------------- | ----------------------------- |
-| host VM (./pc ./lc), ivm-gc.c    | GC              | GC objects                    |
-| cc65's C VM ./ivm, ivm-gc.c      | GC              | GC objects                    |
-| 6502 JIT images (zsim, Oric)     | GC, ivm-lib.asm | malloc'd, never freed         |
-| ./ivm-asm ./ivm-fix              | no GC (old block cons, ivm.c ivm_cons) | malloc'd   |
-| arm, the host sim (jit zit rows) | no GC           | no GC                         |
+| backend                       | conses                                 | closure cells / blocks | the GC's code, bytes      |
+| ----------------------------- | -------------------------------------- | ---------------------- | ------------------------- |
+| host VM (./pc ./lc), ivm-gc.c | GC                                     | GC objects             | (the same C as ./ivm)     |
+| cc65's C VM ./ivm, ivm-gc.c   | GC                                     | GC objects             | 4,687 + 58 vars (cc65)    |
+| 6502 JIT images (zsim, Oric)  | GC, ivm-lib.asm                        | malloc'd, never freed  | 864 + 74 vars             |
+| ./ivm-asm ./ivm-fix           | no GC (old block cons, ivm.c ivm_cons) | malloc'd               | -                         |
+| arm (arm arm-Or rows)         | GC, ivm-lib-arm.asm                    | malloc'd, never freed  | 1,208 (its state: mmap'd) |
+| the host sim (jit zit rows)   | no GC                                  | no GC                  | -                         |
+
+The GC's code (2026-12-20), measured from the assembled sizes:
+- ivm-gc.c: cc65 -Oirs (ivm.sim's flags), the gc_* mark_* functions,
+  gw gsetw, ivm.c's gc_roots and ivm_cons: conses AND objects
+  (gc_obj 608, gc_sweep 161), the statistics too (gc_stats gc_report:
+  815). Its vars: the statics (gc_ostart's bits: malloc'd, the region)
+- ivm-lib.asm: _opcons .. gcunmark (conses only), ca65 -t sim6502;
+  its vars _ivmlib_gcpages .. _ivmlib_gctop. Not counted: _opclock
+  (the line's ms), _oppagenew, the printing it calls
+- ivm-lib-arm.asm: _opgcinit .. _gcrescan (conses only), clang. Its
+  state: 120 B in the region's first page. An image that conses: +1.1
+  - 1.3 KB (the old arm_cons[]: 96 B)
+- after NEXT (objects on the 6502 and arm) the asm ones grow: ivm-gc.c's
+  objects part is ~1 KB of cc65 code
 
 The 6502 JIT image's memory (the image writer's map, churn):
 
-| range            | sim65         | Oric          |
-| ---------------- | ------------- | ------------- |
-| zero page        | -z mem[] ($B4) | -z mem[] ($9C, below BASIC's) |
-| $0100-$01FF      | the 6502 stack: JSR returns, R's saves (pha), the mark's recursion (to S $40) | the same |
-| the image        | $0200-$0DA5   | $0500-$1039   |
-| the heap         | $0E00-$F000 (57.8 KB) | $1100-$9800 (34.5 KB) |
+| range       | sim65                                                                         | Oric                          |
+| ----------- | ----------------------------------------------------------------------------- | ----------------------------- |
+| zero page   | -z mem[] ($B4)                                                                | -z mem[] ($9C, below BASIC's) |
+| $0100-$01FF | the 6502 stack: JSR returns, R's saves (pha), the mark's recursion (to S $40) | the same                      |
+| the image   | $0200-$0DA5                                                                   | $0500-$1039                   |
+| the heap    | $0E00-$F000 (57.8 KB)                                                         | $1100-$9800 (34.5 KB)         |
 
 In the heap, two bumpers toward each other, no free:
 - pages up from the bottom, 256 B (_oppagenew _oppagealloc): the cons
@@ -58,23 +73,108 @@ cons. (gc x): x 2. Pauses on zsim churn ~0.2 - 0.4 s.
 Parked, not used: a roots' table for many VMs (ivm-gc-table-not-used.asm:
 +100 B an image; instead a gc routine for the process structure).
 
-## PROPOSAL: closures on the 6502 (NOT AGREED, 2026-12-19)
+## GC_STRESS: testing the GC
 
-1. The closure cell a cons, as the C VM's: (vector . block) by
-   _opcons. No 4 B malloc a closure; the GC takes it
-2. The blocks: allocated in size classes (8 / 16 / 32 B), so freed
-   ones are reused. One idea: a class's own 256 B pages, like the cons
-   pages (32 x 8, 16 x 16, 8 x 32): an object at a fixed offset, its
-   page and class say where objects start (no start bitmap), its
-   marks in the page header. Bigger: malloc as now. To be written up
-   with its costs (bytes, cycles) before anything is built
-3. The call records' stack: its bound checked (out of memory, not a
-   silent overrun)
-4. Before 2: measure what closures make (count, sizes) on the tests
-   there are
+GC_STRESS=N is a test build of the lib: a collection every Nth cons,
+memory short or not. N 1: a full collection before every cons.
+
+How:
+- only in a build made so, the normal lib has none of it (`.ifdef
+  GC_STRESS`):
+  - 6502: `MKLIB_DEFINES="GC_STRESS=1" ./mklib` (ca65 -D)
+  - arm: `MKLIB_DEFINES="GC_STRESS=1" ./mklib arm` (clang
+    `-Wa,--defsym,GC_STRESS=1`)
+- _opcons counts its conses (6502: gcstress, arm: GS_STRESS); at N
+  the count goes back to 0 and it calls the collection
+  (gccollect, _gccollect)
+- the collection clears all the mark bits, marks from the roots, puts
+  cons's cursor at the first page: a cell the mark didn't reach is
+  free from then on
+
+Why it finds bugs:
+- normally a collection comes only when the pages are used up: a test
+  with a small heap may never collect, or collect at a lucky moment
+- a root the GC misses (a register not pushed, a stack word not
+  scanned, a malloc'd block skipped) leaves a live list unmarked; the
+  next cons hands out its cell again and overwrites its car and cdr
+- with a collection every cons that happens at once: wrong output,
+  not a rare crash later
+- the 6502's: it found the big endian words on the stack (R's saves,
+  pha lo / pha hi) the roots' scan didn't see (2026-12-18)
+
+What it proves: every value alive at a cons, wherever it is (a
+register, the stack, mem[], a malloc'd block), survived a
+collection there. Not tested: the budget, out of memory (the forced
+collections keep the pages few).
+
+Its cost: a full mark a cons. A test build only.
+
+Results:
+- 6502 (2026-12-18): 34 of the 49 lisp tests' zsim images right at
+  N 1, the rest wrong or too slow with the normal lib too; churn right
+  at N 16 (10,386 collections)
+- arm (2026-12-19): all 36 lisp tests' arm and arm-Or images give the
+  same output as without it (churn: 166,182 collections, gc1: 20,010)
+
+## NEXT: ivm-gc.c's objects (gc_obj) on the 6502 and arm
+
+ivm-gc.c is the reference: the 6502's and arm's GC follow it, only the
+constants differ. Its objects are the part not ported yet: both libs
+collect conses only, closures' blocks and cells are malloc'd and never
+freed. Port gc_obj as it is, on both:
+
+- an object: a header before its body p (ivm-gc.c today: link p-5,
+  len p-3, check p-2, type p-1; the layout in "Heap objects" is
+  planned for ivm-gc.c first, then here), kinds free / vector / raw /
+  closure (GC_K_CLO)
+- all objects chained (gc_ohead), their starts in a bitmap
+  (gc_ostart, a bit per 4 bytes): a pointer into a body marks nothing
+- allocation (gc_obj): a free one of the same len off the free list,
+  else a new one on top; no room: a collection, once
+- marking (mark_word): an object's words by mark_child; gc_rescan
+  walks the marked objects too
+- after the mark the objects are swept (gc_sweep): the unmarked onto
+  the free list. The conses stay unswept (the cursor on the bits)
+- a closure is a cons, (vector . block) (ivm.c clo_make): the cell by
+  _opcons, the block a GC_K_CLO object (clo_block). Today the 6502's
+  and arm's closure is a malloc'd (vector, block) pair ending in %01,
+  the host's a cons ending in %11: (consp f) differs. After it: the
+  same on all three
+- what stays malloc'd, roots: interned symbols (x 38), R's records
+  (the host's recurse_stack; the 6502's closure call records, one
+  2048 B block, its bound to check: out of memory, not an overrun)
+
+Where the objects go:
+- ivm-gc.c: objects bump up from the heap's bottom, pages down from
+  its top: "an object" and "a cons page" by range
+- the 6502: pages bump up (pagealloc), malloc down from the top. The
+  objects from malloc's end (down), the start bitmap's range theirs
+- arm: the region (mmap) holds the pages; the objects a second part
+  of it, or malloc's chunks with the bitmap over them
+
+A different design (the old proposal's size classes: 256 B pages of
+8 / 16 / 32 B objects, no start bitmap) goes into ivm-gc.c first,
+tested on the host, then here. Not before.
+
+Measure first: what closures make (count, sizes) on the tests there
+are; after: bytes (an image that conses), cycles a collection.
+test-big-man-or-boy.l then gets a zsim row (a 6502-sized one).
+
+## NEXT-2: minor collections, sticky mark bits
+
+Jonas's "incremental" one: keep the mark bits over a collection, a
+minor collection marks only what's new. Strictly it's generational
+(Demers et al. 1990), not incremental (an incremental GC splits one
+collection into small steps between the program's). The design, its
+write barrier and costs: "Generational? Sticky mark bits" below, and
+its notes. After NEXT: the objects' marks and sweep change with it.
 
 <!-- toc -->
 
+- [CURRENT SITUATION (2026-12-19)](#current-situation-2026-12-19)
+- [GC_STRESS: testing the GC](#gc_stress-testing-the-gc)
+- [NEXT: ivm-gc.c's objects (gc_obj) on the 6502 and arm](#next-ivm-gccs-objects-gc_obj-on-the-6502-and-arm)
+- [NEXT-2: minor collections, sticky mark bits](#next-2-minor-collections-sticky-mark-bits)
 - [Principles](#principles)
 - [Values](#values)
 - [Conses](#conses)
@@ -90,7 +190,11 @@ Parked, not used: a roots' table for many VMs (ivm-gc-table-not-used.asm:
   - [arm64, measured](#arm64-measured)
   - [arm64: 32-bit values? (OPEN)](#arm64-32-bit-values-open)
 - [The collector](#the-collector)
-- [The 6502 JIT's GC (PROPOSED, 2026-12-16)](#the-6502-jits-gc-proposed-2026-12-16)
+- [The 6502 JIT's GC (step 1, 2026-12-16)](#the-6502-jits-gc-step-1-2026-12-16)
+- [No sweep: cons from the mark bits (2026-12-18)](#no-sweep-cons-from-the-mark-bits-2026-12-18)
+  - [Generational? Sticky mark bits (OPEN, after the above)](#generational-sticky-mark-bits-open-after-the-above)
+- [arm64's GC (2026-12-19)](#arm64s-gc-2026-12-19)
+- [B: one GC for the JIT's images and the asm VMs (PLAN, 2026-12-18)](#b-one-gc-for-the-jits-images-and-the-asm-vms-plan-2026-12-18)
 - [The cc65 VMs' GC (PLAN, from TODO.md 2026-12-10)](#the-cc65-vms-gc-plan-from-todomd-2026-12-10)
 - [Closures: their allocations, sbcl's way (from TODO.md 2026-12-10)](#closures-their-allocations-sbcls-way-from-todomd-2026-12-10)
 - [Out of memory](#out-of-memory)
@@ -152,8 +256,8 @@ takes any byte offset -256..255; `ldr [p, #imm]` only multiples of 8,
 0 and up. A car / cdr site knows the tag (SAFE tests it first), so the
 offset is a constant: no instruction more.
 
-OPEN: move arm's conses to aligned cells (ivm-jit.c arm_cons,
-ivm-lib-arm.asm's lisp lib). Not a GC change, an arm speed one.
+OPEN: move arm's conses to aligned cells (ivm-lib-arm.asm _opcons,
+its page layout, its lisp lib). Not a GC change, an arm speed one.
 
 ## Symbols
 
@@ -577,6 +681,120 @@ Notes (2026-12-18, the discussion):
 - the line: a major collection prints [GC27ms4711@42], a minor one
   [gc27ms4711@42]
 
+## arm64's GC (2026-12-19)
+
+ivm-lib-arm.asm: ivm-gc.c's design in arm64 asm, as the 6502's
+(ivm-lib.asm): the same routines (gc_take, mark_word, gc_rescan,
+gc_unmark, gc_roots), its C lines in the comments, no sweep (cons walks
+the mark bits). Only the constants differ. Conses only (step 1):
+malloc's blocks (closures, symbols) are roots, never freed.
+
+Was: arm_cons[] (ivm-jit.c, 24 words emitted into every image that
+conses): 2048 B brk'd blocks, 126 cells each, no GC.
+
+The JIT calls the lib now:
+- `c`: bl _opcons (x1 car, x0 cdr -> x0 the cell)
+- `(gc x)` (x 2): bl _opgc, x0 the live cells (no cons: 0, no call)
+- _start: x0 = the RW segment's bytes, bl _opgcinit (only when it
+  conses), before the registers' start values
+- x20: the GC's state (was cons's next cell). W's ACC save went from
+  x20 to the stack
+
+The page (DECIDED 2026-12-19): 4096 bytes, 252 cells of 16 B at +$33 +
+16k (16j + 3: car `[p]`, cdr `[p, #8]`, the JIT's inline car / cdr
+unchanged):
+
+|  offset | what                                                  |
+| ------: | ----------------------------------------------------- |
+|      +0 | the next page (0: none)                               |
+| +16-+47 | mark bits, 4 words: cell k in word k / 64, bit k % 64 |
+|     +51 | cell 0                                                |
+
+- cells 252 - 255 (none: the last would cross the page) always marked
+  (GC_PHANTOM, as the 6502's): cons's cursor needs no end test
+- cons finds a 0 bit a word at a time (bics from the cursor, rbit /
+  clz); unmark is 2 stp a page
+- a pointer must be a cell's start: %11 is also at +4 +8 +12 of a
+  16 B cell (the 6502's 4 B cell has it only at +0)
+
+The pages (DECIDED 2026-12-19): one mmap'd region, 256 MB of address
+space (NORESERVE: a page costs when used), at a hint of 3 GB (below 4
+GB: 32-bit values some day). Its first page the state (x20), the cons
+pages bump up after it. "A cons page" is the range, as the host's.
+malloc's brk chunks are apart. The hint was 1 GB first: arm64
+randomizes brk's start by 0 - 1 GB above the data (0x10000000), so 1
+run in 4 the region sat in brk's way and malloc failed (closures:
+test-lisp-lambda.l closure.l safe-eval.l crashed now and then).
+
+The roots, every byte offset (an atom's car is at xxx01):
+- the registers: _gccollect pushes them (x0-x7, x13-x17, x21-x29:
+  the JIT's slots, the lib's arguments, the cons in flight)
+- the stack: sp .. its top (_opgcinit's sp, before main): R's saves,
+  closure records
+- the RW segment: mem[], the data (the atoms), bss, the owners
+  (aj_rwsz, ivm-image.c)
+- malloc's: its first chunk (brk's start at _opgcinit, rounded up to
+  1 MB) .. x18 (its next byte). Not brk's start .. brk now: ~2 MB of
+  zeros (the alignment, the chunk's unused end) at ~1 ns a byte, 3 ms
+  a collection (test-lisp-safe-eval.l 0.7 -> 5 ms a run, then back)
+
+The budget (DECIDED 2026-12-19): the host's (GC_BUDGET: GC_START 1
+page, x GC_GROW 2 while the program made fewer than GC_K 4 conses for
+each word the mark looked at). arm's memory has no natural end. All
+live after a collection: one page over the budget; the region full:
+out of memory, exit 255.
+
+The mark's recursion: GC_DEPTH 1000 levels (16 B each), deeper: the
+rescan, as ivm-gc.c.
+
+The line: "[GC0ms252@1]" each collection, as the 6502's (ptest cuts
+it out).
+
+GC_STRESS (above, "GC_STRESS: testing the GC"): at N 1 all 36 lisp
+tests right as without it. Three differ from their .out as before
+(apply-recurse char safe: 64-bit numbers on arm).
+
+STATUS (2026-12-19), measured against HEAD (41a19ea, built in a
+worktree):
+
+- ptest-host: 206 tests, no break, nothing slower, none lost. 25
+  arm-Or images bigger: the lisp ones that cons, +1,080 .. +1,320 B
+  (the GC; arm_cons[] was 96 B). The 6502 and VM rows: no change
+- arm, arm-Or right on gc1, gc-churn, cons-many (HEAD: right too, it
+  never collected, brk grew)
+- GC_STRESS=1 ("GC_STRESS: testing the GC"): all 36 lisp tests as
+  without it, arm and arm-Or
+- the budget settles: gc-churn 64 pages (256 KB), gc1 8; collections
+  0 ms
+
+A run's wall time (exec ~5 ms of it), the mean of 20, noisy; bytes the
+image's:
+
+| test                        | row    | HEAD us | new us | change | HEAD B | new B |
+| --------------------------- | ------ | ------: | -----: | -----: | -----: | ----: |
+| test-gc1.l                  | arm    |    5567 |   5627 |    +1% |   1057 |  2233 |
+| test-gc1.l                  | arm-Or |   10869 |   5329 |   -50% |   1009 |  2185 |
+| test-lisp-gc-churn.l        | arm    |   10457 |   9708 |    -7% |   2681 |  3857 |
+| test-lisp-gc-churn.l        | arm-Or |    9527 |   9130 |    -4% |   2625 |  3809 |
+| test-lisp-cons-many.l       | arm    |    5270 |   5292 |    +0% |   1361 |  2537 |
+| test-lisp-cons-many.l       | arm-Or |    4917 |   4927 |    +0% |   1305 |  2473 |
+| test-lisp-safe-eval.l       | arm    |    5918 |   5209 |   -11% |   9958 | 11046 |
+| test-lisp-safe-eval.l       | arm-Or |    5073 |   4903 |    -3% |   9406 | 10494 |
+| test-lisp-closure.l         | arm    |    5157 |   4879 |    -5% |   5537 |  6713 |
+| test-lisp-closure.l         | arm-Or |    5500 |   4968 |    -9% |   5537 |  6713 |
+| test-lisp-cxr.l             | arm    |    5530 |   5505 |    +0% |   3177 |  4353 |
+| test-lisp-cxr.l             | arm-Or |    6042 |   5521 |    -8% |   2985 |  4161 |
+| test-lisp-GOL-sparse-R-pm.l | arm    |   24708 |  24468 |    +0% |   4441 |  5529 |
+| test-lisp-GOL-sparse-R-pm.l | arm-Or |   23865 |  23376 |    -2% |   4177 |  5265 |
+
+(gc1 arm-Or -50%: noise, HEAD's runs were slow.)
+
+Found on the way:
+- the region's hint at 1 GB: in brk's way 1 run in 4 (above, "The
+  pages"); at 3 GB 0 of 40 runs fail (lambda, closure, safe-eval)
+- a closure whose malloc fails (0) is called anyway: a jump through
+  vector 0 (TODO.md; not this change's)
+
 ## B: one GC for the JIT's images and the asm VMs (PLAN, 2026-12-18)
 
 The asm VMs (./ivm-asm: meant to run many VMs at once, cooperatively;
@@ -736,7 +954,7 @@ the GC collected there (2026-12-16):
 | ivm.c ivm_cons (asm, fix VMs: cc65) | `[IVM] out of conses`, exit(255) (no GC there)    |
 | ivm-lib.asm _opcons (sim65)         | exit 255                                          |
 | ivm-lib.asm _opcons (Atmos)         | the dummy cell $0103 (no clean exit to BASIC yet) |
-| ivm-jit.c arm_cons                  | exit(255) when brk fails                          |
+| ivm-lib-arm.asm _opcons             | exit 255 (its region full, or mmap failed)        |
 
 A test of it: test-gc1.l (20,000 conses, a 32K heap): the right
 answer only with the GC; without it every VM stops (FAILED in
@@ -805,7 +1023,6 @@ The encodings: a load / store's size is bits 31..30 (`11` 8 bytes,
 | ivm-jit.c, arm part     | ~1,670      | 14 of 91 encodings: a 64-bit load / store                                                   | the bit                                                                            |
 |                         |             | 10 of 41 byte-string templates: a 64-bit load / store                                       | the bit, in the last byte                                                          |
 |                         |             | ~11 byte offsets computed (`s*8`, `top*8`, `AR_MAXP7`, sp)                                  | the constant                                                                       |
-|                         |             | arm_cons (24 words: `#8`, `#16`)                                                            | an `#ifdef` chunk                                                                  |
 | ivm-image.c, arm writer | ~160        | ~12: mem[] slots of 8, word arrays widened to 8, symbols +8 +16 +17, closure owners 256 x 8 | the constant                                                                       |
 | ivm-lib-arm.asm         | 1,028       | 132 x loads / stores / pairs, ~60 `#8` `#16` `#17`, _opmalloc's x 4                         | `.equ W` / `WSH`, macros (the register's name changes: `x1` / `w1`): the most work |
 

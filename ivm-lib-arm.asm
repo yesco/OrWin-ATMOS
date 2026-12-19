@@ -64,6 +64,7 @@
 	.global _opmalloc, _opfree, _opmemset, _opmemset_adr
 	.global _opmove, _opstrlen, _opstrcmp, _opstrncmp, _opmemcmp
 	.global _oplength, _opmember, _opassoc, _opequal
+	.global _opgcinit, _opcons, _opgc
 	.global _opintern, _opprin1, _opreadline
 	.global _opclomake, _opcloin, _oprcin, _opcloout
 	.global _opstrchr, _opmemchr, _opstrcpy, _opstrncpy, _opwrite
@@ -1389,6 +1390,657 @@ _opcloout:
 6:	ldp	x15, x16, [sp, #16]
 	ldr	x17, [sp, #32]
 	ldp	x13, x14, [sp], #48
+	ret
+
+// =====================================================================
+// Cons pages and their GC: ivm-gc.c's, in arm64 asm.
+//
+// ivm-gc.c (the host VM's) is the reference, ivm-lib.asm the 6502's:
+// the same routines, its names in the comments (gc_take, mark_word,
+// gc_rescan, gc_unmark, gc_roots), its C lines above each part. Only
+// the constants differ (the profile). GC-DESIGN.md: the design.
+//
+// A page: 4096 bytes, 4096 aligned. 252 cells of 16 bytes (car, cdr:
+// 8 each) at +$33 + 16k, k = 0..251: a cell's address ends in %11, car
+// [p], cdr [p, #8] (the JIT's inline car / cdr, unchanged)
+//   +0         the next page (0: none)
+//   +8         spare
+//   +16..+47   mark bits, 4 words: cell k in word k / 64, bit k % 64
+//   +48..+50   spare
+// A free cell: its mark bit 0. No free list, no sweep: cons walks the
+// bits (GC-DESIGN.md "No sweep").
+//
+// The pages: one mmap'd region (GC_REGION, reserved, not committed),
+// its first page the GC's state (x20 points at it), the cons pages
+// after it, bumping up. "A cons page" is its range alone: [the first
+// page, the top), as the host's (pages and other blocks never mix).
+// malloc's brk chunks are elsewhere.
+//
+// x20: the state, for the whole program. The JIT's _start calls
+// _opgcinit when the program conses; nothing else touches x20.
+//
+// Conservative, not moving: any word that hits a cell of a cons page
+// keeps it. Step 1, as the 6502's: conses only. malloc's blocks
+// (closures, symbols, csv's) are roots, never freed.
+//
+// The roots (ivm-gc.c gc_roots, the 6502's gcroots), every byte offset:
+// - the registers: pushed by _gccollect, then a part of the stack
+// - the stack: sp .. its top at _start (R's saves, closure records)
+// - the RW segment: mem[], the data (the atoms), bss, the owners
+// - malloc's: its first chunk .. x18 (closures' blocks, symbols)
+//
+// The budget (ivm-gc.c GC_BUDGET, the host's; the 6502 has none): arm's
+// memory has no natural end. GC_START pages; used up, a collection,
+// then it grows GC_GROW times when the program made fewer than GC_K
+// conses for each word the mark looked at.
+//
+// A collection prints "[GC27ms4711@42]": its ms, the live cells, the
+// pages (252 cells each), as the 6502's (ptest cuts it out).
+//
+// GC_STRESS=N (MKLIB_DEFINES="GC_STRESS=N" ./mklib arm): a collection
+// every Nth cons. A root the GC misses shows as wrong output, fast.
+// =====================================================================
+
+	.equ	GC_PAGE, 4096			// bytes a page
+	.equ	GC_NCELL, 252			// cells a page
+	.equ	GC_CELL0, 0x33			// cell 0: past the header, ends in %11
+	.equ	GC_CELLSH, 4			// a cell's 16 bytes: k << 4
+	.equ	GC_NEXT, 0			// the page header: the next page
+	.equ	GC_BITS, 16			//   its mark words
+	.equ	GC_NWORD, 4			//   how many
+	.equ	GC_LASTW, GC_BITS + 8 * (GC_NWORD - 1)
+	.equ	GC_PHANTOM, 0xF000000000000000	// the last word's cells 252 - 255
+						//   (none): always marked, cons's
+						//   cursor needs no end test
+	.equ	GC_REAL, 0x0FFFFFFFFFFFFFFF	// the last word's real cells
+	.equ	GC_REGION, 0x10000000		// 256 MB of address space: the
+						//   state, 65535 pages
+	.equ	GC_MAXPAGE, GC_REGION / GC_PAGE - 1
+	// mmap's hint: below 4 GB (32-bit values some day, GC-DESIGN.md),
+	// far above brk. brk starts at ARM_DATA's end plus a random 0 - 1 GB
+	// (arm64's brk randomization): at 1 GB (0x40000000) the region
+	// was in brk's way 1 run in 4, malloc failed (a closure 0, a jump
+	// to nowhere). At 3 GB: brk has ~2 GB to grow
+	.equ	GC_HINT, 0xC0000000
+	.equ	GC_START, 1			// the budget: pages to start with
+	.equ	GC_K, 4				//   conses a word of the mark's work
+	.equ	GC_GROW, 2			//   it grows so many times
+	.equ	GC_DEPTH, 1000			// the mark's recursion (16 B a
+						//   level), deeper: gc_rescan
+
+	// the state, at x20 (the region's first page)
+	.equ	GS_CUR, 0			// the page cons takes from (0: past
+						//   the last)
+	.equ	GS_K, 8				//   its cursor: the next cell k
+	.equ	GS_FIRST, 16			// the first page (0: none)
+	.equ	GS_LAST, 24			// the last page
+	.equ	GS_TOP, 32			// the next new page's address
+	.equ	GS_END, 40			// the region's end
+	.equ	GS_NPAGE, 48			// pages made
+	.equ	GS_BUDGET, 56			// pages it may make (0: any)
+	.equ	GS_NALLOC, 64			// conses since the last collection
+	.equ	GS_NWORK, 72			// words the last mark looked at
+	.equ	GS_LIVE, 80			// cells the last mark marked
+	.equ	GS_SP, 88			// the stack's top (_start's sp)
+	.equ	GS_RW, 96			// the RW segment's bytes (from x19)
+	.equ	GS_BRK, 104			// brk at the start: malloc's above
+	.equ	GS_STRESS, 112			// GC_STRESS: conses since the last
+
+	// Linux
+	.equ	SYS_MMAP, 222
+	.equ	SYS_BRK, 214
+	.equ	SYS_EXIT, 93
+	.equ	MMAP_RW, 3			// PROT_READ | PROT_WRITE
+	.equ	MMAP_ANON, 0x4022		// MAP_PRIVATE | MAP_ANONYMOUS |
+						//   MAP_NORESERVE
+
+
+// _opgcinit: an empty heap, x20 its state. The JIT's _start calls it
+// first (a program that conses), before it loads the registers: so x5
+// (mmap's offset) is free here.
+//   X0  the RW segment's bytes (mem[], data, bss, owners: from x19)
+//
+// No region (mmap failed): exit 255, as out of memory.
+//
+// ivm-gc.c gc_init. Its sp: the stack's top for the roots (main and
+// all below it).
+_opgcinit:
+	mov	x9, sp
+	mov	x10, x0
+
+	// the region: zeroed, reserved (NORESERVE: a page costs when used)
+	//   C: gc_first = gc_last = gc_cur = 0; gc_ck = 0; (all 0: mmap's)
+	mov	x0, #GC_HINT
+	mov	x1, #GC_REGION
+	mov	x2, #MMAP_RW
+	mov	x3, #MMAP_ANON
+	mov	x4, #-1
+	mov	x5, #0
+	mov	x8, #SYS_MMAP
+	svc	#0
+	cmn	x0, #4095			// -errno: -4095 .. -1
+	b.hs	_gcoom
+	mov	x20, x0
+
+	// the roots' ranges: the stack's top, the RW segment, brk's start
+	str	x9, [x20, #GS_SP]
+	str	x10, [x20, #GS_RW]
+	mov	x0, #0
+	mov	x8, #SYS_BRK
+	svc	#0
+	str	x0, [x20, #GS_BRK]
+
+	// the pages from the second one, the budget
+	//   C: gc_budget = GC_START;
+	add	x9, x20, #GC_PAGE
+	str	x9, [x20, #GS_TOP]
+	mov	x9, #GC_REGION
+	add	x9, x20, x9
+	str	x9, [x20, #GS_END]
+	mov	x9, #GC_START
+	str	x9, [x20, #GS_BUDGET]
+	ret
+
+
+// _opcons: a new cell (car . cdr) -> X0 = its address, ends in %11.
+//   X1  car
+//   X0  cdr
+//
+// Returns:
+//   X0  the cell: car at +0, cdr at +8
+//   no memory: exit 255
+//
+// ivm-gc.c gc_cons: a cell from gc_take (_gctake); none: a collection,
+// the budget grown, gc_take again; still none: one page over the
+// budget; none: out of memory. x0-x4 x8-x12 only (-Or's slots: the
+// others).
+_opcons:
+	// GC_STRESS: a collection every Nth cons, the cursor at the first
+	// page again. A root the GC misses: its live cells handed out at
+	// once, wrong output (GC-DESIGN.md "GC_STRESS: testing the GC")
+.ifdef GC_STRESS
+	ldr	x9, [x20, #GS_STRESS]
+	add	x9, x9, #1
+	cmp	x9, #GC_STRESS
+	csel	x9, xzr, x9, hs
+	str	x9, [x20, #GS_STRESS]
+	b.lo	1f
+	stp	x29, x30, [sp, #-32]!
+	stp	x1, x0, [sp, #16]		// in flight: roots on the stack
+	bl	_gccollect
+	ldp	x1, x0, [sp, #16]
+	ldp	x29, x30, [sp], #32
+1:
+.endif
+
+	// a free cell (a leaf: its return in x2)
+	//   C: word cell = gc_take();
+	mov	x2, x30
+	bl	_gctake
+	mov	x30, x2
+	cbz	x12, _consmore
+
+	// the cell: car, cdr
+	//   C: gc_nalloc++; gsetw(cell, a); gsetw(cell + 2, d);
+_consput:
+	stp	x1, x0, [x12]
+	mov	x0, x12
+	ldr	x9, [x20, #GS_NALLOC]
+	add	x9, x9, #1
+	str	x9, [x20, #GS_NALLOC]
+	ret
+
+	// none: a collection (car, cdr on the stack: roots)
+	//   C: if (!cell) { gc_collect(a, d);
+_consmore:
+	stp	x29, x30, [sp, #-32]!
+	stp	x1, x0, [sp, #16]
+	bl	_gccollect
+
+	// the budget grows when the program made too few conses for what
+	// the collection cost (not past the region's pages)
+	//   C: if (gc_budget && gc_nalloc < GC_K * gc_nwork &&
+	//   C:     gc_budget <= GC_MAXPAGE / GC_GROW) gc_budget *= GC_GROW;
+	//   C: gc_nalloc = 0;
+	ldr	x9, [x20, #GS_BUDGET]
+	cbz	x9, 2f
+	ldr	x10, [x20, #GS_NALLOC]
+	ldr	x11, [x20, #GS_NWORK]
+	mov	x12, #GC_K
+	mul	x11, x11, x12
+	cmp	x10, x11
+	b.hs	2f
+	mov	x12, #GC_MAXPAGE / GC_GROW
+	cmp	x9, x12
+	b.hi	2f
+	mov	x12, #GC_GROW
+	mul	x9, x9, x12
+	str	x9, [x20, #GS_BUDGET]
+2:	str	xzr, [x20, #GS_NALLOC]
+
+	//   C: cell = gc_take();
+	bl	_gctake
+	cbnz	x12, 3f
+
+	// still none, all live: one page over the budget (budget 0: any),
+	// the budget then what there is. None: out of memory
+	//   C: if (!cell && gc_budget) { gc_budget = 0; cell = gc_take();
+	//   C:   gc_budget = gc_npage; }
+	ldr	x9, [x20, #GS_BUDGET]
+	cbz	x9, _gcoom
+	str	xzr, [x20, #GS_BUDGET]
+	bl	_gctake
+	ldr	x9, [x20, #GS_NPAGE]
+	str	x9, [x20, #GS_BUDGET]
+	cbz	x12, _gcoom
+
+3:	ldp	x1, x0, [sp, #16]
+	ldp	x29, x30, [sp], #32
+	b	_consput
+
+	// out of memory: exit 255 (GC-DESIGN.md "Out of memory")
+_gcoom:
+	mov	x0, #255
+	mov	x8, #SYS_EXIT
+	svc	#0
+
+
+// _gctake: a free cell -> X12 its address; 0: none (the pages used
+// up, the budget's or the region's). A leaf: x9-x12 only.
+//
+// ivm-gc.c gc_take, gc_new_page: the cursor (GS_CUR, GS_K) walks the
+// mark bits, a 0 bit a free cell (dead at the last collection, or
+// never handed out). Not marked when handed out: the cursor only goes
+// forward till the next collection.
+//
+// A mark word at a time: its 0 bits from the cursor on (bics), the
+// first one by rbit / clz. The phantom cells (252 - 255) are always
+// marked: the page's end is the word past the last.
+_gctake:
+	ldr	x9, [x20, #GS_CUR]
+	ldr	x10, [x20, #GS_K]
+	cbz	x9, 5f
+
+	// its cells from the cursor on: word k / 64, its free bits from k
+	//   C: for (k = gc_ck; k < GC_NCELL; k++) { m = GC_MARKS(pg, k);
+	//   C:   if (m == 0xFF) { k |= 7; continue; }
+1:	lsr	x11, x10, #6
+	cmp	x11, #GC_NWORD
+	b.hs	4f
+	add	x11, x9, x11, lsl #3
+	ldr	x11, [x11, #GC_BITS]
+	mov	x12, #-1
+	lsl	x12, x12, x10			// (lslv: k % 64)
+	bics	x12, x12, x11
+	b.eq	3f
+
+	// a 0 bit: this one, the cursor past it
+	//   C: if (!(m & GC_KBIT(k))) { gc_ck = k + 1; return GC_CELL(pg, k); }
+	rbit	x12, x12
+	clz	x12, x12
+	and	x10, x10, #~63
+	orr	x10, x10, x12
+	add	x11, x10, #1
+	str	x11, [x20, #GS_K]
+	add	x12, x9, x10, lsl #GC_CELLSH
+	add	x12, x12, #GC_CELL0
+	ret
+
+	// none in this word: the next word's first
+3:	orr	x10, x10, #63
+	add	x10, x10, #1
+	b	1b
+
+	// used up: the next page (0: past the last)
+	//   C: gc_cur = GB(pg + GC_H_NEXT) << 8; gc_ck = 0;
+4:	ldr	x9, [x9, #GC_NEXT]
+	mov	x10, #0
+	str	x9, [x20, #GS_CUR]
+	cbnz	x9, 1b
+
+	// past the last: a new page, if the budget (0: none) and the
+	// region have room
+	//   C: if (gc_budget && gc_npage >= gc_budget) return 0;
+	//   C: if (GC_PG - GC_PAGE < GC_TOP) return 0;
+5:	ldr	x11, [x20, #GS_BUDGET]
+	ldr	x12, [x20, #GS_NPAGE]
+	cbz	x11, 6f
+	cmp	x12, x11
+	b.hs	9f
+6:	ldr	x9, [x20, #GS_TOP]
+	ldr	x11, [x20, #GS_END]
+	cmp	x9, x11
+	b.hs	9f
+	add	x11, x9, #GC_PAGE
+	str	x11, [x20, #GS_TOP]
+	add	x12, x12, #1
+	str	x12, [x20, #GS_NPAGE]
+
+	// its header: zero already (the region is mmap's, a page never
+	// given back), the phantom cells marked
+	//   C: memset(GC_MEM + pg, 0, GC_PAGE);
+	mov	x11, #GC_PHANTOM
+	str	x11, [x9, #GC_LASTW]
+
+	// linked in last (the first page: it starts the chain), the cursor
+	// at its first cell
+	//   C: if (gc_last) GB(gc_last + GC_H_NEXT) = pg >> 8;
+	//   C: else gc_first = pg;
+	//   C: gc_last = pg; gc_cur = pg; gc_ck = 0;
+	ldr	x11, [x20, #GS_LAST]
+	cbz	x11, 7f
+	str	x9, [x11, #GC_NEXT]
+	b	8f
+7:	str	x9, [x20, #GS_FIRST]
+8:	str	x9, [x20, #GS_LAST]
+	str	x9, [x20, #GS_CUR]
+	mov	x10, #0
+	b	1b
+
+9:	mov	x12, #0
+	ret
+
+
+// _opgc: a collection now -> X0 = the live cons cells after it.
+//   X0  its kind: 0 minor (none yet: a major one), else major. Not read
+//
+// x 2 a ((gc x), ivm.c XY_GC): the JIT bl's here (a program that
+// conses; one that doesn't: 0, no call). The cursor at the first page
+// after it, as after cons's own.
+//   C: (op_x) gc_collect(0, 0); ACC = gc_nlive;
+_opgc:
+	stp	x29, x30, [sp, #-16]!
+	bl	_gccollect
+	ldr	x0, [x20, #GS_LIVE]
+	ldp	x29, x30, [sp], #16
+	ret
+
+
+// _gccollect: the pages' marks cleared, then the mark from the roots,
+// the cursor at the first page. Its line printed. Every register kept
+// (but x8-x12).
+//
+// ivm-gc.c gc_collect, gc_mark. The values in flight (a cons's car,
+// cdr) are on the caller's stack: roots there.
+//
+// While marking: x21 the first page, x22 the pages' bytes (a cons page
+// is x - x21 < x22), x23 the depth, x24 the overflow (a car left),
+// x25 the cells marked, x26 the clock at the start, x27 the words
+// looked at.
+_gccollect:
+	// the registers: on the stack, roots there (the JIT's slots: x5-x7
+	// x13-x17 x21-x28; x0-x4 the lib's arguments)
+	sub	sp, sp, #192
+	stp	x0, x1, [sp]
+	stp	x2, x3, [sp, #16]
+	stp	x4, x5, [sp, #32]
+	stp	x6, x7, [sp, #48]
+	stp	x13, x14, [sp, #64]
+	stp	x15, x16, [sp, #80]
+	stp	x17, x21, [sp, #96]
+	stp	x22, x23, [sp, #112]
+	stp	x24, x25, [sp, #128]
+	stp	x26, x27, [sp, #144]
+	stp	x28, x29, [sp, #160]
+	str	x30, [sp, #176]
+
+	// its time from here
+	//   C: (gc_collect, GC_STATS) word t0 = ivm_clock();
+	mrs	x26, cntvct_el0
+
+	// the marking's registers
+	//   C: gc_nwork = 0; gc_depth = 0; gc_overflow = 0; gc_nmarked = 0;
+	add	x21, x20, #GC_PAGE
+	ldr	x22, [x20, #GS_TOP]
+	sub	x22, x22, x21
+	mov	x23, #0
+	mov	x24, #0
+	mov	x25, #0
+	mov	x27, #0
+
+	// the marks cleared, 4 words a page (the phantom cells marked)
+	//   C: gc_unmark(): for (pg = gc_first; pg; pg = next)
+	//   C:   memset(GC_MEM + pg + GC_H_BITS, 0, 8);
+	ldr	x9, [x20, #GS_FIRST]
+	mov	x10, #GC_PHANTOM
+1:	cbz	x9, 2f
+	stp	xzr, xzr, [x9, #GC_BITS]
+	stp	xzr, x10, [x9, #GC_BITS + 16]
+	ldr	x9, [x9, #GC_NEXT]
+	b	1b
+
+	// the roots: the stack (the registers above), the RW segment
+	//   C: mark_word(a); mark_word(d); gc_roots();
+2:	mov	x2, sp
+	ldr	x3, [x20, #GS_SP]
+	sub	x3, x3, x2
+	bl	_gcscan
+	mov	x2, x19
+	ldr	x3, [x20, #GS_RW]
+	bl	_gcscan
+
+	// malloc's blocks: its first chunk (brk's start rounded up) .. x18,
+	// its next byte (0: none yet). Not brk's start .. brk now: up to
+	// ~2 MB of zeros (the 1 MB alignment, the chunk's unused end),
+	// ~3 ms a collection (test-lisp-safe-eval.l: 0.7 -> 5 ms a run).
+	// Below x18 only zero gaps and csv's blocks (strings) besides
+	ldr	x2, [x20, #GS_BRK]
+	mov	x9, #ARM_HEAP_CHUNK - 1
+	add	x2, x2, x9
+	bic	x2, x2, x9
+	subs	x3, x18, x2
+	csel	x3, xzr, x3, lo
+	bl	_gcscan
+
+	// too deep somewhere: rescan till a round marks nothing new
+	//   C: while (gc_overflow) { before = gc_nmarked; gc_overflow = 0;
+	//   C:   gc_rescan(); if (gc_nmarked == before) break; }
+3:	cbz	x24, 4f
+	mov	x24, #0
+	mov	x6, x25
+	bl	_gcrescan
+	cmp	x25, x6
+	b.ne	3b
+
+	// cons from the first page's first cell; the counts
+	//   C: gc_cur = gc_first; gc_ck = 0;
+	//   C: gc_nwork += 2 * gc_nmarked;
+4:	ldr	x9, [x20, #GS_FIRST]
+	str	x9, [x20, #GS_CUR]
+	str	xzr, [x20, #GS_K]
+	str	x25, [x20, #GS_LIVE]
+	add	x27, x27, x25, lsl #1
+	str	x27, [x20, #GS_NWORK]
+
+	// its line, "[GC27ms4711@42]": its ms (before the printing), the
+	// live cells, the pages. No newlines: in the output's
+	//   C: printf("[GC%ums%u@%u]", ms, gc_nlive, npg);
+	mrs	x0, cntvct_el0
+	sub	x0, x0, x26
+	mov	x9, #1000
+	mul	x0, x0, x9
+	mrs	x9, cntfrq_el0
+	udiv	x26, x0, x9
+	bl	_opprintstr
+	.asciz	"[GC"
+	.align	2
+	mov	x0, x26
+	bl	_opputnum
+	bl	_opprintstr
+	.asciz	"ms"
+	.align	2
+	mov	x0, x25
+	bl	_opputnum
+	mov	w0, #'@'
+	bl	_opputchar
+	ldr	x0, [x20, #GS_NPAGE]
+	bl	_opputnum
+	mov	w0, #']'
+	bl	_opputchar
+
+	// the registers back
+	ldp	x0, x1, [sp]
+	ldp	x2, x3, [sp, #16]
+	ldp	x4, x5, [sp, #32]
+	ldp	x6, x7, [sp, #48]
+	ldp	x13, x14, [sp, #64]
+	ldp	x15, x16, [sp, #80]
+	ldp	x17, x21, [sp, #96]
+	ldp	x22, x23, [sp, #112]
+	ldp	x24, x25, [sp, #128]
+	ldp	x26, x27, [sp, #144]
+	ldp	x28, x29, [sp, #160]
+	ldr	x30, [sp, #176]
+	add	sp, sp, #192
+	ret
+
+
+// _gcscan: the words at every byte offset of a range, marked
+// (conservative: an atom's car is at xxx01, not 8 aligned).
+//   X2  the range
+//   X3  its bytes (the last 7 alone are no word)
+//
+// x2 x3 lost. The words looked at counted (x27: the budget's).
+// A word's own checks first (a cons, in the pages' range): no call for
+// most of them, ~5 instructions a byte.
+//   C: for (a = gc_slo[s]; a + 1 < gc_shi[s]; a++) mark_word(gw(a));
+//   C: gc_nwork += gc_shi[s] - gc_slo[s];
+_gcscan:
+	stp	x29, x30, [sp, #-16]!
+	add	x27, x27, x3
+	subs	x3, x3, #7
+	b.ls	9f
+	add	x3, x2, x3
+1:	ldr	x0, [x2], #1
+	and	x9, x0, #3
+	cmp	x9, #3
+	b.ne	2f
+	sub	x9, x0, x21
+	cmp	x9, x22
+	b.hs	2f
+	bl	_gcmark
+2:	cmp	x2, x3
+	b.lo	1b
+9:	ldp	x29, x30, [sp], #16
+	ret
+
+
+// _gcmark: a word, marked if it's a cell, its car and cdr too.
+//   X0  the word
+//
+// x0 x8-x12 lost (x2-x7: the callers'). x21 x22 the pages' range, x23
+// the depth, x24 the overflow, x25 the count (_gccollect).
+//
+// ivm-gc.c mark_word: the checks cheap first (the tag, a cons page, a
+// cell's start, not marked yet), memory reads last. The car by
+// recursion (mark_child: below GC_DEPTH, else x24: _gcrescan), the cdr
+// a loop.
+_gcmark:
+	// a cons: ..11, on a cons page
+	//   C: if ((w & 3) == 3) { if (w < GC_PG || w >= GC_HI) return;
+1:	and	x9, x0, #3
+	cmp	x9, #3
+	b.ne	9f
+	sub	x9, x0, x21
+	cmp	x9, x22
+	b.hs	9f
+
+	// a cell's start: k = (lo - $33) / 16 < 252 (not the header, not
+	// inside a cell: its 16 bytes have %11 at +0, +4, +8, +12)
+	//   C: k = (lo - GC_CELL0) >> 2; if (k >= GC_NCELL) return;
+	and	x10, x0, #GC_PAGE - 1
+	sub	x10, x10, #GC_CELL0
+	tst	x10, #(1 << GC_CELLSH) - 1
+	b.ne	9f
+	lsr	x10, x10, #GC_CELLSH		// (lo < $33: huge, out)
+	cmp	x10, #GC_NCELL
+	b.hs	9f
+
+	// not marked yet: marked
+	//   C: bit = GC_KBIT(k); if (GC_MARKS(pg, k) & bit) return;
+	//   C: GC_MARKS(pg, k) |= bit; gc_nmarked++;
+	// (a dead cell a word hits: marked, its stale car and cdr
+	// followed. Garbage kept till the next collection)
+	and	x11, x0, #~(GC_PAGE - 1)
+	lsr	x12, x10, #6
+	add	x11, x11, x12, lsl #3
+	ldr	x12, [x11, #GC_BITS]
+	mov	x8, #1
+	lsl	x8, x8, x10
+	tst	x12, x8
+	b.ne	9f
+	orr	x12, x12, x8
+	str	x12, [x11, #GC_BITS]
+	add	x25, x25, #1
+
+	// the car: deeper (a number: nothing), too deep: left
+	//   C: mark_child(car): if (!(w & 1)) return;
+	//   C:   if (gc_depth >= GC_DEPTH) { gc_overflow = 1; return; }
+	//   C:   gc_depth++; mark_word(w); gc_depth--;
+	ldr	x9, [x0]
+	tbz	x9, #0, 3f
+	cmp	x23, #GC_DEPTH
+	b.hs	2f
+	stp	x30, x0, [sp, #-16]!
+	add	x23, x23, #1
+	mov	x0, x9
+	bl	_gcmark
+	sub	x23, x23, #1
+	ldp	x30, x0, [sp], #16
+	b	3f
+2:	mov	x24, #1
+
+	// the cdr: a loop
+	//   C: w = gw(w + 2); continue;
+3:	ldr	x0, [x0, #8]
+	b	1b
+9:	ret
+
+
+// _gcrescan: each marked cell's car and cdr marked (again).
+//
+// ivm-gc.c gc_rescan: after the marking went too deep, a car was left.
+// Its cell is marked: from it the car is found again. A mark word's set
+// bits by rbit / clz (the phantom cells' left out).
+//
+// x2 the page, x3 its word, x4 its bits left, x5 the cell (_gcmark
+// keeps them; _gccollect saved them)
+//   C: for (pg = gc_first; pg; pg = next) for (k = 0; k < GC_NCELL; k++)
+//   C:   if (GC_MARKS(pg, k) & GC_KBIT(k)) {
+//   C:     mark_child(gw(c)); mark_child(gw(c + 2)); }
+_gcrescan:
+	stp	x29, x30, [sp, #-16]!
+	ldr	x2, [x20, #GS_FIRST]
+1:	cbz	x2, 9f
+	mov	x3, #0
+2:	add	x9, x2, x3, lsl #3
+	ldr	x4, [x9, #GC_BITS]
+	cmp	x3, #GC_NWORD - 1
+	b.ne	3f
+	and	x4, x4, #GC_REAL
+
+	// its marked cells: the lowest bit, then off
+3:	cbz	x4, 5f
+	rbit	x9, x4
+	clz	x9, x9
+	sub	x10, x4, #1
+	and	x4, x4, x10
+	add	x9, x9, x3, lsl #6
+	add	x5, x2, x9, lsl #GC_CELLSH
+	add	x5, x5, #GC_CELL0
+	ldr	x0, [x5]
+	bl	_gcmark
+	ldr	x0, [x5, #8]
+	bl	_gcmark
+	b	3b
+
+	// the next word, the next page
+5:	add	x3, x3, #1
+	cmp	x3, #GC_NWORD
+	b.lo	2b
+	ldr	x2, [x2, #GC_NEXT]
+	b	1b
+9:	ldp	x29, x30, [sp], #16
 	ret
 
 // =====================================================================

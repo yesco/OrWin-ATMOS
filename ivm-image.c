@@ -942,6 +942,7 @@ int arm_host_image(uchar *blob, const char *outfile) {
   // closures: the regions' owners, a word per base, after the end
   aj_own = dmem;
   if (aj_clo) dmem += 256 * 8u;
+  aj_rwsz = dmem;                       // the GC's roots: all of it
   floor = hl_sym("_ivmlib_exit");
   libbeg = hl_sym("_ivmlib_init");
 

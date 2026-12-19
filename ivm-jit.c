@@ -5037,7 +5037,8 @@ static void arm_b(uchar c) {
 // - x0  ACC
 // - x9  the operand (a slot's value), x10 .. x12 scratch
 // - x19 mem base: slot s at [x19, #s * 8]
-// - x20 the cons routine's next cell (a program that conses: 0 at _start)
+// - x20 the GC's state (ivm-lib-arm.asm _opgcinit: _start calls it in
+//   a program that conses; _opcons _opgc use it)
 //
 // A word is 8 bytes on arm (no 2 byte type): pointers are real
 // addresses, word arrays step by 8 (H too).
@@ -5109,7 +5110,7 @@ static void arm_mov(word imm) { arm_em(AR_MOV | ((unsigned)imm << 5)); }
 // Slot numbers are already placed by the call tree (frames live at
 // the same time don't overlap), so a register per slot number is as
 // safe as the memory slot: no saving around calls. The lib uses x0-x4
-// x8-x12 only (and the cons routine x20, not in this list). Not mapped: a slot whose address is taken (`). R saves
+// x8-x12 only (and the GC's x20, not in this list). Not mapped: a slot whose address is taken (`). R saves
 // its frame through these too.
 //
 // A number const: only if it is built (movz) in a loop (a score of 20
@@ -5226,6 +5227,7 @@ static word aj_len, aj_main, aj_ncall, aj_vec[IVM_XVEC], aj_cidx, aj_memsz;
 // per base after the RW segment's end (aj_own, ivm-image.c)
 static uchar aj_clo;                    // the program has closures
 static unsigned aj_clorec, aj_own;
+static unsigned aj_rwsz;                // the RW segment's bytes: the GC's roots
 #define AR_SUBSP   0xD10003FFu            // sub sp, sp, #imm12  (| imm << 10)
 #define AR_ADDSP   0x910003FFu            // add sp, sp, #imm12  (| imm << 10)
 #define AR_MOVX10SP 0x910003EAu           // mov x10, sp
@@ -5589,8 +5591,8 @@ static word aj_libbeg;
 #define _CSHI  _AW "\xE0\x97\x9F\x9A"           // cset x0, hi
 #define _MOV91 _AW "\x29\x00\x80\xD2"           // movz x9, #1
 #define _MOV9N _AW "\x49\x01\x80\xD2"           // movz x9, #10 ('\\n')
-#define _SAVE  _AW "\xF4\x03\x00\xAA"           // mov x20, x0
-#define _REST  _AW "\xE0\x03\x14\xAA"           // mov x0, x20
+#define _SAVE  _AW "\xE0\x0F\x1F\xF8"           // str x0, [sp, #-16]!  (x20: the GC's)
+#define _REST  _AW "\xE0\x07\x41\xF8"           // ldr x0, [sp], #16
 #define _MOV1  _AW "\xE1\x03\x00\xAA"           // mov x1, x0
 #define _MOV2  _AW "\xE2\x03\x00\xAA"           // mov x2, x0
 // encodings for _AE (fields from specs)
@@ -6024,7 +6026,7 @@ static void arm_nth(uchar nth) {
 // FR_ACC offset in mem[], int32 each
 static unsigned aj_apply_tab;           // 0: no e f
 
-static unsigned aj_cons;                // c's routine (after _start), 0: no c
+static uchar aj_cons;                   // it conses (c): the lib's GC
 static uchar aj_lisp;                   // lisp ops in it: @ is nil-safe (car)
 #define AR_ADR10   0x1000000Au            // adr x10, rel  (| lo << 29, hi << 5)
 #define AR_AND93F  0x92401529u            // and x9, x9, #0x3f
@@ -6033,56 +6035,6 @@ static uchar aj_lisp;                   // lisp ops in it: @ is nil-safe (car)
 #define AR_STRX12  0xF9000180u            // str xs, [x12, #k*8]  (| k << 10 | s)
 #define AR_BLR11   0xD63F0160u            // blr x11
 #define AR_BR11    0xD61F0160u            // br x11
-#define AR_MOVX20  0xD2800014u            // mov x20, #0 (arm_cons: no block)
-
-// c's routine, emitted once in a program that conses: x0 = cdr, x1 = car
-// -> x0 = a new cell, its address ...11 (the cons test), car at +0, cdr at
-// +8. 0: no memory (x20 stays: the next cons tries again).
-//
-// x20 holds the state, for the whole program (the JIT leaves it alone,
-// _start sets it to 0): the next cell, its address.
-//
-// The cells come from blocks of CONS_BLOCK = 2048 bytes, aligned to their
-// size (brk), top down as in ivm.c: the first at block + $7EF (the top 16
-// bytes start at $7F0, the ...11 just below), then 16 down. x20's bits
-// 4.. are the cell's index in its block, and index 0 means "used up" by
-// itself: after the last cell ($1F) x20 is $0F; at the start x20 = 0. So
-// one TST says if a new block is needed. 126 cells a block.
-//
-// Position independent (its branches are relative): assembled once by
-// clang from this source, the words below.
-static const unsigned arm_cons[] = {
-  // the index bits: 0 = used up (or no block yet)
-  0xF27C1A9Fu,    //    tst   x20, #0x7f0
-  0x540000C0u,    //    b.eq  2f
-  // the cell: car, cdr; the next one down
-  0xF9000281u,    // 1: str   x1, [x20]
-  0xF9000680u,    //    str   x0, [x20, #8]
-  0xAA1403E0u,    //    mov   x0, x20
-  0xD1004294u,    //    sub   x20, x20, #16
-  0xD65F03C0u,    //    ret
-  // a new block, aligned: brk(0), rounded up, brk(+2048)
-  0xAA0003E2u,    // 2: mov   x2, x0
-  0xAA0103E3u,    //    mov   x3, x1
-  0xD2801AC8u,    //    mov   x8, #214     (SYS_brk)
-  0xD2800000u,    //    mov   x0, #0
-  0xD4000001u,    //    svc   #0
-  0x911FFC0Au,    //    add   x10, x0, #0x7ff
-  0x9275D14Au,    //    and   x10, x10, #~0x7ff
-  0x91200140u,    //    add   x0, x10, #0x800
-  0xAA0003EBu,    //    mov   x11, x0
-  0xD4000001u,    //    svc   #0
-  0xEB0B001Fu,    //    cmp   x0, x11      (short: out of memory)
-  0x540000A3u,    //    b.lo  3f
-  // its first cell: the top one
-  0x911FBD54u,    //    add   x20, x10, #0x7ef
-  0xAA0203E0u,    //    mov   x0, x2
-  0xAA0303E1u,    //    mov   x1, x3
-  0x17FFFFECu,    //    b     1b
-  0xD2801FE0u,    // 3: mov   x0, #255     (out of memory: exit 255)
-  0xD2800BA8u,    //    mov   x8, #93      (SYS_exit)
-  0xD4000001u,    //    svc   #0
-};
 
 // APPLY's call (e f, y 42 43): x9 the vector -> x11 its entry, x12 its
 // frame (FR_ACC); ACC there, the earlier nn - 1 args from pv's frame
@@ -6114,7 +6066,7 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
 
   aj_lib = lib; aj_libbeg = libbeg;
 
-  // does it cons (c)? Then x20 is the cons routine's: 0 at the start
+  // does it cons (c)? Then x20 is the GC's (_opgcinit at the start)
   // lisp ops in it (c d D : g #)? Then @ is car too (the -O peephole):
   // nil 0 isn't mapped, so cbz first
   aj_cons = aj_lisp = 0;
@@ -6129,12 +6081,16 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
   }
   #endif
 
-  // _start: x19 = mem[], the registers' start values. It never
-  // returns, so no save
+  // _start: x19 = mem[], the GC (x0 the RW segment's bytes: its
+  // roots; before the registers: it uses x5), the registers' start
+  // values. It never returns, so no save
   k = (unsigned)(((data) >> 12) - ((ARM_VADDR + arm_at) >> 12));
   arm_em(AR_ADRP | (k & 3) << 29 | ((k >> 2) & 0x7FFFF) << 5);
   arm_em(AR_ADD19 | ((data) & 0xfff) << 10);
-  if (aj_cons) arm_em(AR_MOVX20);
+  if (aj_cons) {
+    arm_movi(0, aj_rwsz);
+    arm_br(AR_BL, LIB("_opgcinit"));
+  }
   for (v = 0; v < aj_memsz; v++)
     if (arm_reg[v] && aj_img[v])
       arm_em(AR_LDR | (unsigned)v << 10 | arm_reg[v]);
@@ -6164,12 +6120,6 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
           arm_noreg[aj_blob[aj_bh->fp + v] + FR_ACC + k] = 1;
   }
 
-  // c's routine, once (never run but by bl): arm_cons[]
-  if (aj_cons) {
-    aj_cons = arm_at;
-    for (i = 0; i < sizeof arm_cons / sizeof arm_cons[0]; i++)
-      arm_em(arm_cons[i]);
-  }
 
 
   // slot s: a number const is an immediate, else from mem[]
@@ -6443,10 +6393,12 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
     // x 1 a: the clock, ACC = ms (a unused), inline: the generic
     // timer's count / (its frequency / 1000), x10 x11 scratch. 64 bits:
     // no 16 bit wrap here (a difference is right either way)
-    // x 2 a: a collection: arm's cons has no GC, ACC = 0 (its live cells)
+    // x 2 a: a collection (the lib's _opgc), ACC = the live cells. A
+    // program that doesn't cons has no GC: 0
     if (op == 'x' && w == XY_GC) {
       acc_drop();
-      arm_movi(0, 0);
+      if (aj_cons) arm_br(AR_BL, LIB("_opgc"));
+      else arm_movi(0, 0);
       acc_ax();
       continue;
     }
@@ -6575,12 +6527,12 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
     }
 
     #ifdef IVM_LISP
-    // c vv: ACC = cons(mem[vv], ACC): arm_cons (x0 cdr, x1 car; x20 its
-    // state)
+    // c vv: ACC = cons(mem[vv], ACC): the lib's _opcons (x0 cdr, x1
+    // car; x20 the GC's state)
     case 'c':
       acc_need();
       LD(1, (uchar)w);
-      arm_br(AR_BL, aj_cons);
+      arm_br(AR_BL, LIB("_opcons"));
       acc_ax();
       break;
 

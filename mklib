@@ -422,8 +422,12 @@ def mklib_arm():
     open(src, "w").write(re.sub(r"(?m)^\s*\.p2align\s+4\b.*$", mark,
                                 open("ivm-lib-arm.asm").read()))
 
-    # object
-    run(["clang", "-target", "aarch64-linux-gnu", "-c", "-o", obj, src])
+    # object. MKLIB_DEFINES="GC_STRESS=1 ..": --defsym each (a test
+    # build, as the 6502's: .ifdef in ivm-lib-arm.asm)
+    defs = ["-Wa,--defsym," + d
+            for d in os.environ.get("MKLIB_DEFINES", "").split()]
+    run(["clang", "-target", "aarch64-linux-gnu"] + defs +
+        ["-c", "-o", obj, src])
     # link at fixed VMA (script)
     lds = os.path.join(d, "lib.ld")
     open(lds, "w").write("""

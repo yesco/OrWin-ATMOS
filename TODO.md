@@ -224,8 +224,10 @@ No sweep (2026-12-18, GC-DESIGN.md): cons walks the mark bits.
 - cons's cursor: a rotating bit mask, the byte kept, no end test
   (2026-12-18): no-GC programs +1 - 2% against the old bump (was
   +2 - 8%), churn -15%, gc1 -12%
-- next, maybe: generational, sticky mark bits (GC-DESIGN.md: its
-  write barrier)
+- NEXT: ivm-gc.c's objects (gc_obj, closures a cons + a GC_K_CLO
+  block) on the 6502 and arm, as the reference (GC-DESIGN.md "NEXT")
+- NEXT-2: minor collections, sticky mark bits (GC-DESIGN.md "NEXT-2":
+  its write barrier)
 
 
 ## IVM: the asm VMs' total size, all in (later)
@@ -1189,8 +1191,12 @@ TODO:
   - big-byte-sieve arm-Or 1033 -> 937 B, same output
   - strlen -656 B (no _opmove before it)
   - ptest-host: 102 arm-Or images smaller, none bigger
-- NEXT: cons in the lib (now arm_cons[] in the JIT, 2026-12-08): as a
-  unit it costs only the images that cons.
+- Done (2026-12-19): cons in the lib, with its GC (ivm-lib-arm.asm
+  _opcons _opgc _opgcinit; was arm_cons[] in the JIT, no GC):
+  GC-DESIGN.md "arm64's GC". As units: only the images that cons.
+- arm: a closure whose malloc fails (0) is called anyway: a jump
+  through vector 0 (seen when the GC's region blocked brk). Check it:
+  out of memory, exit 255.
 - The NOP padding before _opputnum (0 B now): only for cut images.
 - Lisp safety: cons never fails (no memory: a dummy cell $0103, see
   _opcons). But setcar / setcdr on nil would write $00-$03 and break
