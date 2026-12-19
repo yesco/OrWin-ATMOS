@@ -204,18 +204,38 @@
 //     :HH - C...R   HH = high bit set
 //
 //     :0i 
-//           testers...
 //
-//           append
-//           member
-//           assoc
-//           map
-//           length
-//           nlist
-//           read
-//           equal
-//           nth
-//           consp etc...
+//   TODO:
+//
+//       0  numberp    xxxx0
+//       1  symbolp    xxx01
+//       2  objectp    xxx01  typ >= 64
+//       3  consp      xxx11
+//       4  atomp   ( !xxx11 || objectp!)
+//       5  nullp        -
+//       6
+//       7
+//           testers... jump or pretend give 1 or 0?
+//
+//           if / cond, a test that jumps (g: not a cons, : 0n oo)".
+//           Nothing emits them today, and no backend implements the jump;
+//           in the C VM they just break. My cleanup comment kept them
+//           listed as the reserved 0–3. Should I mark them as that
+//           reserved plan, rather than "free"?
+//
+// common functions:
+//
+//   TODO:
+//
+//        8  length
+//        9  equal
+//       10  member
+//       11  assoc
+//       12  map (c/car/zip/multi/filter/fold/dolist/dovec)
+//       13  append
+//       14  nlist
+//       15  nth generic
+//
 //
 //     :v# - various lisp related:
 //
