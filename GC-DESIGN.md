@@ -1263,6 +1263,156 @@ The design: one loop, no function calls, an explicit stack:
 The reference (ivm-gc.c) first, then the asm GCs. Open: the explicit
 stack's size, what happens when it's full (today: gc_rescan).
 
+## First one-loop (2026-12-20)
+
+ivm-lib.asm gcmark as one loop (Jonas's, "NEXT: the mark as one
+loop" above): no calls but an object's (gcmarko), the cdr pushed on
+the CPU stack only when the car is a cons and the cdr a cons too, a
+list's spine pushes nothing. gcs0: the stack's level at the entry
+(nested through gcmarko: kept on the stack). Full (S < GC_SPMIN): the
+cdr left, gcover (gcrescan). +84 B an image (3,713 against 3,629).
+
+test-lisp-gc-churn.l on zsim (the asm GC), old mark against the new,
+all right:
+
+```
+gc-churn, zsim (asm GC)    colls     GC ms   total ms    GC %   max ms   pages   cycles a live cell
+no budget     old mark        13     3,526     53,505    6.6%      344     223   326
+              new mark        13     3,155     53,138    5.9%      316     223   270
+HEADROOM 2    old mark       423    83,739    141,520   59.2%      326      20   296
+              new mark       423    68,976    126,793   54.4%      269      20   244
+HEADROOM 4    old mark       336    66,497    123,052   54.0%      308      21   297
+              new mark       336    54,708    111,310   49.1%      254      21   244
+HEADROOM 8    old mark       259    51,789    106,347   48.7%      288      23   297
+              new mark       259    42,631     97,220   43.9%      237      23   245
+HEADROOM 16   old mark       162    31,746     84,610   37.5%      271      31   299
+              new mark       162    26,129     79,028   33.1%      224      31   246
+HEADROOM 32   old mark       106    20,547     72,269   28.4%      295      48   301
+              new mark       106    16,961     68,713   24.7%      243      48   248
+```
+
+The same, pivoted (the budgets in focus):
+
+```
+gc-churn zsim  none/old none/new  H2/old  H2/new  H4/old  H4/new  H8/old  H8/new
+colls                13       13     423     423     336     336     259     259
+total ms         53,505   53,138 141,520 126,793 123,052 111,310 106,347  97,220
+GC %                6.6      5.9    59.2    54.4    54.0    49.1    48.7    43.9
+max ms              344      316     326     269     308     254     288     237
+pages               223      223      20      20      21      21      23      23
+cyc/live cell       326      270     296     244     297     244     297     245
+```
+
+- the GC's time 11 - 18% less, the run's 9 - 10% under H2 - H8; the
+  same collections and pages
+- a collection ~160 - 250 ms whatever the pages (20 or 223): the loop
+  ~150 cycles a live cell, the rest the roots' byte scan (the stack
+  twice, the zero page, mem[], the data), the unmark (8 B a page) and
+  the [GCms..] line
+
+## Cheaper page test (2026-12-20)
+
+gcmark's "on a cons page": by range, gcfirst (the first cons page:
+pages bump up, only cons takes them) up to pagealloc's next
+(_ivmlib_heap+1): `cpx gcfirst / bcc / cpx _ivmlib_heap+1 / bcs`, ~11
+cycles a cell against gcpmap's bit lookup's ~35. gcpmap (32 B) gone:
+_ivmlib_gcpages 48 -> 16 B (ivm.c IVMLIB_GCPAGES). No cons page yet
+(gcfirst 0: GC_STRESS, gcobj before the first cons): gccollect marks
+and sweeps nothing. The exception: csvopen's line buffer (pagealloc,
+sql), TODO.md. Image 3,653 B (old mark 3,629, first one-loop 3,713).
+
+test-lisp-gc-churn.l on zsim, all right. old: the recursive mark,
+loop: the first one-loop, range: this:
+
+```
+gc-churn zsim  none/old none/loop none/rng  H2/old H2/loop  H2/rng  H4/old H4/loop  H4/rng  H8/old H8/loop  H8/rng
+colls                13        13       13     423     423     423     336     336     336     259     259     259
+total ms         53,505    53,138   52,713 141,520 126,793 118,079 123,052 111,310 104,359 106,347  97,220  91,789
+GC ms             3,526     3,155    2,745  83,739  68,976  60,294  66,497  54,708  47,809  51,789  42,631  37,221
+GC %                6.6       5.9      5.2    59.2    54.4    51.1    54.0    49.1    45.8    48.7    43.9    40.6
+max ms              344       316      236     326     269     234     308     254     222     288     237     207
+pages               223       223      223      20      20      20      21      21      21      23      23      23
+cyc/live cell       326       270      240     296     244     213     297     244     213     297     245     214
+```
+
+x-factor against no budget, the old mark (1.00x):
+
+```
+x none/old     none/old none/loop none/rng  H2/old H2/loop  H2/rng  H4/old H4/loop  H4/rng  H8/old H8/loop  H8/rng
+total             1.00x     0.99x    0.99x   2.64x   2.37x   2.21x   2.30x   2.08x   1.95x   1.99x   1.82x   1.72x
+GC time           1.00x     0.89x    0.78x  23.75x  19.56x  17.10x  18.86x  15.52x  13.56x  14.69x  12.09x  10.56x
+max pause         1.00x     0.92x    0.69x   0.95x   0.78x   0.68x   0.90x   0.74x   0.65x   0.84x   0.69x   0.60x
+cyc/cell          1.00x     0.83x    0.74x   0.91x   0.75x   0.65x   0.91x   0.75x   0.65x   0.91x   0.75x   0.66x
+```
+
+- the range test: the GC's time 11 - 13% less again than the first
+  one-loop (22 - 29% less than the old mark), the longest collection
+  31 - 35% shorter than the old
+- a budget still costs: H8 1.72x the run (GC 10.6x), H2 2.21x
+
+## Sentinel and slot marks (2026-12-20)
+
+gcmark (ivm-lib.asm), after the range test:
+- a sentinel instead of S's level: a page 0 pushed at the entry; a
+  cdr pushed lo then page, popped page first (0: done). No gcs0, no
+  tsx / cpx a pop; a pointer in page 0 is never pushed
+- the mark bits by slot, j = lo / 4 (cell k: slot k + 3); the slots
+  that are no cells (the header's 0 - 2, 63) always marked (GC_PH0
+  GC_PH7): no range test of the low byte. _opcons's cursor starts at
+  slot 3; gcnewpage, gcunmark, gcrescan by slot. ivm-gc.c (and arm):
+  still by k
+- a car that is a pointer (a cons, an object) goes the same way (the
+  cdr pushed, the car next); an object to gcmarko by a jump (a
+  trampoline above gcmark), back at gcmpop
+- image 3,585 B (old mark 3,629)
+
+test-lisp-gc-churn.l on zsim, all right:
+
+```
+gc-churn, sent   colls   GC ms   total ms   max ms   pages   cyc/live cell
+none                13   2,701     52,440      255     223   217
+H2                 423  55,049    112,175      214      20   195
+H4                 336  43,653     99,660      202      21   195
+H8                 259  34,022     88,113      189      23   195
+```
+
+x-factor against no budget, the old mark (old: the recursive mark,
+loop: the first one-loop, rng: the range page test, sent: this);
+cyc/cell abs: the GC's cycles a live cell (its time over the live
+cells of all the collections):
+
+```
+gc-churn x none/old      old   loop    rng   sent
+none     total         1.00x  0.99x  0.99x  0.98x
+         GC time       1.00x  0.89x  0.78x  0.77x
+         max pause     1.00x  0.92x  0.69x  0.74x
+         cyc/cell      1.00x  0.83x  0.74x  0.67x
+         cyc/cell abs    326    270    240    217
+
+H2       total         2.64x  2.37x  2.21x  2.10x
+         GC time      23.75x 19.56x 17.10x 15.61x
+         max pause     0.95x  0.78x  0.68x  0.62x
+         cyc/cell      0.91x  0.75x  0.65x  0.60x
+         cyc/cell abs    296    244    213    195
+
+H4       total         2.30x  2.08x  1.95x  1.86x
+         GC time      18.86x 15.52x 13.56x 12.38x
+         max pause     0.90x  0.74x  0.65x  0.59x
+         cyc/cell      0.91x  0.75x  0.65x  0.60x
+         cyc/cell abs    297    244    213    195
+
+H8       total         1.99x  1.82x  1.72x  1.65x
+         GC time      14.69x 12.09x 10.56x  9.65x
+         max pause     0.84x  0.69x  0.60x  0.55x
+         cyc/cell      0.91x  0.75x  0.66x  0.60x
+         cyc/cell abs    297    245    214    195
+```
+
+- the loop's part of a collection is small now: the GC's time hardly
+  moved this round (none: 2,745 -> 2,701 ms). The rest: the roots'
+  byte scan (the stack twice, the zero page, mem[], the data), the
+  unmark (8 B a page), the [GCms..] line
+
 ## Possible future considerations
 
 ### The cc65 interpreters' objects: how they are allocated (2026-12-20)

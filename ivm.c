@@ -3752,14 +3752,13 @@ static uchar jit_lib_more(void) {
 }
 
 // IVMLIB_GCPAGES: the bytes of ivm-lib.asm's _ivmlib_gcpages, cleared
-// for a new heap: 48 =
+// for a new heap: 16 =
 // - 3: gcfirst gclast gccur (page numbers)
-// - 32: gcpmap, a bit a page (256 pages): a cons page
 // - 1: gcnpg, the pages made (its [GC..@42] line)
 // - 10: gcohead gcofree gcostart gcobase gcanchor (the objects: words)
 // - 2: gcplive, the last collection's live cells (the line's c+1)
 // ivm-lib.asm checks it (.assert): change both
-#define IVMLIB_GCPAGES 48
+#define IVMLIB_GCPAGES 16
 
 // jit_gcroots: the lib's GC (ivm-lib.asm gcroots), a new heap: no pages
 // yet, the roots it scans besides the zero page and the stack.

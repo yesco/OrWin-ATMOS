@@ -368,6 +368,13 @@ No sweep (2026-12-18, GC-DESIGN.md): cons walks the mark bits.
   Today (ivm.c clo_make, the reference) it is a cons (vector . block),
   only its block is an object (GC_K_CLO, in the chain). A change:
   ivm-gc.c first (GC-DESIGN.md: the reference)
+- TODO (Jonas, 2026-12-20): csvopen's line buffer from _opmalloc,
+  not _oppagealloc (it needn't be page aligned). Then only cons takes
+  pagealloc's pages, and the 6502 GC's page test (gcmark: gcfirst up
+  to pagealloc's next) is exact; today a sql program that reads a CSV
+  and conses has the buffer's page in that range
+- TODO (Jonas, 2026-12-20): consider gclive per page (the 6502 GC's
+  live count: today one word, a 16-bit inc a marked cell)
 - NEXT-2: minor collections, sticky mark bits (GC-DESIGN.md "NEXT-2":
   its write barrier)
 

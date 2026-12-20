@@ -1956,9 +1956,15 @@ GC_NCELL = 60                           ;; cells a page
 GC_CELL0 = $0F                          ;; cell 0's low byte
 GC_NEXT  = 1                            ;; the page header's bytes ($02 $03
 GC_BITS  = 4                            ;;   spare: were the free list, bump)
-GC_PHANTOM = $F0                        ;; mark byte 7 ($0B): cells 60 - 63 (none)
-                                        ;;   always marked: _opcons's cursor
-                                        ;;   needs no end test (ivm-gc.c: 0)
+;;; the mark bits by slot: j = a cell's low byte / 4, bit j & 7 of byte
+;;; $04 + j / 8; cell k is slot k + 3 (its low byte 4j + 3). Slots 0 - 2
+;;; (the header: $03 $07 $0B) and 63 ($FF) no cells: always marked, so
+;;; gcmark needs no range test of the low byte, _opcons's cursor no end
+;;; test (ivm-gc.c: by k, cell 0 bit 0)
+GC_SLOT0 = 3                            ;; cell 0's slot
+GC_SLOTN = 63                           ;; past the last cell's slot
+GC_PH0   = $07                          ;; mark byte 0 ($04): slots 0 - 2
+GC_PH7   = $80                          ;; mark byte 7 ($0B): slot 63
 GC_SPMIN = $40                          ;; marking recurses while S >= this
 
 
@@ -2072,7 +2078,7 @@ consfull:
         ;; cons: gccl its cell's low byte ($0F + 4k), gcmy its mark
         ;; byte's offset ($04 + k / 8: in Y), gcmb its bit (rotating).
         ;; No end test a cell: the 4 cells past the last (60 - 63, mark
-        ;; byte 7's high bits, GC_PHANTOM) are always marked, the end
+        ;; byte 7's high bit, GC_PH7) is always marked, the end
         ;; is a byte change to $0C
         ;;   C: for (k = gc_ck; k < GC_NCELL; k++) {
 conspage:
@@ -2184,8 +2190,8 @@ _opgc:
 ;;; the cursor at its first cell -> A = X = its number, Z clear; 0: no
 ;;; room (Z set).
 ;;;
-;;; ivm-gc.c gc_new_page. Its bit in gcpmap: "a cons page" (pagealloc's
-;;; other pages, csv's buffers, are not). Its cells not zeroed (the host
+;;; ivm-gc.c gc_new_page. A cons page by range (gcmark: gcfirst up to
+;;; pagealloc's next; csv's line buffer the exception). Its cells not zeroed (the host
 ;;; zeroes them): a word that hits one not handed out yet marks it,
 ;;; its garbage followed. Kept till the next collection, nothing broken.
 gcnewpage:
@@ -2196,7 +2202,7 @@ gcnewpage:
         inc     gcnpg                   ;; the pages (the line's @42)
 
         ;; the header: $00-$0E, its marks 0: all its cells free (the
-        ;; phantom cells 60 - 63 marked)
+        ;; slots that are no cells marked: the header's, 63)
         ;;   C: memset(soft_heap + pg, 0, GC_PAGE);  (the host: all of it)
         stx     zp04+1
         lda     #0
@@ -2204,7 +2210,10 @@ gcnewpage:
 @clr:   sta     (zp04),y
         dey
         bpl     @clr
-        lda     #GC_PHANTOM
+        lda     #GC_PH0
+        ldy     #GC_BITS
+        sta     (zp04),y
+        lda     #GC_PH7
         ldy     #GC_BITS+7
         sta     (zp04),y
 
@@ -2223,22 +2232,6 @@ gcnewpage:
 @link:  stx     gclast
         stx     gccur
         jsr     gccurs0                 ;; C: gc_cur = pg; gc_ck = 0;
-
-        ;; a cons page: its bit (the host: by range, its pages alone at
-        ;; the top; here pagealloc's other pages are among them)
-        txa
-        and     #7
-        tay
-        lda     gcbit,y
-        pha
-        txa
-        lsr
-        lsr
-        lsr
-        tay
-        pla
-        ora     gcpmap,y
-        sta     gcpmap,y
         txa
 @none:  rts
 
@@ -2297,7 +2290,7 @@ gccurs0:
         sta     gccl
         lda     #GC_BITS
         sta     gcmy
-        lda     #1
+        lda     #1 << GC_SLOT0          ;; slot 3's bit
         sta     gcmb
         rts
 
@@ -2326,6 +2319,13 @@ gccollect:
         sta     gcover
         sta     gclive
         sta     gclive+1
+
+        ;; no cons page yet (GC_STRESS, gcobj before the first cons):
+        ;; nothing marked, nothing swept (gcmark's page range needs one)
+        lda     gcfirst
+        bne     :+
+        jmp     @none
+:
         lda     consd
         ldx     consd+1
         jsr     gcmark
@@ -2351,7 +2351,7 @@ gccollect:
 
         ;; cons from the first page's first cell (_opcons sets gccur)
         ;;   C: gc_cur = gc_first; gc_ck = 0;
-        jsr     gccurs0
+@none:  jsr     gccurs0
 
         ;; a collection's line, "[GCms27o3/120c+1/3@42]": its ms (before
         ;; the printing), the objects live / all (gcsweep's counts), the
@@ -2436,31 +2436,80 @@ gccollect:
         jmp     _opputchar
 
 
-;;; gcmark: a word, marked if it's a cell, its car and cdr too.
+;;; gcmark: a word, marked if it's a cell, and all it reaches: one
+;;; loop, no calls (Jonas's, GC-DESIGN.md "NEXT: the mark as one loop").
 ;;;
 ;;;   AX  the word
 ;;;
-;;; ivm-gc.c mark_word: the checks cheap first (the tag, a cons page, a
-;;; cell handed out, not marked yet). The car by recursion while the
-;;; stack has room (else gcover: gcrescan), the cdr a loop.
-gcmark:
-        sta     gcw
-        stx     gcw+1
+;;; A cell marked: its car a pointer, its cdr pushed (a pointer only)
+;;; and the car next; else the cdr next (a list's spine: no push).
+;;; Nothing to go on with (not a cell, marked already, nil): a pushed
+;;; one popped. The stack: the CPU's, the lo then the page pushed, a
+;;; page 0 at the bottom (the sentinel: done; a pointer in page 0 is
+;;; never pushed). Full (S < GC_SPMIN): the cdr not pushed, gcover
+;;; (gcrescan marks it later).
+;;;
+;;; An object (..01): gcmarko, entered by a jump, back at gcmpop; its
+;;; words by gcowords' gcmark (a nested one: its own sentinel).
+;;;
+;;; ivm-gc.c mark_word (there: the car by recursion, the cdr a loop).
 
-        ;; a cons: ..11, on a cons page
-        ;;   C: if (!(w & 1)) return;  if ((w & 3) == 3) {
-        ;;   C:   if (w < soft_pg || w >= SOFT_HEAP_MAX || lo < GC_CELL0) return;
+;;; gcmnc's trampoline (above gcmark: in a branch's reach): an object,
+;;; gcmarko, back at gcmpop
+gcmobj: jmp     gcmarko
+
+gcmark:
+        ;; not a pointer (..x0): most root words, out at once
+        lsr
+        bcs     :+
+        rts
+:       rol                             ;; A as it was (C = 1 in)
+
+        ;; the sentinel: a page 0
+        tay
+        lda     #0
+        pha
+        tya
+        bne     gcmloop                 ;; always (A ..x1)
+
+        ;; not a cons: an object (..01) to gcmarko (by a trampoline: out
+        ;; of a branch's reach), else nothing: the pop
+gcmnc:  cmp     #1
+        beq     gcmobj
+
+        ;; nothing to go on with: a pushed one (its page, its lo), or
+        ;; the sentinel: done
+gcmpop: pla
+        bne     :+
+        rts
+:       tax
+        pla
+
+        ;; ---- the loop: AX a word ----
+gcmloop:
+        sta     gcw
         and     #3
         cmp     #3
-        beq     @cons
+        bne     gcmnc
 
-        ;; an object: ..01 (mark_word's other half)
-        ;;   C: if ((w & 3) == 3) { ... } else { an object }
-        cmp     #1
-        beq     @obj
-        rts
-@obj:   jmp     gcmarko
-@cons:  txa
+        ;; on a cons page: by range, the first cons page up to the next
+        ;; one pagealloc gives (pages bump up, only cons takes them;
+        ;; csv's line buffer the exception: sql)
+        ;;   C: if (w < GC_PG || w >= GC_HI) return;
+        cpx     gcfirst
+        bcc     gcmpop
+        cpx     _ivmlib_heap+1
+        bcs     gcmpop
+        stx     zp04+1                  ;; a cons page: its pointer
+
+        ;; its mark: slot j = lo / 4, byte $04 + j / 8, bit j & 7. The
+        ;; slots that are no cells (the header's, 63) always marked: no
+        ;; range test. Not marked yet: marked
+        ;;   C: if (GC_MARKS(pg, k) & bit) return; GC_MARKS(pg, k) |= bit;
+        lda     gcw
+        lsr
+        lsr
+        tax
         and     #7
         tay
         lda     gcbit,y
@@ -2469,94 +2518,69 @@ gcmark:
         lsr
         lsr
         lsr
-        tay
-        lda     gcpmap,y
-        and     gcm
-        beq     @ret
-
-        ;; a cell: k = lo / 4 - 3 < 60 (not the header, not $FF)
-        ;;   C: k = (uchar)((lo - GC_CELL0) >> 2);
-        ;;   C: if (k >= GC_NCELL) return;
-        lda     gcw
-        cmp     #GC_CELL0
-        bcc     @ret
-        lsr
-        lsr
-        sec
-        sbc     #GC_CELL0/4
-        sta     gck
-        stx     zp04+1
-        cmp     #GC_NCELL
-        bcs     @ret
-
-        ;; not marked yet: marked
-        ;;   C: bit = (uchar)(1 << (k & 7));
-        ;;   C: if (GB(pg + GC_H_BITS + (k >> 3)) & bit) return;
-        ;;   C: GB(pg + GC_H_BITS + (k >> 3)) |= bit;
-        ;; (a dead cell a word hits: marked, its stale car and cdr
-        ;; followed. Garbage kept till the next collection)
-        and     #7
-        tay
-        lda     gcbit,y
-        sta     gcm
-        lda     gck
-        lsr
-        lsr
-        lsr
         clc
         adc     #GC_BITS
         tay
         lda     (zp04),y
+        tax
         and     gcm
-        bne     @ret
-        lda     (zp04),y
+        bne     gcmpop
+        txa
         ora     gcm
         sta     (zp04),y
-        lda     #1
-        sta     gcnew
+        sta     gcnew                   ;; nonzero: a cell marked (rescan: again)
         inc     gclive                  ;; C: gc_nlive++;
         bne     :+
         inc     gclive+1
 :
 
-        ;; the car: by recursion, the stack permitting
-        ;;   C: mark_child(car):  if (gc_depth >= GC_DEPTH) { gc_overflow = 1; return; }
-        ;; (here the depth is S: 4 bytes a level, GC_SPMIN the floor)
+        ;; its car a pointer (..x1: a cons, an object): the car next, the
+        ;; cdr pushed; else the cdr next
+        ldy     gcw
+        lda     (zp04),y
+        lsr
+        bcs     @car
+
+        ;; the cdr next
+        ;;   C: w = gw(w + 2); continue;
+        iny
+        iny
+        iny
+        lda     (zp04),y
+        tax
+        dey
+        lda     (zp04),y
+        jmp     gcmloop
+
+        ;; the cdr pushed if it's a pointer (..x1) off page 0 (the
+        ;; sentinel's), room left; then the car
+@car:   iny
+        iny
+        lda     (zp04),y                ;; the cdr's lo
+        lsr
+        bcc     @cnext
+        iny
+        lda     (zp04),y                ;; its page
+        beq     @cnext
         tsx
         cpx     #GC_SPMIN
-        bcc     @deep
-        lda     gcw
-        pha
-        lda     gcw+1
-        pha
-        ldy     gcw
+        bcc     @full
+        dey
+        lda     (zp04),y                ;; the lo, then the page: popped
+        pha                             ;;   page first
         iny
         lda     (zp04),y
+        pha
+@cnext: ldy     gcw
+        iny
+        lda     (zp04),y                ;; the car
         tax
         dey
         lda     (zp04),y
-        jsr     gcmark
-        pla
-        sta     gcw+1
-        sta     zp04+1
-        pla
-        sta     gcw
-        jmp     @cdr
-@deep:  lda     #1
+        jmp     gcmloop
+@full:  lda     #1
         sta     gcover
-
-        ;; the cdr: a loop
-        ;;   C: w = gw((word)(w + 2)); continue;
-@cdr:   ldy     gcw
-        iny
-        iny
-        iny
-        lda     (zp04),y
-        tax
-        dey
-        lda     (zp04),y
-        jmp     gcmark
-@ret:   rts
+        bne     @cnext                  ;; always
 
 
 ;;; gcroots: the roots marked, every byte offset a word (conservative).
@@ -2760,12 +2784,12 @@ gcrescan:
         lda     gcfirst
 @page:  beq     @done
         sta     gcpg
-        lda     #0
+        lda     #GC_SLOT0               ;; by slot: cell 0's
         sta     gck2
 @cell:  lda     gcpg
         sta     zp04+1
         lda     gck2
-        cmp     #GC_NCELL
+        cmp     #GC_SLOTN
         bcs     @next
 
         ;; marked: its car, its cdr
@@ -2786,7 +2810,7 @@ gcrescan:
         lda     gck2
         asl
         asl
-        adc     #GC_CELL0
+        ora     #3                      ;; its cell: 4j + 3
         sta     gcc
         tay
         iny
@@ -2826,13 +2850,15 @@ gcunmark:
 @page:  bne     :+                      ;; (beq @done: out of range)
         rts
 :       sta     zp04+1
-        lda     #GC_PHANTOM             ;; byte 7: the phantom cells marked
+        lda     #GC_PH7                 ;; byte 7: slot 63 marked
         ldy     #GC_BITS+7
 @clr:   sta     (zp04),y
         lda     #0
         dey
         cpy     #GC_BITS
-        bcs     @clr
+        bne     @clr
+        lda     #GC_PH0                 ;; byte 0: the header's slots marked
+        sta     (zp04),y
         ldy     #GC_NEXT
         lda     (zp04),y
         jmp     @page
@@ -3147,6 +3173,7 @@ gcobase0:
 ;;; raw one's. ptr2 lost.
 ;;;   C: if (w < gc_obj_lo + GC_OHDR || w >= GC_TOP) return;
 gcmarko:
+        stx     gcw+1                   ;; (gcmark: gcw the lo)
         ;; no objects yet (no bitmap)
         lda     gcostart+1
         beq     @ret
@@ -3209,8 +3236,8 @@ gcmarko:
         sty     ptr2
         ldy     gcop+1
         sty     ptr2+1
-        jmp     gcowords
-@ret:   rts
+        jsr     gcowords
+@ret:   jmp     gcmpop                  ;; gcmark's loop: the next one
 
 
 ;;; gcowords: an object's words marked (mark_child each).
@@ -3365,8 +3392,8 @@ gcsweep:
 @done:  rts
 
 
-;;; the GC's state. _ivmlib_gcpages .. gcplive: 48 bytes (gcfirst gclast
-;;; gccur: 3, gcpmap: 32, gcnpg: 1), 0 for a new heap: ivm.c jit_gcroots
+;;; the GC's state. _ivmlib_gcpages .. gcplive: 16 bytes (gcfirst gclast
+;;; gccur: 3, gcnpg: 1), 0 for a new heap: ivm.c jit_gcroots
 ;;; clears them (IVMLIB_GCPAGES there: keep it the same)
 _ivmlib_gcpages:
 gcfirst: .byte  0                       ;; the first page (0: none)
@@ -3375,7 +3402,6 @@ gclast:  .byte  0                       ;; the last page
 ;;; in first; + a byte and its stores, - cons refills the newest page
 ;;; first, not the oldest's holes (see ivm-gc.c). The 36 would change
 gccur:   .byte  0                       ;; the page cons takes from
-gcpmap:  .res   32                      ;; a bit a page: a cons page
 gcnpg:   .byte  0                       ;; the pages made (the line's @42)
 gcohead: .word  0                       ;; the newest object (0: none)
 gcofree: .word  0                       ;; the free ones' list
@@ -3383,7 +3409,7 @@ gcostart: .word 0                       ;; the start bitmap (0: none yet)
 gcobase: .word  0                       ;;   its first bit's address
 gcanchor: .word 0                       ;; intern's anchor (0: none)
 gcplive: .word  0                       ;; the last collection's live cells (c+1)
-        .assert * - _ivmlib_gcpages = 48, lderror, "ivm-lib: _ivmlib_gcpages is not 48 bytes (ivm.c IVMLIB_GCPAGES)"
+        .assert * - _ivmlib_gcpages = 16, lderror, "ivm-lib: _ivmlib_gcpages is not 16 bytes (ivm.c IVMLIB_GCPAGES)"
 gccl:    .byte  0                       ;; cons's cursor on gccur: its cell's low byte,
 gcmy:    .byte  0                       ;;   its mark byte's offset, its bit (gccurs0
 gcmb:    .byte  0                       ;;   sets them, gcnewpage: not in the 36)
