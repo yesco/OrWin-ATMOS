@@ -120,6 +120,83 @@ Same rows as before (counts, sizes, outputs), only faster. 6 tests (.c
 lisp-safe-car-num.l full: 6.9 s -> 3.1 s. The repro lines still say
 ./pc (the hand command). Left: ./mclisp (a script, its own make).
 
+## NEXT: the cc65 VM (ivm row) got slower since 2026-12-12
+
+./ptest-analyze a550eaf's ptest.result vs the one before (5891081,
+2026-12-12): ivm slower on 128 tests, median +11%. Bisected in a
+worktree (each commit's own parse.x and ivm.sim, the same two tests):
+
+    commit    bench-striped-struct  man-or-boy.l
+    5891081         29,097,938       2,869,042
+    41ae4e5         29,104,595       2,869,938
+    47b9d8f         46,557,568       2,964,117    <- 1
+    bfc8ed2         46,571,096       3,017,175
+    19e0073         46,571,096       4,203,131    <- 2
+    607f7be         46,611,551       4,203,131
+
+The worst rows (ivm cycles; heap-asm: the lib row):
+
+    test                    old (12-12)        now     cause
+    gc1.l                    30,943,985  112,384,509   2 (14 GCs)
+    lisp-cons-many.l          3,382,832    7,108,074   1, 2 (4 GCs)
+    bench-striped-struct.c   29,097,941   46,572,411   1
+    lisp-man-or-boy.l         2,869,097    4,205,339   1, 2 (1 GC)
+    loop-down.c              10,723,254   14,658,540   1
+    lisp-lib.l                9,761,222   13,371,633   1, 2 (4 GCs)
+    heap-asm (lib)               57,821      139,464   not bisected
+
+1. 47b9d8f (the \ ops' signed } / %): run_ivm got the \ x block,
+   int16_t a b and a switch of 10 cases (/ % * signed). Every op is
+   slower: bench-striped-struct +60%, loop-down +37%. It's plain C:
+   no GC, no SAFE, and it never runs a \ op.
+
+   - cc65 compiles all of run_ivm worse once it has that block.
+     op_add: pushax, lda (ptr1,x), jsr tosaddax, where it was an
+     inline add with Y known 0
+   - it's not the switch: an if-chain of the same cases is as slow
+   - it's not the locals: static a b is as slow
+   - FIXED (2026-12-20): the block is its own function, ivm.c's
+     op_bsl_ab(), and run_ivm calls it (ptest, ivm row):
+
+    test                    a550eaf        fixed
+    bench-striped-struct   46,572,411   29,112,899   -37.5%
+    loop-down              14,658,540   10,738,252   -26.7%
+    lisp-cons-many.l        7,108,074    6,207,396   -12.7%
+    lisp-man-or-boy.l       4,205,339    4,111,532    -2.2%
+
+   Rule for run_ivm: a rare op's big code goes out into a function.
+   cc65 then keeps the hot ops' code good.
+
+2. 19e0073 (the cc65 interpreters' heap from malloc, HEADROOM): a
+   smaller budget, so these Lisp tests now collect.
+
+   - man-or-boy.l is not SAFE (no ";; parse.x -DSAFE"): the GC
+     collects it conservatively (77675f0)
+   - its one collection: [GCms1042o29/49c+36/36@1], ~1.2 M cycles,
+     +39%. Before 19e0073 it never collected
+   - gc1.l (14), cons-many.l (4), lisp-lib.l (4): collections they
+     didn't do before
+   - to look at: the budget (does HEADROOM leave too little?), and
+     the cc65 C mark's cost per collection (~1 s each)
+
+After 1's fix, all 134 ivm rows vs 12-12 (fixed ivm.sim, a550eaf's
+.ivm): 44 within 1% (every big C one: bubble qsort sieves dispatch
+loops rax sorts strlen), 1 faster. Still slower, not bisected:
+
+3. ~15k cycles more at the start, every run: test-empty 114,301 ->
+   129,190. Big only on tiny tests (empty +13%, hello +12%, ~60 of
+   them). The heap / GC setup? (19e0073, the GC commits before it)
+
+4. recursion ~6%, plain C too (not the GC): fun-recurse.c .l +6%,
+   lisp-recurse-deep.l +6%, lisp.l +6%, lisp-labels.l +6%,
+   lisp-cxr.l +3%. The call / frame changes since 12-12? (e8a8299:
+   calls past 63)
+
+ptest.result (a550eaf) has the slow numbers of all. 1 fixed: its
+next full run, then a new ptest.result. Seen while testing, not new
+(HEAD the same): ./ptest NAME's own rows, cons-many.l safe DIFFERS
+2/10, mclisp DIFFERS cons-many.l 308/310, man-or-boy.l 11/14.
+
 ## NEXT-2: ./mclisp's callc dispatch
 
 repl.l calls a compiled function by its code (30200 + i) through

@@ -2693,6 +2693,35 @@ static long ivm_steps;
 unsigned long ivm_nops;
 #endif
 
+// op_bsl_ab: the \ x ops with a slot (vv): ACC = ACC x vv, signed.
+//
+// Out of run_ivm on purpose. cc65 compiles all of run_ivm worse with
+// this block in it (47b9d8f):
+// - every op slower: bench-striped-struct +60%, loop-down +37%
+// - op_add: pushax, jsr tosaddax, not an inline add
+// - not the switch (an if-chain is as slow), not the locals (static too)
+// A rare op's big code goes out here; the hot ops stay good.
+static void op_bsl_ab(void) {
+  int16_t a = (int16_t)zp.acc, b = (int16_t)zp.mem[zp.ipc[1]];
+  switch (*zp.ipc) {
+  case '<': zp.acc = a < b; break;
+  case '>': zp.acc = a > b; break;
+  case '}': zp.acc = (ivmvar)(a >> b); break;
+  case '/': if (b) zp.acc = (ivmvar)(a / b); break;   // by 0: ACC kept
+  case '%': if (b) zp.acc = (ivmvar)(a % b); break;   //   (as / %)
+  case '*': zp.acc = (ivmvar)(a * b); break;
+  // tagged (n << 1): * / % >>, the result tagged. Signed: BLOB_SIGNED
+  case 'x': zp.acc = ivm_signed ? (ivmvar)((a >> 1) * b)
+                                : (ivmvar)((zp.acc >> 1) * (ivmvar)b); break;
+  case 'd': if (b) zp.acc = ivm_signed ? (ivmvar)(a / b << 1)
+                                       : (ivmvar)(zp.acc / (ivmvar)b << 1); break;
+  case 'm': if (b) zp.acc = ivm_signed ? (ivmvar)(a % b)
+                                       : (ivmvar)(zp.acc % (ivmvar)b); break;
+  case ']': zp.acc = ivm_signed ? (ivmvar)(a >> b & ~1)
+                                : (ivmvar)(zp.acc >> b & ~1); break;
+  }
+}
+
 ivmvar run_ivm(Process *p) {
   // - parameter ops use PAR then goto pnext
   // - zero-arg ops goto xnext
@@ -3091,26 +3120,8 @@ ZL(op_bsl, '\\')
     else                 printf("%u", (unsigned)(zp.acc >> 1));
     goto pnext;
   }
-  {
-    int16_t a = (int16_t)zp.acc, b = (int16_t)zp.mem[zp.ipc[1]];
-    switch (*zp.ipc) {
-    case '<': zp.acc = a < b; break;
-    case '>': zp.acc = a > b; break;
-    case '}': zp.acc = (ivmvar)(a >> b); break;
-    case '/': if (b) zp.acc = (ivmvar)(a / b); break;   // by 0: ACC kept
-    case '%': if (b) zp.acc = (ivmvar)(a % b); break;   //   (as / %)
-    case '*': zp.acc = (ivmvar)(a * b); break;
-    // tagged (n << 1): * / % >>, the result tagged. Signed: BLOB_SIGNED
-    case 'x': zp.acc = ivm_signed ? (ivmvar)((a >> 1) * b)
-                                  : (ivmvar)((zp.acc >> 1) * (ivmvar)b); break;
-    case 'd': if (b) zp.acc = ivm_signed ? (ivmvar)(a / b << 1)
-                                         : (ivmvar)(zp.acc / (ivmvar)b << 1); break;
-    case 'm': if (b) zp.acc = ivm_signed ? (ivmvar)(a % b)
-                                         : (ivmvar)(zp.acc % (ivmvar)b); break;
-    case ']': zp.acc = ivm_signed ? (ivmvar)(a >> b & ~1)
-                                  : (ivmvar)(zp.acc >> b & ~1); break;
-    }
-  }
+  // \< \> \} \/ \% \* \x \d \m \]: in op_bsl_ab
+  op_bsl_ab();
   zp.ipc += 2;
   goto xnext;
 ZL(op_eq,  '=')  zp.acc = zp.acc == PAR; goto pnext;
