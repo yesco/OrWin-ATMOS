@@ -1107,6 +1107,185 @@ as right, and two VMs out of memory outvoted the right one.
 - arm's conses aligned (B above)
 - arm's values 32 bits (above)
 
+## HEADROOM: the budget's growth (MEASURING, 2026-12-20)
+
+The budget (GC_BUDGET) is on for all builds now: the host simulates
+the 6502, the same policy (its cons count a saturated word). The
+question is how it grows.
+
+- GC_K (the old rule): after a collection, the budget doubles when
+  the program made fewer than GC_K (4) conses for each word the mark
+  looked at (gc_nwork: the roots, R records too, 2 a marked cell).
+  On a limited memory it takes all the pages: the churn's garbage
+  fills them, malloc (R records, the other VMs) gets nothing
+- HEADROOM K (Jonas): after a collection, fewer than K pages' cells
+  free (the cells and objects marked: live), the budget one page
+  more. The pages stay a little above the live set. `-DGC_HEADROOM=K`
+  (ivm-gc.c gc_cons), off: GC_K
+
+The columns: colls the number of collections; GC ms, total ms, GC %
+the collections' share of the CPU time; max ms the longest collection;
+pages the most held; use avg / use min the live share of the pages'
+cells after a collection (avg over the collections, the lowest).
+
+### The host (the simulation: 32 KB soft heap, 127 pages at most)
+
+test-lisp-GOL-sparse-R-pm.l (200 generations), up to gen 100 (all
+reach it; gens: where each one ran out of memory):
+
+```
+rule          gens  colls   GC ms   total ms   GC %   max ms   pages   use avg   use min
+GC_K (old)     103    236    20.5     1675.6   1.22%   0.190     127       55%        6%
+HEADROOM 2     110   1452    77.8     1733.7   4.49%   0.137      88       81%       28%
+HEADROOM 4     109   1129    62.5     1696.9   3.68%   0.165      89       77%       28%
+HEADROOM 8     109    854    47.2     1668.6   2.83%   0.149      99       72%       23%
+HEADROOM 16    105    534    28.8     1654.2   1.74%   0.133     111       62%       26%
+HEADROOM 32    103    372    20.0     1641.2   1.22%   0.132     116       53%       20%
+```
+
+test-lisp-gc-churn.l (the whole run, all right):
+
+```
+rule          colls   GC ms   total ms    GC %   max ms   pages   use avg   use min
+GC_K (old)       30     0.5       32.9   1.39%    0.024     127       23%        8%
+HEADROOM 2      510     6.8       38.4  17.79%    0.017      17       68%       40%
+HEADROOM 4      377     4.9       36.4  13.50%    0.018      19       61%       37%
+HEADROOM 8      259     3.3       34.2   9.69%    0.019      23       52%       34%
+HEADROOM 16     161     2.1       32.7   6.38%    0.021      31       43%       25%
+HEADROOM 32     105     1.3       31.3   4.30%    0.018      48       38%       16%
+```
+
+The host's R records are C's malloc, not the soft heap: the pages
+HEADROOM saves buy nothing there (GOL runs out at ~103 - 110 either
+way). The gain is on the 6502, where R records share the heap.
+
+### The 6502 (cc65 ./ivm, ivm-gc.c's C; ../cc65/bin/sim65 -c)
+
+ms: the 6502's at 1 MHz (total: cycles / 1000; GC: the [GCms..]
+lines, sim65's clock). pages: of 91 at most (malloc's heap, $9B58 -
+$F700, 23.5 KB).
+
+test-lisp-gc-churn.l (all right):
+
+```
+rule          colls     GC ms    total ms     GC %   max ms   pages   use avg   use min
+GC_K (old)       41    50,192   1,035,247     4.8%    1,955      89       24%        9%
+HEADROOM 2      440   537,420   1,577,756    34.1%    1,778      18       65%       44%
+HEADROOM 4      317   385,730   1,405,874    27.4%    2,067      21       58%       37%
+HEADROOM 8      258   292,029   1,307,172    22.3%    1,744      22       51%       32%
+HEADROOM 16     169   205,067   1,206,195    17.0%    1,647      30       44%       34%
+HEADROOM 32     106   124,248   1,117,433    11.1%    2,040      47       38%       19%
+```
+
+test-lisp-GOL-sparse-R-pm.l (each one right up to where it stops:
+out of memory, an R record; gens: where):
+
+```
+rule          gens  colls       GC ms     total ms    GC %   max ms   pages   use avg   use min
+GC_K (old)      10      8       5,068    1,315,138    0.4%      998      85       45%        8%
+HEADROOM 2      50    497   1,180,064   16,061,645    7.3%    5,247      46       76%       28%
+HEADROOM 4      50    360     885,921   15,718,737    5.6%   32,876      48       70%       25%
+HEADROOM 8      49    236     526,339   14,701,482    3.6%    4,815      42       60%       27%
+HEADROOM 16     24     71     113,001    5,143,267    2.2%    4,266      45       50%       22%
+HEADROOM 32     22     52     102,876    4,349,549    2.4%   32,730      51       45%       26%
+```
+
+Its R records are deep: merge-lists recurses a list deep (~8 x the
+population). At gen 49 (HEADROOM 4): 373 records, 12,320 B, next to
+38 pages (9.7 KB). With GC_K the pages took the heap at gen 10.
+
+### The 6502's asm GC (ivm-lib.asm, the JIT's zsim image)
+
+HEADROOM K in ivm-lib.asm (`.ifdef GC_HEADROOM`, MKLIB_DEFINES=
+"GC_HEADROOM=K" ./mklib): a page budget in _opcons (gcbudget against
+gcnpg), gcgrow after a collection, one page over the budget when all
+is live (ivm-gc.c gc_cons). +104 B in an image; without it the lib is
+as before (no budget: pages till there's no room).
+
+test-lisp-gc-churn.l (all right; pages of 223 at most):
+
+```
+rule          colls    GC ms   total ms    GC %   max ms   pages   use avg   use min
+no budget        13    3,526     53,505    6.6%      344     223        6%        4%
+HEADROOM 2      423   83,739    141,520   59.2%      326      20       64%       40%
+HEADROOM 4      336   66,497    123,052   54.0%      308      21       59%       37%
+HEADROOM 8      259   51,789    106,347   48.7%      288      23       53%       37%
+HEADROOM 16     162   31,746     84,610   37.5%      271      31       43%       28%
+HEADROOM 32     106   20,547     72,269   28.4%      295      48       38%       16%
+```
+
+A collection costs ~200 - 340 ms whatever the pages (20 or 223): the
+mark (~260 cycles a live cell, ~770 live) and the roots, not the
+pages' count. test-lisp-GOL-sparse-R-pm.l: no numbers, zsim stops at
+gen 1 with any rule (the 6502 stack: merge-lists' recursion, its
+header).
+
+### What the data says (the choice: Jonas)
+
+- a collection on the 6502 (ivm-gc.c's C, cc65) costs ~1 - 2 s,
+  whatever the rule (gc-churn: max 1.6 - 2.1 s): the C GC's own cost
+  (the roots' byte scan, the marks), not the budget's. On the host
+  the same collections take 0.02 ms: the host's GC % doesn't carry
+  over (gc-churn: 1.4 - 17.8% host, 4.8 - 34.1% 6502)
+- HEADROOM keeps the pages near the live set (gc-churn: 18 - 47 pages
+  against 89, use 38 - 65% against 24%), and pays it in collections:
+  on the 6502 gc-churn's GC share 11 - 34% against 4.8%
+- GOL: HEADROOM 2 - 8 gets 5x as far (gen 49 - 50 against 10): the
+  pages leave the heap to the R records. Its GC share 3.6 - 7.3%.
+  K 16 - 32 stop at gen 22 - 24 with about as many pages (45, 51):
+  why, not looked at yet
+- the longest collections (5 - 33 s) are on GOL at its deepest: the
+  R records are roots, every word of them scanned
+- the asm GC: ~5x cheaper a collection than the C GC, but its
+  collection doesn't shrink with the pages (the live cells set it):
+  HEADROOM's extra collections cost gc-churn 28 - 59% of its time,
+  against 6.6% with no budget. A tight heap pays in collections at
+  ~260 cycles a live cell: the mark loop (above, "NEXT") is what makes
+  any budget cheaper
+
+## NEXT: the mark as one loop (Jonas, 2026-12-20)
+
+Measured (gc-churn, 6502): the C GC (ivm-gc.c by cc65, ./ivm) ~1,800
+cycles a marked cell, the asm GC (ivm-lib.asm, the JIT's) ~330 all
+in. cc65's mark_word: every local on its software stack (ldy / lda
+(sp),y), 4 calls a cell (gw twice, mark_child, mark_word), helpers
+for shifts; an empty mark_word(0) ~350 cycles (the 256 region_owner
+slots: ~90 K cycles a collection).
+
+The design: one loop, no function calls, an explicit stack:
+
+- take a cons; look at its car
+- the car not a cons: mark the cell, step to its cdr, loop
+- the car a cons: push the cdr, go on with the car
+- at nil (or a cell marked already): pop a value, fall into the loop;
+  the stack empty: done
+
+The reference (ivm-gc.c) first, then the asm GCs. Open: the explicit
+stack's size, what happens when it's full (today: gc_rescan).
+
+## Possible future considerations
+
+### The cc65 interpreters' objects: how they are allocated (2026-12-20)
+
+The interpreters (cc65 `./ivm`, later ivm-asm ivm-fix) share malloc's
+heap with the OS, the window system and the other VMs: no region of
+the GC's own. A GC object needs its header 4 aligned (the pointer
+`...01`) and a way back to free() it. The choices:
+
+- a. cc65's way (`posix_memalign`, libsrc/common/pmemalign.c): free(u)
+  finds the block by the word at u - 2 (its usedblock's start). The
+  object in a malloc'd block, 2 - 5 bytes up (or at malloc's own
+  pointer), that word copied below it. Up to 5 bytes more an object,
+  malloc's 4 of admin. CHOSEN (2026-12-20), ivm-gc.c gc_obj gc_ofree1
+- b. our own allocator instead of cc65's malloc / free for the
+  interpreters' heap
+- c. our own chunks, malloc'd, the objects handed out from inside them
+  (the start bitmap then covers only the chunks)
+
+The host (SOFT_HEAP) simulates the 6502: its ivm_zalloc only bumps,
+ivm_free does nothing (ivm.c). To run the same algorithm it needs a
+malloc / free like cc65's (OPEN).
+
 ## Decisions
 
 - 2026-12-10 every pointer ends in 1: cons 11, symbol / object 01
@@ -1150,3 +1329,56 @@ stack address becomes a value.
 
 In all: ~40 places (ivm-jit.c, ivm-image.c) a constant or the bit,
 and a pass over ivm-lib-arm.asm.
+
+
+## Kept: gc_release (not used, 2026-12-20)
+
+Empty cons pages back to malloc (cc65), after a collection: not
+required (a process's pages go back when it dies; a pool later).
+Written while pages came off malloc's ceiling (`_heapend` lowered a
+page at a time, ivm-gc.c gc_new_page). It compiled and ran on cc65's
+./ivm: test-lisp-closure, closure-churn, man-or-boy right with it.
+Its limit, seen on test-lisp-GOL-sparse-R-pm: only the lowest page
+can go back, so a live cell in it pins all the pages above (88 pages,
+436 live cells: none went back).
+
+```c
+#ifndef SOFT_HEAP
+// gc_release: the empty pages at the bottom back to malloc (cc65), after
+// a collection. The lowest page is the newest (gc_last, at malloc's
+// ceiling): while it has no cell marked, out of the chain, the ceiling
+// a page up. Cons goes on from the first page again
+static void gc_release(void) {
+  word p;
+  uchar k, used;
+
+  while (gc_last) {
+
+    // a marked cell: it stays, and the ones above it
+    for (used = 0, k = 0; k < GC_NCELL; k += 8) used |= GC_MARKS(gc_last, k);
+    if (used) break;
+
+    // out of the chain: the one before it its end (none: no pages)
+    if (gc_first == gc_last) gc_first = gc_last = 0;
+    else {
+      for (p = gc_first; (word)(GB(p + GC_H_NEXT) << 8) != gc_last;
+           p = GB(p + GC_H_NEXT) << 8) ;
+      GB(p + GC_H_NEXT) = 0;
+      gc_last = p;
+    }
+
+    // malloc's ceiling: up a page, one less of the budget's
+    GC_PG += GC_PAGE;
+    _heapend = (unsigned *)GC_PG;
+    #ifdef GC_BUDGET
+    gc_npage--;
+    #endif
+  }
+  gc_cur = gc_first;
+  gc_ck = 0;
+}
+#endif
+```
+
+Its callers were gc_obj (after its collection) and gc_malloc (after
+its collection, before malloc again).

@@ -2007,18 +2007,53 @@ _opcons:
 consnext:
         ldx     gccur
         bne     conspage
+
+        ;; GC_HEADROOM: the budget used up (gcnpg pages made), no new
+        ;; page: a collection first (gcbudget 0: any)
+        ;;   C: (gc_new_page) if (gc_budget && gc_npage >= gc_budget) return 0;
+.ifdef GC_HEADROOM
+        lda     gcbudget
+        beq     :+
+        cmp     gcnpg
+        beq     consnopg
+        bcc     consnopg
+:
+.endif
         jsr     gcnewpage
         bne     conspage
 
         ;; no new page: a collection (once), from the first page again
         ;;   C: (gc_cons) if (!cell) { gc_collect(a, d); cell = gc_take(); }
+consnopg:
         lda     gcdone
-        bne     consfull
+        bne     consover
         inc     gcdone
         jsr     gccollect
+.ifdef GC_HEADROOM
+        jsr     gcgrow
+.endif
         ldx     gcfirst
         stx     gccur
         bne     conspage
+
+        ;; GC_HEADROOM: still none, all live: one page over the budget,
+        ;; the budget then what there is (none: no memory)
+        ;;   C: if (!cell && gc_budget) { gc_budget = 0; cell = gc_take();
+        ;;   C:   gc_budget = gc_npage; }
+consover:
+.ifdef GC_HEADROOM
+        lda     gcbudget
+        beq     consfull
+        lda     #0
+        sta     gcbudget
+        jsr     gcnewpage
+        pha
+        lda     gcnpg
+        sta     gcbudget
+        pla
+        tax
+        bne     conspage
+.endif
 
 consfull:
 .ifdef SIM
@@ -2206,6 +2241,52 @@ gcnewpage:
         sta     gcpmap,y
         txa
 @none:  rts
+
+
+;;; gcgrow: GC_HEADROOM K, after a collection: fewer than K pages'
+;;; cells free (the budget's cells less the live ones), the budget a
+;;; page more (not past 255). Once a collection: the budget x 60 by
+;;; adds (a loop, no multiply). gcw clobbered (gcmark's, done)
+;;;   C: (gc_cons) if (gc_budget && gc_budget * GC_NCELL <
+;;;   C:   gc_nmarked + GC_HEADROOM * GC_NCELL && gc_budget < GC_MAXPAGE)
+;;;   C:   gc_budget++;
+;;; (gclive: the cells only, ivm-gc.c's gc_nmarked counts objects too)
+.ifdef GC_HEADROOM
+gcgrow:
+        ldx     gcbudget
+        beq     @done
+        cpx     #$FF
+        beq     @done
+
+        ;; gcw = the budget's cells
+        lda     #0
+        sta     gcw
+        sta     gcw+1
+@mul:   clc
+        lda     gcw
+        adc     #GC_NCELL
+        sta     gcw
+        bcc     :+
+        inc     gcw+1
+:       dex
+        bne     @mul
+
+        ;; free = cells - live; below 0, or below K pages': a page more
+        sec
+        lda     gcw
+        sbc     gclive
+        tax
+        lda     gcw+1
+        sbc     gclive+1
+        bcc     @grow
+        cmp     #>(GC_HEADROOM * GC_NCELL)
+        bcc     @grow
+        bne     @done
+        cpx     #<(GC_HEADROOM * GC_NCELL)
+        bcs     @done
+@grow:  inc     gcbudget
+@done:  rts
+.endif
 
 
 ;;; gccurs0: cons's cursor at a page's first cell: cell 0 ($0F), its
@@ -3312,6 +3393,10 @@ gct:     .word  0                       ;; gccollect: its start's ms, its ms
 gcbit:   .byte  1, 2, 4, 8, 16, 32, 64, 128
 consd:   .word  0                       ;; the cdr in flight (_opcons)
 gcdone:  .byte  0                       ;; collected in this cons
+.ifdef GC_HEADROOM
+gcbudget: .byte 1                       ;; pages cons may make (0: any),
+                                        ;;   GC_START 1 (an image starts fresh)
+.endif
 .ifdef GC_STRESS
 gcstress: .byte GC_STRESS               ;; conses till the next forced one
 .endif

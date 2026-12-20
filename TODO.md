@@ -278,6 +278,14 @@ No sweep (2026-12-18, GC-DESIGN.md): cons walks the mark bits.
   Then: a record from the GC's region (a GC object, a scanned kind:
   it holds values), freed at its return, so the limit is the heap.
   ivm-gc.c first (gc_obj has no "free this one now"), then the asm
+  - the 6502 JIT (Jonas, 2026-12-20): R keeps pushing the frame on the
+    hardware stack (cheaper). At the call, after the pushes: above 200
+    bytes used, copy the last call out (its frame and return address)
+    into a malloc'd record, linked (prev), back at its return. The
+    plain case stays straight code
+  - the JIT's free (_opfree: none yet): a free list, per size? The
+    same as the objects' list: under SAFE, malloc becomes the object
+    allocator (its size recorded, x01 pointers)
 - NEXT (Jonas, 2026-12-20): stale frames keep garbage. A returned
   function's static frame (in mem[], a root) still points at its last
   lists until it runs again. test-lisp-GOL-sparse-R-pm.l on arm, live

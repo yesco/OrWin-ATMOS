@@ -1857,11 +1857,21 @@ static void gc_roots(void) {
 
 // recurse_new — push a record for R vec nn fsz: vec's frame at nfp,
 // the proxy's at pfp. Out of memory: it stops (ivm_nomem).
-static ivm_rframe *recurse_new(uchar nfp, uchar nn, uchar fsz) {
+//   hold  a value in flight (a closure's block), a root if it collects
+//
+// GC_ON: malloc's, none: a collection (the dead objects back to
+// malloc: cc65's gc_malloc), again
+static ivm_rframe *recurse_new(uchar nfp, uchar nn, uchar fsz, ivmvar hold) {
   ivm_rframe *rf;
   uchar n = nn > 1 ? nn - 1 : 0;
+  word size = (word)(sizeof(ivm_rframe) + (fsz + n) * sizeof(word));
 
-  rf = (ivm_rframe *)malloc(sizeof(ivm_rframe) + (fsz + n) * sizeof(word));
+  #ifdef GC_ON
+  rf = (ivm_rframe *)gc_malloc(size, hold, 0);
+  #else
+  (void)hold;
+  rf = (ivm_rframe *)malloc(size);
+  #endif
   if (!rf) ivm_nomem("an R record", 0, 0);
   rf->dest = nfp;
   rf->size = fsz;
@@ -2059,7 +2069,7 @@ static uchar clo_call(uchar id, word n, ivmvar f) {
   fi = (uchar)(id == XY_RCALL ? d : f);
   region_at(d, &base, &sz);
   nfp = VADDR(zp.hdr.fp)[fi];
-  rf = recurse_new(base, 1, (uchar)(sz + (b ? base + sz - nfp : 0)));
+  rf = recurse_new(base, 1, (uchar)(sz + (b ? base + sz - nfp : 0)), b);
   if (!rf) return 0;
   rf->size = sz;
   rf->region = (uchar)((d & 0xff) + 1);
@@ -2440,7 +2450,7 @@ void recurse_op(void) {
 
   // the save
   if (!(ivm_ipc[0] & 0x80)) {
-    rf = recurse_new(nfp, ivm_ipc[1], ivm_ipc[2]);
+    rf = recurse_new(nfp, ivm_ipc[1], ivm_ipc[2], 0);
     ivm_ipc += 3;
     if (!rf) return;
     for (i = 0; i < rf->size; i++)
@@ -2597,7 +2607,7 @@ void clo_op(void) {
   fi = (uchar)(id == XY_RCALL ? d : f);
   slice_at(d, &base, &sz);
   nfp = ivm_fptab[fi];
-  rf = recurse_new(base, 1, (uchar)(sz + (b ? base + sz - nfp : 0)));
+  rf = recurse_new(base, 1, (uchar)(sz + (b ? base + sz - nfp : 0)), b);
   if (!rf) return;
   rf->size = sz;
   rf->region = (uchar)((d & 0xff) + 1);
@@ -3419,7 +3429,7 @@ ZL(op_R,   'R')  {
 
         // the save
         if (!(zp.ipc[0] & 0x80)) {
-          rf = recurse_new(nfp, zp.ipc[1], zp.ipc[2]);
+          rf = recurse_new(nfp, zp.ipc[1], zp.ipc[2], 0);
           zp.ipc += 3;
           if (!rf) goto xnext;
           for (i = 0; i < rf->size; i++) rf->data[i] = zp.mem[nfp + i];
