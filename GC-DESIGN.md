@@ -1413,6 +1413,65 @@ H8       total         1.99x  1.82x  1.72x  1.65x
   byte scan (the stack twice, the zero page, mem[], the data), the
   unmark (8 B a page), the [GCms..] line
 
+## Faster type check (2026-12-20)
+
+gcmark (ivm-lib.asm), after the sentinel and slot marks (Jonas):
+- the cons page first, by range; then the tag shifted out while the
+  slot comes: lsr / bcc (a number), lsr / bcc (..01: no object on a
+  cons page), A the slot j. Off the cons pages: an object (..01) to
+  gcmarko by the trampoline, else the pop
+- the marks first in the page ($00-$07, the next page's link at $08):
+  the byte j / 8, no + GC_BITS. The mark tested and set in memory
+  (lda gcbit,x / and (zp04),y; ora / sta), no gcm
+- gcmpop: pla / beq gcmrts (the entry's rts)
+- @car: the stack's room first; the cdr's lo back by rol, not read
+  again; a page 0 cdr drops the lo it pushed
+- image 3,569 B (sentinel 3,585, the old mark 3,629)
+
+test-lisp-gc-churn.l on zsim, all right; GC_STRESS=1: the 9
+collecting lisp tests right:
+
+```
+gc-churn, ftc    colls   GC ms   total ms   max ms   pages   cyc/live cell
+none                13   2,173     51,902      213     223   203
+H2                 423  49,149    106,269      190      20   174
+H4                 336  38,965     94,967      180      21   174
+H8                 259  30,361     84,468      169      23   174
+```
+
+x-factor against no budget, the old mark (ftc: this):
+
+```
+gc-churn x none/old      old   loop    rng   sent    ftc
+none     total         1.00x  0.99x  0.99x  0.98x  0.97x
+         GC time       1.00x  0.89x  0.78x  0.77x  0.62x
+         max pause     1.00x  0.92x  0.69x  0.74x  0.62x
+         cyc/cell      1.00x  0.83x  0.74x  0.67x  0.62x
+         cyc/cell abs    326    270    240    217    203
+
+H2       total         2.64x  2.37x  2.21x  2.10x  1.99x
+         GC time      23.75x 19.56x 17.10x 15.61x 13.94x
+         max pause     0.95x  0.78x  0.68x  0.62x  0.55x
+         cyc/cell      0.91x  0.75x  0.65x  0.60x  0.53x
+         cyc/cell abs    296    244    213    195    174
+
+H4       total         2.30x  2.08x  1.95x  1.86x  1.77x
+         GC time      18.86x 15.52x 13.56x 12.38x 11.05x
+         max pause     0.90x  0.74x  0.65x  0.59x  0.52x
+         cyc/cell      0.91x  0.75x  0.65x  0.60x  0.53x
+         cyc/cell abs    297    244    213    195    174
+
+H8       total         1.99x  1.82x  1.72x  1.65x  1.58x
+         GC time      14.69x 12.09x 10.56x  9.65x  8.61x
+         max pause     0.84x  0.69x  0.60x  0.55x  0.49x
+         cyc/cell      0.91x  0.75x  0.66x  0.60x  0.53x
+         cyc/cell abs    297    245    214    195    174
+```
+
+- no budget: the GC's time 20% less than the sentinel's (2,701 ->
+  2,173 ms), more than the cell's cost (217 -> 203): the page test
+  first rejects most root words too (two cpx)
+
 ## Possible future considerations
 
 ### The cc65 interpreters' objects: how they are allocated (2026-12-20)

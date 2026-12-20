@@ -373,6 +373,16 @@ No sweep (2026-12-18, GC-DESIGN.md): cons walks the mark bits.
   and conses has the buffer's page in that range
 - TODO (Jonas, 2026-12-20): consider gclive per page (the 6502 GC's
   live count: today one word, a 16-bit inc a marked cell)
+- TODO (2026-12-20): investigate test-printf-asm, lib +2.9% after
+  the 6502 GC's "faster type check" (no GC in it):
+      - =      45,189 cyc ( 6721 B) - lib     - test-printf-asm
+      + =      46,481 cyc ( 6703 B) - lib     - test-printf-asm
+  The lib 18 B smaller, all after the GC moved. mklib now warns
+  "_opstrlen: its loop crosses a page (+1 c a turn)", HEAD's lib none.
+  Likely: putf's %s (a width) measures with strlen, its loop now +1
+  cycle a char. Images pad their loops off page ends (ivm-image.c);
+  the lib backend (test-*-asm) links the lib as is. Not checked: which
+  call in the test, the cycles it accounts for
 - NEXT-2: minor collections, sticky mark bits (GC-DESIGN.md "NEXT-2":
   its write barrier)
 

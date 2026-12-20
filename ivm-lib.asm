@@ -1954,8 +1954,8 @@ pagenull:
 
 GC_NCELL = 60                           ;; cells a page
 GC_CELL0 = $0F                          ;; cell 0's low byte
-GC_NEXT  = 1                            ;; the page header's bytes ($02 $03
-GC_BITS  = 4                            ;;   spare: were the free list, bump)
+GC_BITS  = 0                            ;; the page header: the marks first,
+GC_NEXT  = 8                            ;;   $00-$07, the next page, $09-$0E spare
 ;;; the mark bits by slot: j = a cell's low byte / 4, bit j & 7 of byte
 ;;; $04 + j / 8; cell k is slot k + 3 (its low byte 4j + 3). Slots 0 - 2
 ;;; (the header: $03 $07 $0B) and 63 ($FF) no cells: always marked, so
@@ -1963,8 +1963,8 @@ GC_BITS  = 4                            ;;   spare: were the free list, bump)
 ;;; test (ivm-gc.c: by k, cell 0 bit 0)
 GC_SLOT0 = 3                            ;; cell 0's slot
 GC_SLOTN = 63                           ;; past the last cell's slot
-GC_PH0   = $07                          ;; mark byte 0 ($04): slots 0 - 2
-GC_PH7   = $80                          ;; mark byte 7 ($0B): slot 63
+GC_PH0   = $07                          ;; mark byte 0 ($00): slots 0 - 2
+GC_PH7   = $80                          ;; mark byte 7 ($07): slot 63
 GC_SPMIN = $40                          ;; marking recurses while S >= this
 
 
@@ -2441,29 +2441,41 @@ gccollect:
 ;;;
 ;;;   AX  the word
 ;;;
-;;; A cell marked: its car a pointer, its cdr pushed (a pointer only)
-;;; and the car next; else the cdr next (a list's spine: no push).
-;;; Nothing to go on with (not a cell, marked already, nil): a pushed
-;;; one popped. The stack: the CPU's, the lo then the page pushed, a
-;;; page 0 at the bottom (the sentinel: done; a pointer in page 0 is
-;;; never pushed). Full (S < GC_SPMIN): the cdr not pushed, gcover
-;;; (gcrescan marks it later).
+;;; The cons page first (by range), then the tag shifted out while the
+;;; slot comes. A cell marked: its car a pointer, its cdr pushed (a
+;;; pointer only) and the car next; else the cdr next (a list's spine:
+;;; no push). Nothing to go on with (not a cell, marked already, nil):
+;;; a pushed one popped. The stack: the CPU's, the lo then the page
+;;; pushed, a page 0 at the bottom (the sentinel: done; a pointer in
+;;; page 0 is never pushed).
 ;;;
-;;; An object (..01): gcmarko, entered by a jump, back at gcmpop; its
-;;; words by gcowords' gcmark (a nested one: its own sentinel).
+;;; The stack full (S < GC_SPMIN): the cdr not pushed, gcover set.
+;;; gccollect then runs gcrescan: every marked cell's car and cdr (the
+;;; marked objects' words too) through gcmark again, rounds till one
+;;; marks nothing new (gcnew). A live cell is reached by a chain from a
+;;; root through marked cells: each round marks the next cell of every
+;;; broken chain, so it ends, every live cell marked. GC_SPMIN ($40):
+;;; what stays below for the calls under it (gcowords' nested gcmark,
+;;; the roots' jsr's).
+;;;
+;;; An object (..01, never on a cons page): gcmarko, entered by a jump
+;;; (gcmobj), back at gcmpop; its words by gcowords' gcmark (a nested
+;;; one: its own sentinel).
 ;;;
 ;;; ivm-gc.c mark_word (there: the car by recursion, the cdr a loop).
 
-;;; gcmnc's trampoline (above gcmark: in a branch's reach): an object,
-;;; gcmarko, back at gcmpop
-gcmobj: jmp     gcmarko
+;;; gcmnc's trampoline (above gcmark: in a branch's reach)
+gcmobj:
+        jmp     gcmarko
 
 gcmark:
         ;; not a pointer (..x0): most root words, out at once
         lsr
         bcs     :+
+gcmrts:
         rts
-:       rol                             ;; A as it was (C = 1 in)
+:
+        rol                             ;; A as it was (C = 1 in)
 
         ;; the sentinel: a page 0
         tay
@@ -2472,64 +2484,63 @@ gcmark:
         tya
         bne     gcmloop                 ;; always (A ..x1)
 
-        ;; not a cons: an object (..01) to gcmarko (by a trampoline: out
-        ;; of a branch's reach), else nothing: the pop
-gcmnc:  cmp     #1
+        ;; not on a cons page: an object (..01) to gcmarko, else nothing
+gcmnc:
+        and     #3
+        cmp     #1
         beq     gcmobj
 
-        ;; nothing to go on with: a pushed one (its page, its lo), or
-        ;; the sentinel: done
-gcmpop: pla
-        bne     :+
-        rts
-:       tax
+        ;; nothing to go on with: a pushed one (its page, then its lo),
+        ;; or the sentinel (page 0): done
+gcmpop:
+        pla
+        beq     gcmrts
+        tax
         pla
 
         ;; ---- the loop: AX a word ----
-gcmloop:
-        sta     gcw
-        and     #3
-        cmp     #3
-        bne     gcmnc
-
         ;; on a cons page: by range, the first cons page up to the next
         ;; one pagealloc gives (pages bump up, only cons takes them;
-        ;; csv's line buffer the exception: sql)
+        ;; csv's line buffer the exception: sql, TODO.md)
         ;;   C: if (w < GC_PG || w >= GC_HI) return;
+gcmloop:
+        sta     gcw
         cpx     gcfirst
-        bcc     gcmpop
+        bcc     gcmnc
         cpx     _ivmlib_heap+1
-        bcs     gcmpop
+        bcs     gcmnc
         stx     zp04+1                  ;; a cons page: its pointer
 
-        ;; its mark: slot j = lo / 4, byte $04 + j / 8, bit j & 7. The
+        ;; its tag shifted out, its slot j = lo / 4 left in A: ..x0 a
+        ;; number, ..01 not ours here (no object on a cons page)
+        lsr
+        bcc     gcmpop
+        lsr
+        bcc     gcmpop
+
+        ;; its mark: byte j / 8 (the page's first 8), bit j & 7. The
         ;; slots that are no cells (the header's, 63) always marked: no
-        ;; range test. Not marked yet: marked
-        ;;   C: if (GC_MARKS(pg, k) & bit) return; GC_MARKS(pg, k) |= bit;
-        lda     gcw
-        lsr
-        lsr
+        ;; range test
+        ;;   C: if (GC_MARKS(pg, k) & bit) return;
         tax
+        lsr
+        lsr
+        lsr
+        tay
+        txa
         and     #7
-        tay
-        lda     gcbit,y
-        sta     gcm
-        txa
-        lsr
-        lsr
-        lsr
-        clc
-        adc     #GC_BITS
-        tay
-        lda     (zp04),y
         tax
-        and     gcm
+        lda     gcbit,x
+        and     (zp04),y
         bne     gcmpop
-        txa
-        ora     gcm
+
+        ;; not marked yet: mark it
+        ;;   C: GC_MARKS(pg, k) |= bit; gc_nlive++;
+        lda     gcbit,x
+        ora     (zp04),y
         sta     (zp04),y
         sta     gcnew                   ;; nonzero: a cell marked (rescan: again)
-        inc     gclive                  ;; C: gc_nlive++;
+        inc     gclive
         bne     :+
         inc     gclive+1
 :
@@ -2552,33 +2563,42 @@ gcmloop:
         lda     (zp04),y
         jmp     gcmloop
 
-        ;; the cdr pushed if it's a pointer (..x1) off page 0 (the
-        ;; sentinel's), room left; then the car
-@car:   iny
-        iny
-        lda     (zp04),y                ;; the cdr's lo
-        lsr
-        bcc     @cnext
-        iny
-        lda     (zp04),y                ;; its page
-        beq     @cnext
+@car:
+        ;; check stack space left
         tsx
         cpx     #GC_SPMIN
         bcc     @full
-        dey
-        lda     (zp04),y                ;; the lo, then the page: popped
-        pha                             ;;   page first
+
+        ;; the cdr pushed if it's a pointer (..x1) off page 0 (the
+        ;; sentinel's): its lo, then its page (popped page first)
+        iny
         iny
         lda     (zp04),y
+        lsr
+        bcc     @cnext                  ;; a number: no push
+        rol                             ;; the lo back (C = 1 in)
         pha
-@cnext: ldy     gcw
         iny
-        lda     (zp04),y                ;; the car
+        lda     (zp04),y
+        beq     @drop                   ;; page 0: no pointer
+        pha
+        bne     @cnext                  ;; always
+@drop:
+        pla                             ;; its lo, not pushed after all
+
+        ;; the car next
+@cnext:
+        ldy     gcw
+        iny
+        lda     (zp04),y
         tax
         dey
         lda     (zp04),y
         jmp     gcmloop
-@full:  lda     #1
+
+        ;; the stack full: the cdr not pushed, gcrescan finds it (above)
+@full:
+        lda     #1
         sta     gcover
         bne     @cnext                  ;; always
 
@@ -2801,9 +2821,7 @@ gcrescan:
         lsr
         lsr
         lsr
-        clc
-        adc     #GC_BITS
-        tay
+        tay                             ;; its mark byte: the page's first 8
         lda     (zp04),y
         and     gcbit,x
         beq     @skip
