@@ -1,0 +1,14 @@
+{
+  "permissions": {
+    "additionalDirectories": [
+      "TMP",
+      "/data/data/com.termux/files/usr/tmp"
+    ],
+    "allow": [
+      "Read(/TMP/**)",
+      "Edit(/TMP/**)",
+      "Read(//data/data/com.termux/files/usr/tmp/**)",
+      "Edit(//data/data/com.termux/files/usr/tmp/**)"
+    ]
+  }
+}

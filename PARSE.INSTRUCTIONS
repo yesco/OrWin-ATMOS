@@ -182,6 +182,9 @@ GRAMMAR ENCODING (parse.c, current)
 OPTIMIZATIONS (ivm-gen.c; impact: MeteoriC-man.md "Optimizations", test-opts.c)
   - IVM_OPT (-O: layout, gen_pack, gen_optimize = peephole + squeeze):
     on for host (./pc), off in cc65 parse.sim (-DIVM_OPT: 3.6 KB).
+  - the bss (-O): :char arrays first, word arrays after (the header's
+    bssw: the GC scans from it). -Ow: arrays of 256 bytes or more page
+    aligned (oscar64's -Ox), else even: the .ivm small
   - IVM_CSE (gen_deadload, gen_swap): host only (-DIVM_CSE: 3.5 KB).
   - Value numbering (vn_temp, while emitting): always (-DIVM_NO_VN).
     &x in the code + a slot kept over a pointer store (vn_risk): main

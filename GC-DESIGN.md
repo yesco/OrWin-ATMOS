@@ -396,6 +396,7 @@ its notes. After NEXT: the objects' marks and sweep change with it.
 - [Backported to ivm-gc.c (2026-12-20)](#backported-to-ivm-gcc-2026-12-20)
   - [The budgets, x-factors (cc65 ./ivm, 2026-12-20)](#the-budgets-x-factors-cc65-ivm-2026-12-20)
   - [The C against the asm: gc-churn (2026-12-20)](#the-c-against-the-asm-gc-churn-2026-12-20)
+- [The packer: the bss's :char arrays skipped (2026-12-20)](#the-packer-the-bsss-char-arrays-skipped-2026-12-20)
 - [Possible future considerations](#possible-future-considerations)
   - [The cc65 interpreters' objects: how they are allocated (2026-12-20)](#the-cc65-interpreters-objects-how-they-are-allocated-2026-12-20)
 - [Decisions](#decisions)
@@ -1626,65 +1627,65 @@ marks, ftc: faster type check, inl: the inline test in gcscan, slots:
 this; colls: where they differ, the columns don't compare directly):
 
 ```
-gc-churn x none/old      old   loop    rng   sent    ftc    inl slots*
-none     total         1.00x  0.99x  0.99x  0.98x  0.97x  0.97x  0.97x
-         GC time       1.00x  0.89x  0.78x  0.77x  0.62x  0.61x  0.59x
-         max pause     1.00x  0.92x  0.69x  0.74x  0.62x  0.62x  0.65x
-         cyc/cell      1.00x  0.83x  0.74x  0.67x  0.62x  0.62x  0.62x
-         cyc/cell abs    326    270    240    217    203    202    202
-         colls            13     13     13     13     13     13     13
+gc-churn x none/old      old   loop    rng   sent    ftc    inl slots* packer
+none     total         1.00x  0.99x  0.99x  0.98x  0.97x  0.97x  0.97x  0.97x
+         GC time       1.00x  0.89x  0.78x  0.77x  0.62x  0.61x  0.59x  0.59x
+         max pause     1.00x  0.92x  0.69x  0.74x  0.62x  0.62x  0.65x  0.65x
+         cyc/cell      1.00x  0.83x  0.74x  0.67x  0.62x  0.62x  0.62x  0.62x
+         cyc/cell abs    326    270    240    217    203    202    202    202
+         colls            13     13     13     13     13     13     13     13
 
-H2       total         2.64x  2.37x  2.21x  2.10x  1.99x  1.98x  2.14x
-         GC time      23.75x 19.56x 17.10x 15.61x 13.94x 13.84x 15.88x
-         max pause     0.95x  0.78x  0.68x  0.62x  0.55x  0.55x  0.46x
-         cyc/cell      0.91x  0.75x  0.65x  0.60x  0.53x  0.53x  0.52x
-         cyc/cell abs    296    244    213    195    174    173    169
-         colls           423    423    423    423    423    423    496
+H2       total         2.64x  2.37x  2.21x  2.10x  1.99x  1.98x  2.14x  2.14x
+         GC time      23.75x 19.56x 17.10x 15.61x 13.94x 13.84x 15.88x 15.88x
+         max pause     0.95x  0.78x  0.68x  0.62x  0.55x  0.55x  0.46x  0.46x
+         cyc/cell      0.91x  0.75x  0.65x  0.60x  0.53x  0.53x  0.52x  0.52x
+         cyc/cell abs    296    244    213    195    174    173    169    169
+         colls           423    423    423    423    423    423    496    496
 
-H4       total         2.30x  2.08x  1.95x  1.86x  1.77x  1.77x  1.87x
-         GC time      18.86x 15.52x 13.56x 12.38x 11.05x 10.97x 12.11x
-         max pause     0.90x  0.74x  0.65x  0.59x  0.52x  0.52x  0.46x
-         cyc/cell      0.91x  0.75x  0.65x  0.60x  0.53x  0.53x  0.52x
-         cyc/cell abs    297    244    213    195    174    173    169
-         colls           336    336    336    336    336    336    377
+H4       total         2.30x  2.08x  1.95x  1.86x  1.77x  1.77x  1.87x  1.87x
+         GC time      18.86x 15.52x 13.56x 12.38x 11.05x 10.97x 12.11x 12.11x
+         max pause     0.90x  0.74x  0.65x  0.59x  0.52x  0.52x  0.46x  0.46x
+         cyc/cell      0.91x  0.75x  0.65x  0.60x  0.53x  0.53x  0.52x  0.52x
+         cyc/cell abs    297    244    213    195    174    173    169    169
+         colls           336    336    336    336    336    336    377    377
 
-H8       total         1.99x  1.82x  1.72x  1.65x  1.58x  1.57x  1.53x
-         GC time      14.69x 12.09x 10.56x  9.65x  8.61x  8.55x  7.78x
-         max pause     0.84x  0.69x  0.60x  0.55x  0.49x  0.49x  0.48x
-         cyc/cell      0.91x  0.75x  0.66x  0.60x  0.53x  0.53x  0.52x
-         cyc/cell abs    297    245    214    195    174    173    171
-         colls           259    259    259    259    259    259    258
+H8       total         1.99x  1.82x  1.72x  1.65x  1.58x  1.57x  1.53x  1.53x
+         GC time      14.69x 12.09x 10.56x  9.65x  8.61x  8.55x  7.78x  7.78x
+         max pause     0.84x  0.69x  0.60x  0.55x  0.49x  0.49x  0.48x  0.48x
+         cyc/cell      0.91x  0.75x  0.66x  0.60x  0.53x  0.53x  0.52x  0.52x
+         cyc/cell abs    297    245    214    195    174    173    171    171
+         colls           259    259    259    259    259    259    258    258
 ```
 
 ```
-gc-array x none/old      old    rng   sent    ftc    inl slots*
-none     total         1.00x  0.97x  0.83x  0.82x  0.81x  0.81x
-         GC time       1.00x  0.89x  0.52x  0.49x  0.46x  0.43x
-         max pause     1.00x  0.69x  0.50x  0.46x  0.44x  0.37x
-         cyc/cell      1.00x  0.66x  0.76x  0.71x  0.67x  0.43x
-         cyc/cell abs    387    257    294    274    259    166
-         colls            12     13     11     11     11     12
+gc-array x none/old      old    rng   sent    ftc    inl slots* packer
+none     total         1.00x  0.97x  0.83x  0.82x  0.81x  0.81x  0.81x
+         GC time       1.00x  0.89x  0.52x  0.49x  0.46x  0.43x  0.43x
+         max pause     1.00x  0.69x  0.50x  0.46x  0.44x  0.37x  0.37x
+         cyc/cell      1.00x  0.66x  0.76x  0.71x  0.67x  0.43x  0.43x
+         cyc/cell abs    387    257    294    274    259    166    166
+         colls            12     13     11     11     11     12     12
 
-H2       total        13.88x 10.45x  9.35x  8.82x  8.42x  6.37x
-         GC time      38.78x 28.40x 25.26x 23.66x 22.44x 16.23x
-         max pause     0.72x  0.52x  0.46x  0.43x  0.41x  0.30x
-         cyc/cell      1.02x  0.75x  0.67x  0.63x  0.59x  0.43x
-         cyc/cell abs    396    290    258    242    229    166
-         colls           521    521    521    521    521    521
+H2       total        13.88x 10.45x  9.35x  8.82x  8.42x  6.37x  6.37x
+         GC time      38.78x 28.40x 25.26x 23.66x 22.44x 16.23x 16.23x
+         max pause     0.72x  0.52x  0.46x  0.43x  0.41x  0.30x  0.30x
+         cyc/cell      1.02x  0.75x  0.67x  0.63x  0.59x  0.43x  0.43x
+         cyc/cell abs    396    290    258    242    229    166    166
+         colls           521    521    521    521    521    521    521
 
-H4       total         7.58x  5.83x  5.26x  4.99x  4.77x  3.64x
-         GC time      20.30x 15.03x 13.38x 12.56x 11.89x  8.47x
-         max pause     0.72x  0.52x  0.46x  0.43x  0.41x  0.30x
-         cyc/cell      1.05x  0.78x  0.69x  0.65x  0.61x  0.44x
-         cyc/cell abs    407    301    268    252    238    170
-         colls           287    287    287    287    287    287
+H4       total         7.58x  5.83x  5.26x  4.99x  4.77x  3.64x  3.64x
+         GC time      20.30x 15.03x 13.38x 12.56x 11.89x  8.47x  8.47x
+         max pause     0.72x  0.52x  0.46x  0.43x  0.41x  0.30x  0.30x
+         cyc/cell      1.05x  0.78x  0.69x  0.65x  0.61x  0.44x  0.44x
+         cyc/cell abs    407    301    268    252    238    170    170
+         colls           287    287    287    287    287    287    287
 
-H8       total         4.54x  3.58x  3.26x  3.15x  3.05x  3.01x
-         GC time      11.38x  8.49x  7.57x  7.22x  6.93x  6.70x
-         max pause     0.85x  0.60x  0.53x  0.51x  0.48x  0.30x
-         cyc/cell      1.07x  0.80x  0.71x  0.66x  0.63x  0.44x
-         cyc/cell abs    416    310    276    257    243    170
-         colls           167    167    167    168    170    227
+H8       total         4.54x  3.58x  3.26x  3.15x  3.05x  3.01x  3.01x
+         GC time      11.38x  8.49x  7.57x  7.22x  6.93x  6.70x  6.70x
+         max pause     0.85x  0.60x  0.53x  0.51x  0.48x  0.30x  0.30x
+         cyc/cell      1.07x  0.80x  0.71x  0.66x  0.63x  0.44x  0.44x
+         cyc/cell abs    416    310    276    257    243    170    170
+         colls           167    167    167    168    170    227    227
 ```
 
 \* slots, more collections (gc-churn H2 496, H4 377; gc-array H8
@@ -1946,6 +1947,105 @@ H8                             6.1x (1806 / 297)          8.3x (1414 / 171)
     stack index in memory, not in registers
 - max pause 3.2 - 4.0x the asm's old (C slots), against 4.9 - 5.1x
   (C old)
+
+## The packer: the bss's :char arrays skipped (2026-12-20)
+
+The bss in two areas (-O, ivm-gen.c add_bss_array):
+
+    :char arrays    first, from the bss's start (no values)
+    word arrays     after, from an even address (structs too)
+
+The header's bssw (ivm-blob.c, a relocated offset past len, as the
+array consts): where the word arrays start. The GCs scan only from it:
+
+- the asm (ivm-lib.asm): gcr3 = bssw's address, to gctop, by slot (the
+  lib unchanged; ivm-image.c, ivm.c jit_gcroots set it)
+- the C (ivm-gc.c, cc65 ./ivm and the host): its static range for the
+  bss from bssw (ivm.c Nevm)
+
+Without -O (./parse on cc65): one area, bssw the bss's start, all
+scanned as before. Arrays at even offsets; -Ow (oscar64's -Ox) page
+aligns those of 256 bytes or more, by default no more (the .ivm
+small, a loader may align). Every .ivm +2 B (the header), no other
+size change.
+
+The asm GC (zsim), the same images as "Slot scan" (slots: HEAD, this
+step's base):
+- gc-churn, gc-array: the same cycles to the last one, every budget
+  (the packer column above: the same collections, the same live
+  cells). gc-array's array is words: scanned either way
+- gc-bytes: its 4000 byte :char array no longer scanned. The same
+  collections, the same live cells, a collection 0.56 - 0.66x
+
+```
+gc-bytes x none/slots   slots packer
+none     total          1.00x  0.95x
+         GC time        1.00x  0.66x
+         max pause      1.00x  0.70x
+         cyc/cell       1.00x  0.66x
+         cyc/cell abs     207    136
+         colls             11     11
+
+H2       total          5.95x  4.01x
+         GC time       32.63x 19.51x
+         max pause      0.79x  0.49x
+         cyc/cell       1.03x  0.62x
+         cyc/cell abs     213    128
+         colls            425    425
+
+H4       total          4.02x  2.78x
+         GC time       20.28x 11.88x
+         max pause      0.79x  0.49x
+         cyc/cell       1.06x  0.62x
+         cyc/cell abs     219    128
+         colls            272    272
+
+H8       total          2.57x  1.85x
+         GC time       11.04x  6.16x
+         max pause      0.84x  0.54x
+         cyc/cell       1.12x  0.63x
+         cyc/cell abs     232    130
+         colls            158    158
+```
+
+```
+gc-bytes, asm   colls   GC ms   a coll   max ms   run cycles
+none  slots        11   5,099      463      528   34,475,288
+      packer       11   3,346      304      368   32,721,442
+H2    slots       425 166,376      391      418  205,103,611
+      packer      425  99,463      234      260  138,183,653
+H4    slots       272 103,424      380      418  138,532,449
+      packer      272  60,588      222      261   95,693,855
+H8    slots       158  56,311      356      444   88,672,368
+      packer      158  31,417      198      286   63,787,898
+```
+
+- "Slot scan"'s target (the array cut to 2 bytes: 286 ms a
+  collection, the run 29.1 M): a collection 304 ms here. The run's
+  rest is the program's own work on 4000 bytes, not the GC's (the cut
+  test did less of it)
+- with a budget the GC is most of the run: the run 0.67 - 0.72x
+
+The C GC (cc65 ./ivm, ptest's ivm row, no budget; 50ab923 against
+this):
+
+```
+test        HEAD cycles    new cycles   change
+gc-bytes    592,677,615   537,302,648   -9.3%
+gc-array    575,353,071   572,519,159   -0.5%
+gc-churn    870,961,887   868,886,167   -0.2%
+```
+
+- gc-array, gc-churn: no :char array. The +2 B header moves every
+  address: the conservative scan's false hits differ (HACKING.md)
+
+Not the GC's: test-array.c (no GC) zsim 55,910 -> 51,173 cycles
+(-8.5%): its arrays elsewhere (no page alignment, the char arrays
+first), its loops' page crossings differ.
+
+Measured: TMP/gcm (a script: mklib with GC_HEADROOM=K, parse.x -O,
+ivm-jit.x -z -tsim6502, ../cc65/bin/sim65 -c, the [GCms..] lines
+summed), HEAD (dcc7017) and this, each budget.
 
 ## Possible future considerations
 

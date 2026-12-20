@@ -442,7 +442,7 @@ int host_image(uchar *blob, const char *target, uchar zp, uchar zp_at,
   word datalen = hdata ? (word)(len - hdata) : 0;
   word code_len = (word)((hdata > hcode ? hdata : len) - hcode);
   word vec_bc[IVM_XVEC], *map = NULL, *img = NULL, i, w, size = 0;
-  word bss_n = 0, bss_img, heapend, floor, libbeg, libend, membytes = 0;
+  word bss_n = 0, bss_w = 0, bss_img, heapend, floor, libbeg, libend, membytes = 0;
   word imgmem, imgdata, mem_base, at = 0, n, imgbytes, imgend, heap, gap;
   word dpad;
   uchar ncall = (uchar)((hcon - hcall) / 2), kkeep = 0, kcut, seen0, zpa = 0;
@@ -463,12 +463,14 @@ int host_image(uchar *blob, const char *target, uchar zp, uchar zp_at,
   if (memsz > 256) { printf("%%JIT: memsz %u\n", (unsigned)memsz); goto done; }
 
   // static arrays (bss): reloc words past the blob's end, page aligned at
-  // the top, below the target's heapend (zeroed by the startup)
+  // the top, below the target's heapend (zeroed by the startup). Its
+  // word arrays from the header's bssw (the GC's range)
   for (i = 0; cidx + i < memsz; i++) {
     w = (word)(blob[hcon + 2 * i] | (blob[hcon + 2 * i + 1] << 8));
     if (!w) break;
     if (w >= len && (word)(w - len) > bss_n) bss_n = (word)(w - len);
   }
+  if (bss_n) bss_w = (word)(bh->bssw - len);
   bss_img = (word)((tg->heapend - bss_n) & 0xFF00);
   heapend = bss_n ? bss_img : tg->heapend;
   floor = bss_n ? hl_sym("_opmemset") : 0;
@@ -598,7 +600,7 @@ int host_image(uchar *blob, const char *target, uchar zp, uchar zp_at,
   hl_w("_ivmlib_gcr1n", membytes);
   hl_w("_ivmlib_gcr2", imgdata);
   hl_w("_ivmlib_gcr2n", datalen);
-  hl_w("_ivmlib_gcr3", heapend);          // the static arrays: to gctop
+  hl_w("_ivmlib_gcr3", heapend + bss_w);  // the word arrays: to gctop
   hl_w("_ivmlib_gctop", tg->heapend);
   libbeg = hl_sym(bss_n ? "_ivmlib_init" : zp && membytes > n ? "_ivmlib_zpclr" :
                   n ? "_ivmlib_zpinit" : "_ivmlib_start");

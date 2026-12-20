@@ -549,7 +549,8 @@ No sweep (2026-12-18, GC-DESIGN.md): cons walks the mark bits.
     gcanchor: before it only the data's scan reaches their values)
   - ivm-gen.c (order), ivm-image.c / ivm.c jit_gcroots (the bounds),
     ivm-gc.c the same (the host simulates the 6502)
-  - the bss half first ("the packer", 2026-12-20):
+  - DONE (2026-12-20, GC-DESIGN.md "The packer": the header's bssw,
+    -Ow): the bss half first ("the packer", 2026-12-20):
     1. ivm-gen.c add_bss_array(n) places arrays in declaration order,
        knows only bytes: give it the kind (:char or words: the grammar
        knows, where it calls it: \@ in l.bnf, c.bnf). Two areas:
@@ -568,6 +569,22 @@ No sweep (2026-12-18, GC-DESIGN.md): cons walks the mark bits.
     cycles. test-lisp-gc-array.l (words) must not change, stay right
   - then the data half: strings first and skipped, the atoms by the
     chain (the anchor at load)
+- TODO (Jonas, 2026-12-20): const data apart from the rest. Today the
+  data section is one area in source order:
+    string literals     (read only)
+    initialized arrays  (\: data, the program may write them)
+    static atoms        (SAFE)
+  Nothing in the .ivm says what is read only. Split: the const data
+  (no values: the GC skips it; ROM-able), the writable data, the bss
+  (zeroed). Goes with the data half above
+- TODO (2026-12-20): jit / zit (ptest rows) have no GC. ./ivm-jit.x
+  runs the JIT's code in the host's 6502 simulator, the lib calls
+  trapped to C (ivm-jit.c "The third cons": a bump allocator, out of
+  pages it returns $0103 every time). So test-lisp-gc-bytes.l prints
+  1 for 1000 there, test-lisp-gc-churn.l jit a TIMEOUT. Either:
+    ivm-gc.c on cpu_mem    (the reference, its TODO there)
+    ivm-lib.asm's own GC   (run the lib's code in the sim, as zsim)
+  Only zsim runs the lib's GC today
 - NEXT-2: minor collections, sticky mark bits (GC-DESIGN.md "NEXT-2":
   its write barrier)
 

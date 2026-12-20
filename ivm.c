@@ -1600,9 +1600,14 @@ static void bss_move(ivmvar *m, word end, word at) {
   for (; *m; m++)
     if (*m >= end) *m = (ivmvar)(at + (*m - end));
 }
-
-#if defined(GC_ON) && !defined(SOFT_HEAP)
-static word gc_bss, gc_bssn;      // cc65: the bss block, its size (Nevm)
+#ifdef GC_ON
+// the bss (Nevm), for the GC's static ranges:
+//   gc_bss    its start (its :char arrays)
+//   gc_bssw   its word arrays' start (the header's bssw, moved as the
+//             array consts are)
+//   gc_bsse   its end
+// None: the host all at soft_top, cc65 all 0
+static word gc_bss, gc_bssw, gc_bsse;
 #endif
 
 Process* Nevm(uchar *loaded) {
@@ -1622,8 +1627,8 @@ Process* Nevm(uchar *loaded) {
   }
 
   memcpy(&p->h.hdr, loaded, sizeof(BlobHeader));
-  #if defined(GC_ON) && !defined(SOFT_HEAP)
-    gc_bss = gc_bssn = 0;             // none yet (the bss block below)
+  #ifdef GC_ON
+    gc_bss = gc_bssw = gc_bsse = 0;   // none yet (the bss block below)
   #endif
 
   #ifdef IVM_ABS
@@ -1661,6 +1666,9 @@ Process* Nevm(uchar *loaded) {
   p->h.mem = (ivmvar *)(soft_heap + soft_top);
   memset(p->h.mem, 0, cells * sizeof(ivmvar));
   soft_top = (word)(soft_top + cells * sizeof(ivmvar));
+  #ifdef GC_ON
+    gc_bss = gc_bssw = gc_bsse = soft_top;   // no bss (yet)
+  #endif
 #endif
 
 
@@ -1702,6 +1710,11 @@ Process* Nevm(uchar *loaded) {
         return NULL;
       }
       if (n) { memset(soft_heap + bss, 0, n); soft_top = (word)(bss + n); }
+      #ifdef GC_ON
+        gc_bss = n ? bss : soft_top;
+        gc_bssw = n ? (word)(bss + (bh->bssw - bh->len)) : soft_top;
+        gc_bsse = soft_top;
+      #endif
       for (i = 0; i < nc; i++) {
         word w = pool[i];
         if (!w) seen0 = 1;
@@ -1724,11 +1737,12 @@ Process* Nevm(uchar *loaded) {
         if (n) {
           b = (uchar *)calloc(1, n + 255);
           if (!b) { printf("bss: calloc fail %u\n", n); free(p); return NULL; }
-          bss_move(m, end, (word)(((unsigned)b + 255) & ~255u));
           #ifdef GC_ON
-            gc_bss = (word)(((unsigned)b + 255) & ~255u);  // a root range,
-            gc_bssn = n;                  //   by slot: from the arrays
+            gc_bss = (word)(((unsigned)b + 255) & ~255u);
+            gc_bssw = (word)(gc_bss + (bh->bssw - end));   // a root range,
+            gc_bsse = (word)(gc_bss + n);                  //   by slot
           #endif
+          bss_move(m, end, (word)(((unsigned)b + 255) & ~255u));
         }
       }
       #endif
@@ -1743,23 +1757,25 @@ Process* Nevm(uchar *loaded) {
   #ifdef GC_ON
     // the host: the cons pages + objects start here, what is below
     // (image, atoms, mem[], bss) is the roots' static part. cc65: the
-    // GC's region, the roots the image's data (static atoms), mem[], bss
+    // GC's region, the roots the image's data (static atoms), mem[], bss.
+    // The bss: only its word arrays (its :char arrays hold no values)
     if (!gc_init((uchar)(bh->flags & BLOB_SAFE))) {
       printf("\n[IVM] GC: no memory for its heap\n");
       free(p);
       return NULL;
     }
 
-    // the roots: the data every byte, mem[] and bss by slot (the host:
-    // mem[] then bss, up to soft_top)
+    // the roots: the data every byte, mem[] and the bss's word arrays
+    // by slot (the host: mem[] up to the bss, then its word arrays)
     #ifdef SOFT_HEAP
       gc_static(SOFT_BASE, (word)((uchar *)p->h.mem - soft_heap), GC_BYTES);
-      gc_static((word)((uchar *)p->h.mem - soft_heap), soft_top, GC_SLOTS);
+      gc_static((word)((uchar *)p->h.mem - soft_heap), gc_bss, GC_SLOTS);
+      gc_static(gc_bssw, gc_bsse, GC_SLOTS);
     #else
       memset(region_owner, 0, sizeof region_owner);   // the last run's blocks
       if (bh->data) gc_static(bh->data, (word)((unsigned)loaded + bh->len), GC_BYTES);
       gc_static((word)p->mem, (word)(p->mem + cells), GC_SLOTS);
-      gc_static(gc_bss, (word)(gc_bss + gc_bssn), GC_SLOTS);
+      gc_static(gc_bssw, gc_bsse, GC_SLOTS);
     #endif
   #endif
 
@@ -3748,6 +3764,7 @@ static uchar   jit_kkeep;               // consts in mem[] (the code reads one)
 static word    jit_cells;               // mem[] cells, consts too
 
 static word    jit_heapend;             // the heap's end (the bss below it)
+static word    jit_bss_w;               // the bss's word arrays (the GC's)
 
 // the cut after lib address top (the highest routine called)
 static uchar *jit_cut(word top) {
@@ -3920,6 +3937,7 @@ static int jit_layout(Process *proc, uchar *base, word *mem_base, word *out_org)
   if (bss_n) bss_move(jit_memimg + bh->constidx, bss_end, bss_img);
   jit_bss_at = bss_img; jit_bss_n = bss_n;
   jit_heapend = bss_n ? bss_img : jit_tg->heapend;
+  jit_bss_w = (word)(jit_heapend + (bss_n ? bh->bssw - bss_end : 0));
   if (bss_n) {
     ivmlib_bssp = (uchar)(bss_n >> 8);         // startup: memset X, Y
     ivmlib_bssr = (uchar)bss_n;
@@ -3983,7 +4001,7 @@ static int jit_save(uchar *out, word size, word org) {
   ivmlib_heap    = (word)((end + 0xFF) & ~0xFF);   // page: no (zp),Y crossing
   ivmlib_heapend = jit_heapend;
   jit_gcroots(jit_force_zp ? jit_zp : jit_imgmem, jit_membytes,
-    jit_imgdata, jit_datalen, jit_heapend, jit_tg->heapend);
+    jit_imgdata, jit_datalen, jit_bss_w, jit_tg->heapend);
   if (ivmlib_heap >= ivmlib_heapend)
     printf("%%JIT: warning: no heap left ($%04X >= $%04X)\n",
       ivmlib_heap, ivmlib_heapend);
@@ -4053,7 +4071,7 @@ static void jit_load(uchar *out, word size, word org) {
   ivmlib_heap    = (word)((end + 0xFF) & ~0xFF);   // page: no (zp),Y crossing
   ivmlib_heapend = jit_heapend;
   jit_gcroots(jit_force_zp ? jit_zp : jit_imgmem, jit_membytes,
-    jit_imgdata, jit_datalen, jit_heapend, jit_tg->heapend);
+    jit_imgdata, jit_datalen, jit_bss_w, jit_tg->heapend);
   printf("--- JIT: load $%04X-$%04X, code $%04X, heap $%04X-$%04X ---\n",
     jit_imgmem, end - 1, org, ivmlib_heap, ivmlib_heapend);
   printf("\n--- RUN IVM ---\n");

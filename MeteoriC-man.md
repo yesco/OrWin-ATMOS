@@ -253,7 +253,7 @@ On host (does "more" optimizations, and more verbose output):
                        `(clang -DRUN -DVERBOSE -DSYMS)` and runs
                        `parse.x -O -v c.bnf prog.c`
 
-    parse.x [-v ...] [-O] [-S] c.bnf prog.c
+    parse.x [-v ...] [-O] [-Ow] [-S] c.bnf prog.c
 
     ./mc prog.c        the same, the grammar from the extension:
                        .c c.bnf, .l l.bnf, .p p.bnf (./pc ./lc ./tc
@@ -270,6 +270,7 @@ Both write `prog.ivm`; a `-DRUN` build also runs it (on the VM in C).
 | flag | effect                                                                                                             |
 | ---- | ------------------------------------------------------------------------------------------------------------------ |
 | `-O` | optimize: packs variables (registers 0..31, globals, frames by call graph), peephole                               |
+| `-Ow`| page align the arrays of 256 bytes or more (oscar64's `-Ox`): no page crossing indexing them, the `.ivm` bigger     |
 | `-S` | stripe all arrays of structs (faster on the JIT, slower on the VMs: see [`__striped` and `-S`](#__striped-and--s)) |
 | `-v` | `-v -v` shows each statement's source and bytecode (`GEN:`), `-v -v -v` traces the rules                           |
 
@@ -748,6 +749,10 @@ int q[N];                     /* a #define or const size */
 - An array name is its address: pass it to an `int *` / `char *`
   parameter, assign it to a pointer.
 - Indexing: `a[i]`, `a[i + 1]`, `a[3]`, both reading and writing.
+- Layout (`-O`): the `char` arrays first, the word arrays after. The
+  GC (lisp) scans only the word arrays: `char` bytes hold no values.
+  Each array at an even address; `-Ow`: page aligned when 256 bytes
+  or more.
 
 **NOTE (silent):** a local array without an initializer keeps its
 contents between calls too (C: they're undefined):

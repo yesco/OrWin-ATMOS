@@ -2628,7 +2628,8 @@ static uchar make_array(void) {
 
   if (cur.prod_n > 2 && (n = lit_val(CAP_SLOT(cur.prod_cap[3]))) >= 0xff)
     return 0;
-  if (!nsym || !cnt || !array_sym(cnt, add_bss_array((word)(cnt * ESIZE()))))
+  if (!nsym || !cnt ||
+      !array_sym(cnt, add_bss_array((word)(cnt * ESIZE()), ESIZE() == 1)))
     return 0;
   syms[nsym - 1].ret_addr_slot = (slot_t)n;
   if (stripe && n != SLOT_NONE) syms[nsym - 1].vtype = 'z';   // -S: striped
@@ -3293,17 +3294,19 @@ static void struct_end(void) {
 // one at the lo slot + 1, build_blob keeps it so)
 static slot_t soa_base(Symbol *a, uchar k) {
   uchar i, n = (uchar)a->ret_addr_slot, z = a->vtype == 'z';   // N < 255
+  uchar r = const_is_reloc[CONST_TOP - a->address];     // its area's kind
   slot_t c0;
   word v = (word)(const_val(a->address) + 2 * k * n);
   uint16_t *c = const_pool;
 
+  // one already made (not the end marker)
   for (i = 0; i < nconst; i++, c++)
-    if (c[0] == v && const_is_reloc[i] == 2 &&
+    if (c[0] == v && const_is_reloc[i] == r &&
         (slot_t)(CONST_TOP - i) != bss_end_slot &&
-        (!z || (i + 1 < nconst && c[1] == v + n && const_is_reloc[i + 1] == 2)))
+        (!z || (i + 1 < nconst && c[1] == v + n && const_is_reloc[i + 1] == r)))
       return (slot_t)(CONST_TOP - i);
-  c0 = add_const_raw(v, 2);
-  if (z) add_const_raw(v + n, 2);
+  c0 = add_const_raw(v, r);
+  if (z) add_const_raw(v + n, r);
   return c0;
 }
 
@@ -4738,7 +4741,8 @@ void compile_summary(int blen) {
   eprintf("Bytecodes      : %5u\n", (unsigned)bin_ptr);
   eprintf("Image          : %5d bytes\n", blen);
   eprintf("Data           : %5u bytes\n", (unsigned)data_len);
-  if (bss_len) eprintf("Arrays (bss)   : %5u bytes\n", (unsigned)bss_len);
+  if (bss_end_slot)
+    eprintf("Arrays (bss)   : %5u bytes\n", (unsigned)(bss_words_at() + bss_wlen));
   if (sum_glob != 0xff) {
     eprintf("Slots  globals : %5u\n", (unsigned)sum_glob);
     eprintf("       frames  : %5u   (packed, before: %u)\n",
@@ -4782,6 +4786,7 @@ int main(int argc, char **argv) {
   TIMING_INIT();        // the first lap starts here
 #ifdef IVM_OPT
   optimize = 0;
+  align_words = 0;
 #endif
 #ifdef RUN
   compile_only = 0;
@@ -4790,6 +4795,11 @@ int main(int argc, char **argv) {
   // parse arguments
   for (i = 1; i < argc; i++) {
     arg = argv[i];
+
+    // -Ow: page align the big arrays (ivm-gen.c add_bss_array)
+#ifdef IVM_OPT
+    if (!strcmp(arg, "-Ow")) { align_words = 1; continue; }
+#endif
 
     if (arg[0] == '-' && arg[1] && !arg[2])
       switch (arg[1]) {
@@ -4845,7 +4855,7 @@ int main(int argc, char **argv) {
     if (bnf && bnf_out) srcpath = bnf;
   #endif
   if (!bnf || !srcpath) {
-    eprintf("usage: %s [-v ...] [-O] [-S] [-i] [-c] [-q] [-DNAME] c.bnf src.c\n", argv[0]);
+    eprintf("usage: %s [-v ...] [-O] [-Ow] [-S] [-i] [-c] [-q] [-DNAME] c.bnf src.c\n", argv[0]);
     #ifdef HOST
       eprintf("       -t -T: CPU us per stage, and the compile total (or env TIMING)\n");
     #endif

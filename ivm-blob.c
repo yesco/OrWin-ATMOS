@@ -59,6 +59,9 @@ typedef struct BlobHeader {
   word fp;
   word con;
   word data;
+  word bssw;     // the bss's word arrays: an offset past len, as the
+                 // array consts (ivm-gen.c bss_words_at). Its :char
+                 // arrays below it (no values: the GC skips them)
 } BlobHeader;
 
 #endif // IVM_BLOB_C

@@ -81,8 +81,9 @@
 //
 // ROOTS: gc_roots() in ivm.c (needs the VM's state), the static ranges
 // (gc_static): the image's data a byte at a time (an atom's car is at
-// xxx01), mem[] and bss by slot (a value there is a whole word at an
-// even offset: ivm-lib.asm's gcslots).
+// xxx01), mem[] and the bss's word arrays by slot (a value there is a
+// whole word at an even offset: ivm-lib.asm's gcslots). The bss's
+// :char arrays not at all (no values).
 
 #ifndef IVM_GC_C
 #define IVM_GC_C

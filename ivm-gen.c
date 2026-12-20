@@ -566,6 +566,7 @@ void emitop2(uchar op, slot_t arg) {
 uint16_t const_pool    [MAX_CONSTS];
 uchar    const_is_reloc[MAX_CONSTS]; // 1 = value is offset into data section
                                      // 2 = offset into bss (static arrays)
+                                     // 3 = offset into bss's word area
 uchar    nconst = 0;
 slot_t   constidx = CONST_NONE; // lowest const slot
 uchar    nreloc_const = 0; // how many reloc entries (for pack)
@@ -580,11 +581,29 @@ word  data_len = 0;
 word  blob_flags;     // the blob header's flags (ivm-blob.c BLOB_SAFE ...)
 
 // Static arrays (bss): zeroed memory the loader sets aside after the
-// blob's end; never in the file. Their consts are reloc words (kind 2):
-// blob offset len + off, so a loader finds them as words >= len. One more
-// kind 2 const marks the end: the loader's bss size
-word  bss_len = 0;
+// blob's end; never in the file. Their consts are reloc words: blob
+// offset len + off, so a loader finds them as words >= len.
+//
+// Two areas (-O), the GC scans only the second:
+// - the bytes: :char arrays (no values), kind 2, from the bss's start
+// - the words: word arrays, structs, kind 3, from bss_words_at()
+//
+// The header's bssw: where the words start (the GC's static range).
+// One more kind 3 const marks the end: the largest, the loader's bss
+// size.
+//
+// -Ow: arrays of 256 bytes or more page aligned (and the words' area:
+// their offsets in it stay so). Else even: the .ivm small, a loader
+// may align
+word  bss_len = 0;                // the bytes' area
+word  bss_wlen = 0;               // the words' area
+uchar bss_wpage = 0;              // 1: a word array page aligned
 slot_t bss_end_slot = 0;          // the end marker's const slot, 0 none
+#ifdef IVM_OPT
+uchar align_words;                // -Ow
+#else
+#define align_words 0
+#endif
 
 // cap_t: a capture (parse.c \1..\9, a rule's result): a slot and
 // its type, the type char above the slot
@@ -717,21 +736,37 @@ slot_t add_string_reloc(word off) {
   return add_const_raw((unsigned int)off, 1);
 }
 
+// The bss's word area: after the bytes, even. A page when one of its
+// arrays is page aligned (their offsets in it stay so)
+word bss_words_at(void) {
+  return bss_wpage ? (word)((bss_len + 255) & ~255u) : (word)((bss_len + 1) & ~1u);
+}
+
 // A static array of n bytes: its const slot (the address after loading).
-// 256 bytes or more: page aligned (the loader aligns the bss), else word
-slot_t add_bss_array(word n) {
+// Even; -Ow: 256 bytes or more page aligned (the loader aligns the bss)
+//   bytes  1: a :char array (the bytes' area), 0: words
+//
+// -O only: else all in the words' area (bssw the bss's start: the GC
+// scans all of it). Off in ./parse (no IVM_OPT)
+slot_t add_bss_array(word n, uchar bytes) {
+  word *len;
   word off;
-  slot_t k;
+  uchar page = align_words && n >= 256;
 
+  // the area
+  if (!optimize) bytes = 0;
+  len = bytes ? &bss_len : &bss_wlen;
+
+  // the end marker, with the first array
   data_string_start();                       // no 0 offset (0 ends reloc)
-  off = n >= 256 ? (word)((bss_len + 255) & ~255u) : (word)((bss_len + 1) & ~1u);
-  bss_len = (word)(off + n);
-  k = add_const_raw(off, 2);
+  if (!bss_end_slot) bss_end_slot = add_const_raw(0, 3);
 
-  // the end marker
-  if (!bss_end_slot) bss_end_slot = add_const_raw(bss_len, 2);
-  else const_pool[CONST_TOP - bss_end_slot] = bss_len;
-  return k;
+  // its place in its area
+  off = page ? (word)((*len + 255) & ~255u) : (word)((*len + 1) & ~1u);
+  if (page && !bytes) bss_wpage = 1;
+  *len = (word)(off + n);
+  const_pool[CONST_TOP - bss_end_slot] = bss_wlen;
+  return add_const_raw(off, (uchar)(bytes ? 2 : 3));
 }
 
 #define isconst(a) ((slot_t)(a) >= constidx && (slot_t)(a) <= CONST_TOP)
@@ -957,6 +992,8 @@ void slots_dump(void) {
     fprintf(stderr, "  %3u const  ", (unsigned)(CONST_TOP - i));
     if (const_is_reloc[i] == 2)
       fprintf(stderr, "an array (bss +%u)\n", (unsigned)n);
+    else if (const_is_reloc[i] == 3)
+      fprintf(stderr, "an array (bss words +%u)\n", (unsigned)n);
     else if (const_is_reloc[i] && (n & 1) && n + 5 < data_len &&
              data_pool[n + 3] < 128)
       fprintf(stderr, "'%s\n", data_pool[n + 4] ? (char *)data_pool + n + 4
@@ -1269,6 +1306,8 @@ void gen_reset(void) {
   nreloc_const = 0;
   data_len = 0;
   bss_len = 0;
+  bss_wlen = 0;
+  bss_wpage = 0;
   blob_flags = 0;
   bss_end_slot = 0;
   pending_func_entry = 0xff;
@@ -2855,7 +2894,10 @@ uchar *build_blob(int *out_len) {
       os = (slot_t)(CONST_TOP - i);
       map[os] = (slot_t)(constidx + k);
       v = const_pool[i];
-      if (const_is_reloc[i] == 2) v = (word)(data_len + v);   // bss: past data
+
+      // the bss: past data, the words past the bytes
+      if (const_is_reloc[i] == 2) v = (word)(data_len + v);
+      if (const_is_reloc[i] == 3) v = (word)(data_len + bss_words_at() + v);
       p[0] = (uchar)v;
       p[1] = (uchar)(v >> 8);
       p += 2;
@@ -3007,6 +3049,7 @@ uchar *build_blob(int *out_len) {
   h.magic[2] = IVM_MARK2;
   h.magic[3] = IVM_MARK3;
   h.len = p - body;
+  h.bssw = (word)(h.len + bss_words_at());   // past the blob, as the arrays
 
   // set call vectors offset relative to blob start
   for (i = 0; i < nv; i++)
