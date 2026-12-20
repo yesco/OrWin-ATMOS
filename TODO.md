@@ -383,6 +383,25 @@ No sweep (2026-12-18, GC-DESIGN.md): cons walks the mark bits.
   cycle a char. Images pad their loops off page ends (ivm-image.c);
   the lib backend (test-*-asm) links the lib as is. Not checked: which
   call in the test, the cycles it accounts for
+  - the same kind (fa43896, +4 B in gcscan): test-bench-lisp-cdr zsim
+    +2.2% (915,398 -> 935,382 cycles). It never collects (0 in both),
+    no lib loop crosses a page (mklib: none). Likely the image's own
+    code: it follows the lib units, 4 B later, a branch of its loop now
+    across a page. Not checked. Idea: the JIT aligns its loops as the
+    image writer does the lib's (ivm-image.c's nloop)
+- NEXT (Jonas, 2026-12-20): the GC's roots, what holds no values
+  skipped. Today (6502 asm): mem[] and the static arrays by slot
+  (gcslots, step 1); the data every byte offset; the bss one range.
+  - the bss: :char arrays (bytes, no values) first and skipped, the
+    word arrays (and structs: c.bnf, a static array) after, from an
+    even address: the image writer gives the GC only those (gcr3 at
+    their start). ivm-gen.c add_bss_array places them
+  - the data: strings first and skipped; initialized word arrays and
+    structs (\: data) after, by slot; static atoms: by the atoms'
+    chain alone, the anchor set at load (today the first intern sets
+    gcanchor: before it only the data's scan reaches their values)
+  - ivm-gen.c (order), ivm-image.c / ivm.c jit_gcroots (the bounds),
+    ivm-gc.c the same (the host simulates the 6502)
 - NEXT-2: minor collections, sticky mark bits (GC-DESIGN.md "NEXT-2":
   its write barrier)
 

@@ -2724,7 +2724,7 @@ gcroots:
         lda     #1
         sta     gchi
 
-        ;; mem[], the data
+        ;; mem[]: by slot (a value is a whole word at an even offset)
         ;;   C: for (a = SOFT_BASE; (word)(a + 1) < gc_static_hi; a++) mark_word(gw(a));
         lda     _ivmlib_gcr1
         sta     ptr1
@@ -2732,8 +2732,10 @@ gcroots:
         sta     ptr1+1
         lda     _ivmlib_gcr1n
         ldx     _ivmlib_gcr1n+1
-        jsr     gcscan
+        jsr     gcslots
 
+        ;; the data: every byte offset (an atom's car at xxx01; strings,
+        ;; initialized arrays and structs among them)
         lda     _ivmlib_gcr2
         sta     ptr1
         lda     _ivmlib_gcr2+1
@@ -2742,15 +2744,27 @@ gcroots:
         ldx     _ivmlib_gcr2n+1
         jsr     gcscan
 
-        ;; the static arrays: gcr3 .. gctop (bss, below malloc's first top)
+        ;; the static arrays: gcr3 .. gctop (bss, below malloc's first
+        ;; top), by slot: each array at an even offset (ivm-gen.c
+        ;; add_bss_array), the bss page aligned
         ;;   C: (gc_static: the image, mem[], bss)
         lda     _ivmlib_gcr3
         sta     ptr1
         lda     _ivmlib_gcr3+1
         sta     ptr1+1
+
+        ;; its bytes: gctop - gcr3 (a borrow: none, not set)
+        sec
         lda     _ivmlib_gctop
-        ldx     _ivmlib_gctop+1
-        jsr     gcrange
+        sbc     ptr1
+        tay
+        lda     _ivmlib_gctop+1
+        sbc     ptr1+1
+        tax
+        tya
+        bcc     :+
+        jsr     gcslots
+:
 
         ;; the closures' call records: clo_rbase .. clo_rsp (the region's
         ;; saved frames, the owners before)
@@ -2892,6 +2906,58 @@ gcscan:
         bne     @loop
         inc     ptr1+1
         bne     @loop                   ;; always
+@done:
+        rts
+
+
+;;; gcslots: the words of a range of slots, marked: from its start, every
+;;; 2 bytes (little endian). mem[] and the static arrays: a value there
+;;; is a whole word at an even offset, the odd ones' words straddle two
+;;; slots (gcscan: every byte offset, for the rest).
+;;;
+;;;   ptr1  the range (its first slot)
+;;;   AX    its bytes (a last odd byte: no word)
+gcslots:
+        ;; the words left: bytes / 2 in tmp3 tmp4
+        stx     tmp4
+        lsr     tmp4
+        ror
+        sta     tmp3
+
+        ;; none left: done
+@loop:
+        lda     tmp3
+        ora     tmp4
+        beq     @done
+
+        ;; the slot's word: its hi to X, its lo
+        ldy     #1
+        lda     (ptr1),y
+        tax
+        dey
+        lda     (ptr1),y
+
+        ;; a number (..x0): nothing; a pointer: marked (gcmarkrol: its
+        ;; rol the lo back)
+        lsr
+        bcc     @next
+        jsr     gcmarkrol
+
+        ;; the next slot: ptr1 + 2, a word less
+@next:
+        clc
+        lda     ptr1
+        adc     #2
+        sta     ptr1
+        bcc     :+
+        inc     ptr1+1
+:
+        lda     tmp3
+        bne     :+
+        dec     tmp4
+:
+        dec     tmp3
+        jmp     @loop
 @done:
         rts
 

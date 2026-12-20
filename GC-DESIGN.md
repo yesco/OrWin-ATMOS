@@ -9,6 +9,71 @@ Keep it current: a change to the design, once agreed (committed), is
 written here in the same commit. Open questions are marked OPEN, what
 is decided DECIDED (with its date), what the code does today STATUS.
 
+## SUMMARY (2026-12-20)
+
+Where the GCs stand, and what was learned today (the sections below:
+the details, the tables).
+
+The 6502's asm GC (ivm-lib.asm: the JIT's images, zsim):
+- the mark is one loop (Jonas's design): no calls but an object's, the
+  cdr pushed on the CPU stack only when the car is a pointer, a page 0
+  as the sentinel at the bottom. Full stack: gcover, gcrescan's rounds
+  ("First one-loop", "Sentinel and slot marks")
+- a cons page by range (gcfirst up to pagealloc's next: only cons
+  takes its pages, csv's line buffer the exception, TODO.md); the tag
+  shifted out while the slot comes; the marks the page's first 8
+  bytes, by slot, the slots that are no cells always marked: no range
+  test ("Cheaper page test", "Faster type check")
+- the roots' scan tests a word for a number itself, a pointer enters
+  gcmark past its test (gcmarkrol) ("gc-array")
+- cycles a live cell, all in (the roots, the unmark, the line), with a
+  budget (the same cells in every version):
+
+```
+                 old mark   today
+gc-churn             297     174 (ftc: before the scan's test)
+gc-array (SAFE)      396     229
+```
+
+- an object (a closure's block) still marked by gcmarko, its words by
+  gcowords' nested gcmark
+
+The budget (GC_BUDGET, "HEADROOM"):
+- on for all builds now (the host simulates the 6502, the same policy)
+- the asm GC has none unless built with GC_HEADROOM K (a page more
+  when fewer than K pages' cells are free after a collection)
+- measured: HEADROOM keeps the pages near the live set, but every
+  extra collection costs a full mark and the roots' scan: gc-churn
+  H8 1.6x the run of no budget, gc-array H2 8.4x. A tight heap pays
+  in collections; the cheaper the mark and the scan, the less. No
+  rule chosen yet (OPEN)
+
+The cc65 interpreters (./ivm: ivm-gc.c's C):
+- no region of the GC's own: the cons pages off malloc's ceiling
+  (_heapend lowered a page at a time), objects malloc'd (cc65's
+  aligned way), freed by the sweep; an R record's malloc failing
+  collects and tries again
+- a collection costs ~1 - 2 s on the 6502 (cc65's C: ~1,800 cycles a
+  cell, the asm ~200): the asm GC for the VMs too is plan B
+
+Pitfalls found measuring:
+- the 6502's clock: ../cc65/bin/sim65 only (2.18's reads 0 ms)
+- the scan is conservative: a lib a few bytes longer moves every
+  address, the false hits change, the live cells differ between runs.
+  Compare cycles a live cell, or runs that mark the same cells
+- a layout shift moves loops across pages too: test-printf-asm,
+  test-bench-lisp-cdr (TODO.md)
+
+OPEN, next:
+- the roots' scan: every byte offset (an atom's car at xxx01). A SAFE
+  image's values are tagged words: even offsets only? (not checked)
+- the mark bit's ~45 cycles (k & 7, k / 8, the table): gclive per
+  page (TODO.md)
+- an object's words onto the mark's stack (no nested gcmark): tried,
+  backed out for now (Jonas: one thing at a time)
+- GOL on the 6502 JIT: its R recursion overflows the CPU stack; the
+  spill design (copy the last call out past 200 bytes, TODO.md)
+
 ## CURRENT SITUATION (2026-12-19)
 
 What the code does now. Only facts, checked in the code.
@@ -1523,6 +1588,116 @@ H8       total         4.54x  3.58x  3.26x  3.15x  3.05x
 - inl against ftc: the GC 5.3% less (no budget, the same 26,280 cells)
 - a budget costs gc-array much: H2 8.4x the run (inl), each of its 521
   collections scans the 4000 B array
+
+## Slot scan (2026-12-20)
+
+gcslots (ivm-lib.asm): mem[] and the static arrays scanned by slot,
+every 2 bytes from the range's start (little endian), not every byte
+offset: a value there is a whole word at an even offset (ivm-gen.c
+add_bss_array: each array at an even offset, the bss page aligned),
+the odd offsets' words straddle two slots. Every image, SAFE or not.
+The data, the stack, the closure records, the zero page: every byte
+offset as before. +60 B an image. TODO.md: the next step (what holds
+no values skipped: :char arrays, strings; the static atoms by the
+chain).
+
+Both tests on zsim, all right (old: the recursive mark, loop: the
+first one-loop, rng: the range page test, sent: the sentinel and slot
+marks, ftc: faster type check, inl: the inline test in gcscan, slots:
+this; colls: where they differ, the columns don't compare directly):
+
+```
+gc-churn x none/old      old   loop    rng   sent    ftc    inl slots*
+none     total         1.00x  0.99x  0.99x  0.98x  0.97x  0.97x  0.97x
+         GC time       1.00x  0.89x  0.78x  0.77x  0.62x  0.61x  0.59x
+         max pause     1.00x  0.92x  0.69x  0.74x  0.62x  0.62x  0.65x
+         cyc/cell      1.00x  0.83x  0.74x  0.67x  0.62x  0.62x  0.62x
+         cyc/cell abs    326    270    240    217    203    202    202
+         colls            13     13     13     13     13     13     13
+
+H2       total         2.64x  2.37x  2.21x  2.10x  1.99x  1.98x  2.14x
+         GC time      23.75x 19.56x 17.10x 15.61x 13.94x 13.84x 15.88x
+         max pause     0.95x  0.78x  0.68x  0.62x  0.55x  0.55x  0.46x
+         cyc/cell      0.91x  0.75x  0.65x  0.60x  0.53x  0.53x  0.52x
+         cyc/cell abs    296    244    213    195    174    173    169
+         colls           423    423    423    423    423    423    496
+
+H4       total         2.30x  2.08x  1.95x  1.86x  1.77x  1.77x  1.87x
+         GC time      18.86x 15.52x 13.56x 12.38x 11.05x 10.97x 12.11x
+         max pause     0.90x  0.74x  0.65x  0.59x  0.52x  0.52x  0.46x
+         cyc/cell      0.91x  0.75x  0.65x  0.60x  0.53x  0.53x  0.52x
+         cyc/cell abs    297    244    213    195    174    173    169
+         colls           336    336    336    336    336    336    377
+
+H8       total         1.99x  1.82x  1.72x  1.65x  1.58x  1.57x  1.53x
+         GC time      14.69x 12.09x 10.56x  9.65x  8.61x  8.55x  7.78x
+         max pause     0.84x  0.69x  0.60x  0.55x  0.49x  0.49x  0.48x
+         cyc/cell      0.91x  0.75x  0.66x  0.60x  0.53x  0.53x  0.52x
+         cyc/cell abs    297    245    214    195    174    173    171
+         colls           259    259    259    259    259    259    258
+```
+
+```
+gc-array x none/old      old    rng   sent    ftc    inl slots*
+none     total         1.00x  0.97x  0.83x  0.82x  0.81x  0.81x
+         GC time       1.00x  0.89x  0.52x  0.49x  0.46x  0.43x
+         max pause     1.00x  0.69x  0.50x  0.46x  0.44x  0.37x
+         cyc/cell      1.00x  0.66x  0.76x  0.71x  0.67x  0.43x
+         cyc/cell abs    387    257    294    274    259    166
+         colls            12     13     11     11     11     12
+
+H2       total        13.88x 10.45x  9.35x  8.82x  8.42x  6.37x
+         GC time      38.78x 28.40x 25.26x 23.66x 22.44x 16.23x
+         max pause     0.72x  0.52x  0.46x  0.43x  0.41x  0.30x
+         cyc/cell      1.02x  0.75x  0.67x  0.63x  0.59x  0.43x
+         cyc/cell abs    396    290    258    242    229    166
+         colls           521    521    521    521    521    521
+
+H4       total         7.58x  5.83x  5.26x  4.99x  4.77x  3.64x
+         GC time      20.30x 15.03x 13.38x 12.56x 11.89x  8.47x
+         max pause     0.72x  0.52x  0.46x  0.43x  0.41x  0.30x
+         cyc/cell      1.05x  0.78x  0.69x  0.65x  0.61x  0.44x
+         cyc/cell abs    407    301    268    252    238    170
+         colls           287    287    287    287    287    287
+
+H8       total         4.54x  3.58x  3.26x  3.15x  3.05x  3.01x
+         GC time      11.38x  8.49x  7.57x  7.22x  6.93x  6.70x
+         max pause     0.85x  0.60x  0.53x  0.51x  0.48x  0.30x
+         cyc/cell      1.07x  0.80x  0.71x  0.66x  0.63x  0.44x
+         cyc/cell abs    416    310    276    257    243    170
+         colls           167    167    167    168    170    227
+```
+
+\* slots, more collections (gc-churn H2 496, H4 377; gc-array H8
+227): the runs are the same, collection for collection, page for
+page, till one parts (gc-churn H2: collection 191). From there inl
+marks 13 - 24 cells more a collection: false hits, mem[]'s words at
+odd offsets (the hi of one slot, the lo of the next) that point at a
+cell, kept with what it reaches. slots doesn't read them. The budget
+as implemented (ivm-lib.asm gcgrow, ivm-gc.c GC_HEADROOM): a page more
+when after a collection fewer than K pages' cells are free, budget x
+60 < live + K x 60. Fewer live cells: the budget grows less (gc-churn
+H2: 17 pages, inl 20), the heap fills sooner, more collections. Where
+the collections are the same (gc-churn none H8, gc-array H2 H4) the
+scan's own gain: gc-array H2 H4 the GC 0.71x - 0.72x of inl's.
+
+test-lisp-gc-bytes.l (SAFE): what the next step (TODO.md: the roots,
+what holds no values skipped) is for. A 4000 byte :char array (no
+values) scanned whole at each collection, a small word array keeps 10
+lists, the same churn as gc-array. With slots, on zsim:
+
+```
+gc-bytes                             colls   GC ms   a coll   max ms   live a coll   run cycles
+flags 4000 bytes (scanned today)        11   5,099      463      528         2,235   34,475,288
+flags 2 bytes (as if skipped)           10   2,865      286      330         1,993   29,115,347
+```
+
+The bytes: ~177 K cycles a collection (2000 slots, ~88 cycles a
+slot), 38% of it; the run 16% longer for them.
+
+OPEN (Jonas): HEADROOM meant to grow on the increase (did it grow?),
+not on the live count; that ~15 - 24 cells make 20% more GC says the
+rule as implemented reacts too much. To compare with it.
 
 ## Possible future considerations
 
