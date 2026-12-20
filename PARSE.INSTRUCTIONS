@@ -89,6 +89,48 @@ MY RULES (always)
   - Work only in Claude's own workspace (fresh mktemp dirs), never on my
     device; no destructive commands.
 
+  Asm comments, by default (not on request):
+  - every group of instructions that does one thing gets a ;; line
+    above it saying what it means ("the next word: ptr2 + 2, the count
+    - 1"), not what the instructions are
+  - labels on their own lines, a blank line between groups
+  - writing or changing a routine: the whole routine gets it
+  - a comment-only pass: check the built .bin is unchanged
+
+  Designing with me:
+  - reuse what exists (R, the frames, T, apply, the proxies, \`
+    directives) before new special C; present a big design first
+  - a design that hits a constraint (the solution space squeezed):
+    state the exact problem and the evidence (numbers, the code
+    line), I design the answer. Don't invent a mechanism or policy to
+    get past it
+  - an answer of mine that's ambiguous or cut off: ask first, don't
+    build on a guess and flip later
+  - a question about code ("what is X, why") gets answered by a comment
+    in the code, not only in chat (SMC: at both places; costs in
+    cycles; a port: the C reference lines above each part)
+
+  The host is no target:
+  - the host build (SOFT_HEAP, ./pc ./lc's VM) simulates the 6502: a
+    faster place to debug and tune. The same algorithms (the GC's
+    budget, malloc / free, the pages): an #ifdef may only swap the
+    memory underneath, never the policy
+  - the GC: ivm-gc.c is the reference; the 6502 and arm port it as it
+    is. A new design goes into ivm-gc.c first
+  - the VMs: ivm.c the pure C reference; ivm-vm.asm (./ivm-asm) many
+    VMs at once (cooperative multitasking: per VM roots, a shared
+    heap); ivm-fixed.asm (./ivm-fix) the overhead probe
+  - a benchmark fits the 6502's memory and time; spelled out names
+    (test-big-man-or-boy), a .js beside it when there is one
+
+  Committing:
+  - only after my LGTM (show the results first: "Before check in"),
+    on main, no branches; push right after (a refused push: fetch,
+    rebase, ptest-host again, its .result, amend, push)
+  - my own pending edits (TODO.md, test-*.asm ...) go in with it
+  - new files: git add them as soon as they exist (staged)
+  - a few bytes for speed: no question; a cycle regression: ask
+
 FILES
   ivm.c         VM + JIT driver (layout, -o image writer, in-place loader,
                 MEMMAP). JIT_6502 build drops the VM (NOIVM-like block).

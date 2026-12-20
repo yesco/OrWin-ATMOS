@@ -2,6 +2,44 @@
 
 --- 
 
+## NEXT: the GC's roots are the processes' structs (Jonas, 2026-12-20)
+
+ivm.c and ivm-asm are VMs for many processes; a process's persistent
+data lie in its struct: those are the GC's roots.
+
+Today:
+- Process (ivm.c): ProcessHead (hdr ipc fp mem acc) and its mem[].
+  run_ivm copies the head to the global zp while it runs, back after;
+  ivm-asm keeps them in the zero page (_ivm_ipc _ivm_fp _ivm_acc)
+- per process, but in globals: recurse_stack (the R records),
+  region_owner[] (the closures' blocks), the atoms' anchor
+- ivm-asm: no GC. op_c (ivm-vm.asm) calls ivm.c's ivm_cons, in the
+  IVMASM build the old block cons (256 B blocks, never freed):
+  test-lisp-gc-churn.l DIFFERS on asm and fix. ivm-lib.asm's GC is
+  .ifndef IVM_VM (not assembled there)
+
+The plan:
+1. a list of the live processes: Nevm adds one, freeing it removes it
+2. all of a process's persistent data in its struct: the R records'
+   head (the call records' TODO: "a switch swaps its head"),
+   region_owner[]. The atoms' anchor: the loaded image's (shared by
+   its processes), one an image
+3. the roots, the structs: at a collection the running process's
+   registers written back first (as run_ivm's end); then each
+   process: its struct by slot (the head's words, mem[]), its R chain
+   from its head, its regions' owners. No more gc_static(mem), no
+   separate ACC root
+4. ivm-gc.c / ivm.c first (the reference: cc65 ./ivm, the host), then
+   ivm-asm with ivm-lib.asm's GC: the struct's offsets for the asm
+   (an .inc), op_c calls _opcons, the GC section built for IVM_VM
+
+Open for ivm-asm (Jonas to design):
+- the pages: the lib's GC takes them from its own bump (_oppagenew,
+  _ivmlib_heap up); the interpreters' heap is cc65's malloc (the
+  pages off its ceiling: ivm-gc.c). The same there, or a region
+- many VMs at once: one heap, a collection marks every process's
+  roots (the list, 1)
+
 ## NEXT: call_check skips the function's own params (2026-12-19)
 
 call_check (parse.c) is the straddle guard: a store into another
@@ -402,6 +440,25 @@ No sweep (2026-12-18, GC-DESIGN.md): cons walks the mark bits.
     gcanchor: before it only the data's scan reaches their values)
   - ivm-gen.c (order), ivm-image.c / ivm.c jit_gcroots (the bounds),
     ivm-gc.c the same (the host simulates the 6502)
+  - the bss half first ("the packer", 2026-12-20):
+    1. ivm-gen.c add_bss_array(n) places arrays in declaration order,
+       knows only bytes: give it the kind (:char or words: the grammar
+       knows, where it calls it: \@ in l.bnf, c.bnf). Two areas:
+       bytes first, the words after from an even address. Their
+       offsets are reloc consts (const_is_reloc 2): the words' move by
+       the bytes' size when the blob is written
+    2. the boundary into the image: a second end marker const (as
+       bss_end_slot): where the word arrays start
+    3. ivm-image.c: _ivmlib_gcr3 = that boundary (not the bss's
+       start); ivm.c jit_gcroots the same. The lib: no change (gcr3 ..
+       gctop by slot already)
+    4. ivm-gc.c / ivm.c: their static range for the bss the same
+  - the test: test-lisp-gc-bytes.l (SAFE): its 4000 byte :char array
+    38% of each collection today. Target (the array cut to 2 bytes,
+    zsim): 463 -> ~286 ms a collection, the run 34.5 -> ~29.1 M
+    cycles. test-lisp-gc-array.l (words) must not change, stay right
+  - then the data half: strings first and skipped, the atoms by the
+    chain (the anchor at load)
 - NEXT-2: minor collections, sticky mark bits (GC-DESIGN.md "NEXT-2":
   its write barrier)
 

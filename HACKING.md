@@ -38,6 +38,14 @@ The first `./ptest` asks where `TMP/` goes (a symlink to the system's tmp).
    run's us: +-200% allowed), Csyntax (clang -fsyntax-only).
 3. `./ptest-analyze ptest-host.out`: what got worse (and better) than
    `ptest-host.result`.
+   - a native time worse (arm, arm-Or, clang: one run's microseconds,
+     noisy ~2x, the machine's load): before calling it the code or the
+     machine, `./ptest -T NAME`: each binary run alone till its mean
+     has 3 good digits (at most 120 s a binary). Both sides, the
+     change and HEAD (a worktree), the machine quiet (no other ptest
+     running). Example: test-expr's arm-Or 242 -> ~700 us
+     (2026-12-20; its -T runs: TMP/T-new.log at 72d8d2a, and the HEAD
+     worktree's T-old.log at fa43896)
 4. Worse? Fix it, or say why it is OK.
 5. OK: `cp ptest-host.out ptest-host.result`
 6. `git commit -a`: code and `ptest-host.result` together.
@@ -132,6 +140,35 @@ the docs).
 - reports: new breaks, new diffs, bigger, slower (more than 1 %)
 - and what got better (`-q`: only the regressions)
 - exit 1 on a regression: each one needs an OK (in the commit message)
+
+## Measuring on the 6502
+
+- the clock: `../cc65/bin/sim65` (the repo's `./deps` SIM65), not
+  PATH's 2.18 `sim65`: only the newer has the clock registers;
+  `[GCms..]` and `(clock)` read 0 ms on 2.18. `-c` prints the cycles
+- a native time worse (arm, arm-Or, clang): `./ptest -T NAME`, both
+  sides, the machine quiet (above, the loop's step 3)
+- the GC's scan is conservative: a number that looks like a pointer
+  keeps a cell. A change a few bytes long moves every address after it
+  and the false hits change: the live cells differ between runs, and
+  with a budget the collections too. Compare cycles a live cell, or
+  runs that mark the same cells (the same collections); a fixed budget
+  for both sides
+- a layout shift moves loops across pages too (+1 cycle a taken
+  branch): a test with no GC can get slower (TODO.md: test-printf-asm,
+  test-bench-lisp-cdr)
+- a HEAD baseline: a git worktree in TMP/ with its own TMP symlink;
+  check its commit is the one you compare against (`git -C W log -1`)
+- `./ptest-analyze NEW OLD`: the new run first (swapped, every faster
+  reads as slower)
+- parse.x truncates a long output path: scratch programs in TMP/
+- count a log's lines with care: on the 6502 the `[GCms..]` line runs
+  into the program's output (`grep '^Gen:'` misses them: strip the GC
+  lines first)
+- lib binaries: `./mklib` rebuilds ivm-lib-*.bin from ivm-lib.asm;
+  `MKLIB_DEFINES="GC_STRESS=1"` (a collection each cons) or
+  `"GC_HEADROOM=K"` for a test build; `./mklib` again after. Not while
+  a ptest runs (its `make mc` builds the lib too)
 
 ## The hooks
 
