@@ -1472,6 +1472,58 @@ H8       total         1.99x  1.82x  1.72x  1.65x  1.58x
   2,173 ms), more than the cell's cost (217 -> 203): the page test
   first rejects most root words too (two cpx)
 
+## gc-array: the roots' scan, SAFE (2026-12-20)
+
+test-lisp-gc-array.l (SAFE): a 2000 word static array (4000 bytes, a
+root, scanned whole at each collection), numbers in it and every
+100th a list, while 60 rounds cons 120,000 cells. gc-churn's roots are
+tiny (42 slots, 70 B of mem[]): the mark's cost alone; here the roots'
+scan.
+
+inl (the working tree after ftc): gcscan tests a word's lo itself
+(lsr / bcc: a number, no call) and enters gcmark past its test,
+gcmarkrol (its rol: the lo back). gcowords the same. SAFE: a number
+ends in 0, every stored number rejected there.
+
+All right on zsim. old 19e0073, rng the range page test (before the
+sentinel), sent a799148, ftc 607f7be, inl this; loop not kept:
+
+```
+gc-array x none/old      old    rng   sent    ftc    inl
+none     total         1.00x  0.97x  0.83x  0.82x  0.81x
+         GC time       1.00x  0.89x  0.52x  0.49x  0.46x
+         max pause     1.00x  0.69x  0.50x  0.46x  0.44x
+         cyc/cell      1.00x  0.66x  0.76x  0.71x  0.67x
+         cyc/cell abs    387    257    294    274    259
+
+H2       total        13.88x 10.45x  9.35x  8.82x  8.42x
+         GC time      38.78x 28.40x 25.26x 23.66x 22.44x
+         max pause     0.72x  0.52x  0.46x  0.43x  0.41x
+         cyc/cell      1.02x  0.75x  0.67x  0.63x  0.59x
+         cyc/cell abs    396    290    258    242    229
+
+H4       total         7.58x  5.83x  5.26x  4.99x  4.77x
+         GC time      20.30x 15.03x 13.38x 12.56x 11.89x
+         max pause     0.72x  0.52x  0.46x  0.43x  0.41x
+         cyc/cell      1.05x  0.78x  0.69x  0.65x  0.61x
+         cyc/cell abs    407    301    268    252    238
+
+H8       total         4.54x  3.58x  3.26x  3.15x  3.05x
+         GC time      11.38x  8.49x  7.57x  7.22x  6.93x
+         max pause     0.85x  0.60x  0.53x  0.51x  0.48x
+         cyc/cell      1.07x  0.80x  0.71x  0.66x  0.63x
+         cyc/cell abs    416    310    276    257    243
+```
+
+- none: the live cells differ by version (old 38,190, rng 51,315,
+  sent ftc inl 26,280): the layout's conservative false hits. rng's
+  cyc/cell low there for it (more cells to spread the roots' scan
+  over). With a budget the same cells everywhere (H2: 1,445,108): inl
+  the best, 229 - 243 cycles a cell against the old mark's 396 - 416
+- inl against ftc: the GC 5.3% less (no budget, the same 26,280 cells)
+- a budget costs gc-array much: H2 8.4x the run (inl), each of its 521
+  collections scans the 4000 B array
+
 ## Possible future considerations
 
 ### The cc65 interpreters' objects: how they are allocated (2026-12-20)

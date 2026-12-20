@@ -2048,14 +2048,19 @@ consnopg:
         ;;   C:   gc_budget = gc_npage; }
 consover:
 .ifdef GC_HEADROOM
+        ;; no budget (any page): already tried, no memory
         lda     gcbudget
         beq     consfull
+
+        ;; a page with no budget; the budget then the pages made
         lda     #0
         sta     gcbudget
         jsr     gcnewpage
         pha
         lda     gcnpg
         sta     gcbudget
+
+        ;; got one: cons from it, else no memory
         pla
         tax
         bne     conspage
@@ -2107,13 +2112,18 @@ conscell:
         ;;   C: if (m == 0xFF) { k |= 7; continue; }
         rol     gcmb
 consbyte:
+        ;; the next mark byte; past the last: the next page
         iny
         cpy     #GC_BITS+8
         beq     conspgnext
         sty     gcmy
+
+        ;; not all 8 marked: its cells one by one
         lda     (zp04),y
         cmp     #$FF
         bne     conscell
+
+        ;; all 8 marked: their 8 cells skipped (C = 1: + 31 + 1)
         lda     gccl
         adc     #8*4-1
         sta     gccl
@@ -2122,16 +2132,21 @@ consbyte:
 
         ;; this one: the cursor past it (the same steps), A its low byte
 consfree:
+        ;; this cell's low byte kept, the cursor's past it
         lda     gccl
         tax
         clc
         adc     #4
         sta     gccl
+
+        ;; the cursor's bit: the next; past bit 7, bit 0 of the next byte
         asl     gcmb
         bne     :+
         rol     gcmb
         inc     gcmy
-:       txa
+:
+        ;; A this cell's low byte
+        txa
         jmp     consput
 
         ;; used up: the next page, its first cell
@@ -2146,18 +2161,23 @@ conspgnext:
         ;; A = the cell's low byte: car, cdr
         ;;   C: (gc_cons) gsetw(cell, a); gsetw((word)(cell + 2), d);
 consput:
+        ;; the car (JT)
         tay
         lda     JT
         sta     (zp04),y
         iny
         lda     JT+1
         sta     (zp04),y
+
+        ;; the cdr (consd)
         iny
         lda     consd
         sta     (zp04),y
         iny
         lda     consd+1
         sta     (zp04),y
+
+        ;; AX the cell: its low byte, its page
         dey
         dey
         dey
@@ -2175,12 +2195,17 @@ consput:
 ;;; The cursor at the first page after it, as _opcons after its own.
 ;;;   C: (op_x) gc_collect(0, 0); ACC = gc_nlive;
 _opgc:
+        ;; no cdr in flight: a collection
         lda     #0
         sta     consd
         sta     consd+1
         jsr     gccollect
+
+        ;; cons from the first page again
         lda     gcfirst
         sta     gccur
+
+        ;; AX the live cells
         lda     gclive
         ldx     gclive+1
         rts
@@ -2195,6 +2220,7 @@ _opgc:
 ;;; zeroes them): a word that hits one not handed out yet marks it,
 ;;; its garbage followed. Kept till the next collection, nothing broken.
 gcnewpage:
+        ;; a page from pagealloc (not cleared: Y 1); none: 0
         lda     #1
         jsr     _oppagenew
         tax
@@ -2207,9 +2233,13 @@ gcnewpage:
         stx     zp04+1
         lda     #0
         ldy     #GC_CELL0-1
-@clr:   sta     (zp04),y
+@clr:
+        sta     (zp04),y
         dey
         bpl     @clr
+
+        ;; the slots that are no cells marked: byte 0's (the header's),
+        ;; byte 7's (63)
         lda     #GC_PH0
         ldy     #GC_BITS
         sta     (zp04),y
@@ -2228,12 +2258,19 @@ gcnewpage:
         ldy     #GC_NEXT
         sta     (zp04),y
         bne     @link                   ;; always
-@first: stx     gcfirst
-@link:  stx     gclast
+@first:
+        stx     gcfirst
+
+        ;; the last now; cons takes from it, at its first cell
+@link:
+        stx     gclast
         stx     gccur
         jsr     gccurs0                 ;; C: gc_cur = pg; gc_ck = 0;
+
+        ;; A = X its page (Z clear)
         txa
-@none:  rts
+@none:
+        rts
 
 
 ;;; gcgrow: GC_HEADROOM K, after a collection: fewer than K pages'
@@ -2246,22 +2283,25 @@ gcnewpage:
 ;;; (gclive: the cells only, ivm-gc.c's gc_nmarked counts objects too)
 .ifdef GC_HEADROOM
 gcgrow:
+        ;; no budget (0: any), or at 255: nothing
         ldx     gcbudget
         beq     @done
         cpx     #$FF
         beq     @done
 
-        ;; gcw = the budget's cells
+        ;; gcw = the budget's cells: 60 added budget times
         lda     #0
         sta     gcw
         sta     gcw+1
-@mul:   clc
+@mul:
+        clc
         lda     gcw
         adc     #GC_NCELL
         sta     gcw
         bcc     :+
         inc     gcw+1
-:       dex
+:
+        dex
         bne     @mul
 
         ;; free = cells - live; below 0, or below K pages': a page more
@@ -2277,8 +2317,12 @@ gcgrow:
         bne     @done
         cpx     #<(GC_HEADROOM * GC_NCELL)
         bcs     @done
-@grow:  inc     gcbudget
-@done:  rts
+
+        ;; a page more
+@grow:
+        inc     gcbudget
+@done:
+        rts
 .endif
 
 
@@ -2326,6 +2370,7 @@ gccollect:
         bne     :+
         jmp     @none
 :
+        ;; the cdr in flight marked, then the roots
         lda     consd
         ldx     consd+1
         jsr     gcmark
@@ -2336,8 +2381,11 @@ gccollect:
         ;;   C:   before = gc_nmarked; gc_overflow = 0; gc_rescan();
         ;;   C:   if (gc_nmarked == before) break;
         ;; (here a flag, gcnew: a count of a byte could wrap)
-@over:  lda     gcover
+@over:
+        lda     gcover
         beq     @done
+
+        ;; a round: the flags cleared, a rescan; a cell marked: again
         lda     #0
         sta     gcover
         sta     gcnew
@@ -2347,11 +2395,13 @@ gccollect:
 
         ;; the objects swept: the unmarked onto the free list
         ;;   C: (gc_collect) gc_sweep();
-@done:  jsr     gcsweep
+@done:
+        jsr     gcsweep
 
         ;; cons from the first page's first cell (_opcons sets gccur)
         ;;   C: gc_cur = gc_first; gc_ck = 0;
-@none:  jsr     gccurs0
+@none:
+        jsr     gccurs0
 
         ;; a collection's line, "[GCms27o3/120c+1/3@42]": its ms (before
         ;; the printing), the objects live / all (gcsweep's counts), the
@@ -2365,6 +2415,7 @@ gccollect:
         ;; consd kept; zp04's page: _opcons sets it again. ~8000 cycles
         ;; (the clock's / 1000, five numbers printed): nothing to a
         ;; collection's
+        ;; its ms: the clock now - at its start (gct)
         jsr     _opclock
         sec
         sbc     gct
@@ -2372,6 +2423,8 @@ gccollect:
         txa
         sbc     gct+1
         tax
+
+        ;; "[GCms" and the ms
         lda     gct
         jsr     _opprintstr
         .byte   "[GCms", 0
@@ -2394,6 +2447,8 @@ gccollect:
         ;;   C: gc_nlive >= gc_plive ? '+' : '-', |gc_nlive - gc_plive|
         lda     #'c'
         jsr     _opputchar
+
+        ;; the difference: live - the last's; no borrow: +
         sec
         lda     gclive
         sbc     gcplive
@@ -2403,7 +2458,9 @@ gccollect:
         sta     gct+1
         lda     #'+'
         bcs     @sign
-        sec                             ;; fewer: its negative
+
+        ;; fewer: its negative, -
+        sec
         lda     #0
         sbc     gct
         sta     gct
@@ -2411,7 +2468,10 @@ gccollect:
         sbc     gct+1
         sta     gct+1
         lda     #'-'
-@sign:  jsr     _opputchar
+
+        ;; the sign, the difference
+@sign:
+        jsr     _opputchar
         lda     gct
         ldx     gct+1
         jsr     _opputnum
@@ -2432,6 +2492,8 @@ gccollect:
         lda     gcnpg
         ldx     #0
         jsr     _opputnum
+
+        ;; the line's end
         lda     #']'
         jmp     _opputchar
 
@@ -2471,10 +2533,13 @@ gcmobj:
 gcmark:
         ;; not a pointer (..x0): most root words, out at once
         lsr
-        bcs     :+
+        bcs     gcmarkrol
 gcmrts:
         rts
-:
+
+        ;; gcmarkrol: the entry for a pointer whose lo is shifted right
+        ;; once already (gcscan's test: C = 1)
+gcmarkrol:
         rol                             ;; A as it was (C = 1 in)
 
         ;; the sentinel: a page 0
@@ -2624,7 +2689,7 @@ GC_ZP1   = $E2                          ;; cc65's (ptr1 ..) and the JIT's:
 GC_ZP1N  = $100 - $E2                   ;;   $E2-$FF
 .endif
 gcroots:
-        ;; the zero page: ours
+        ;; the zero page: ours (the lib's scratch)
         ;;   C: (the host: the soft heap's static part, mem[] in it)
         lda     #0
         sta     ptr1+1
@@ -2633,6 +2698,8 @@ gcroots:
         lda     #GC_ZP1N
         ldx     #0
         jsr     gcscan
+
+        ;; the JIT's ($FA-$FF)
 .ifdef GC_ZP2
         lda     #0
         sta     ptr1+1
@@ -2707,7 +2774,10 @@ gcroots:
         ldx     gcanchor+1
         bne     @atom
         rts
-@atom:  sta     ptr1
+
+        ;; a symbol: its cdr (+2) the next one; 0: done
+@atom:
+        sta     ptr1
         stx     ptr1+1
         ldy     #2
         lda     (ptr1),y
@@ -2715,7 +2785,10 @@ gcroots:
         iny
         lda     (ptr1),y
         beq     @hi0
-@next:  stx     ptr1                    ;; the next symbol: its value
+
+        ;; the next symbol: its value (its car) marked
+@next:
+        stx     ptr1
         sta     ptr1+1
         ldy     #1
         lda     (ptr1),y
@@ -2723,10 +2796,15 @@ gcroots:
         dey
         lda     (ptr1),y
         jsr     gcmark
+
+        ;; on from it
         lda     ptr1
         ldx     ptr1+1
         jmp     @atom
-@hi0:   cpx     #0                      ;; (a symbol below $100: none)
+
+        ;; its hi 0: its lo too? (a symbol below $100: none)
+@hi0:
+        cpx     #0
         bne     @next
         rts
 
@@ -2737,6 +2815,7 @@ gcroots:
 ;;;   ptr1  the start
 ;;;   AX    the end
 gcrange:
+        ;; its bytes: the end - the start (A the lo kept on the stack)
         sec
         sbc     ptr1
         pha
@@ -2744,19 +2823,26 @@ gcrange:
         sbc     ptr1+1
         tax
         pla
+
+        ;; no borrow: a range, scanned; else none (the end not set: 0)
         bcs     gcscan
         rts
 
 
 ;;; gcstack: the stack page above S scanned (gcscan, gchi's order).
 gcstack:
+        ;; its bytes: $FF - S (from S + 1 up to $1FF)
         tsx
         txa
         eor     #$FF
+
+        ;; its start: $100 + S + 1
         inx
         stx     ptr1
         ldx     #1
         stx     ptr1+1
+
+        ;; AX the bytes (under 256), scanned
         ldx     #0
         jmp     gcscan
 
@@ -2768,17 +2854,24 @@ gcstack:
 ;;;   gchi  the high byte's offset: 1 little endian (the rule), 0 big
 ;;;         endian (the stack's second scan)
 gcscan:
+        ;; the bytes left: tmp3 tmp4
         sta     tmp3
         stx     tmp4
-@loop:  lda     tmp3
+
+        ;; one byte less; 0 left, or only the last byte (no word): done
+@loop:
+        lda     tmp3
         bne     @lo
         lda     tmp4
         beq     @done
         dec     tmp4
-@lo:    dec     tmp3
+@lo:
+        dec     tmp3
         lda     tmp3
         ora     tmp4
         beq     @done
+
+        ;; the word here: its hi (at gchi) to X, its lo (the other byte)
         ldy     gchi
         lda     (ptr1),y
         tax
@@ -2786,12 +2879,21 @@ gcscan:
         eor     #1
         tay
         lda     (ptr1),y
-        jsr     gcmark
+
+        ;; a number (..x0): nothing; a pointer: marked (gcmarkrol: its
+        ;; rol the lo back)
+        lsr
+        bcc     @next
+        jsr     gcmarkrol
+
+        ;; the next byte offset
+@next:
         inc     ptr1
         bne     @loop
         inc     ptr1+1
         bne     @loop                   ;; always
-@done:  rts
+@done:
+        rts
 
 
 ;;; gcrescan: each marked cell's car and cdr marked (again).
@@ -2801,12 +2903,18 @@ gcscan:
 gcrescan:
         ;;   C: for (pg = gc_first; pg; pg = (word)(GB(pg + GC_H_NEXT) << 8))
         ;;   C:   for (k = 0, n = GC_NCELL; k < n; k++)
+        ;; each page, from the first: its slots from cell 0's
         lda     gcfirst
-@page:  beq     @done
+@page:
+        beq     @done
         sta     gcpg
         lda     #GC_SLOT0               ;; by slot: cell 0's
         sta     gck2
-@cell:  lda     gcpg
+
+        ;; the slot's page (gcmark changes zp04); past the last cell's
+        ;; slot: the next page
+@cell:
+        lda     gcpg
         sta     zp04+1
         lda     gck2
         cmp     #GC_SLOTN
@@ -2825,10 +2933,12 @@ gcrescan:
         lda     (zp04),y
         and     gcbit,x
         beq     @skip
+
+        ;; its cell (4j + 3): the car marked
         lda     gck2
         asl
         asl
-        ora     #3                      ;; its cell: 4j + 3
+        ora     #3
         sta     gcc
         tay
         iny
@@ -2837,6 +2947,8 @@ gcrescan:
         dey
         lda     (zp04),y
         jsr     gcmark
+
+        ;; the cdr marked (the page again: gcmark changed zp04)
         lda     gcpg
         sta     zp04+1
         ldy     gcc
@@ -2848,13 +2960,19 @@ gcrescan:
         dey
         lda     (zp04),y
         jsr     gcmark
-@skip:  inc     gck2
+
+        ;; the next slot
+@skip:
+        inc     gck2
         bne     @cell                   ;; always
 
-@next:  ldy     #GC_NEXT
+        ;; the next page (its link), then the objects (gcrescano)
+@next:
+        ldy     #GC_NEXT
         lda     (zp04),y
         jmp     @page
-@done:  jmp     gcrescano
+@done:
+        jmp     gcrescano
 
 
 ;;; gcunmark: each page's marks cleared, before a mark (8 bytes a page).
@@ -2864,19 +2982,28 @@ gcrescan:
 ;;;   C: for (pg = gc_first; pg; pg = GB(pg + GC_H_NEXT) << 8)
 ;;;   C:   memset(GC_MEM + pg + GC_H_BITS, 0, 8);
 gcunmark:
+        ;; each page, from the first (0: no more)
         lda     gcfirst
-@page:  bne     :+                      ;; (beq @done: out of range)
+@page:
+        bne     :+                      ;; (beq @done: out of range)
         rts
-:       sta     zp04+1
-        lda     #GC_PH7                 ;; byte 7: slot 63 marked
+:
+        sta     zp04+1
+
+        ;; its 8 mark bytes, 7 down to 0: 0, but the slots that are no
+        ;; cells marked (byte 7: slot 63, byte 0: the header's)
+        lda     #GC_PH7
         ldy     #GC_BITS+7
-@clr:   sta     (zp04),y
+@clr:
+        sta     (zp04),y
         lda     #0
         dey
         cpy     #GC_BITS
         bne     @clr
-        lda     #GC_PH0                 ;; byte 0: the header's slots marked
+        lda     #GC_PH0
         sta     (zp04),y
+
+        ;; the next page: its link
         ldy     #GC_NEXT
         lda     (zp04),y
         jmp     @page
@@ -2941,20 +3068,28 @@ gcobj:
         ;; one before it, 0: it's the head)
         ;;   C: for (prev = 0, p = gc_ofree; p; prev = p, p = gw(p)) {
         ;;   C:   if (GB(p - GC_O_LEN) != len) continue;
-@again: lda     #0
+@again:
+        lda     #0
         sta     gcoprev
         sta     gcoprev+1
         lda     gcofree
         ldx     gcofree+1
-@flist: sta     gcop
+
+        ;; the list's end (0): none of this len, a new one
+@flist:
+        sta     gcop
         stx     gcop+1
         ora     gcop+1
         beq     @new
+
+        ;; its len: this one's? take it
         jsr     gcobase0
         ldy     #GC_O_LEN
         lda     (ptr2),y
         cmp     gcolen
         beq     @take
+
+        ;; else it's the one before, its body[0] the next free one
         lda     gcop
         sta     gcoprev
         lda     gcop+1
@@ -3017,7 +3152,9 @@ gcobj:
         ;; its base 4 aligned (malloc's are even)
         ;;   C: base = (GC_TOP + 3) & ~3;
         ;;   C: if (base + GC_OHDR + 2u * len <= GC_PG) {
-@new:   lda     gcolen
+@new:
+        ;; its bytes: 2 len + 5 + 2 (AX)
+        lda     gcolen
         asl
         tay
         lda     #0
@@ -3028,11 +3165,15 @@ gcobj:
         adc     #GC_OHDR+2
         bcc     :+
         inx
-:       jsr     _opmalloc
+:
+        ;; malloc's (zeroed): none, no room
+        jsr     _opmalloc
         sta     ptr2
         stx     ptr2+1
         ora     ptr2+1
         beq     @full
+
+        ;; its base 4 aligned: malloc's is even, 2 up when it's not
         lda     ptr2
         and     #2
         beq     @base
@@ -3047,19 +3188,25 @@ gcobj:
         ;;   C: gsetw(base, gc_ohead); GB(base + 2) = len;
         ;;   C: GB(base + 3) = (p >> 8) ^ GC_MAGIC;
         ;;   C: GB(base + 4) = GC_OT_BITS | kind; gc_ohead = p;
-@base:  clc
+@base:
+        ;; p: the base + 5
+        clc
         lda     ptr2
         adc     #GC_OHDR
         sta     gcop
         lda     ptr2+1
         adc     #0
         sta     gcop+1
+
+        ;; the link: the newest object till now
         ldy     #GC_O_LINK
         lda     gcohead
         sta     (ptr2),y
         iny
         lda     gcohead+1
         sta     (ptr2),y
+
+        ;; len, the check byte (p's hi XOR GC_MAGIC), the type
         ldy     #GC_O_LEN
         lda     gcolen
         sta     (ptr2),y
@@ -3071,6 +3218,8 @@ gcobj:
         lda     #GC_OT_BITS
         ora     gcokind
         sta     (ptr2),y
+
+        ;; the chain's newest now
         lda     gcop
         sta     gcohead
         lda     gcop+1
@@ -3086,13 +3235,16 @@ gcobj:
         ora     (ptr2),y
         sta     (ptr2),y
 
-@ret:   lda     gcop
+        ;; AX = its p
+@ret:
+        lda     gcop
         ldx     gcop+1
         rts
 
         ;; no room: collect once (nothing in flight: consd 0), look again
         ;;   C: if (again) break; gc_collect(0, 0);
-@full:  lda     gcodone
+@full:
+        lda     gcodone
         bne     @none
         inc     gcodone
         lda     #0
@@ -3102,7 +3254,10 @@ gcobj:
         lda     gcfirst
         sta     gccur
         jmp     @again
-@none:  lda     #0
+
+        ;; still none: 0
+@none:
+        lda     #0
         tax
         rts
 
@@ -3112,10 +3267,13 @@ gcobj:
 ;;; static arrays). 0 in gcostart: no room.
 ;;;   C: (gc_init) olen = (n >> 5) + 2; memset(gc_ostart, 0, olen);
 gcobits:
+        ;; its first bit's address: the pages' end now
         lda     _ivmlib_heap
         sta     gcobase
         lda     _ivmlib_heap+1
         sta     gcobase+1
+
+        ;; its bytes: (gcr3 - gcobase) / 32, + 1 (the last bits' byte)
         sec
         lda     _ivmlib_gcr3
         sbc     gcobase
@@ -3123,15 +3281,18 @@ gcobits:
         lda     _ivmlib_gcr3+1
         sbc     gcobase+1
         ldy     #5
-@sh:    lsr
+@sh:
+        lsr
         ror     ptr1
         dey
         bne     @sh
         tax
-        inc     ptr1                    ;; + 1: the last bits' byte
+        inc     ptr1
         bne     :+
         inx
-:       lda     ptr1
+:
+        ;; malloc'd (zeroed: no object yet), gcostart 0: no room
+        lda     ptr1
         jsr     _opmalloc
         sta     gcostart
         stx     gcostart+1
@@ -3142,6 +3303,7 @@ gcobits:
 ;;;   C: GC_OSTART(w) = gc_ostart[(w - GC_OBASE) >> 5]
 ;;;   C: GC_OBIT(w)   = 1 << ((w >> 2) & 7)
 gcobit:
+        ;; its offset from the bitmap's first bit's address
         sec
         lda     gcw
         sbc     gcobase
@@ -3149,15 +3311,20 @@ gcobit:
         lda     gcw+1
         sbc     gcobase+1
         sta     ptr2+1
-        lda     ptr2                    ;; the bit (gcobase: 4 aligned)
+
+        ;; the bit: (offset / 4) & 7 (gcobase 4 aligned), kept
+        lda     ptr2
         lsr
         lsr
         and     #7
         tay
         lda     gcbit,y
         pha
-        ldy     #5                      ;; the byte
-@sh:    lsr     ptr2+1
+
+        ;; the byte: offset / 32, from gcostart
+        ldy     #5
+@sh:
+        lsr     ptr2+1
         ror     ptr2
         dey
         bne     @sh
@@ -3168,6 +3335,8 @@ gcobit:
         lda     ptr2+1
         adc     gcostart+1
         sta     ptr2+1
+
+        ;; A the bit (Y 0 from the shift)
         pla
         rts
 
@@ -3229,12 +3398,16 @@ gcmarko:
         lda     gcw+1
         sta     gcop+1
         jsr     gcobase0
+
+        ;; its type: marked already, or free (kind 0): nothing
         ldy     #GC_O_TYPE
         lda     (ptr2),y
         bmi     @ret
         tax
         and     #GC_OKIND
         beq     @ret
+
+        ;; marked (rescan: something new)
         txa
         ora     #GC_OMARK
         sta     (ptr2),y
@@ -3248,6 +3421,8 @@ gcmarko:
         and     #GC_OKIND
         cmp     #GC_K_RAW
         beq     @ret
+
+        ;; len words from its body (gcowords: ptr2 the body, A len)
         ldy     #GC_O_LEN
         lda     (ptr2),y
         ldy     gcop
@@ -3255,7 +3430,10 @@ gcmarko:
         ldy     gcop+1
         sty     ptr2+1
         jsr     gcowords
-@ret:   jmp     gcmpop                  ;; gcmark's loop: the next one
+
+        ;; gcmark's loop: the next one
+@ret:
+        jmp     gcmpop
 
 
 ;;; gcowords: an object's words marked (mark_child each).
@@ -3267,38 +3445,58 @@ gcmarko:
 ;;; too low (GC_SPMIN, as the cons's car): the word left, gcover set
 ;;; (gcrescan walks the marked objects again).
 gcowords:
-@word:  pha
+@word:
+        ;; the count kept (on the stack: gcmark below may nest here)
+        pha
+
+        ;; the word's lo: a number (..x0), nothing to mark
         ldy     #0
         lda     (ptr2),y
-        lsr                             ;; a number (..0): nothing
+        lsr
         bcc     @next
+
+        ;; check stack space left
         tsx
         cpx     #GC_SPMIN
         bcc     @deep
+
+        ;; ptr2 kept across the mark (gcmarko's helpers use it)
         lda     ptr2
         pha
         lda     ptr2+1
         pha
+
+        ;; the word: marked (gcmarkrol: its lo shifted once already)
         iny
         lda     (ptr2),y
         tax
         dey
         lda     (ptr2),y
-        jsr     gcmark
+        lsr                             ;; (C = 1: a pointer)
+        jsr     gcmarkrol
+
+        ;; ptr2 back
         pla
         sta     ptr2+1
         pla
         sta     ptr2
         jmp     @next
-@deep:  lda     #1
+
+        ;; the stack full: the word left, gcrescan's object pass finds it
+@deep:
+        lda     #1
         sta     gcover
-@next:  clc
+
+        ;; the next word: ptr2 + 2, the count - 1, till 0
+@next:
+        clc
         lda     ptr2
         adc     #2
         sta     ptr2
         bcc     :+
         inc     ptr2+1
-:       pla
+:
+        pla
         sec
         sbc     #1
         bne     @word
@@ -3312,12 +3510,16 @@ gcowords:
 ;;;   C:   if ((t & GC_OMARK) && (t & GC_OKIND) != GC_K_RAW && (t & GC_OKIND))
 ;;;   C:     for (i = 0; i < GB(p - GC_O_LEN); i++) mark_child(gw(p + 2 * i));
 gcrescano:
+        ;; each object, the newest first (the chain; 0: done)
         lda     gcohead
         ldx     gcohead+1
-@obj:   sta     gcrp
+@obj:
+        sta     gcrp
         stx     gcrp+1
         ora     gcrp+1
         beq     @done
+
+        ;; its type: marked, not free, not raw (bytes)? else the next
         lda     gcrp
         sta     gcop
         lda     gcrp+1
@@ -3330,6 +3532,8 @@ gcrescano:
         beq     @next
         cmp     #GC_K_RAW
         beq     @next
+
+        ;; its words marked (gcowords: len words from its body)
         ldy     #GC_O_LEN
         lda     (ptr2),y
         ldy     gcrp
@@ -3338,8 +3542,10 @@ gcrescano:
         sty     ptr2+1
         jsr     gcowords
 
-        ;; the next (gcop: gcowords' gcmark may have changed it)
-@next:  lda     gcrp
+        ;; the next: its link (gcop again: gcowords' gcmark may have
+        ;; changed it)
+@next:
+        lda     gcrp
         sta     gcop
         lda     gcrp+1
         sta     gcop+1
@@ -3350,7 +3556,8 @@ gcrescano:
         dey
         lda     (ptr2),y
         jmp     @obj
-@done:  rts
+@done:
+        rts
 
 
 ;;; gcsweep: after the mark, the objects only (the cells need none: their
@@ -3368,26 +3575,35 @@ gcsweep:
         sta     gcolive+1
         sta     gconum
         sta     gconum+1
+        ;; each object, the newest first (the chain; 0: done), counted
         lda     gcohead
         ldx     gcohead+1
-@obj:   sta     gcop
+@obj:
+        sta     gcop
         stx     gcop+1
         ora     gcop+1
         beq     @done
         inc     gconum
         bne     :+
         inc     gconum+1
-:       jsr     gcobase0
+:
+        ;; marked: live, counted, its mark cleared
+        jsr     gcobase0
         ldy     #GC_O_TYPE
         lda     (ptr2),y
         bpl     @dead
         inc     gcolive
         bne     :+
         inc     gcolive+1
-:       and     #<~GC_OMARK
+:
+        and     #<~GC_OMARK
         sta     (ptr2),y
         jmp     @next
-@dead:  and     #GC_OKIND
+
+        ;; not marked, not free already: free (kind 0), its body[0] the
+        ;; free list's head, it the new head
+@dead:
+        and     #GC_OKIND
         beq     @next
         lda     #GC_OT_BITS
         sta     (ptr2),y
@@ -3401,13 +3617,17 @@ gcsweep:
         sta     gcofree
         lda     gcop+1
         sta     gcofree+1
-@next:  ldy     #GC_O_LINK+1
+
+        ;; the next: its link
+@next:
+        ldy     #GC_O_LINK+1
         lda     (ptr2),y
         tax
         dey
         lda     (ptr2),y
         jmp     @obj
-@done:  rts
+@done:
+        rts
 
 
 ;;; the GC's state. _ivmlib_gcpages .. gcplive: 16 bytes (gcfirst gclast
