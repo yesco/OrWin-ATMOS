@@ -40,6 +40,38 @@ Open for ivm-asm (Jonas to design):
 - many VMs at once: one heap, a collection marks every process's
   roots (the list, 1)
 
+## NEXT: the GC after the backport (2026-12-20, 8b5495b)
+
+ivm-gc.c has the asm GC's algorithm now (GC-DESIGN.md "Backported to
+ivm-gc.c"), but a live cell still costs ~8x the asm's on the 6502
+(gc-churn: C 1,402 - 1,457 cycles, asm 169 - 202; "The C against the
+asm"). In order, best first:
+
+1. the C's overhead, one change at a time, each measured on gc-churn
+   (cyc/cell, ivm.sim's bytes). The doc's list of where it goes is
+   from the code, not measured:
+   - gw() inline in mark_word (a read, no call)
+   - region_owner's 256 slots: only up to the highest one in use
+   - one counter, not two (gc_nlive, gc_nmarked: both 16-bit)
+   - gc_sp and the word in cc65's register space
+2. the roots: fewer bytes scanned (the asm's and the C's alike)
+   - the static atoms by their chain, not the data's every byte
+   - :char arrays skipped (no values in them)
+   - gc-bytes: the byte array is 38% of a collection
+3. ivm-lib.asm's GC for the cc65 VMs (GC-DESIGN.md "B", plan B):
+   ~8x on a collection, much bigger work. 1 first: how much of the gap
+   C closes alone
+4. arm (ivm-lib-arm.asm): its marks still by k, the only port off the
+   reference there. The slot marks, the phantoms (252 - 255 already)
+5. small ones:
+   - ptest-host.result: test-lisp-gc-bytes.l pc-O0 FIXED (the slot
+     scan), refresh it
+   - GC-DESIGN.md's ports table: "GC_STRESS: none" for ivm-gc.c is
+     stale (gc_cons has it). A GC_STRESS=1 host run over the lisp
+     tests: an extra check of the new mark
+6. HEADROOM's growth rule (Jonas, OPEN): meant to grow on the
+   increase of the live cells, not on their count
+
 ## NEXT: call_check skips the function's own params (2026-12-19)
 
 call_check (parse.c) is the straddle guard: a store into another
