@@ -154,36 +154,36 @@ ivm-gc.c is the reference; ivm-lib.asm (6502) and ivm-lib-arm.asm
 algorithm; "profile": only a size or a constant differs; "target":
 forced by the machine; "DIFFERS": a real divergence (below).
 
-| part                      | ivm-gc.c                                   | 6502                                          | arm                                      | kind    |
-| ------------------------- | ------------------------------------------ | --------------------------------------------- | ---------------------------------------- | ------- |
-| values, tags              | %0 number, %11 cons, %01 object            | same                                          | same                                     | same    |
-| cons page                 | 256 B, 60 cells at $0F + 4k, next, marks   | same                                          | 4 KB, 252 cells of 16 B at $33 + 16k     | profile |
-| page check byte ($FF)     | written (checked only with GC_XOR)         | not written                                   | not written                              | DIFFERS |
-| new page zeroed           | all of it                                  | its header only                               | none (fresh mmap: zero)                  | target  |
-| pages: where              | from the region's top down                 | pagealloc, up                                 | the region's bottom up                   | target  |
-| "a cons page"             | range                                      | a bit a page (gcpmap: csv's pages among them) | range                                    | target  |
-| chain                     | linked last                                | same                                          | same                                     | same    |
-| cons: gc_take             | a cursor on the mark bits, $FF skipped     | same, a rotating bit, phantom cells 60-63     | same, a word at a time, phantoms 252-255 | same    |
-| no sweep of cells         | yes                                        | same                                          | same                                     | same    |
-| budget (GC_START GC_K)    | host only (cc65: none)                     | none (as cc65)                                | the host's                               | same    |
-| mark_word, a cons         | range, cell, not marked; car deeper        | same                                          | same, + a cell's start (16 B cells)      | profile |
-| the depth bound           | a counter, GC_DEPTH 100 (cc65 20)          | the stack pointer (S >= $40)                  | a counter, 1000                          | target  |
-| overflow -> rescan        | gc_nmarked count                           | a flag (gcnew)                                | the count                                | same    |
-| objects: header           | link 2, len 1, check 1, type 1 (p = b + 5) | same                                          | link 8, len 2, check, type (p = b + 13)  | profile |
-| objects: where            | from the region's bottom up                | with malloc's, down                           | the region's top down                    | target  |
-| objects: start bitmap     | a bit per 4 B, the region, at init         | a bit per 4 B, at the first object            | a bit per 16 B, the region's end         | profile |
-| gc_obj                    | free list by len, else new, collect once   | same                                          | same                                     | same    |
-| gc_obj(0)                 | returns 0                                  | not checked (no caller passes 0)              | not checked                              | DIFFERS |
-| mark / rescan / sweep obj | yes                                        | same                                          | same                                     | same    |
-| closure                   | a cons (vector . block), block GC_K_CLO    | same                                          | same                                     | same    |
-| roots: static ranges      | image, mem[], bss, every byte              | mem[], data, static arrays, every byte        | the RW segment, every byte               | same    |
-| roots: registers, ACC     | zp.acc                                     | its zero page, the stack twice (LE, BE)       | the registers pushed, the stack          | target  |
-| roots: call records       | recurse_stack (a linked list)              | the 2 KB CLO_RSTACK block                     | on the stack                             | DIFFERS |
-| roots: region owners      | region_owner[]                             | in the descriptors (the data)                 | the owners table (RW)                    | same    |
-| roots: atoms              | the anchor chain                           | same                                          | same                                     | same    |
-| the line                  | [GCms27o3/120c+1/3@42]                     | same                                          | same                                     | same    |
-| out of memory             | gc_report, exit 255                        | sim65: exit 255; the Atmos: a dummy cell      | exit 255                                 | DIFFERS |
-| GC_STRESS                 | none                                       | yes                                           | yes                                      | DIFFERS |
+| part                      | ivm-gc.c                                       | 6502                                     | arm                                      | kind    |
+| ------------------------- | ---------------------------------------------- | ---------------------------------------- | ---------------------------------------- | ------- |
+| values, tags              | %0 number, %11 cons, %01 object                | same                                     | same                                     | same    |
+| cons page                 | 256 B, 60 cells at $0F + 4k, marks, next       | same                                     | 4 KB, 252 cells of 16 B at $33 + 16k     | profile |
+| page check byte ($FF)     | written (checked only with GC_XOR)             | not written                              | not written                              | DIFFERS |
+| new page zeroed           | all of it                                      | its header only                          | none (fresh mmap: zero)                  | target  |
+| pages: where              | from the region's top down                     | pagealloc, up                            | the region's bottom up                   | target  |
+| "a cons page"             | range                                          | range (gcfirst .. pagealloc's next)      | range                                    | target  |
+| chain                     | linked last                                    | same                                     | same                                     | same    |
+| cons: gc_take             | a slot cursor on the mark bits, $FF skipped    | same, a rotating bit                     | same, a word at a time, phantoms 252-255 | same    |
+| no sweep of cells         | yes                                            | same                                     | same                                     | same    |
+| budget (GC_START GC_K)    | host only (cc65: none)                         | none (as cc65)                           | the host's                               | same    |
+| mark_word, a cons         | range, tag, slot not marked; one loop          | same                                     | same, + a cell's start (16 B cells)      | profile |
+| the depth bound           | gc_stack, 96 words (cc65 64); objects GC_DEPTH | the stack pointer (S >= $40)             | a counter, 1000                          | target  |
+| overflow -> rescan        | gc_nmarked count                               | a flag (gcnew)                           | the count                                | same    |
+| objects: header           | link 2, len 1, check 1, type 1 (p = b + 5)     | same                                     | link 8, len 2, check, type (p = b + 13)  | profile |
+| objects: where            | from the region's bottom up                    | with malloc's, down                      | the region's top down                    | target  |
+| objects: start bitmap     | a bit per 4 B, the region, at init             | a bit per 4 B, at the first object       | a bit per 16 B, the region's end         | profile |
+| gc_obj                    | free list by len, else new, collect once       | same                                     | same                                     | same    |
+| gc_obj(0)                 | returns 0                                      | not checked (no caller passes 0)         | not checked                              | DIFFERS |
+| mark / rescan / sweep obj | yes                                            | same                                     | same                                     | same    |
+| closure                   | a cons (vector . block), block GC_K_CLO        | same                                     | same                                     | same    |
+| roots: static ranges      | data every byte, mem[] bss by slot             | same, the static arrays by slot          | the RW segment, every byte               | same    |
+| roots: registers, ACC     | zp.acc                                         | its zero page, the stack twice (LE, BE)  | the registers pushed, the stack          | target  |
+| roots: call records       | recurse_stack (a linked list)                  | the 2 KB CLO_RSTACK block                | on the stack                             | DIFFERS |
+| roots: region owners      | region_owner[]                                 | in the descriptors (the data)            | the owners table (RW)                    | same    |
+| roots: atoms              | the anchor chain                               | same                                     | same                                     | same    |
+| the line                  | [GCms27o3/120c+1/3@42]                         | same                                     | same                                     | same    |
+| out of memory             | gc_report, exit 255                            | sim65: exit 255; the Atmos: a dummy cell | exit 255                                 | DIFFERS |
+| GC_STRESS                 | none                                           | yes                                      | yes                                      | DIFFERS |
 
 The divergences:
 - the page check byte: the reference writes it, the ports don't. It's
@@ -350,6 +350,7 @@ its notes. After NEXT: the objects' marks and sweep change with it.
 
 <!-- toc -->
 
+- [SUMMARY (2026-12-20)](#summary-2026-12-20)
 - [CURRENT SITUATION (2026-12-19)](#current-situation-2026-12-19)
 - [The ports against ivm-gc.c (checked 2026-12-20)](#the-ports-against-ivm-gcc-checked-2026-12-20)
 - [GC_STRESS: testing the GC](#gc_stress-testing-the-gc)
@@ -380,8 +381,26 @@ its notes. After NEXT: the objects' marks and sweep change with it.
 - [Out of memory](#out-of-memory)
 - [STATUS: the code today](#status-the-code-today)
 - [OPEN](#open)
+- [HEADROOM: the budget's growth (MEASURING, 2026-12-20)](#headroom-the-budgets-growth-measuring-2026-12-20)
+  - [The host (the simulation: 32 KB soft heap, 127 pages at most)](#the-host-the-simulation-32-kb-soft-heap-127-pages-at-most)
+  - [The 6502 (cc65 ./ivm, ivm-gc.c's C; ../cc65/bin/sim65 -c)](#the-6502-cc65-ivm-ivm-gccs-c-cc65binsim65--c)
+  - [The 6502's asm GC (ivm-lib.asm, the JIT's zsim image)](#the-6502s-asm-gc-ivm-libasm-the-jits-zsim-image)
+  - [What the data says (the choice: Jonas)](#what-the-data-says-the-choice-jonas)
+- [NEXT: the mark as one loop (Jonas, 2026-12-20)](#next-the-mark-as-one-loop-jonas-2026-12-20)
+- [First one-loop (2026-12-20)](#first-one-loop-2026-12-20)
+- [Cheaper page test (2026-12-20)](#cheaper-page-test-2026-12-20)
+- [Sentinel and slot marks (2026-12-20)](#sentinel-and-slot-marks-2026-12-20)
+- [Faster type check (2026-12-20)](#faster-type-check-2026-12-20)
+- [gc-array: the roots' scan, SAFE (2026-12-20)](#gc-array-the-roots-scan-safe-2026-12-20)
+- [Slot scan (2026-12-20)](#slot-scan-2026-12-20)
+- [Backported to ivm-gc.c (2026-12-20)](#backported-to-ivm-gcc-2026-12-20)
+  - [The budgets, x-factors (cc65 ./ivm, 2026-12-20)](#the-budgets-x-factors-cc65-ivm-2026-12-20)
+  - [The C against the asm: gc-churn (2026-12-20)](#the-c-against-the-asm-gc-churn-2026-12-20)
+- [Possible future considerations](#possible-future-considerations)
+  - [The cc65 interpreters' objects: how they are allocated (2026-12-20)](#the-cc65-interpreters-objects-how-they-are-allocated-2026-12-20)
 - [Decisions](#decisions)
 - [arm64 32-bit values: what changes](#arm64-32-bit-values-what-changes)
+- [Kept: gc_release (not used, 2026-12-20)](#kept-gc_release-not-used-2026-12-20)
 
 <!-- /toc -->
 
@@ -1424,8 +1443,8 @@ gcmark (ivm-lib.asm), after the range test:
 - the mark bits by slot, j = lo / 4 (cell k: slot k + 3); the slots
   that are no cells (the header's 0 - 2, 63) always marked (GC_PH0
   GC_PH7): no range test of the low byte. _opcons's cursor starts at
-  slot 3; gcnewpage, gcunmark, gcrescan by slot. ivm-gc.c (and arm):
-  still by k
+  slot 3; gcnewpage, gcunmark, gcrescan by slot. ivm-gc.c too since
+  "Backported to ivm-gc.c"; arm still by k
 - a car that is a pointer (a cons, an object) goes the same way (the
   cdr pushed, the car next); an object to gcmarko by a jump (a
   trampoline above gcmark), back at gcmpop
@@ -1698,6 +1717,235 @@ slot), 38% of it; the run 16% longer for them.
 OPEN (Jonas): HEADROOM meant to grow on the increase (did it grow?),
 not on the live count; that ~15 - 24 cells make 20% more GC says the
 rule as implemented reacts too much. To compare with it.
+
+## Backported to ivm-gc.c (2026-12-20)
+
+The asm GC's simplifications, in the reference's C (ivm-gc.c, ivm.c
+gc_roots): the host and cc65's ./ivm. The pages still grow down there
+(malloc's ceiling lowered, the soft heap's top): the range test is
+GC_PG .. GC_HI, the asm's gcfirst .. pagealloc's next mirrored.
+
+- the page header as the asm's: the marks $00-$07 by slot (j = lo /
+  4), the next page at $08; the phantom slots (0 - 2, 63) always
+  marked (gc_marks0): no low byte range test in mark_word, none in
+  gc_take
+- mark_word one loop: the range first, then the tag; a car that is a
+  pointer: the cdr pushed (a pointer only) on gc_stack, the car next;
+  a list's spine pushes nothing. Its bottom: the call's gc_sp (the
+  asm: a page 0 sentinel). Full: gc_overflow, gc_rescan. mark_child
+  gone; an object's words a nested mark_word each (GC_DEPTH)
+- the roots: a number skipped before the call (the asm's gcscan); the
+  data every byte, mem[] and bss by slot (gc_static's step). cc65's
+  bss range: from the page aligned arrays, not calloc's start
+
+Checked: every test-lisp*.l the same output on the host, normal and
+with GC_STACK=2 GC_DEPTH=1 (the rescan path; the same live cells a
+collection). The new mark alone: the host's live cells the same in
+every collection.
+
+cc65 ./ivm (sim65), HEAD against this:
+
+```
+test            ver  colls   GC ms    live  cyc/live   run cycles
+gc-churn        HEAD    41  49,007  26,784     1,829  886,926,532
+                new     41  39,804  27,564     1,444  871,066,501
+gc-array        HEAD    64 394,113 144,261     2,731  811,187,948
+                new     53 167,691  91,460     1,833  575,531,877
+gc-bytes        HEAD    50 263,120  81,130     3,243  700,647,467
+                new     50 161,626  78,610     2,056  592,847,058
+closure-churn   HEAD    10   7,959      33   241,181  252,131,087
+                new     10   7,449      30   248,300  244,623,033
+cxr             HEAD     4   1,789     875     2,044   94,970,813
+                new      4   1,365     875     1,560   94,516,418
+```
+
+- cycles a live cell 21 - 37% fewer (closure-churn: 3 live cells,
+  the roots' scan is all of it)
+- gc-array, gc-bytes: fewer false hits (mem[]'s and the arrays' odd
+  offsets not read): the host's live cells 78,202 -> 43,200 and
+  1,392,502 -> 43,170, its collections 35 -> 30 and 232 -> 30
+- ivm.sim +106 B (37,495 -> 37,601): gc_roots +72 (the step, the
+  number tests), Nevm +52 (gc_static's third argument: cc65 pushes it,
+  ~12 B a call), mark_word +94 against mark_child's -80
+
+### The budgets, x-factors (cc65 ./ivm, 2026-12-20)
+
+As the asm GC's tables above ("Faster type check", "Slot scan"): the
+C GC on the 6502, no budget (here GC_K, the default) and HEADROOM 2 4
+8 (-DGC_HEADROOM=K). old: HEAD before the backport (cc9b018), slots:
+the backport (the one-loop mark, the slot marks, the roots by slot).
+The same .ivm images, sim65 -c; right: the output against the test's
+.out.
+
+```
+gc-churn, C      colls     GC ms    total ms  max ms  pages  cyc/live cell right
+none  old           41    50,219     888,496   1,698     89           1822   yes
+      slots         41    37,277     868,506   1,092     88           1457   yes
+H2    old          496   597,405   1,493,087   1,678     17           1806   yes
+      slots        496   463,796   1,341,677   1,311     17           1402   yes
+H4    old          306   363,885   1,233,888   1,745     21           1809   yes
+      slots        377   353,766   1,232,366   1,311     19           1402   yes
+H8    old          257   312,176   1,176,546   1,669     23           1806   yes
+      slots        258   226,872   1,084,529   1,363     22           1414   yes
+```
+
+x-factor against no budget, the old (old: 1.00x); cyc/cell abs: the
+GC's cycles a live cell (its time over the live cells of all the
+collections):
+
+```
+gc-churn x none/old       old  slots
+none     total          1.00x  0.98x
+         GC time        1.00x  0.74x
+         max pause      1.00x  0.64x
+         cyc/cell       1.00x  0.80x
+         cyc/cell abs    1822   1457
+         colls             41     41
+
+H2       total          1.68x  1.51x
+         GC time       11.90x  9.24x
+         max pause      0.99x  0.77x
+         cyc/cell       0.99x  0.77x
+         cyc/cell abs    1806   1402
+         colls            496    496
+
+H4       total          1.39x  1.39x
+         GC time        7.25x  7.04x
+         max pause      1.03x  0.77x
+         cyc/cell       0.99x  0.77x
+         cyc/cell abs    1809   1402
+         colls            306    377
+
+H8       total          1.32x  1.22x
+         GC time        6.22x  4.52x
+         max pause      0.98x  0.80x
+         cyc/cell       0.99x  0.78x
+         cyc/cell abs    1806   1414
+         colls            257    258
+```
+
+- the mark's part: cyc/cell 0.77 - 0.80x. gc-churn's roots are tiny
+  (42 slots), the slot scan hardly matters here
+- H4 differs in collections (306 against 377), likely (not checked)
+  as the asm's "slots*": a false hit of old's (an odd offset of
+  mem[]) keeps a list, the live set a little bigger, the budget grows
+  more
+
+```
+gc-array, C      colls     GC ms    total ms  max ms  pages  cyc/live cell right
+none  old           64   389,316     806,133   6,610     73           2765   yes
+      slots         53   164,703     572,505   3,543     72           1854   yes
+H2    old          453 2,527,169   2,989,229   5,874     37           3003   yes
+      slots        453 1,493,859   1,933,316   3,526     37           1775   yes
+H4    old          273 1,475,586   1,914,909   5,874     39           3110   yes
+      slots        273   863,622   1,288,235   3,527     39           1820   yes
+H8    old          157   790,944   1,215,831   5,875     43           3393   yes
+      slots        157   452,087     867,442   3,529     43           1939   yes
+```
+
+```
+gc-array x none/old       old  slots
+none     total          1.00x  0.71x
+         GC time        1.00x  0.42x
+         max pause      1.00x  0.54x
+         cyc/cell       1.00x  0.67x
+         cyc/cell abs    2765   1854
+         colls             64     53
+
+H2       total          3.71x  2.40x
+         GC time        6.49x  3.84x
+         max pause      0.89x  0.53x
+         cyc/cell       1.09x  0.64x
+         cyc/cell abs    3003   1775
+         colls            453    453
+
+H4       total          2.38x  1.60x
+         GC time        3.79x  2.22x
+         max pause      0.89x  0.53x
+         cyc/cell       1.12x  0.66x
+         cyc/cell abs    3110   1820
+         colls            273    273
+
+H8       total          1.51x  1.08x
+         GC time        2.03x  1.16x
+         max pause      0.89x  0.53x
+         cyc/cell       1.23x  0.70x
+         cyc/cell abs    3393   1939
+         colls            157    157
+```
+
+- the roots' scan by slot: the GC 0.42x (no budget), 0.57 - 0.59x of
+  old's with a budget; the run with H2 2.40x against old's 3.71x
+- no budget: 53 collections against 64 (old's false hits, the 4000 B
+  array's odd offsets, kept lists: more live, the heap full sooner)
+- a live cell 1,400 - 1,940 cycles: still ~8 - 11x the asm GC's (166 -
+  171, "Slot scan"): cc65's C (locals on its stack, gw a call a word)
+
+### The C against the asm: gc-churn (2026-12-20)
+
+The C GC's overhead: ivm-gc.c (cc65 ./ivm) against ivm-lib.asm's
+(zsim), both against the asm's old mark with no budget (1.00x: GC
+3,526 ms, max 344 ms, 326 cycles a live cell). The asm's columns are
+"Slot scan"'s; C old, C slots: the table above.
+
+- no total row: the C's run is the interpreter's, the asm's the
+  JIT's: not the GC's
+- none is no budget for the asm (223 pages), GC_K for the C (89
+  pages, more collections): its GC time doesn't compare. cyc/cell
+  does, and H2 - H8 (the same rule, the same ~collections)
+
+```
+gc-churn x asm none/old    old   loop    rng   sent    ftc    inl  slots   C old  C slots
+none     GC time         1.00x  0.89x  0.78x  0.77x  0.62x  0.61x  0.59x  14.24x   10.57x
+         max pause       1.00x  0.92x  0.69x  0.74x  0.62x  0.62x  0.65x   4.94x    3.17x
+         cyc/cell        1.00x  0.83x  0.74x  0.67x  0.62x  0.62x  0.62x   5.59x    4.47x
+         cyc/cell abs      326    270    240    217    203    202    202    1822     1457
+         colls              13     13     13     13     13     13     13      41       41
+
+H2       GC time        23.75x 19.56x 17.10x 15.61x 13.94x 13.84x 15.88x  169.4x   131.5x
+         max pause       0.95x  0.78x  0.68x  0.62x  0.55x  0.55x  0.46x   4.88x    3.81x
+         cyc/cell        0.91x  0.75x  0.65x  0.60x  0.53x  0.53x  0.52x   5.54x    4.30x
+         cyc/cell abs      296    244    213    195    174    173    169    1806     1402
+         colls             423    423    423    423    423    423    496     496      496
+
+H4       GC time        18.86x 15.52x 13.56x 12.38x 11.05x 10.97x 12.11x  103.2x   100.3x
+         max pause       0.90x  0.74x  0.65x  0.59x  0.52x  0.52x  0.46x   5.07x    3.81x
+         cyc/cell        0.91x  0.75x  0.65x  0.60x  0.53x  0.53x  0.52x   5.55x    4.30x
+         cyc/cell abs      297    244    213    195    174    173    169    1809     1402
+         colls             336    336    336    336    336    336    377     306      377
+
+H8       GC time        14.69x 12.09x 10.56x  9.65x  8.61x  8.55x  7.78x  88.54x   64.34x
+         max pause       0.84x  0.69x  0.60x  0.55x  0.49x  0.49x  0.48x   4.85x    3.96x
+         cyc/cell        0.91x  0.75x  0.66x  0.60x  0.53x  0.53x  0.52x   5.54x    4.34x
+         cyc/cell abs      297    245    214    195    174    173    171    1806     1414
+         colls             259    259    259    259    259    259    258     257      258
+```
+
+The C's cycles a live cell over the asm's, the same stage (old: each
+one's recursive mark; slots: the same algorithm now):
+
+```
+gc-churn, C over asm      cyc/cell: C old / asm old   C slots / asm slots
+none                           5.6x (1822 / 326)          7.2x (1457 / 202)
+H2                             6.1x (1806 / 296)          8.3x (1402 / 169)
+H4                             6.1x (1809 / 297)          8.3x (1402 / 169)
+H8                             6.1x (1806 / 297)          8.3x (1414 / 171)
+```
+
+- the C GC ~6x the asm's before the backport, ~8x after: the
+  algorithm took the asm to 0.52x, the C only to 0.77x. What's left
+  in the C is its fixed cost, not the algorithm's. Where it likely
+  goes (from the code, not measured one by one):
+  - cc65's locals on its software stack (ldy / lda (sp),y), mark_word
+    a frame to set up per call (each root word that's a pointer, each
+    object word)
+  - gw() a call for every word read: 2 a cell, 1 a root word
+  - region_owner's 256 slots each collection (the asm: in the
+    descriptors, not a table)
+  - 16-bit counters (gc_nmarked, gc_nlive: two), gc_overflow and the
+    stack index in memory, not in registers
+- max pause 3.2 - 4.0x the asm's old (C slots), against 4.9 - 5.1x
+  (C old)
 
 ## Possible future considerations
 

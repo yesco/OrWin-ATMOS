@@ -1957,10 +1957,10 @@ GC_CELL0 = $0F                          ;; cell 0's low byte
 GC_BITS  = 0                            ;; the page header: the marks first,
 GC_NEXT  = 8                            ;;   $00-$07, the next page, $09-$0E spare
 ;;; the mark bits by slot: j = a cell's low byte / 4, bit j & 7 of byte
-;;; $04 + j / 8; cell k is slot k + 3 (its low byte 4j + 3). Slots 0 - 2
+;;; j / 8; cell k is slot k + 3 (its low byte 4j + 3). Slots 0 - 2
 ;;; (the header: $03 $07 $0B) and 63 ($FF) no cells: always marked, so
 ;;; gcmark needs no range test of the low byte, _opcons's cursor no end
-;;; test (ivm-gc.c: by k, cell 0 bit 0)
+;;; test (ivm-gc.c the same)
 GC_SLOT0 = 3                            ;; cell 0's slot
 GC_SLOTN = 63                           ;; past the last cell's slot
 GC_PH0   = $07                          ;; mark byte 0 ($00): slots 0 - 2

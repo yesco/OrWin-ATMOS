@@ -1726,8 +1726,8 @@ Process* Nevm(uchar *loaded) {
           if (!b) { printf("bss: calloc fail %u\n", n); free(p); return NULL; }
           bss_move(m, end, (word)(((unsigned)b + 255) & ~255u));
           #ifdef GC_ON
-            gc_bss = (word)b;             // a root range (gc_init's)
-            gc_bssn = (word)(n + 255);
+            gc_bss = (word)(((unsigned)b + 255) & ~255u);  // a root range,
+            gc_bssn = n;                  //   by slot: from the arrays
           #endif
         }
       }
@@ -1749,11 +1749,17 @@ Process* Nevm(uchar *loaded) {
       free(p);
       return NULL;
     }
-    #ifndef SOFT_HEAP
+
+    // the roots: the data every byte, mem[] and bss by slot (the host:
+    // mem[] then bss, up to soft_top)
+    #ifdef SOFT_HEAP
+      gc_static(SOFT_BASE, (word)((uchar *)p->h.mem - soft_heap), GC_BYTES);
+      gc_static((word)((uchar *)p->h.mem - soft_heap), soft_top, GC_SLOTS);
+    #else
       memset(region_owner, 0, sizeof region_owner);   // the last run's blocks
-      if (bh->data) gc_static(bh->data, (word)((unsigned)loaded + bh->len));
-      gc_static((word)p->mem, (word)(p->mem + cells));
-      gc_static(gc_bss, (word)(gc_bss + gc_bssn));
+      if (bh->data) gc_static(bh->data, (word)((unsigned)loaded + bh->len), GC_BYTES);
+      gc_static((word)p->mem, (word)(p->mem + cells), GC_SLOTS);
+      gc_static(gc_bss, (word)(gc_bss + gc_bssn), GC_SLOTS);
     #endif
   #endif
 
@@ -1814,21 +1820,28 @@ static ivm_rframe *recurse_stack;
 // flight (gc_collect's):
 // - the static ranges (gc_static): the image (the atoms' values), mem[]
 //   (registers, frames, variables, consts), bss. The host: the soft
-//   heap's [SOFT_BASE, its objects). Conservative, every byte (an atom's
-//   car is at xxx01)
+//   heap's [SOFT_BASE, its objects). Conservative: the image every byte
+//   (an atom's car is at xxx01), mem[] and bss by slot
+//
+// A number (...0) is skipped here, no call (ivm-lib.asm's gcscan)
 // - ACC
 // - recurse_stack: the frames' saved words, a closure's block
 // - region_owner: the regions' current blocks
 // - the atoms' chain (x 38 intern): their values, the runtime-interned too
 static void gc_roots(void) {
   ivm_rframe *rf;
-  word a, i, n, p;
-  uchar s;
+  word a, i, n, p, w;
+  uchar s, step;
 
   // gc_nwork (GC_BUDGET): the words looked at, a block's at once (the R
-  // records' are most of a deep recursion's collection)
+  // records' are most of a deep recursion's collection). A range: its
+  // bytes (by slot it looks at half: not worth a division here)
   for (s = 0; s < gc_nstatic; s++) {
-    for (a = gc_slo[s]; (word)(a + 1) < gc_shi[s]; a++) mark_word(gw(a));
+    step = gc_sstep[s];
+    for (a = gc_slo[s]; (word)(a + 1) < gc_shi[s]; a += step) {
+      w = gw(a);
+      if (w & 1) mark_word(w);
+    }
     #ifdef GC_BUDGET
     gc_nwork += (word)(gc_shi[s] - gc_slo[s]);
     #endif
@@ -1841,13 +1854,13 @@ static void gc_roots(void) {
   for (rf = recurse_stack; rf; rf = rf->prev) {
     n = (word)(rf->size + (rf->cfrom ? rf->dest + rf->size - rf->cfrom : 0) +
                (rf->nn > 1 ? rf->nn - 1 : 0));
-    for (i = 0; i < n; i++) mark_word(rf->data[i]);
+    for (i = 0; i < n; i++) if ((w = rf->data[i]) & 1) mark_word(w);
     mark_word(rf->owner);
     #ifdef GC_BUDGET
     gc_nwork += n + 1u;
     #endif
   }
-  for (i = 0; i < 256; i++) mark_word(region_owner[i]);
+  for (i = 0; i < 256; i++) if ((w = region_owner[i]) & 1) mark_word(w);
 
   if (gc_anchor)
     for (p = gw((word)(gc_anchor + 2)); p; p = gw((word)(p + 2)))
