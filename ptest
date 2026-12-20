@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# ptest - compile a test-NAME.c with ./pc, run it on every backend, compare
-# the output to test-NAME.out (if any), report cycles and sizes.
+# ptest - compile a test-NAME.c with parse.x (as ./pc), run it on every backend,
+# compare the output to test-NAME.out (if any), report cycles and sizes.
 #
 #   ./ptest              all test-*.c, .l, .p, .b, .panda, .sql (each its own
 #                        section: a test-NAME.l (Lisp: ./lc), test-NAME.p
@@ -23,7 +23,7 @@
 #                        the mean has 3 good digits (95%), at most 120 s
 #                        a binary (-T=S: S s). Named tests only
 #   ./ptest -host ...    the sanity check before a commit (./ptest-host):
-#                        pc-O0 and ivm (./pc's runs on the host VM, ops),
+#                        pc-O0 and ivm (parse.x runs it on the host VM, ops),
 #                        zsim (sim65), arm-Or (aarch64 host: one run's
 #                        us), Csyntax (a .c: clang -fsyntax-only). No
 #                        cc65 oscar asm fix ztap jit zit arm clang
@@ -80,7 +80,7 @@
 #          run natively; on an aarch64 host only.  size: the ELF
 #          TODO: ops the arm codegen doesn't do yet (not a FAILED)
 #   cc65   cl65 -Dputz=puts -Iptest-include -Cl -Os [putn.c]  size: .sim
-# -host: ivm is ./pc's own run (parse.x's VM on the host, ops); arm-Or:
+# -host: ivm is parse.x's own run (its VM on the host, ops); arm-Or:
 #   one run's us, not a bench (ptest-analyze -n: +-200%)
 #   Csyntax  clang -fsyntax-only: the test is C (a .c only), not run
 #   oscar  oscar64 -Iptest-include -Os -ep [putn.c] ...       size: .prg
@@ -156,7 +156,7 @@ TIMEOUT = 30    # a hang, not a slow test: test-dispatch-loop on ivm (cc65
 RUN_TIMEOUT = 10  # -host: a test's run (pc's VM, sim65, the arm binary).
                 # The longest real one ~1.2 s (test-dispatch-loop zsim);
                 # a hang costs this a variant. parse.x is built before
-                # (the build step), so ./pc only compiles and runs
+                # (the build step), so parse.x only compiles and runs
 # sim65: ../cc65's when built (its cycle counter at $FFC0: the GC's ms,
 # x 1, ivm-lib.asm _opclock), else PATH's (2.18: none, 0 ms). As deps
 SIM65 = os.environ.get("SIM65") or (
@@ -264,6 +264,36 @@ LANG_EXT = r"\.(%s)$" % "|".join(LANGS)   # foo.c foo.panda: the ext
 
 def lang(t):
     return LANG.get(t, "c")
+
+
+def compile_cmd(t, *opts):
+    """The compile (and run) of test t: parse.x itself, not its script
+    (./pc ./lc ./tc ./mc ./sql: ~0.3 s each, their LOC counts, ls).
+    What the scripts do, here too:
+    - -O0: no -O
+    - .l: the source's ";; parse.x" line's flags (mc: any source's),
+      test-big-*.l: -DIVM_SIGNED
+    - .b: b-pre.awk first, into t.pp (mc)
+    - .sql: parse-sql.x (csv_read), no stdin (run's)"""
+    ext = lang(t)
+    src = csrc(t)
+    pre = "%s-pre.awk" % ext
+    if os.path.exists(pre):
+        with open(t + ".pp", "w") as f:
+            subprocess.run(["awk", "-f", pre, src], stdout=f)
+        src = t + ".pp"
+    flags = []
+    if ext != "c" and ext != "p" and ext != "sql":
+        for l in open(src, encoding="latin-1"):
+            if l.startswith(";; parse.x "):
+                flags = l[len(";; parse.x "):].split()
+                break
+    if ext == "l" and base(t).startswith("test-big-"):
+        flags.append("-DIVM_SIGNED")
+    opt = [] if "-O0" in opts else ["-O"]
+    px = "./parse-sql.x" if ext == "sql" else "./parse.x"
+    return ([px] + opt + flags + ["-v"] + [o for o in opts if o != "-O0"]
+            + ["%s.bnf" % ext, src])
 
 
 def csrc(t):
@@ -661,18 +691,18 @@ def test(t):
         return test_lib(t)
 
     # test-big-*: long runs (to time), too big for the 6502 (64K, 16 bit
-    # ints, sim65's time). ./pc only compiles it (-c: its VM would take
+    # ints, sim65's time). parse.x only compiles it (-c: its VM would take
     # minutes), then just the native ones
     big = base(t).startswith("test-big-")
 
-    # pc-O0: the baseline, no optimizations (./pc -O0), run on the host
-    # VM by ./pc: its output, ops. First: what -O does (or hides, as
+    # pc-O0: the baseline, no optimizations (no -O), run on the host
+    # VM by parse.x: its output, ops. First: what -O does (or hides, as
     # partial evaluation hid a nested call's bug) shows against it. Its
-    # .ivm kept as NAME.O0.ivm (the next ./pc writes NAME.ivm)
+    # .ivm kept as NAME.O0.ivm (the next parse.x writes NAME.ivm)
     if not big:
         step(t, "pc-O0")
         rm(t + ".ivm")
-        s = run(["bash", "./" + LANGS[lang(t)][0], t, "-O0", "-t"],
+        s = run(compile_cmd(t, "-O0", "-t"),
                 t + ".pc-O0.log", r"^--- RUN ---", running())
         took["pc-O0"] = compile_cpu("pc-O0")
         o = None
@@ -688,8 +718,7 @@ def test(t):
 
     step(t, "pc")
     rm(t + ".ivm")
-    s = run(["bash", "./" + LANGS[lang(t)][0], t] + (["-c"] if big else [])
-            + ["-t"], t + ".pc.log", r"^--- RUN ---", running())
+    s = run(compile_cmd(t, *(["-c"] if big else []), "-t"), t + ".pc.log", r"^--- RUN ---", running())
     took["ivm"] = compile_cpu("ivm")         # pc's: the .ivm ivm runs
     have_ivm = os.path.exists(t + ".ivm")
     if not have_ivm:
@@ -707,7 +736,7 @@ def test(t):
         return results(t, res, have_ivm)
 
     if have_ivm and (host or lang(t) == "sql"):
-        # ivm: ./pc ran it on the host VM: its output, ops
+        # ivm: parse.x ran it on the host VM: its output, ops
         s = open(t + ".pc.log", encoding="latin-1").read()
         o = between(re.sub(r"(?<=[^\n])--- END acc=", "\n--- END acc=", s),
                     r"--- RUN ---", r"--- END acc=")
@@ -732,17 +761,17 @@ def test(t):
         # ivm: the cc65 VM (a .sql's: the host VM's, above)
         if lang(t) != "sql":
             step(t, "ivm")
-            s = run(["bash", "./ivm", t], t + ".ivm.log", limit=running())
+            s = run([SIM65, "-c", "ivm.sim", t + ".ivm"], t + ".ivm.log", limit=running())
             res.append(("ivm", last_int(r"^(\d+) cycles$", s), fsize(t + ".ivm"),
                         t + ".ivm", ivm_out(s), t + ".ivm.log"))
 
         step(t, "asm")
-        s = run(["bash", "./ivm-asm", t], t + ".asm.log", limit=running())
+        s = run([SIM65, "-c", "ivm-asm.sim", t + ".ivm"], t + ".asm.log", limit=running())
         res.append(("asm", last_int(r"^(\d+) cycles$", s),
                     fsize(t + ".ivm"), t + ".ivm", ivm_out(s), t + ".asm.log"))
 
         step(t, "fix")
-        s = run(["bash", "./ivm-fix", t], t + ".fix.log", limit=running())
+        s = run([SIM65, "-c", "ivm-fixed.sim", t + ".ivm"], t + ".fix.log", limit=running())
         res.append(("fix", last_int(r"^(\d+) cycles$", s),
                     fsize(t + ".ivm"), t + ".ivm", ivm_out(s), t + ".fix.log"))
 
@@ -1892,7 +1921,7 @@ def main():
     # Once, here: before, only the host's were, a stale ivm.sim ran on
     run(["make", "-s", "mc"], os.path.join(TMP, "ptest-build.log"),
         limit=1800)                     # from nothing: the -O3 and cc65 builds
-    # built: a test's own script (./sql ./pc) doesn't build again (deps'
+    # built: a script a row runs (./mclisp) doesn't build again (deps'
     # mk), a source changed during the run or not (its time limit)
     os.environ["PTEST_BUILT"] = "1"
 

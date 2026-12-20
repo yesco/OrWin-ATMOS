@@ -67,22 +67,20 @@ R vec nn fsz / R vec|0x80 (the callee known at run time: its fp and
 frame size from the blob's tables). Static calls (by name) stay as
 they are. See "Lisp: APPLY (e f) needs what R does" below.
 
-## NEXT: ptest calls the tools, not the scripts (2026-12-20)
+## DONE: ptest calls the tools, not the scripts (2026-12-20)
 
-ptest's rows run ./pc ./lc ./tc ./mc ./sql (the scripts). Each call
-costs ~0.3 s; parse.x itself ~15 ms. The rest: the scripts' 3 ./wcode
-LOC counts (~0.09 s each, parse.c among them), ls, rm. Nobody reads
-them. pc and pc-O0 alone: ~118 s of a ptest-host's ~170 s of tests.
-(make per call: none already, ptest sets PTEST_BUILT after make mc.)
+ptest's rows ran ./pc ./lc ./tc ./mc ./sql and ./ivm ./ivm-asm
+./ivm-fix (the scripts: ~0.3 s a call, their ./wcode LOC counts, ls).
+Now, after the one make mc: ptest's compile_cmd() runs parse.x
+(parse-sql.x) itself, the 6502 VMs are sim65 -c ivm.sim (ivm-asm.sim,
+ivm-fixed.sim) TMP/test-NAME.ivm. What the scripts did, compile_cmd
+does: -O0 no -O, the ";; parse.x" line's flags, test-big-*.l
+-DIVM_SIGNED, EXT-pre.awk into .pp (.b), parse-sql.x for .sql.
 
-Jonas: call the tools directly, e.g. ./parse.x -O -v c.bnf {t}.c. What
-the scripts do that ptest must do too:
-- lc: the flags from the source's ";; parse.x" line, -DIVM_SIGNED for
-  test-big-*
-- pc: -O0 means no -O
-- tc mc sql: their own (to read)
-Expected: ptest-host ~2 min faster. Its time after a source change:
-make mc's cc65 rebuilds (~1:40) stay (they check the code builds).
+Same rows as before (counts, sizes, outputs), only faster. 6 tests (.c
+.p .b .panda .sql, a big .l): -host 6.3 s -> 2.2 s; empty pascal.p
+lisp-safe-car-num.l full: 6.9 s -> 3.1 s. The repro lines still say
+./pc (the hand command). Left: ./mclisp (a script, its own make).
 
 ## NEXT-2: ./mclisp's callc dispatch
 
