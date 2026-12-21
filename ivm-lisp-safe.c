@@ -7,13 +7,19 @@
 // A symbol: its address xxx01 (parse.c LISP ATOMS)
 //   +0 car   its value
 //   +2 cdr   the next symbol
-//   +4 len   of its name, 0..127 (128+: other objects)
+//   +4 len   of its name, 0..63 (LISP_MAXLEN): bits 7, 6 clear, an
+//            object's type byte has 6 set (GC-DESIGN.md "One meta byte").
+//            128: the anchor, linked
 //   +5 name  0 terminated
 //
 // #include "ivm-lisp-safe.c" (include guarded; needs uchar, word)
 
 #ifndef IVM_LISP_SAFE_C
 #define IVM_LISP_SAFE_C
+
+#ifndef LISP_MAXLEN
+#define LISP_MAXLEN 63           // a name's length, 0..63 (64+: no symbol)
+#endif
 
 // a word at m + a, little endian (the 6502's, the host's)
 static word lisp_w(const uchar *m, word a) {
@@ -53,7 +59,7 @@ static word lisp_intern(uchar *m, word a, word s, word (*alloc)(word)) {
     if (m[p + 4] == n && !memcmp(m + p + 5, m + s, n)) return p;
 
   // new: at 1 mod 4 (+ up to 3), car cdr len name 0
-  if (n > 127 || !(q = alloc((word)(n + 9)))) return 0;
+  if (n > LISP_MAXLEN || !(q = alloc((word)(n + 9)))) return 0;
   p = (word)(q + ((1 - q) & 3));
   m[p + 4] = (uchar)n;
   memcpy(m + p + 5, m + s, n + 1);

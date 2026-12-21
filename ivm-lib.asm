@@ -2734,15 +2734,17 @@ gcroots:
         ldx     _ivmlib_gcr1n+1
         jsr     gcslots
 
-        ;; the data: every byte offset (an atom's car at xxx01; strings,
-        ;; initialized arrays and structs among them)
+        ;; the data's word \: arrays: from the header's dataw, by slot
+        ;; (strings, :char arrays, atoms before it: not read; the atoms'
+        ;; values by their chain, below)
+        ;;   C: gc_static(dataw, the data's end, GC_SLOTS)
         lda     _ivmlib_gcr2
         sta     ptr1
         lda     _ivmlib_gcr2+1
         sta     ptr1+1
         lda     _ivmlib_gcr2n
         ldx     _ivmlib_gcr2n+1
-        jsr     gcscan
+        jsr     gcslots
 
         ;; the static arrays: gcr3 .. gctop (bss, below malloc's first
         ;; top), by slot: each array at an even offset (ivm-gen.c
@@ -3829,7 +3831,10 @@ LB = ptr2
 ;;; x 38 x 39. readline (x 40) is in cut 5, by getchar.
 ;;;
 ;;; A symbol: car +0 (its value), cdr +2 (the next one), len +4, its
-;;; name +5, 0 terminated. Its address is xxx01.
+;;; name +5, 0 terminated. Its address is xxx01. len 0..63 (SYM_MAXLEN):
+;;; bits 7, 6 clear, an object's type byte has 6 set (GC-DESIGN.md "One
+;;; meta byte"); 128: the anchor, linked.
+SYM_MAXLEN = 63                         ;; a name's length, 0..63
 
 
 ;;; intern: the symbol named by a string, a new one if none.
@@ -3843,7 +3848,7 @@ LB = ptr2
 ;;;
 ;;; Returns:
 ;;;   AX  the symbol
-;;;   AX  nil: no memory
+;;;   AX  nil: no memory, or its name 64 bytes or more
 _opintern:
         sta     LA
         stx     LA+1
@@ -3941,12 +3946,19 @@ in_found:
         rts
 
         ;; new: its length (y - 5), len + 9 bytes (xxx01: + 1 or 3)
+        ;;   C: if (n > LISP_MAXLEN || ...) return 0;
 in_new:
         ldy     #5
 :       lda     (LA),y
         beq     :+
         iny
+        cpy     #5 + SYM_MAXLEN + 1
         bne     :-
+
+        ;; 64 bytes or more: no symbol, nil
+        lda     #0
+        tax
+        rts
 :       tya
         pha
         lda     LA                      ;; malloc: ptr1 ptr2 (LA LB)

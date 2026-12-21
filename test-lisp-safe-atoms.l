@@ -3,7 +3,8 @@
 ;
 ; 'foo is a static symbol (one per name, its name as written: case
 ; sensitive, |a b| and a\ b quote), intern finds it by name (or makes a
-; new one). car: its value.
+; new one). car: its value. A name is 0..63 bytes: intern of a longer
+; one gives nil.
 
 ; a test's t / nil as 1 / 0 (prin1 of t: 0, it untags; TODO: print)
 (defun b (x) (prin1 (if x 1 0)))
@@ -42,6 +43,14 @@
       (princ n) (terpri))                     ; bar
     (let ((:char* n (symbol-name (intern "Hello"))))
       (princ n) (terpri))                     ; Hello
+
+    ; a name of 63 bytes: a symbol; 64 or more: none (nil). Its len
+    ; byte 0..63: bits 7, 6 clear (parse.c SYM_MAXLEN)
+    (b (symbolp (intern
+      "012345678901234567890123456789012345678901234567890123456789012")))
+    (b (eq (intern
+      "0123456789012345678901234567890123456789012345678901234567890123") nil))
+    (terpri)                                  ; 11
 
     ; t is a symbol too
     (b (symbolp t)) (b (eq t (< 1 2)))

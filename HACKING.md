@@ -141,6 +141,26 @@ the docs).
 - and what got better (`-q`: only the regressions)
 - exit 1 on a regression: each one needs an OK (in the commit message)
 
+## Against the other compilers
+
+`./ptest-analyze` compares a run with an earlier one; `./ptest-badder`
+compares us with the others in the same run:
+
+    zsim     against oscar     (oscar64, the 6502)
+    arm-Or   against clang.s   (the arm)
+
+```
+./ptest-badder                       ptest.out (or stdin, piped)
+./ptest-badder ptest.result          the checked in run
+./ptest-badder --losses              only where we are bigger or slower
+./ptest-badder --wins                only where we are smaller or faster
+./ptest-badder -s 5 -b 32            only |slower| > 5 %, |bigger| > 32 B
+./ptest-badder -q                    the test names only
+```
+
+- after a full run, with ptest-analyze: a change that makes us worse
+  than oscar / clang.s on a test (a new loss) is a finding too
+
 ## Measuring on the 6502
 
 - the clock: `../cc65/bin/sim65` (the repo's `./deps` SIM65), not

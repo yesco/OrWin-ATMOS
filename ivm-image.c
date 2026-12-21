@@ -598,8 +598,8 @@ int host_image(uchar *blob, const char *target, uchar zp, uchar zp_at,
   // malloc's first top (its blocks, bss below)
   hl_w("_ivmlib_gcr1", mem_base);
   hl_w("_ivmlib_gcr1n", membytes);
-  hl_w("_ivmlib_gcr2", imgdata);
-  hl_w("_ivmlib_gcr2n", datalen);
+  hl_w("_ivmlib_gcr2", imgdata + (bh->dataw - hdata));   // from dataw
+  hl_w("_ivmlib_gcr2n", hdata ? (word)(len - bh->dataw) : 0);
   hl_w("_ivmlib_gcr3", heapend + bss_w);  // the word arrays: to gctop
   hl_w("_ivmlib_gctop", tg->heapend);
   libbeg = hl_sym(bss_n ? "_ivmlib_init" : zp && membytes > n ? "_ivmlib_zpclr" :

@@ -1,3 +1,145 @@
+# today's Claude mess of uncommunicated assumptions, like bitmap crap
+
+(2026-12-21) What the code does that the design below doesn't say, or
+says differently: mechanisms added by Claude sessions without being
+written down or agreed. Fact finding only: nothing here is changed yet.
+Jonas decides what stays.
+
+## The inventory
+
+```
+mechanism                     where                        since
+objects' start bitmap         ivm-gc.c gc_ostart,          77675f0 12-16
+                              ivm-lib.asm gcostart         08d69a1 12-20
+object header: 5 B            ivm-gc.c:114 GC_OHDR         68aad81 12-10
+  with a check byte           GC_MAGIC ('G' ^ 'C')         68aad81 12-10
+type byte: $60 = an object    GC_OT_BITS                   68aad81 12-10
+objects 4 aligned, not 8      gc_obj: (m + 3) & ~3         19e0073 12-20
+symbol len at +4              parse.c, lisp_intern, lib    023b8df 12-09
+atoms linked by the 1st intern _opintern, lisp_intern      023b8df 12-09
+symbolp: (x & 3) == 1         l.bnf:220                    023b8df 12-09
+prin1: a symbol if +4 < 128   ivm-lisp-safe.c lisp_prin1   023b8df 12-09
+```
+
+Against the design ("Heap objects", "One meta byte" below):
+
+- the header: the design has 7 B (car, cdr, len a cell, type). The
+  code has 5 B: one link, len one byte (255 words at most), a check
+  byte, type
+- the type byte: the design has bit 6 = an object. The code has $60
+  (bits 6 and 5)
+- alignment: the design says "any alignment is fine", the code 4
+  aligned. `p & ~7` reaches a fixed place only if objects are 8
+  aligned (below)
+- the meta byte for symbols: OPEN in the design, not built. A
+  symbol's len is at +4, an object's type at p - 1
+
+## The start bitmap
+
+What it's for: the scan is conservative (it doesn't know which words
+are pointers). A word that looks like one (xx01) may point at an
+object's start, into an object's body, or into another malloc block.
+Only at a start is p - 1 a type and p - 3 a length; anywhere else
+reading them marks garbage or walks a made up length. So an object is
+marked only if its start bit is set (ivm-gc.c:563, "not an object's
+start (a pointer into a body)").
+
+- a bit per 4 bytes of the objects' range: 1/32 of it
+- only gc_obj / gcobj set bits
+
+```
+build              range                       size
+host (SOFT_HEAP)   the soft heap, 32 KB        1,024 B, static
+cc65 ./ivm         malloc's heap               (top - base) / 32 + 1,
+                                               calloc'd at gc_init
+asm lib (JIT)      pages' end .. gcr3          (gcr3 - gcobase) / 32 + 1,
+                                               malloc'd at the 1st object
+```
+
+sim65: ~1.8 KB and ~19 K cycles to zero it (TODO.md: closures off by
+default drops it). The design's plan without it (size classes, "no
+start bitmap"): not done.
+
+## Object or symbol: how it's told today
+
+Nothing in the memory pointed at says which. The GC (mark_word,
+gcmark), for a candidate w not on a cons page:
+
+1. w & 3 == 1 (xx01): both pass
+2. w >= gc_obj_lo + GC_OHDR: a static atom fails (in the image's data)
+3. w < GC_TOP
+4. its start bit set: an interned atom fails (intern mallocs it, not
+   gc_obj: no bit). A side effect, not a designed test
+
+Atoms are never marked: their values by the chain (gcanchor).
+
+The language doesn't tell them apart at all:
+
+- symbolp, atom: (x & 3) == 1, an object (a closure's block) passes
+- prin1: a symbol if the byte at +4 < 128. For an object +4 is body
+  word 2's low byte: an object can print as a "symbol"
+
+## The layouts, low 3 bits
+
+Today's code, 5 B header, base 4 aligned: p is one of two
+
+```
+p = ...101            p = ...001
+bits  code            bits  code
+000   link lo  p&~7   100   link lo
+001   link hi         101   link hi
+010   len             110   len
+011   check           111   check
+100   type            000   type   p&~7
+101   elem 0   p      001   elem 0 p
+```
+
+The design's 7 B header, p = ...001:
+
+```
+bits  design
+010   car lo   p-7
+011   car hi
+100   cdr lo
+101   cdr hi
+110   len lo
+111   len hi
+000   type     p&~7
+001   elem 0   p
+```
+
+A symbol today, p = ...x01:
+
+```
++0   car lo   its value
++1   car hi
++2   cdr lo   the next one (a data offset till the 1st intern)
++3   cdr hi
++4   len      0..63 (this session: was 0..127)
++5   name     0 terminated
+```
+
+## The atoms' chain
+
+The compiler links the static atoms by data offset in cdr; the first
+intern makes them addresses and sets the GC's anchor (023b8df). A
+program that never interns: offsets for the whole run, the chain never
+walked. Their cars are set only through intern'd symbols (test-lisp-
+safe-atoms.l), so the chain covers them when it matters.
+
+## This session's own (committed with this write-up)
+
+- the data split: word \: arrays after the rest, the header's dataw;
+  the GC scans [dataw, data end) by slot, no byte scan (ivm-gen.c,
+  parse.c, ivm-blob.c, ivm-image.c, ivm.c, ivm-lib.asm). Measured:
+  test-lisp-gc-strings.l 37.9 -> 30.9 M cycles
+- names 0..63: parse.c SYM_MAXLEN, lisp_intern, _opintern (6502,
+  arm), ivm_lisplib; test-lisp-safe-atoms.l 63 / 64
+- test-lisp-gc-strings.l, HACKING.md (ptest-badder), TODO.md items
+
+Committed this session: ba4d536 (the bss packer: :char arrays first,
+the header's bssw, -Ow).
+
 # GC-DESIGN - the lisp heap: values, layouts, the collector
 
 The design of the lisp (l.bnf SAFE) heap and its garbage collector, for

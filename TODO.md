@@ -569,6 +569,20 @@ No sweep (2026-12-18, GC-DESIGN.md): cons walks the mark bits.
     cycles. test-lisp-gc-array.l (words) must not change, stay right
   - then the data half: strings first and skipped, the atoms by the
     chain (the anchor at load)
+- TODO (2026-12-20): the static atoms by their chain, not by the
+  data's scan. Today:
+    - the compiler links them by data offset in cdr (parse.c "A
+      symbol is an object at xxx01")
+    - the first intern makes the offsets addresses and sets the GC's
+      anchor (ivm-lib.asm _opintern, ivm-lisp-safe.c lisp_intern;
+      gcanchor, ivm-gc.c gc_anchor)
+    - intern runs only when the program calls it (l.bnf: intern). A
+      program that never does: offsets for the whole run, gcanchor 0
+  So a collection before (or without) an intern finds the atoms'
+  values (their cars) only by the data's every-byte scan: the data's
+  atoms can't be skipped yet. Idea: link at load (the image writer on
+  the host; Nevm), the anchor set from the start, intern's link code
+  gone. Then the data's scan: only the word \: arrays, by slot
 - TODO (Jonas, 2026-12-20): const data apart from the rest. Today the
   data section is one area in source order:
     string literals     (read only)

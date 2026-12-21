@@ -567,6 +567,7 @@ uint16_t const_pool    [MAX_CONSTS];
 uchar    const_is_reloc[MAX_CONSTS]; // 1 = value is offset into data section
                                      // 2 = offset into bss (static arrays)
                                      // 3 = offset into bss's word area
+                                     // 4 = offset into the data's words
 uchar    nconst = 0;
 slot_t   constidx = CONST_NONE; // lowest const slot
 uchar    nreloc_const = 0; // how many reloc entries (for pack)
@@ -578,6 +579,15 @@ uchar    nreloc_const = 0; // how many reloc entries (for pack)
 
 uchar data_pool[MAX_DATA];
 word  data_len = 0;
+
+// -O: the data's word \: arrays, after the rest (strings, :char arrays,
+// atoms): from the header's dataw, the GC scans them by slot, nothing
+// before (the atoms by their chain). Their consts kind 4. Without -O
+// (./parse: no IVM_OPT) all in data_pool, dataw the data's start
+#ifdef IVM_OPT
+uchar data_wpool[MAX_DATA];
+word  data_wlen = 0;
+#endif
 word  blob_flags;     // the blob header's flags (ivm-blob.c BLOB_SAFE ...)
 
 // Static arrays (bss): zeroed memory the loader sets aside after the
@@ -735,6 +745,49 @@ word data_string_start(void) {
 slot_t add_string_reloc(word off) {
   return add_const_raw((unsigned int)off, 1);
 }
+
+// The data's words (word \: arrays): -O their own pool, else
+// data_pool's (as data_putc, data_string_start, add_string_reloc)
+#ifdef IVM_OPT
+void data_wputc(char c) {
+  if (!optimize) { data_putc(c); return; }
+  if (data_wlen >= MAX_DATA)
+    IVM_GEN_FAIL("data pool full");
+  data_wpool[data_wlen++] = c;
+}
+
+// an array starts even (a slot)
+word data_wstart(void) {
+  if (!optimize) return data_string_start();
+  if (data_wlen & 1) data_wputc(0);
+  return data_wlen;
+}
+
+// its end: the next byte's offset
+word data_wend(void) {
+  return optimize ? data_wlen : data_len;
+}
+
+slot_t add_words_reloc(word off) {
+  return add_const_raw((unsigned int)off, (uchar)(optimize ? 4 : 1));
+}
+
+// where the words start in the data section: past data_pool, even
+word data_words_at(void) {
+  return (word)((data_len + 1) & ~1u);
+}
+
+// the data section's size: data_pool, then the words
+word data_size(void) {
+  return data_wlen ? (word)(data_words_at() + data_wlen) : data_len;
+}
+#else
+#define data_wputc         data_putc
+#define data_wstart        data_string_start
+#define data_wend()        data_len
+#define add_words_reloc    add_string_reloc
+#define data_size()        data_len
+#endif
 
 // The bss's word area: after the bytes, even. A page when one of its
 // arrays is page aligned (their offsets in it stay so)
@@ -994,6 +1047,8 @@ void slots_dump(void) {
       fprintf(stderr, "an array (bss +%u)\n", (unsigned)n);
     else if (const_is_reloc[i] == 3)
       fprintf(stderr, "an array (bss words +%u)\n", (unsigned)n);
+    else if (const_is_reloc[i] == 4)
+      fprintf(stderr, "an array (data words +%u)\n", (unsigned)n);
     else if (const_is_reloc[i] && (n & 1) && n + 5 < data_len &&
              data_pool[n + 3] < 128)
       fprintf(stderr, "'%s\n", data_pool[n + 4] ? (char *)data_pool + n + 4
@@ -1305,6 +1360,9 @@ void gen_reset(void) {
   sum_glob = 0xff;
   nreloc_const = 0;
   data_len = 0;
+#ifdef IVM_OPT
+  data_wlen = 0;
+#endif
   bss_len = 0;
   bss_wlen = 0;
   bss_wpage = 0;
@@ -2787,7 +2845,7 @@ uchar *build_blob(int *out_len) {
        + (unsigned)nv
        + (unsigned)bin_ptr
        + 3 // _start: Vmain q (V: 1 or 2 bytes)
-       + (unsigned)data_len + 16;
+       + (unsigned)data_size() + 16;
 
   body = (uchar *)malloc(need);
   if (!body) IVM_GEN_FAIL("malloc blob");
@@ -2895,9 +2953,13 @@ uchar *build_blob(int *out_len) {
       map[os] = (slot_t)(constidx + k);
       v = const_pool[i];
 
-      // the bss: past data, the words past the bytes
-      if (const_is_reloc[i] == 2) v = (word)(data_len + v);
-      if (const_is_reloc[i] == 3) v = (word)(data_len + bss_words_at() + v);
+      // the data's words past data_pool; the bss past data, its words
+      // past its bytes
+#ifdef IVM_OPT
+      if (const_is_reloc[i] == 4) v = (word)(data_words_at() + v);
+#endif
+      if (const_is_reloc[i] == 2) v = (word)(data_size() + v);
+      if (const_is_reloc[i] == 3) v = (word)(data_size() + bss_words_at() + v);
       p[0] = (uchar)v;
       p[1] = (uchar)(v >> 8);
       p += 2;
@@ -3034,8 +3096,18 @@ uchar *build_blob(int *out_len) {
     h.main = gen_memadd(body, &p, tramp, 2);
   }
 
-  // Data section (strings); reloc consts index into this from 0
+  // Data section; reloc consts index into this from 0. -O: the word \:
+  // arrays after it, from an even offset: dataw (else the data's start:
+  // all of it scanned by slot)
   h.data = gen_memadd(body, &p, data_pool, data_len);
+  h.dataw = h.data;
+#ifdef IVM_OPT
+  if (optimize) h.dataw = (word)(h.data + data_words_at());
+  if (data_wlen) {
+    gen_memadd(body, &p, NULL, (word)(data_words_at() - data_len));
+    gen_memadd(body, &p, data_wpool, data_wlen);
+  }
+#endif
 
   h.memsz = constidx + nconst; // vars + consts, no gap
 

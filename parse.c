@@ -2638,7 +2638,8 @@ static uchar make_array(void) {
 
 // Initialized arrays: \: starts its data (capture 2: the size, if given),
 // \, adds the last capture (a const) as an element, \. ends it: zeros up
-// to the size, the name points to it (in the data: the file)
+// to the size, the name points to it (in the data: the file). A word
+// one in the data's words (-O: after the rest, from dataw: the GC's)
 static word ia_start, ia_n;
 
 static uchar init_start(void) {
@@ -2646,7 +2647,7 @@ static uchar init_start(void) {
   if (scope_depth && !static_decl)
     FAIL("an initialized array in a function needs static (set once)");
   ia_n = cap_count();
-  ia_start = data_string_start();
+  ia_start = nsym && ESIZE() == 2 ? data_wstart() : data_string_start();
   return nsym != 0;
 }
 
@@ -2658,15 +2659,22 @@ static uchar init_elem(void) {
   else if (!is_lit(k)) return 0;
   else v = (word)lit_val(k);
   if (ESIZE() == 1) v = lit_untag(v);           // SAFE: a word array as is
-  data_putc((char)v);
-  if (ESIZE() == 2) data_putc((char)(v >> 8));
+
+  // a byte, a word (the data's words)
+  if (ESIZE() == 1) {
+    data_putc((char)v);
+    return 1;
+  }
+  data_wputc((char)v);
+  data_wputc((char)(v >> 8));
   return 1;
 }
 
 static uchar init_end(void) {
   slot_t k = CAP_SLOT(cur.result);
   uchar es = ESIZE();
-  word n = (word)(data_len - ia_start), want = (word)(ia_n * es);
+  word n = (word)((es == 2 ? data_wend() : data_len) - ia_start);
+  word want = (word)(ia_n * es);
 
   // [3] = "abc": no room for the 0, C drops it
   if (ia_n && n == want + 1 && es == 1 && !data_pool[data_len - 1]) {
@@ -2674,11 +2682,17 @@ static uchar init_end(void) {
     n--;
   }
   if (ia_n && n > want) FAIL("too many initializers");
-  while (n < want) { data_putc(0); n++; }
+  for (; n < want; n++) {
+    if (es == 2) data_wputc(0);
+    else data_putc(0);
+  }
 
-  // the name: a "string" in the data (that of \s itself, if it was one)
-  if (!(is_lit(k) && const_val(k) == ia_start &&
-        const_is_reloc[CONST_TOP - k] == 1))
+  // the name: a "string" in the data (that of \s itself, if it was
+  // one); a word array its own
+  if (es == 2)
+    k = add_words_reloc(ia_start);
+  else if (!(is_lit(k) && const_val(k) == ia_start &&
+             const_is_reloc[CONST_TOP - k] == 1))
     k = add_string_reloc(ia_start);
   return array_sym((word)(n / es), k);
 }
@@ -3560,7 +3574,9 @@ static uchar match_num(void) {
 // A symbol is an object at an address xxx01 (the data starts at 0 mod 4):
 //   +0 car   its value
 //   +2 cdr   the next symbol
-//   +4 len   of its name, 0..127 (128+: other objects)
+//   +4 len   of its name, 0..63 (SYM_MAXLEN): bits 7, 6 clear, an
+//            object's type byte has 6 set (GC-DESIGN.md "One meta byte").
+//            128: the anchor, linked
 //   +5 name  0 terminated, as written (case sensitive)
 //
 // The data starts with the anchor: a symbol at offset 1, its name "".
@@ -3570,6 +3586,7 @@ static uchar match_num(void) {
 #ifdef BNF_TEXT
 
 #define SYM_ANCHOR 1
+#define SYM_MAXLEN 63            // a name's length, 0..63 (64+: an error)
 
 // the anchor, at data offset 1 (offset 0: a pad, never a string)
 static void lisp_anchor(void) {
@@ -3627,7 +3644,7 @@ static uchar match_atom(void) {
       if (!(c = nextc)) return 0;
     } else if (!isalnum(c) && !strchr("_-*+/<>=!?%&", c))
       break;
-    if (n >= 127) return 0;
+    if (n >= SYM_MAXLEN) return 0;
     name[n++] = (char)c;
     skip();
   }

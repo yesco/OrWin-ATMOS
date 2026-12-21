@@ -1091,9 +1091,11 @@ _opequal:
 // named so, a new one if none (right after the anchor), nil: no memory.
 //
 // A symbol here: car +0, cdr +8 (8 bytes each, as a cons), len +16 (0
-// .. 127), its name +17, 0 terminated; its address xxx01. The image
+// .. 63, SYM_MAXLEN: as the 6502's, bits 7, 6 clear; 64+: nil), its
+// name +17, 0 terminated; its address xxx01. The image
 // (ivm-image.c) lays the static ones out so, linked: the anchor's cdr
 // the first (its len 128)
+	.equ	SYM_MAXLEN, 63		// a name's length, 0..63
 _opintern:
 	stp	x29, x30, [sp, #-32]!
 	stp	x0, x1, [sp, #16]
@@ -1131,7 +1133,7 @@ _opintern:
 	b	2b
 
 	// new: n + 32 bytes (_opmalloc's x4: its words), at 1 mod 8
-5:	cmp	x2, #127
+5:	cmp	x2, #SYM_MAXLEN
 	b.hi	8f
 	mov	x12, x2
 	add	x0, x2, #35

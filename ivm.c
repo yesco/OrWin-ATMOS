@@ -749,6 +749,10 @@ static word ivm_lib(uchar *m, uchar id, word a0, word a1, word a2) {
   #define ivm_clock() ((word)((unsigned long)clock() * 1000 / CLOCKS_PER_SEC))
 #endif
 
+// a symbol's name: 0..63 bytes, intern of a longer one is nil (its len
+// byte's bits 7, 6 clear: ivm-lisp-safe.c, ivm-lib.asm SYM_MAXLEN)
+#define LISP_MAXLEN 63
+
 // intern prin1 readline (x 38 39 40), the host's: its VM, the JIT's sim
 #if defined(IVM_LISP) && !defined(__CC65__)
   #include "ivm-lisp-safe.c"
@@ -1146,6 +1150,9 @@ extern ivmvar __fastcall__ ivmlib_xlisp(ivmvar l);
 ivmvar ivm_lisplib(uchar id, ivmvar a, ivmvar l) {
   ivmvar r;
   word b;
+
+  // a name of 64 bytes or more: nil (not "no room": no new block)
+  if (id == XY_INTERN && strlen((char *)l) > LISP_MAXLEN) return 0;
 
   ivmlib_xid = id - XY_INTERN;
   ivmlib_xarg = a;
@@ -1765,15 +1772,16 @@ Process* Nevm(uchar *loaded) {
       return NULL;
     }
 
-    // the roots: the data every byte, mem[] and the bss's word arrays
-    // by slot (the host: mem[] up to the bss, then its word arrays)
+    // the roots, by slot: the data's word \: arrays (from dataw), mem[],
+    // the bss's word arrays. Strings, :char arrays, the atoms: not read
+    // (the atoms' values by their chain, gc_roots). The host: the data's
+    // words, mem[] up to the bss in one
     #ifdef SOFT_HEAP
-      gc_static(SOFT_BASE, (word)((uchar *)p->h.mem - soft_heap), GC_BYTES);
-      gc_static((word)((uchar *)p->h.mem - soft_heap), gc_bss, GC_SLOTS);
+      gc_static((word)(SOFT_BASE + bh->dataw - bh->data), gc_bss, GC_SLOTS);
       gc_static(gc_bssw, gc_bsse, GC_SLOTS);
     #else
       memset(region_owner, 0, sizeof region_owner);   // the last run's blocks
-      if (bh->data) gc_static(bh->data, (word)((unsigned)loaded + bh->len), GC_BYTES);
+      if (bh->data) gc_static(bh->dataw, (word)((unsigned)loaded + bh->len), GC_SLOTS);
       gc_static((word)p->mem, (word)(p->mem + cells), GC_SLOTS);
       gc_static(gc_bssw, gc_bsse, GC_SLOTS);
     #endif
@@ -3808,13 +3816,14 @@ static uchar jit_lib_more(void) {
 //   data, datan  the image's data: the atoms
 //   arr, top     the static arrays: [arr, top), malloc's first top
 //                (its blocks below arr: roots by name, not all)
+static word jit_dataw;               // dataw - data: the data's words
 static void jit_gcroots(word mem, word memn, word data, word datan,
                         word arr, word top) {
   memset(ivmlib_gcpages, 0, IVMLIB_GCPAGES);
   ivmlib_gcr1 = mem;
   ivmlib_gcr1n = memn;
-  ivmlib_gcr2 = data;
-  ivmlib_gcr2n = datan;
+  ivmlib_gcr2 = datan ? (word)(data + jit_dataw) : data;   // from dataw
+  ivmlib_gcr2n = datan ? (word)(datan - jit_dataw) : 0;
   ivmlib_gcr3 = arr;
   ivmlib_gctop = top;
 }
@@ -3852,6 +3861,7 @@ static int jit_layout(Process *proc, uchar *base, word *mem_base, word *out_org)
   // the strings: from data to the blob's end (cc65: data is absolute)
   jit_datalen  = bh->data ?
     (word)((unsigned)jit_blob + bh->len - (unsigned)jit_data) : 0;
+  jit_dataw    = (word)(bh->dataw - bh->data);
   // memory isn't 0 at load (sim65 2.18 fills it, zp too, with $FF): the
   // startup zeroes bss with memset (jit_image: which startup parts)
   jit_libfloor = bss_n ? rule_ref(LIB_MEMSET) : 0;

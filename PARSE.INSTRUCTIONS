@@ -33,6 +33,9 @@ MY RULES (always)
     dense run of text (a | b | c ..., "x: y, z: w ..."). Sections like
     lib tiers: the -- cut N -- lines and each routine on its own line.
     The same in comments, docs, MEMMAP output and replies.
+  - Formatted text (tables, ``` blocks, maps, commit messages) at
+    most 66 chars wide: readable on the phone. Wider: split it (two
+    tables, a row per line), drop a column
   - Tables in .md files: aligned in the source too (columns padded,
     numbers right aligned, | under |): readable in a terminal. A short
     name first (the test), the numbers, the long text (the code) last.
@@ -127,6 +130,22 @@ MY RULES (always)
   - only after my LGTM (show the results first: "Before check in"),
     on main, no branches; push right after (a refused push: fetch,
     rebase, ptest-host again, its .result, amend, push)
+  - the proposed commit message is shown WITH the "check in?": I OK
+    the message too, not only the change
+  - the message: a summary line (as now), then each file changed, what
+    changed in it (as 5b8ed22, the "mc: signed compares with 0"
+    commit). One change: a line. Several: the file, then a "- " line
+    each:
+
+      the packer: the bss's :char arrays first, the GC scans the words
+
+      - ivm-blob.c: bssw, where the bss's word arrays start
+      ivm-gen.c:
+      - add_bss_array: :char arrays first, words after (reloc kind 3)
+      - build_blob: bssw in the header
+      - ivm-lib.asm: no change (gcr3 from bssw)
+
+    Then the numbers, the OK'd regressions (as now)
   - my own pending edits (TODO.md, test-*.asm ...) go in with it
   - new files: git add them as soon as they exist (staged)
   - a few bytes for speed: no question; a cycle regression: ask
@@ -357,6 +376,9 @@ TESTS
       ./ptest-analyze -1 -30 (HEAD vs that); 0 is the file on disk
     - -s PCT -b N thresholds, -x cc65,oscar skips backends
     - exit 1 on any regression; every one needs my OK
+  ./ptest-badder: us against the others, the same run (zsim vs oscar,
+  arm-Or vs clang.s); --losses, --wins. After a full run, both: report
+  their findings (HACKING.md "Against the other compilers")
   ./ptest-host: ./ptest -host, the sanity check (under 1 s a test):
   pc-O0 and ivm on the host VM (ops), zsim (sim65), arm-Or (one run's
   us, analyze allows +-200%), Csyntax (clang -fsyntax-only, .c only);
@@ -433,6 +455,16 @@ BUGS AND CHANGES (Claude: always)
     - one fix per change: if part of it alone fixes the bug, say so
       and ask before bundling the rest (its cost may be the regression)
     - I shouldn't have to run ptest to find what the report missed
+    - sell it: what the change is FOR, shown. The test that proves it
+      (new, or the existing one it's about), its numbers HEAD vs new
+      (cycles, GC ms, collections, bytes: what it improves), or the
+      bug it fixes: the wrong output before, the right one after
+    - every new or changed regression investigated, not just listed
+      ("DIFFERS", "slower +2%" is not a report): what goes wrong, the
+      cause (file:line, the bytes / the code that moved), whether the
+      change causes it or it was there before (HEAD's line). Then
+      fixed, or OK'd by me with the reason
+    - the proposed commit message with it (Committing, below)
 
 OPEN / NEXT: JIT loops (test-loop-*.c, ./ptest 'loop-*')
   - The family: one loop form each, same work (10000 rounds). Cycles

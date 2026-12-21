@@ -260,6 +260,7 @@ if (h.len == 0 || h.len > len)
   fprintf(fp, "%04x  H  fp:         %04x\n", HOFF(fp), h.fp);
   fprintf(fp, "%04x  H  con:        %04x\n", HOFF(con), h.con);
   fprintf(fp, "%04x  H  data:       %04x\n", HOFF(data), h.data);
+  fprintf(fp, "%04x  H  dataw:      %04x\n", HOFF(dataw), h.dataw);
   fprintf(fp, "%04x  H  bssw:       %04x  (len + %u)\n", HOFF(bssw), h.bssw,
           (unsigned)(h.bssw - h.len));
   #undef HOFF
