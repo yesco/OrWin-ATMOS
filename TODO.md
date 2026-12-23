@@ -2,34 +2,25 @@
 
 --- 
 
-## NEXT: sql.bnf, the where's tests in passes (\`> \`<, 2026-12-21)
+## NEXT: sql.bnf, the where's tests in passes (2026-12-23)
 
-\`> \`< (parse.c: mark the input place, one per rule; back to it, the
-names declared kept) are in: sql.bnf's two passes, a from's names
-before its select (test-sql-shadow). Use 2: the where-order optimizer.
+In: rule A (each and-group) parses its tests 4 times (\`> \`<), a
+pass emits its kind, \`_ (state_rewind(REWIND_GEN)) drops the rest:
+- G the = of numbers (col = const, math =), H col = 'str', I T's
+  other tests, J the rest (not, ( ), exists, in).
+  test-sql-where-order
 
-The where of one query, its tests in several passes:
-- \`> at "where"
-- pass 1: emit only the col = const tests; the others parsed, their
-  code dropped (\`m \`c: a second \`m drops the first cut)
-- \`< back, pass 2: the math ones (* / % then a compare), then
-  \`< again: > < >= <=, then <>, then the strings (strcmp, length())
-- each pass its own rule (emits its kind, drops the rest)
+test-big-sql-heavy, arm-Or, the where in the worst order: 238 ms,
+now 145; the best order 141.
 
-The order (SQL.md "a mini optimizer"): cheap and selective first, a
-false test skips the row. No side effects in a test: any order gives
-the same rows.
-
-Limits:
-- only within one and group: an or group is one unit (a pass emits it
-  or drops it whole), a not too
-- a string or const parsed twice: a duplicate in the data pool (as a
-  failed alt's). Keep the string tests in one pass
-- the temps of a dropped pass stay allocated (a slot more: q's select,
-  test-sql-heavy-small +1)
-
-Measure: test-big-sql-heavy (arm-Or, 16M rows), the where written in
-the worst order and the best.
+Next:
+- I keeps the written order: > < >= <= before <> (1 more letter)
+- the data pool: a string parsed in a dropped pass stays (test-sql-
+  expr: 'b' 3 more times, +6 B data, 3 const slots). \`_ (and a
+  failed alt) could take the pool back
+- test-sql-fixme-temps: q's pass 1 temps stay; gen_pack keeps slots
+  no code reads (squeeze the unread temps)
+- the or's groups: the likely true and cheap first (not done)
 
 ## TODO: the 6502 GC's stats line behind a switch (2026-12-22)
 

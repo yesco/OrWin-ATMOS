@@ -201,6 +201,148 @@ EXECUTE heavy(4000). Same rows (1477; 64M: 5909). Its threads: 8.
   0..32767 so): negatives on arm only, the test is a test-big
 
 
+# DUCKDB EXECUTION (2026-12-23)
+
+How DuckDB runs a query, and what it means for ours. From its source
+and papers as remembered, not checked on this device.
+
+## Three layers, two sizes
+
+    layer                  unit                       layout
+    storage (own tables)   row group: 122,880 rows    per column, compressed
+                                                      (RLE, dict, bitpack,
+                                                      FSST, constant)
+    execution, streaming   DataChunk: <= 2048 rows    per column: a vector
+                                                      each, NOT rows
+    execution, breakers    hash tables, sort          ROW layout (packed)
+
+- 122,880 (60 x 2048): its own tables' storage and the threads' unit
+  (a morsel). A scan walks a row group 2048 rows at a time
+- a csv has no row groups: the reader splits the file in byte ranges
+  (the threads) and parses straight into 2048 row chunks
+- a chunk is columnar: N vectors and a count, "row i" is index i in
+  each. A vector: flat (an array), constant (one value, all rows),
+  dictionary (a selection vector into another), sequence (start, step)
+- rows only when materialized: hash tables (join build, group by) and
+  sort pack rows (a probe or a compare wants the row in one cache
+  line). A rescanned buffer (cross product's right side, a CTE) and
+  the result stay columnar
+
+## Push: fill until consumed or full
+
+Pipelines: a source, operators, a sink. An operator:
+
+    Execute(input chunk, output chunk) -> NEED_MORE_INPUT    input used up
+                                          HAVE_MORE_OUTPUT   output full, again,
+                                                             same input
+                                          FINISHED
+
+Pipeline breakers (end a pipeline, take all their input first): the
+hash join's build, aggregates, order by.
+
+## Filter
+
+- the expression over the whole vector gives a selection vector (the
+  rows that passed); the output is the input sliced by it, no copy. It
+  can be 3 rows of 2048: a caching operator gathers small outputs
+  before the costly ones (joins)
+- and: the first term over all rows, the next only over the rows
+  selected. Our short circuit, a vector at a time
+- adaptive: it times each and term at run time and permutes them now
+  and then, the fastest kept. Why the written order didn't matter
+  (see "a mini optimizer" above). Ours: the order fixed at compile
+  time, free at run time
+- pushed into the scan: col = const and ranges; a row group's min /
+  max (zone map) skips all its 122,880 rows. The filter's columns
+  read first, the others only for the rows that passed (late
+  materialization in the scan)
+
+## Wide tables (500+ columns)
+
+The vector stays 2048 rows (STANDARD_VECTOR_SIZE, a compile time
+constant): wider rows make bigger chunks, not fewer rows.
+
+    chunk of 2048 rows     bytes
+    3 int64 columns        3 x 2048 x 8     =  48 KB   L1/L2
+    500 int64 columns      500 x 2048 x 8   =   8 MB   past L2
+    500 varchar            500 x 2048 x 16  =  16 MB   + the strings
+
+- only the columns the query uses are in the chunk (projection
+  pushdown): 3 of 500 used, 3 vectors
+- nulls save no chunk memory: a validity mask (1 bit a row), the slot
+  stays. Except a chunk's all null column: a constant vector. In
+  storage nulls are cheap (each column segment compressed on its own)
+- a csv: every field still tokenized (to find the line's end), the
+  unused ones not converted
+
+## No going back to the source
+
+A csv: the projected columns ride the whole pipeline, the print only
+ones too (a csv can't be seeked by row). Own tables, newer DuckDB
+(1.2 / 1.3, 2025): late materialization for top-N / limit: the query
+with the sort / filter columns and the row id, then the rest fetched
+for the rows left.
+
+## Group by: hash, not order
+
+- radix partitioned hash aggregation: a thread's own hash tables,
+  partitioned by hash bits, merged at the end. A breaker: nothing out
+  before all is in
+- perfect hash aggregate: small int key ranges, a direct array
+- sorted input not used for grouping (no streaming sorted aggregate;
+  some window functions stream)
+
+## Joins: merge only for inequalities
+
+    join                     DuckDB
+    a.x = b.y                hash join (always; spills partitions)
+    a.x < b.y (one)          piecewise merge join (sort both, merge)
+    two inequalities         IEJoin
+    else                     nested loop join
+
+Cross product: the right side materialized (a sink); then for a left
+chunk, one row of one side as a constant vector next to a chunk of
+the other; HAVE_MORE_OUTPUT until all pairs, then NEED_MORE_INPUT.
+The smaller side is the one repeated. N x M / 2048 calls, little
+copied. A nested loop join: the same and a filter. A hash probe: a
+chunk at a time, HAVE_MORE_OUTPUT when a row matches many.
+
+## Theirs vs ours
+
+    model        DuckDB: vectorized interpreter,    ours: compiled, a row at
+                 2048 rows                          a time, nested loops
+                                                    (HyPer's produce / consume)
+    a row costs  no dispatch (amortized); each      no dispatch; values in
+                 test on the whole vector           registers / slots
+    and order    adaptive, at run time              first false skips the
+                                                    row: order is all (TODO.md
+                                                    NEXT, at compile time)
+    cross prod.  right side materialized once       inner loop runs its source
+                                                    again (csv_open each outer
+                                                    row)
+    group by     hash (RAM, threads)                -
+    memory       chunks: 2048 x cols x 8+ B         one row: the vars
+
+What it means for ours:
+- the where's order: compile time, the cost / selectivity guess; a
+  profiled run later
+- cross product / join: theirs wins, the inner side read once. Ours:
+  materialize the inner side (a first loop fills an array of rows or
+  of columns, the inner loop walks it): a pass 1 over the inner from
+- group by over sorted input: a streaming loop, no memory: key <>
+  the previous row's: out the totals, reset. A few slots, no hash
+  table: fits the 6502 and the nested loops (one if at the loop's
+  top). The input sorted on the key (written so, or a sort first)
+- merge equi-join over two sorted inputs: two cursors, the smaller
+  one advances. Streaming, no file read again, nothing materialized
+- chunks: not on the 6502; on arm a compiled loop beats a 2048 row
+  interpreter for simple filters. Vectors win only with SIMD or a big
+  cost a call, we have neither
+- their choices (hash everything, vectors, adaptive) follow from lots
+  of RAM and threads; ours: compiled streaming over sorted input,
+  materialized only when there's no order to use
+
+
 # US vs DUCKDB (2026-12-14, aarch64, Termux)
 
 Run: ./ptest test-sql-big (and test-sql, test-sql-expr). Its duckdb

@@ -3802,15 +3802,23 @@ static void restore_scope(void) {
   next_reg = cur.reg_save;
 }
 
+// state_rewind: what goes back to the alt's start
+#define REWIND_ALL   0   // a failed alt: the codegen, then the input
+#define REWIND_INPUT 1   // the input only
+#define REWIND_GEN   2   // the codegen only, the input stays (\`_)
+
 // state_rewind: Undo the current alt before trying the next one.
 // drop its code, captures and patches,
 // rewind the input to where the alt started.
-
-// Back to alt start, codegen undo:
-// - input only if not committed away.
+//   what  REWIND_ALL, REWIND_INPUT or REWIND_GEN
+//
 // Returns 0 if save_abs < line_abs (\o dropped that text)
-// — caller fail-fasts.
-static int state_rewind(void) {
+// — caller fail-fasts. REWIND_GEN: always 1.
+//
+// The symbols and slots: restore_scope, after it.
+static int state_rewind(uchar what) {
+  if (what == REWIND_INPUT) goto input;
+
   bin_ptr = cur.code_save;
   if (pl_end > bin_ptr) pl_end = 0xffff;     // that load is gone
   if (ginit_len != cur.ginit_save) {
@@ -3840,7 +3848,9 @@ static int state_rewind(void) {
     else if (last_func_vec == main_vec && bin_ptr < main_offset + ginit_len)
       pending_func_entry = last_func_vec;
   }
+  if (what == REWIND_GEN) return 1;
 
+input:
   if (cur.save_abs < line_abs)
     return 0;
 
@@ -4040,8 +4050,14 @@ int run() {
   //   newest cut only
   // \`v \`w \`r: closure value, a name's, a region call (see clo_value)
   // \`> \`<: mark the input place, back to it (see input_back)
-  else if (c == HIBIT('`') && a[1] && strchr("()mcijvwr<>", a[1])) {
-    if (a[1] == '(') ok = nest_enter();
+  // \`_: reset, the alt's code, slots, names, loops undone, the input
+  //   stays (sql.bnf: a where pass drops the tests not its kind)
+  else if (c == HIBIT('`') && a[1] && strchr("()mcijvwr<>_", a[1])) {
+    if (a[1] == '_') {
+      state_rewind(REWIND_GEN);
+      restore_scope();
+    }
+    else if (a[1] == '(') ok = nest_enter();
     else if (a[1] == '>') cur.back_abs = abs_pos();
     else if (a[1] == '<') ok = input_back();
     else if (a[1] == 'v') clo_value(cur.func_vec);
@@ -4332,7 +4348,7 @@ int run() {
 
 fail_alt:
   // next alt, or pop if none left / mark committed away
-  if (state_rewind()) {
+  if (state_rewind(REWIND_ALL)) {
     restore_scope();
     if (cur.alts[1]) {
       goto_alt(255);   // step to next alt and snapshot

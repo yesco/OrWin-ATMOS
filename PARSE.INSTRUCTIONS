@@ -127,6 +127,8 @@ MY RULES (always)
     (test-big-man-or-boy), a .js beside it when there is one
 
   Committing:
+  - starting to commit: git pull --rebase FIRST, then ptest-host
+    (its .result stamps the code: one run on what gets pushed)
   - only after my LGTM (show the results first: "Before check in"),
     on main, no branches; push right after (a refused push: fetch,
     rebase, ptest-host again, its .result, amend, push)
@@ -191,7 +193,9 @@ GRAMMAR ENCODING (parse.c, current)
   (l.bnf: nested functions), \`v \`w \`r closure value, a name's, a
   region call (l.bnf: closures), \`+ \i if known, else \+ (sql.bnf),
   \`> \`< mark the input place (per rule), go back to it (a second
-  pass, names kept; sql.bnf),
+  pass, names kept; sql.bnf), \`_ reset: the alt's codegen undone
+  (code, slots, names, loops), the input stays (sql.bnf's where
+  passes),
   \` alone a raw initializer (c.bnf).
   Free directive chars: none (add to \`'s dispatch).
 
