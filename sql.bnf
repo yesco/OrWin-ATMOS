@@ -83,6 +83,7 @@
 #   m term       u * / %      b + -            p operand    r primary
 #   q prepare's query (2 passes)  c D's cols
 #   x a subquery's select     e the select's code into the loop
+#   s a string ('..' E'..')
 
 #= --
 #= //
@@ -137,7 +138,7 @@ q=select \`>\`m$S from $D\`c\`<\`m$S\`c$f$o
 #   scope (one the select made first: the same). Rule c: its cols.
 #   int's args: E, its value in ACC (d spills to a temp: a slot kept,
 #   its code dropped)
-D=\s \+ ($c)
+D=$s \+ ($c)
 |int($E, $E, $E) \+
 |int($E, $E) \+
 c=\+$y, $c|\+$y
@@ -148,7 +149,7 @@ f= from $F|\`m\`j
 # - From: a file (its loop, rule C), or int(from, to[, step]) i: i from
 #   .. to (both in, as DuckDB's generate_series), by step (1). One parse
 #   of the select (a failed alt would leave its strings)
-F=\s[x\x1a\1] \+ ([\(\m]$C[B\z\)]
+F=$s[x\x1a\1] \+ ([\(\m]$C[B\z\)]
 |int($d, $d$z) \+[\l1S\4\(\m\l4\\>\2??G\/]$g[\l4+\3S\4B\z\)]
 
 # - int's step: 1 (doubled) if none. Its from, to, step: expressions
@@ -171,12 +172,16 @@ e=\`m\`j[\-]
 # optional ;
 o=;|
 
+# - A string: '..' as SQL's, a \ is a char (\`s); E'..' with C's
+#   escapes (\s: \t \n \\ ..). Both: '' is a '
+s= E\s|\`s
+
 # - Select: print each value (\\.: even a number >> 1, signed on arm,
 #   odd a string), a tab between, a newline at the end. A plain column (no
 #   operator or ( after it): its slot; a string literal: P; else an
 #   expression (rule E), in ACC
-S=\`+ \;+\;-\;*\;/\;%\;([\l1\\.]$i$l
-|\s[\l1P]$i$l
+S=$s[\l1P]$i$l
+|\`+ \;+\;-\;*\;/\;%\;([\l1\\.]$i$l
 |$E[\\.]$i$l
 l=, [O\x09]$S|[N]
 
@@ -236,7 +241,7 @@ G=and \<
 
 # - Pass 2: col = 'str' (as T's first)
 H=and \<
-|\`+ =\s\#0001[\l1&\3?G\~\l2x\x10\1??G\~]\<
+|\`+ =$s\#0001[\l1&\3?G\~\l2x\x10\1??G\~]\<
 |$N\`_\<
 |
 
@@ -245,7 +250,7 @@ I=and \<
 |\`+=$k \;+\;-\;*\;/\;%\`_\<
 |$k=\`+ \;+\;-\;*\;/\;%\`_\<
 |$E=[S\j]$E\`_\<
-|\`+ =\s\`_\<
+|\`+ =$s\`_\<
 |$T\<
 |$N\`_\<
 |
@@ -287,12 +292,12 @@ x=*|\`+|\d
 #   <= >= <>: the opposite compare, ?? (true jumps)
 #   col OP 'str': a number col: false (& 1: odd is a string), else
 #   strcmp (x 10) its -1 0 1 (any size: compared with 0 as signed)
-T=\`+ =\s\#0001[\l1&\3?G\~\l2x\x10\1??G\~]
-|\`+ <>\s\#0001[\l1&\3?G\~\l2x\x10\1?G\~]
-|\`+ <=\s\#0001\#0000[\l1&\3?G\~\l2x\x10\1\\>\4??G\~]
-|\`+ >=\s\#0001\#0000[\l1&\3?G\~\l2x\x10\1\\<\4??G\~]
-|\`+ <\s\#0001\#0000[\l1&\3?G\~\l2x\x10\1\\<\4?G\~]
-|\`+ >\s\#0001\#0000[\l1&\3?G\~\l2x\x10\1\\>\4?G\~]
+T=\`+ =$s\#0001[\l1&\3?G\~\l2x\x10\1??G\~]
+|\`+ <>$s\#0001[\l1&\3?G\~\l2x\x10\1?G\~]
+|\`+ <=$s\#0001\#0000[\l1&\3?G\~\l2x\x10\1\\>\4??G\~]
+|\`+ >=$s\#0001\#0000[\l1&\3?G\~\l2x\x10\1\\<\4??G\~]
+|\`+ <$s\#0001\#0000[\l1&\3?G\~\l2x\x10\1\\<\4?G\~]
+|\`+ >$s\#0001\#0000[\l1&\3?G\~\l2x\x10\1\\>\4?G\~]
 # - numbers: a column / const each side, else an expression (left spilled)
 |$v=$v \;+\;-\;*\;/\;%[\l1=\2?G\~]
 |$v<>$v \;+\;-\;*\;/\;%[\l1=\2??G\~]
@@ -316,8 +321,9 @@ T=\`+ =\s\#0001[\l1&\3?G\~\l2x\x10\1??G\~]
 #   doubled (even: a number): * and / fix it
 E=$m$b
 m=$r$u|$p[\l1]$u
-p=\`+ \;(|$k
-r=length(\s)\#0001[$\1\{\2]
+# - p: a name, not one before ( or ' (E'..': rule s)
+p=\`+ \;(\;'|$k
+r=length($s)\#0001[$\1\{\2]
 |length($E)\#0001[S\t&\2G\x0_\x\w\y$\3\{\2\y]
 |abs($E)[\\a]
 |- $m[\\-]
@@ -337,7 +343,8 @@ b=
 |- [S\j] $m[S\tL\a1-\a3]\<
 |
 
-v=\`+|$k
+# - A col or const. A name before a ' is E'..' (a string, rule s)
+v=\`+\;'|$k
 
 # - A number const: csv_read's (n << 1), folded (\=!): no code left.
 #   Not a - one (\;-): a 16 bit const, arm loads it zero extended: -n is

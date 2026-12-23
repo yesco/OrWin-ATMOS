@@ -62,6 +62,8 @@
 //
 //   \i         ident in scope (must be declared by \+)
 //   \+         ident declare (match + add to current scope)
+//   \`+        \i if the name is known, else \+ (sql.bnf: a name made
+//              when first seen)
 //   \f         declare function: name = ret-value cell of a new frame + vector
 //   \fNAME     the same, only if the name is NAME (else fail: "\fmain")
 //   \f:NAME    declare NAME, read no name (p.bnf: the program's body is main)
@@ -90,6 +92,7 @@
 // STRINGS:
 //   \s         string const "..." → data pool + reloc pointer (capture)
 //   \u         emit string body + 0 into bytecode (opening " already matched)
+//   \`s        as \s, a \ is a char (SQL's '..'; E'..': \s)
 //
 // MATCH:
 //   \n         match >=1 newlines; eats surrounding horizontal space
@@ -118,6 +121,21 @@
 //   \`> \`<    mark the input place (one per rule), go back to it: a
 //              second pass over the same text, the names declared on
 //              the way kept (sql.bnf: from before select). Not \> \<
+//   \`_        reset: the alt's code, slots, names, loops undone, the
+//              input stays (state_rewind REWIND_GEN; sql.bnf's where
+//              passes drop the tests not their kind)
+//
+// FUNCTIONS, CODE MOVING (l.bnf: nested functions; sql.bnf):
+//   \`( \`)    nest / unnest a function (nest_enter)
+//   \`m        code mark (code_mark)
+//   \`c        cut: the code since the mark held
+//   \`i        insert: all held code at the mark
+//   \`j        insert: the newest held block only (sql.bnf: a select)
+//
+// CLOSURES (l.bnf, see clo_value):
+//   \`v        closure value
+//   \`w        a name's closure
+//   \`r        a region call
 //
 // (tail-recursive rules, instead of Kleenex!)
 //   \>         (load-time) mark current alt as jump target for \<
@@ -162,6 +180,9 @@
 //
 // Free (not directives; ok as \X literal or future ops):
 //   none (" is \"text", ` a number for an initializer: \`)
+//
+// \` + a char, used: ' ( ) + < > @ _ c i j m r s v w
+//   (\` alone, before a number: the initializer)
 //
 
 
@@ -3427,11 +3448,19 @@ static uchar read_c_char(uchar *out) {
   return 1;
 }
 
-// \s / \u — quoted "..." string
-// emit_code=0 (\s): match "..." → data_pool + reloc pointer const (capture)
-// emit_code=1 (\u): opening " already matched; emit body bytes + 0 into bytecode
-static uchar match_str(uchar emit_code) {
+// match_str: how
+#define STR_DATA 0   // \s: to the data pool, its pointer the capture
+#define STR_EMIT 1   // \u: the bytes into the bytecode
+#define STR_RAW  2   // \`s: as \s, a \ is a char (SQL's '..')
+
+// \s / \u / \`s — quoted "..." string
+//   how  STR_DATA: match "..." → data_pool + reloc pointer const (capture)
+//        STR_EMIT: opening " already matched; emit body bytes + 0 into
+//                  bytecode
+//        STR_RAW:  as STR_DATA, no \ escapes (sql.bnf: E'..' has them)
+static uchar match_str(uchar how) {
   uchar c, q = '"';
+  uchar emit_code = how == STR_EMIT;
   word off = 0;
   slot_t slot;
 
@@ -3455,6 +3484,9 @@ static uchar match_str(uchar emit_code) {
       if (q != '\'' || nextc != '\'') break;
       skip();
       c = q;
+    } else if (how == STR_RAW && nextc) {
+      c = nextc;
+      skip();
     } else if (!nextc || !read_c_char(&c))
       return 0;
     if (emit_code)
@@ -4052,8 +4084,10 @@ int run() {
   // \`> \`<: mark the input place, back to it (see input_back)
   // \`_: reset, the alt's code, slots, names, loops undone, the input
   //   stays (sql.bnf: a where pass drops the tests not its kind)
-  else if (c == HIBIT('`') && a[1] && strchr("()mcijvwr<>_", a[1])) {
-    if (a[1] == '_') {
+  // \`s: a string as \s, a \ is a char (SQL's '..', see match_str)
+  else if (c == HIBIT('`') && a[1] && strchr("()mcijvwr<>_s", a[1])) {
+    if (a[1] == 's') ok = match_str(STR_RAW);
+    else if (a[1] == '_') {
       state_rewind(REWIND_GEN);
       restore_scope();
     }
@@ -4317,10 +4351,10 @@ int run() {
   }
 
   // "STRING" value
-  else if (c == HIDIR('s')) ok = match_str(0);
+  else if (c == HIDIR('s')) ok = match_str(STR_DATA);
 
   // "INLINE STRING\0
-  else if (c == HIDIR('u')) ok = match_str(1);
+  else if (c == HIDIR('u')) ok = match_str(STR_EMIT);
 
 
 

@@ -195,7 +195,7 @@ GRAMMAR ENCODING (parse.c, current)
   \`> \`< mark the input place (per rule), go back to it (a second
   pass, names kept; sql.bnf), \`_ reset: the alt's codegen undone
   (code, slots, names, loops), the input stays (sql.bnf's where
-  passes),
+  passes), \`s a string as \s, no \ escapes (SQL's '..'),
   \` alone a raw initializer (c.bnf).
   Free directive chars: none (add to \`'s dispatch).
 
