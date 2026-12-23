@@ -148,6 +148,26 @@
 // all (the host simulates the 6502): its count a cons a word, saturated
 // (a 16-bit inc); the mark's a long, added a few times a collection.
 // -DGC_NO_BUDGET: off
+//
+// GC_STICKY: minor collections, sticky mark bits (off; GC-DESIGN.md
+// "Sticky marks: measured"). The policy (which kind the next one is):
+// GC_POL_CNT (default), GC_POL_RATE, GC_POL_VETO or GC_POL_LAZY, at
+// "the policies". With it the line is "[gcms..]" for a minor one,
+// "[bt..]" / "[BT..]" for (gc x)'s (the program's beat)
+//
+// GC_OREUSE: cc65 keeps the dead objects on the free list, reused by
+// gc_obj (as the host), not free()'d back to malloc: cc65's free walks
+// its list (closure-churn: 71% of a collection)
+//
+// GC_TRACE: a line a collection, the raw data for the gc-*.py scripts
+// (GCTRACE): "{R kind why c pg b ms mk old free cons grow on of ol}"
+// - kind M major, m minor, b a beat's; why c cons out, f after a dry
+//   minor, o an object's malloc, b (gc x)
+// - c the policy's number (the credit; GC_POL_RATE: its rate x 64), pg pages,
+//   b the budget, ms its time, mk cells marked, old cells marked since
+//   the last major (no GC_STICKY: the live), free cells after
+// - cons conses since the last, grow pages a minor added, on of ol
+//   objects new, freed, live
 #if !defined(GC_NO_STATS)
   #define GC_STATS
 #endif
@@ -160,6 +180,13 @@
 #endif
 #if defined(GC_TRACE) && !defined(GC_STATS)
   #error "GC_TRACE prints the counts: needs GC_STATS"
+#endif
+
+// GCTRACE(statement): run with GC_TRACE, else nothing
+#ifdef GC_TRACE
+  #define GCTRACE(s) s
+#else
+  #define GCTRACE(s) ((void)0)
 #endif
 
 #ifdef GC_BUDGET
@@ -288,6 +315,52 @@ static word gc_stack[GC_STACK];  //   the cdrs pushed
 static uchar gc_sp;              //   its top
 static uchar gc_safe;            // a SAFE image: tagged values
 
+// GC_STICKY: a minor collection keeps the marks (marked: old), marks
+// from the roots and stops at what's marked: the young survivors. The
+// young dead: free for cons. A major one clears the marks first. A
+// collection still only when cons is out; which kind: decided at the
+// end of the last one (gc_cons, the policy). gc_store: the barrier
+#ifdef GC_STICKY
+static word gc_nold;             // cells marked since the last major
+static uchar gc_major;           // 1: the next collection a major one
+static uchar gc_beat;            // 1: (gc x)'s collection, the beat
+static uchar gc_nmin;            // minors since the last major
+static word gc_nobj, gc_nobj0;   // objects marked now, after the last major
+static word gc_live0;            // cells live after the last major (the cap)
+#ifndef GC_OSLACK
+  #define GC_OSLACK 8           // old objects past 2x + this: a major
+#endif
+
+static word gc_ncons;            // conses since the last collection
+static word gc_lcons, gc_lms;    // the last one's: conses before it, its ms
+static word gc_polc;             // the policy's number (GC_TRACE's c)
+
+// the policy (gc_policy): chosen at compile time, one of
+// - GC_POL_CNT (the default, Jonas): a credit
+// - GC_POL_RATE (st9): the next minor's predicted rate against the cycle's
+// - GC_POL_VETO (st10): the credit; under GC_CNTHI the rate may veto
+// - GC_POL_LAZY (st5): always a minor (a major when one frees nothing)
+#if !defined(GC_POL_RATE) && !defined(GC_POL_VETO) && !defined(GC_POL_LAZY)
+  #define GC_POL_CNT
+#endif
+#ifndef GC_CNTMIN
+  #define GC_CNTMIN 4           // a minor from this credit on
+#endif
+#ifndef GC_CNTUP
+  #define GC_CNTUP 5            // a minor's credit
+#endif
+#ifndef GC_CNTHI
+  #define GC_CNTHI 50           // GC_POL_VETO: the rate asked under it
+#endif
+#endif
+
+// GC_TRACE's counts since the last line
+#ifdef GC_TRACE
+static word gr_cons, gr_onew, gr_ofree;   // conses, objects new, swept
+static uchar gr_why = 'c';       // c cons out, f after a dry minor, o malloc, b (gc x)
+static uchar gr_grow;            // pages a minor added
+#endif
+
 #ifdef GC_BUDGET
 static word gc_npage, gc_budget; // pages made, may make (0: any)
 static word gc_nalloc;           // conses since the last collection (to $FFFF)
@@ -298,9 +371,6 @@ static word gc_ncollect;         // collections
 static word gc_nlive;            // cells the last collection marked
 static word gc_olive, gc_onum;   // objects it kept, all of them (gc_sweep)
 static word gc_plive;            // the collection before's gc_nlive (the line)
-#endif
-#ifdef GC_TRACE
-static unsigned gc_trace = 1;
 #endif
 #ifdef GC_VERBOSE
 static clock_t gc_t0;            // gc_init's (the run's start)
@@ -392,9 +462,7 @@ static uchar gc_init(uchar safe) {
   #endif
 
   // the optional parts' counts
-  #ifdef GC_TRACE
-  fprintf(stderr, "[GC init: safe=%u obj_lo=%u]\n", (unsigned)safe, (unsigned)GC_TOP);
-  #endif
+  GCTRACE(printf("{I safe%u obj_lo%u}\n", (unsigned)safe, (unsigned)GC_TOP));
   #ifdef GC_STATS
   gc_ncollect = 0;
   #endif
@@ -537,6 +605,9 @@ static void mark_word(word w) {
       #ifdef GC_STATS
       gc_nlive++;
       #endif
+      #ifdef GC_STICKY
+      gc_nold++;
+      #endif
 
       // its car a number: the cdr next (a list's spine: no push)
       car = gw(w);
@@ -636,6 +707,9 @@ static void gc_sweep(void) {
   #ifdef GC_STATS
   gc_olive = gc_onum = 0;
   #endif
+  #ifdef GC_STICKY
+  gc_nobj = 0;
+  #endif
   for (p = gc_ohead; p; p = next) {
     uchar t = GB(p - GC_O_TYPE);
 
@@ -645,16 +719,22 @@ static void gc_sweep(void) {
     if (t & GC_OMARK) gc_olive++;
     #endif
 
-    // live: unmarked, kept
+    // live: unmarked, kept (GC_STICKY: marked, old, till a major)
     if (t & GC_OMARK) {
+      #ifdef GC_STICKY
+      gc_nobj++;
+      #else
       GB(p - GC_O_TYPE) = t & ~GC_OMARK;
+      #endif
       prev = p;
       continue;
     }
 
-    // dead. The host: onto the free list (gc_obj reuses it), kept in
-    // the chain. cc65: out of the chain, back to malloc
-    #ifdef SOFT_HEAP
+    // dead. The host (and cc65 with GC_OREUSE): onto the free list
+    // (gc_obj reuses it), kept in the chain. cc65: out of the chain,
+    // back to malloc
+    #if defined(SOFT_HEAP) || defined(GC_OREUSE)
+    GCTRACE(gr_ofree += (t & GC_OKIND) != 0);
     if (t & GC_OKIND) {
       GB(p - GC_O_TYPE) = GC_OT_BITS;
       gsetw(p, gc_ofree);
@@ -684,7 +764,32 @@ static void gc_mark(word a, word d) {
   #ifdef GC_STATS
   gc_nlive = 0;
   #endif
+  // GC_STICKY: only a major one clears the marks, the cells' and the
+  // objects'. A minor one: the old objects' words are roots (no barrier
+  // on them: the closures' frames are written into their blocks)
+  #ifndef GC_STICKY
   gc_unmark();
+  #else
+  if (gc_major) {
+    gc_unmark();
+    for (before = gc_ohead; before; before = gw(before - GC_O_LINK))
+      GB(before - GC_O_TYPE) &= ~GC_OMARK;
+    gc_nold = 0;
+  } else {
+    word p;
+    uchar t, i;
+
+    for (p = gc_ohead; p; p = gw(p - GC_O_LINK)) {
+      t = GB(p - GC_O_TYPE);
+      if ((t & GC_OMARK) && (t & GC_OKIND) != GC_K_RAW) {
+        for (i = 0; i < GB(p - GC_O_LEN); i++) mark_word(gw(p + 2 * i));
+        #ifdef GC_BUDGET
+        gc_nwork += i;
+        #endif
+      }
+    }
+  }
+  #endif
 
   // the values in flight, then the roots (ivm.c)
   mark_word(a);
@@ -781,6 +886,37 @@ static void gc_summary(void) {
 }
 #endif
 
+#ifdef GC_TRACE
+// gc_traceline: the raw line of the collection just done (the header's
+// GC_TRACE), its counts reset
+//   ms  its time
+static void gc_traceline(word ms) {
+  #ifdef GC_STICKY
+  word old = gc_nold;
+  uchar kind = gc_beat ? 'b' : gc_major ? 'M' : 'm';
+  word c = gc_polc;
+  #else
+  word old = gc_nlive, c = 0;
+  uchar kind = 'M';
+  #endif
+  #ifdef GC_BUDGET
+  word bud = gc_budget;
+  #else
+  word bud = 0;
+  #endif
+
+  printf("{R %c %c c%u pg%u b%u ms%u mk%u old%u free%u cons%u grow%u on%u of%u ol%u}\n",
+    kind, gr_why, (unsigned)c, (unsigned)((GC_HI - GC_PG) / GC_PAGE),
+    (unsigned)bud, (unsigned)ms, (unsigned)gc_nlive, (unsigned)old,
+    (unsigned)((GC_HI - GC_PG) / GC_PAGE * GC_NCELL - old),
+    (unsigned)gr_cons, (unsigned)gr_grow, (unsigned)gr_onew,
+    (unsigned)gr_ofree, (unsigned)gc_olive);
+  gr_cons = gr_onew = gr_ofree = 0;
+  gr_grow = 0;
+  gr_why = 'c';
+}
+#endif
+
 // gc_collect: a collection, a mark and a sweep, and its line printed
 //   a, d  the values in flight, as gc_mark
 static void gc_collect(word a, word d) {
@@ -790,6 +926,9 @@ static void gc_collect(word a, word d) {
   #endif
   #if defined(GC_STATS) && !defined(GC_VERBOSE)
   word t0 = ivm_clock(CLOCK_MS);          // its ms (ivm.c, wraps: a difference)
+  #endif
+  #if defined(GC_TRACE) || defined(GC_STICKY)
+  word tt = ivm_clock(CLOCK_MS), ms;      // the same, for the trace and the policy
   #endif
 
   // the mark
@@ -809,6 +948,16 @@ static void gc_collect(word a, word d) {
 
   // the objects' sweep; cons from the first page's first cell again
   gc_sweep();
+  #if defined(GC_TRACE) || defined(GC_STICKY)
+  ms = ivm_clock(CLOCK_MS) - tt;
+  #endif
+
+  // the policy's facts: its ms, the conses before it
+  #ifdef GC_STICKY
+  gc_lms = ms;
+  gc_lcons = gc_ncons;
+  gc_ncons = 0;
+  #endif
   gc_cur = gc_first;
   gc_ck = GC_SLOT0;
   #ifdef GC_STATS
@@ -819,7 +968,17 @@ static void gc_collect(word a, word d) {
   // live / all, the cons cells live against the last collection's /
   // live, the pages (60 cells each: the free ones, a %, from these).
   // The time: before the printing
-  #if defined(GC_STATS) && !defined(GC_VERBOSE)
+  // GC_STICKY: "[gcms..]" a minor, "[bt..]" / "[BT..]" (gc x)'s; c+ the
+  // cells it marked / marked since the last major, f the free after it
+  #if defined(GC_STATS) && !defined(GC_VERBOSE) && defined(GC_STICKY)
+    printf("[%sms%uo%u/%uc+%u/%uf%u@%u]",
+      gc_beat ? (gc_major ? "BT" : "bt") : gc_major ? "GC" : "gc",
+      (unsigned)(word)(ivm_clock(CLOCK_MS) - t0),
+      (unsigned)gc_olive, (unsigned)gc_onum,
+      (unsigned)gc_nlive, (unsigned)gc_nold,
+      (unsigned)((GC_HI - GC_PG) / GC_PAGE * GC_NCELL - gc_nold),
+      (unsigned)((GC_HI - GC_PG) / GC_PAGE));
+  #elif defined(GC_STATS) && !defined(GC_VERBOSE)
     printf("[GCms%uo%u/%uc%c%u/%u@%u]", (unsigned)(word)(ivm_clock(CLOCK_MS) - t0),
       (unsigned)gc_olive, (unsigned)gc_onum,
       gc_nlive >= gc_plive ? '+' : '-',
@@ -843,12 +1002,8 @@ static void gc_collect(word a, word d) {
     gc_tprint += clock() - p;
   #endif
 
-  #ifdef GC_TRACE
-  if (gc_trace)
-    fprintf(stderr, "[GC %u: %u live, pages %u, objects to %u]\n",
-      (unsigned)gc_ncollect, (unsigned)gc_nlive,
-      (unsigned)((GC_HI - GC_PG) / GC_PAGE), (unsigned)GC_TOP);
-  #endif
+  // the raw line (GC_TRACE)
+  GCTRACE(gc_traceline(ms));
 }
 
 #ifdef GC_STATS
@@ -859,6 +1014,9 @@ static void gc_report(word a, word d) {
   word p;
   char title[32];
 
+  #ifdef GC_STICKY
+  gc_major = 1;
+  #endif
   gc_mark(a, d);
   sprintf(title, "out of memory, %u collections", (unsigned)gc_ncollect);
   gc_stats(title);
@@ -875,10 +1033,136 @@ static void gc_report(word a, word d) {
 
 // ---- allocation -----------------------------------------------------------
 
+#ifdef GC_STICKY
+// ---- the policies -----------------------------------------------------
+
+// the facts of the collection just done (gc_cons), a policy's input
+typedef struct {
+  uchar major;                  // 1: it was a major one
+  uchar failed;                 // a minor that freed nothing, the first since a major
+  uchar grown;                  // pages a minor added (all live: a growth)
+  word ms;                      // its time
+  word marked;                  // cells it marked (a minor: the young survivors)
+  word conses;                  // conses since the one before
+  word free;                    // free cells now, the budget's not made too
+} gc_facts;
+
+#if defined(GC_POL_CNT) || defined(GC_POL_VETO)
+// gc_pol_cnt: 1 if the next one a major. A credit c (Jonas): a minor
+// adds GC_CNTUP, a major halves it and adds 1 (under GC_CNTMIN only
+// adds 1), a failed minor resets it first. A minor while c >= GC_CNTMIN
+//   f  the facts
+static uchar gc_cnt;             // c, 0 .. 255
+
+static uchar gc_pol_cnt(gc_facts *f) {
+  if (f->failed) gc_cnt = 0;
+  if (f->major) gc_cnt = gc_cnt >= GC_CNTMIN ? gc_cnt / 2 + 1 : gc_cnt + 1;
+  else gc_cnt = gc_cnt > 255 - GC_CNTUP ? 255 : gc_cnt + GC_CNTUP;
+  gc_polc = gc_cnt;
+  return gc_cnt < GC_CNTMIN;
+}
+#endif
+
+#if defined(GC_POL_RATE) || defined(GC_POL_VETO)
+// gc_pol_rate: 1 if the next one a major. After a major a minor; after
+// a minor one more while its predicted cells freed a ms beat the cycle's
+// so far (since the last major, it included)
+//   f  the facts
+//
+// A collection's ms ~ a + b x marked: a the floor (the roots), learned
+// from the minors; b a marked cell's, from the majors (x 64). The next
+// minor: its conses the free now (F), s the last's marked / conses:
+// (1 - s) F freed in a + b s F ms. Against R = rf / rms, both x 64: no
+// float. The free after a collection is what it freed (cons was out)
+static unsigned long gc_rf, gc_rms;   // the cycle: cells freed, ms
+static word gc_a = 80;           // the floor, ms
+static word gc_b = 83;           // ms a marked cell, x 64
+
+static uchar gc_pol_rate(gc_facts *f) {
+  unsigned long den, r64 = 0, R64;
+  word est;
+
+  // the cycle, a and b
+  if (f->major) {
+    gc_rf = f->free;
+    gc_rms = f->ms ? f->ms : 1;
+    if (f->marked > 50 && f->ms > gc_a)
+      gc_b = (3u * gc_b + (word)(((unsigned long)(f->ms - gc_a) << 6) / f->marked)) >> 2;
+  } else {
+    gc_rf += f->free;
+    gc_rms += f->ms;
+    est = (word)(((unsigned long)gc_b * f->marked) >> 6);
+    est = f->ms > est ? f->ms - est : 0;
+    gc_a = (3u * gc_a + est) >> 2;
+  }
+  R64 = (gc_rf << 6) / gc_rms;
+  gc_polc = (word)R64;
+  if (f->major) return 0;
+
+  // the next minor's rate
+  if (f->conses > f->marked && f->free) {
+    den = (unsigned long)gc_a * f->conses +
+          ((unsigned long)gc_b * f->marked / 64) * f->free + 1;
+    r64 = ((unsigned long)(f->conses - f->marked) * f->free * 64) / den;
+  }
+  return r64 < R64;
+}
+#endif
+
+#ifdef GC_POL_VETO
+// gc_pol_veto: 1 if the next one a major. The credit (gc_pol_cnt);
+// under GC_CNTHI (minors not clearly paying) after a minor the rate
+// (gc_pol_rate) may veto one more. The rate learns every time
+//   f  the facts
+static uchar gc_pol_veto(gc_facts *f) {
+  uchar major = gc_pol_cnt(f), slow = gc_pol_rate(f);
+
+  gc_polc = gc_cnt;
+  return major || (!f->major && gc_cnt < GC_CNTHI && slow);
+}
+#endif
+
+#ifdef GC_POL_LAZY
+// gc_pol_lazy: always a minor next (a major only when one frees nothing)
+static uchar gc_pol_lazy(gc_facts *f) {
+  return (void)f, 0;
+}
+#endif
+
+// gc_policy: the next collection's kind (gc_major), the policy's answer;
+// and for all: the old objects past 2x, a major (only it frees them)
+//   f  the facts of the collection just done
+static void gc_policy(gc_facts *f) {
+  #if defined(GC_POL_RATE)
+  gc_major = gc_pol_rate(f);
+  #elif defined(GC_POL_VETO)
+  gc_major = gc_pol_veto(f);
+  #elif defined(GC_POL_LAZY)
+  gc_major = gc_pol_lazy(f);
+  #else
+  gc_major = gc_pol_cnt(f);
+  #endif
+  if (gc_nobj > 2 * gc_nobj0 + GC_OSLACK) gc_major = 1;
+  if (f->major) gc_nmin = 0;
+  else if (gc_nmin < 255) gc_nmin++;
+}
+#endif
+
+// the live after a major (GC_HEADROOM's rule): GC_STICKY's old cells
+#ifdef GC_STICKY
+  #define GC_LIVE gc_nold
+#else
+  #define GC_LIVE gc_nmarked
+#endif
+
 // gc_cons (ivm_cons): (car . cdr), its cell; 0: no room (out of
 // memory). No cell free: a collection, then again
 static ivmvar gc_cons(ivmvar a, ivmvar d) {
   word cell;
+  #ifdef GC_STICKY
+  gc_facts f;                   // the collection's, for gc_policy
+  uchar done = 0;               // 1: a collection ran
+  #endif
 
   // GC_STRESS N: a test build, a collection every Nth cons (as
   // ivm-lib.asm's, GC-DESIGN.md "GC_STRESS")
@@ -895,6 +1179,48 @@ static ivmvar gc_cons(ivmvar a, ivmvar d) {
   if (!cell) {
     gc_collect(a, d);
 
+    // GC_STICKY: a minor one, its cells. None (all live: a growth): a
+    // page more while under the last major's live + 2 x GC_HEADROOM
+    // pages. Still none: a major one now (the minor failed if it was the
+    // first since a major)
+    #ifdef GC_STICKY
+    done = 1;
+    f.failed = f.grown = 0;
+    if (!gc_major) {
+      cell = gc_take();
+      #if defined(GC_BUDGET) && defined(GC_HEADROOM)
+      if (!cell && gc_budget && gc_budget < GC_MAXPAGE &&
+          (unsigned long)gc_budget * GC_NCELL <
+            gc_live0 + 2ul * GC_HEADROOM * GC_NCELL) {
+        gc_budget++;
+        f.grown++;
+        GCTRACE(gr_grow++);
+        cell = gc_take();
+      }
+      #endif
+      if (!cell) {
+        f.failed = !gc_nmin;
+        GCTRACE(gr_why = 'f');
+        gc_major = 1;
+        gc_collect(a, d);
+      }
+    }
+
+    // a minor one with cells: done (GC_K's budget rule too; HEADROOM's
+    // only after a major: the old dead would grow the heap)
+    if (!gc_major) {
+      #if defined(GC_BUDGET) && !defined(GC_HEADROOM)
+      if (gc_budget && gc_nalloc < (unsigned long)GC_K * gc_nwork &&
+          gc_budget <= GC_MAXPAGE / GC_GROW)
+        gc_budget *= GC_GROW;
+      gc_nalloc = 0;
+      #endif
+      goto took;
+    }
+    gc_nobj0 = gc_nobj;
+    gc_live0 = gc_nold;
+    #endif
+
     // the budget doubles when the program made too few conses for what
     // the collection cost (not past all the heap's pages)
     // GC_HEADROOM K (Jonas, 2026-12-20, measuring): fewer than K pages'
@@ -902,7 +1228,7 @@ static ivmvar gc_cons(ivmvar a, ivmvar d) {
     // budget a page more: the pages stay a little above the live set
     #if defined(GC_BUDGET) && defined(GC_HEADROOM)
     if (gc_budget &&
-        (unsigned long)gc_budget * GC_NCELL < gc_nmarked + GC_HEADROOM * GC_NCELL &&
+        (unsigned long)gc_budget * GC_NCELL < GC_LIVE + GC_HEADROOM * GC_NCELL &&
         gc_budget < GC_MAXPAGE)
       gc_budget++;
     gc_nalloc = 0;
@@ -925,25 +1251,91 @@ static ivmvar gc_cons(ivmvar a, ivmvar d) {
     }
     #endif
   }
+  #ifdef GC_STICKY
+took:
+  if (done) {
+    f.major = gc_major;
+    f.ms = gc_lms;
+    f.marked = gc_nmarked;
+    f.conses = gc_lcons;
+    f.free = (GC_HI - GC_PG) / GC_PAGE;
+    #ifdef GC_BUDGET
+    if (gc_budget > f.free) f.free = gc_budget;
+    #endif
+    f.free = f.free * GC_NCELL - gc_nold;
+    gc_policy(&f);
+  }
+  #endif
   if (!cell) return 0;
 
   // the cell: car, cdr
   #ifdef GC_BUDGET
   if (gc_nalloc != 0xFFFF) gc_nalloc++;
   #endif
+  GCTRACE(gr_cons++);
+  #ifdef GC_STICKY
+  if (gc_ncons != 0xFFFF) gc_ncons++;
+  #endif
   gsetw(cell, a);
   gsetw(cell + 2, d);
   return cell;
 }
+
+#ifdef GC_STICKY
+// gc_store: the write barrier, before a word store of v at a. Into a
+// marked (old) cell: v marked, all it reaches, now; else a minor
+// collection stops at the old cell and frees what only it holds.
+// Objects need none: a minor one scans the old ones' words
+//   a  the word's address (a cell's car or cdr: slot j's)
+//   v  the value
+static void gc_store(word a, word v) {
+  word pg = a & ~0xFF, before;
+  uchar j = ((uchar)a - 3) >> 2;
+
+  if (a < GC_PG || a >= GC_HI || !(v & 1)) return;
+  if (!(GC_MARKS(pg, j) & GC_KBIT(j))) return;
+
+  // marked as gc_mark does: rescan till nothing new after an overflow
+  gc_overflow = 0;
+  mark_word(v);
+  while (gc_overflow) {
+    before = gc_nmarked;
+    gc_overflow = 0;
+    gc_rescan();
+    if (gc_nmarked == before) break;
+  }
+}
+#endif
+
+// gc_ocollect: a collection for an object or malloc that failed: a
+// major one (GC_STICKY: only it frees the old objects). Without
+// GC_STICKY and GC_TRACE: gc_collect itself
+#if !defined(GC_STICKY) && !defined(GC_TRACE)
+  #define gc_ocollect gc_collect
+#else
+static void gc_ocollect(word a, word d) {
+  #ifdef GC_STICKY
+  gc_major = 1;
+  #endif
+  GCTRACE(gr_why = 'o');
+  gc_collect(a, d);
+  #ifdef GC_STICKY
+  gc_major = 0;
+  gc_nobj0 = gc_nobj;
+  gc_live0 = gc_nold;
+  #endif
+}
+#endif
 
 // gc_obj: an object of len words (1..255), zeroed: its p; 0: no room.
 //   kind  GC_K_VEC GC_K_RAW GC_K_CLO
 static ivmvar gc_obj(uchar len, uchar kind) {
   word p, base;
   int again;
-  #ifdef SOFT_HEAP
+  #if defined(SOFT_HEAP) || defined(GC_OREUSE)
   word prev;
-  #else
+  #endif
+  #ifndef SOFT_HEAP
   word m;
   #endif
 
@@ -951,6 +1343,18 @@ static ivmvar gc_obj(uchar len, uchar kind) {
 
   // twice: the second time after a collection
   for (again = 0; again < 2; again++) {
+
+    // GC_OREUSE (cc65): a dead one of the same len first, as the host
+    #if !defined(SOFT_HEAP) && defined(GC_OREUSE)
+    for (prev = 0, p = gc_ofree; p; prev = p, p = gw(p)) {
+      if (GB(p - GC_O_LEN) != len) continue;
+      if (prev) gsetw(prev, gw(p)); else gc_ofree = gw(p);
+      GB(p - GC_O_TYPE) = GC_OT_BITS | kind;
+      memset(GC_MEM + p, 0, 2u * len);
+      GCTRACE(gr_onew++);
+      return p;
+    }
+    #endif
 
     // cc65: malloc's, its header 4 aligned (p is ...01), cc65's way
     // (posix_memalign): free(u) finds the block by the word at u - 2
@@ -974,6 +1378,7 @@ static ivmvar gc_obj(uchar len, uchar kind) {
       if (prev) gsetw(prev, gw(p)); else gc_ofree = gw(p);
       GB(p - GC_O_TYPE) = GC_OT_BITS | kind;
       memset(GC_MEM + p, 0, 2u * len);
+      GCTRACE(gr_onew++);
       return p;
     }
 
@@ -998,12 +1403,13 @@ static ivmvar gc_obj(uchar len, uchar kind) {
       #ifdef SOFT_HEAP
       GC_TOP = p + 2 * len;
       #endif
+      GCTRACE(gr_onew++);
       return p;
     }
 
     // no room: collect once, look again
     if (again) break;
-    gc_collect(0, 0);
+    gc_ocollect(0, 0);
   }
   return 0;
 }
@@ -1018,7 +1424,7 @@ static void *gc_malloc(word n, word a, word d) {
   void *b = malloc(n);
 
   if (!b) {
-    gc_collect(a, d);
+    gc_ocollect(a, d);
     b = malloc(n);
   }
   return b;

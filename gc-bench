@@ -1,0 +1,49 @@
+#!/bin/bash
+# gc-bench - cc65 ./ivm's GC on the GC tests: ivm.sim built with the
+# flags, each test run on sim65 (-c), at each headroom. The logs:
+# TMP/gc/TEST.NAME.H.log, for gc-cmp.py, gc-raw.py (with -DGC_TRACE)
+#
+#   ./gc-bench NAME "FLAGS" H ... [-- TEST ...]
+#
+#   ./gc-bench base "-DGC_OREUSE" 2 3
+#   ./gc-bench st10 "-DGC_STICKY -DGC_OREUSE -DGC_VETO -DGC_TRACE" 2 3
+#   ./gc-cmp.py TMP/gc/gc-window.{base,st10}.3.log
+#   ./gc-raw.py -s TMP/gc/gc-*.st10.3.log
+#
+# The tests (default): the GC's, each a different heap. The runs go two
+# at a time (sim65 is single threaded)
+
+. ./deps   # mk: its tools (the Makefile), SIM65
+mk parse.x
+
+name=$1
+flags=$2
+shift 2
+hs=
+while [ $# -gt 0 ] && [ "$1" != -- ]; do hs="$hs $1"; shift; done
+[ "$1" = -- ] && shift
+tests=${*:-gc-window gc-filter gc-churn gc-strings gc-array closure-churn}
+
+mkdir -p TMP/gc
+
+# the images (the host compiler, the same for every build)
+for t in $tests; do
+  f=test-lisp-$t.l
+  opt=`sed -n 's/^;; parse\.x //p' $f | head -1`
+  ./parse.x -O $opt -c l.bnf $f > /dev/null 2>&1 || echo "gc-bench: $f: no image"
+done
+
+# a build a headroom, then its runs
+for h in $hs; do
+  sim=TMP/gc/ivm.$name.$h.sim
+  cl65 -DCSV_READ $flags -DGC_HEADROOM=$h -Oirs -C sim6502.cfg -t sim6502 \
+    -o $sim ivm.c --asm-define IVM_VM ivm-lib.asm || exit 1
+  n=0
+  for t in $tests; do
+    $SIM65 -c $sim test-lisp-$t.ivm > TMP/gc/$t.$name.$h.log 2>&1 &
+    n=$((n + 1))
+    [ $((n % 2)) = 0 ] && wait
+  done
+  wait
+  echo "gc-bench: $name H$h: `ls -ugGf $sim | awk '{print $3}'` bytes, logs TMP/gc/*.$name.$h.log"
+done

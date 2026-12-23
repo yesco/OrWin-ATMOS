@@ -1332,6 +1332,9 @@ ivmvar ivm_colon(word bits, ivmvar acc, ivmvar p) {
 
   case 7: // slot-set# vv
     CHKL(p + n * sizeof(ivmvar), sizeof(ivmvar));
+  #if defined(GC_STICKY) && defined(GC_ON)
+  gc_store(p + n * sizeof(ivmvar), acc);                 // the barrier (ivm-gc.c)
+  #endif
     *IVM_PTR(p + n * sizeof(ivmvar)) = acc;
     return acc;
   }
@@ -2935,7 +2938,11 @@ ZL(op_at,  '@')  CHKPL(PAR, sizeof(ivmvar)); zp.acc = *LISP_PTR(PAR); goto pnext
 #else
 ZL(op_at,  '@')  CHKP(PAR, sizeof(ivmvar)); zp.acc = *IVM_PTR(PAR); goto pnext;
 #endif
-ZL(op_bang,'!')  CHKP(PAR, sizeof(ivmvar)); *IVM_PTR(PAR) = zp.acc; goto pnext;
+ZL(op_bang,'!')  CHKP(PAR, sizeof(ivmvar));
+  #if defined(GC_STICKY) && defined(GC_ON)
+  gc_store(PAR, zp.acc);                 // the barrier (ivm-gc.c)
+  #endif
+  *IVM_PTR(PAR) = zp.acc; goto pnext;
 
 #ifdef IVM_LISP
 
@@ -3073,6 +3080,9 @@ ZL(op_idxl,'(')
 // ) aa ii - word index write
 ZL(op_idxs,')')
     CHKP(PAR + sizeof(ivmvar) * zp.mem[zp.ipc[1]], sizeof(ivmvar));
+  #if defined(GC_STICKY) && defined(GC_ON)
+  gc_store(PAR + sizeof(ivmvar) * zp.mem[zp.ipc[1]], zp.acc);                 // the barrier (ivm-gc.c)
+  #endif
     IVM_PTR(PAR)[zp.mem[zp.ipc[1]]] = zp.acc;
     zp.ipc += 2; goto xnext; // 2 args
 
@@ -3219,6 +3229,10 @@ ZL(op_A,   'A') {
     ivmvar *b = IVM_PTR(PAR);
     word i = zp.mem[zp.ipc[1]], j = zp.mem[zp.ipc[2]];
     CHKP(PAR + sizeof(ivmvar) * i, sizeof(ivmvar)); CHKP(PAR + sizeof(ivmvar) * j, sizeof(ivmvar));
+  #if defined(GC_STICKY) && defined(GC_ON)
+    gc_store(PAR + sizeof(ivmvar) * i, b[j]);
+    gc_store(PAR + sizeof(ivmvar) * j, b[i]);
+  #endif
     zp.acc = b[i]; b[i] = b[j]; b[j] = zp.acc;
     zp.ipc += 3; goto xnext; } // 3 args
 
@@ -3364,7 +3378,17 @@ ZL(op_x,   'x')
                    zp.ipc += 2; goto xnext;
                  }
                  if (zp.ipc[0] == XY_GC) {
-                   #if defined(GC_ON) && defined(GC_STATS)
+                   #if defined(GC_ON) && defined(GC_STICKY)
+                     // (gc 0): a minor one (a beat: little in flight),
+                     // else a major one
+                     gc_beat = 1;
+                     gc_major = zp.acc != 0;
+                     GCTRACE(gr_why = 'b');
+                     gc_collect(0, 0);
+                     gc_beat = 0;
+                     gc_major = 0;
+                     zp.acc = gc_nlive;
+                   #elif defined(GC_ON) && defined(GC_STATS)
                      gc_collect(0, 0);
                      zp.acc = gc_nlive;
                    #elif defined(GC_ON)

@@ -490,86 +490,22 @@ collection into small steps between the program's). The design, its
 write barrier and costs: "Generational? Sticky mark bits" below, and
 its notes. After NEXT: the objects' marks and sweep change with it.
 
-### The potential, estimated (2026-12-22)
+### Measured: GC-POLICY.md (2026-12-23)
 
-A simulation on the host (ivm-gc.c, a scratch build, not kept):
-the real GC runs as today, beside it a shadow "old" bit a cell:
-- after each collection: young = live and not old, old |= live
-- a major (old = live) when free after it, cells - old, is < 1/4
-- a minor marks the young survivors, a major all the live
-- float: old but dead, what a minor can't free (a mean)
-- the stores: rplaca / rplacd / slot-set# (x 7) / ! into a page
+Built (`-DGC_STICKY`, off by default) and measured on the 6502 (cc65
+./ivm): GC-POLICY.md, the decision, the policy (Jonas's credit
+counter), the alternatives and all the numbers. In short: where big
+data lives and temporaries die young, the majors nearly stop
+(gc-window: the run -33%, its minors 84 ms against 2.5 s); where all
+the data is replaced (gc-churn) the run +2 - 12%, mostly the barrier.
 
-The host's default budget (GC_K), the cells marked:
+A first estimate on the host (a shadow bit a cell, 2026-12-22) said
+"not worth it": it counted the host's cheap full collections, and its
+policy (a major when free < 1/4) was the weak part. Its numbers:
 
-```
-test            colls  majors  young  minor  float
-gc-churn           30       5  15.8%  18.8%    25%
-gc-array           30       7  20.6%  24.1%    33%
-gc-strings         26       6  21.5%  25.3%    51%
-closure-churn       7       0  38.1%  38.1%     1%
-GOL-sparse-R      286     170  20.9%  77.9%    19%
-```
-
-- young: of the live cells, those not live at the collection
-  before. ~80% of a collection's live cells are old
-- minor: what the sticky marks would mark, of the live (majors in)
-- float: of the cells, held by dead old ones
-
-What the float costs: fewer free cells, more collections. To first
-order (free: cells - live, against cells - live - float), and the
-marking with them (minor x colls):
-
-```
-test            budget  colls x  mark x  roots x
-gc-churn        GC_K      1.38x   0.26x    1.38x
-gc-churn        H32       1.83x   0.52x    1.83x
-gc-churn        H8        1.98x   1.40x    1.98x
-gc-array        GC_K      1.84x   0.44x    1.84x
-gc-array        H32       2.32x   1.29x    2.32x
-gc-strings      GC_K      2.73x   0.69x    2.73x
-GOL-sparse-R    GC_K      1.85x   1.44x    1.85x
-GOL-sparse-R    H32       1.90x   1.36x    1.90x
-```
-
-- H8: gc-array, gc-strings every collection a major: the tenured
-  fill a tight heap at once. No gain, the barrier's cost only
-- the roots: the same scan each minor, more of them.
-  closure-churn, man-or-boy (roots only): nothing to gain
-- GOL: its long pauses are the R records (roots): not touched
-
-The barrier (gc-churn, the only test that stores into cells):
-
-```
-budget  stores   into old  young into old
-GC_K   105,259     29,437             439
-H32    105,259     41,996             616
-H8     105,259     18,734             825
-```
-
-- every store tests the target's mark bit; ~0.5% need a mark
-- the asm: ~25 - 40 cycles a store (the JIT's stores a jsr):
-  ~3M cycles, about the asm GC's whole time without a budget
-  (3,526 ms, 13 collections)
-
-The estimate:
-- the best case, gc-churn with a loose heap: the marking ~0.26 -
-  0.5x, the collections 1.4 - 1.8x. The asm's no budget run: its
-  GC 6.6% of the run, at most ~4% saved, the barrier ~5% back:
-  even, or a little worse
-- tight heaps (HEADROOM 8 and under), the 6502's case: majors
-  mostly, or more marking than now: a loss
-- the 6502's pause: a minor's ~0.2 - 0.5x of a full one where
-  the roots are small (gc-churn), ~1x where the roots dominate
-  (GOL's R records, closures, the C's region_owner)
-
-Not worth it now. The cheaper wins are the ones with no barrier:
-the C's overhead (~8x the asm's a cell, TODO.md), the roots.
-
-It pays only with a big long-lived live set in a loose heap; none
-of the tests has one. The numbers are an upper bound: the shadow
-doesn't change what cons gets (the extra collections only by the
-first order formula above)
+- ~80% of a collection's live cells are old (the host, GC_K budget)
+- the floating garbage 19 - 51% of the cells, 1.4 - 2.7x collections
+- gc-churn's barrier: 105,259 stores, ~0.5% needing a mark
 
 <!-- toc -->
 
@@ -585,7 +521,7 @@ first order formula above)
 - [GC_STRESS: testing the GC](#gc_stress-testing-the-gc)
 - [NEXT: ivm-gc.c's objects (gc_obj) on the 6502 and arm](#next-ivm-gccs-objects-gc_obj-on-the-6502-and-arm)
 - [NEXT-2: minor collections, sticky mark bits](#next-2-minor-collections-sticky-mark-bits)
-  - [The potential, estimated (2026-12-22)](#the-potential-estimated-2026-12-22)
+  - [Measured: GC-POLICY.md (2026-12-23)](#measured-gc-policymd-2026-12-23)
 - [Principles](#principles)
 - [Values](#values)
 - [Conses](#conses)
