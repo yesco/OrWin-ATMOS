@@ -81,12 +81,78 @@ GC                         ivm-gc.c mark-sweep cons pages
 Tests (the same .out as their .c / .l, or their own):
 
 ```
-test-fun-recurse.hs   fac fib (R), as the .c .l
-test-hs-ops.hs        precedence, quot rem, compares, && ||
-test-hs-list.hs       [], :, case, R and T over lists, guards
+test-fun-recurse.hs          fac fib (R), as the .c .l
+test-hs-ops.hs               precedence, quot rem, compares, && ||
+test-hs-list.hs              [], :, case, R / T over lists, guards
+test-hs-sieve-strict.hs      the list sieve, strict, to 255 (53)
+test-big-hs-sieve-strict.hs  the same, 3..16383 x 10 (arm, GHC)
+test-hs-sieve.hs             the lazy one-liner, to 255: fails
+test-big-hs-sieve.hs         the same, 2..16383 x 10: fails
 ```
 
+### The sieves
+
+Haskell's classical sieve is not the byte-sieve's algorithm:
+
+```
+sieve (p:xs) = p : sieve [x | x <- xs, x `mod` p /= 0]
+```
+
+Each prime filters the rest: trial division, where the byte-sieve
+crosses out (O'Neill, "The Genuine Sieve of Eratosthenes"). The
+same count (1899 odd primes to 16383), another amount of work, so
+its own names (test-hs-sieve*, not test-byte-sieve-array.hs):
+
+```
+odd 3..N    primes  mod tests  conses     peak live (strict)
+N = 16383     1899  1,826,526  1,820,234  54,600 B
+N =  2047      308     49,151     48,436   6,816 B
+N =   255       53      1,511      1,437     840 B
+```
+
+- strict (what compiles today): the whole list is live while a
+  prime filters it. 54.6 KB at 16383: no room in the 16 bit IVM
+  (64 KB in all, the host VM's heap 32 KB). So two sizes: 255
+  everywhere, 16383 x 10 as a test-big (arm, GHC)
+- 255, not 2047: to 2047 it is right on zsim but 325 M cycles
+  (5 minutes on a 1 MHz Oric), the host JITs time out (30 s), and
+  the asm VMs (ivm-asm ivm-fix) run out of conses: they still have
+  ivm.c's block cons, no GC (TODO.md NEXTGC; the JIT's images have
+  the 6502 GC, ivm-lib.asm: zsim was right).
+  The GC dominates there: each collection marks the whole live
+  list (6.8 KB), about 6,600 cycles a test. To 255: 1.69 M zsim
+  cycles, every backend
+- lazy (the one-liner): a chain of filters, a closure each (p and
+  the stream it reads), one a prime: 1899 at the end. A number
+  flows through the chain: the live memory is the chain, not the
+  list. On the IVM: l.bnf's closures copy a frame region each,
+  1899 of them too big; a thunk with only its free names would fit
+  (Thunks, below)
+- the round loop's `n < 0` guard: GHC is lazy, a count passed on
+  and never read is never computed (only the last round ran). The
+  guard reads it each round; for us (strict) it costs a compare
+- the byte-sieve's own algorithm in Haskell: an array (STUArray in
+  the ST monad, or accumArray). Updating in place needs the array
+  to have one reference (uniqueness, or the ST monad's discipline):
+  an analysis we don't have. TODO, with mutable arrays
+
+
 Measured: "Costs" below.
+
+
+Measured (2026-12-24, ./ptest 'hs-sieve*' 'big-hs-sieve*'):
+
+```
+test                     zsim cyc   arm-Or us     ghc us
+hs-sieve-strict.hs      1,688,042         758     11,476
+big-hs-sieve-strict.hs          -     526,806     71,822
+big-hs-sieve.hs (lazy)          -           -     95,662
+```
+
+GHC's startup is about 12 ms (an empty main). On the big one,
+10 rounds, GHC is 7.3 x arm-Or: 3.6 M conses a round (ours: the
+cons op and the GC, 16 byte cells on arm), and `rem` (a tagged
+\m). GHC's lazy one-liner costs only 1.3 x its strict one.
 
 
 ## Implementation in detail

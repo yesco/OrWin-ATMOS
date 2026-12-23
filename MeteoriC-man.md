@@ -3010,6 +3010,13 @@ Tests:
 - `test-fun-recurse.hs`: the same output as its `.c` and `.l`
 - `test-hs-ops.hs`
 - `test-hs-list.hs`
+- `test-hs-sieve-strict.hs` (to 255), `test-big-hs-sieve-strict.hs`:
+  the classical list sieve (each prime filters the rest), strict;
+  the big one at the byte-sieve's size, 10 rounds, arm only (the
+  list is 54.6 KB live: too big for the 16 bit IVM)
+- `test-hs-sieve.hs`, `test-big-hs-sieve.hs`: the same as the lazy
+  one-liner (``[x | x <- xs, x `mod` p /= 0]``): they fail until
+  list comprehensions and lazy tails are in (GHC runs them)
 
 ### Haskell: what is done, what is not
 
