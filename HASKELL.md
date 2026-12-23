@@ -612,8 +612,202 @@ Limits of the machine:
 - No type classes, no `data` yet
 
 
+## NEXT-STUArray: the byte-sieve in Haskell (2026-12-24)
+
+A handoff: what to build, in what order, how to know it's done.
+
+### Why
+
+The list sieves (test-hs-sieve*) are Haskell's classic but another
+algorithm: 1.83 M `rem` tests and 3.6 M conses a round where the
+byte-sieve crosses out about 17 K times. 10 rounds to 16383:
+
+```
+test                         arm-Or us    reference us
+byte-sieve-array.c               1,180    clang  8,217
+byte-sieve-array.l               1,522    sbcl  18,626
+big-hs-sieve-strict.hs         526,806    ghc   71,822
+```
+
+GHC too is 50 x our C there: the algorithm, not the language. The
+byte-sieve's own algorithm in Haskell is a mutable unboxed array in
+the ST monad. Done right it compiles to the same ops as the .c /
+the .l: test-byte-sieve-array.hs, the same name, the same output.
+
+### The goal: this program, GHC checked
+
+GHC 9.12.2 prints `10 iterations` / `primes: 1899` (12.2 ms a run,
+its ~12.4 ms startup nearly all of it):
+
+```haskell
+-- test-byte-sieve-array.hs - test-byte-sieve-array.c in Haskell:
+-- the same algorithm (a byte array, crossing out), the same
+-- output. The array is an STUArray in the ST monad: updated in
+-- place, its one reference guaranteed by ST's type (GHC checks
+-- it).
+import Control.Monad (forM_, when)
+import Control.Monad.ST (ST, runST)
+import Data.Array.ST (STUArray, newArray, readArray, writeArray)
+import Data.STRef (newSTRef, readSTRef, modifySTRef')
+
+size :: Int
+size = 8190
+
+-- the flags, all True (its type: the array's kind, a signature)
+newFlags :: Int -> ST s (STUArray s Int Bool)
+newFlags n = newArray (0, n) True
+
+-- one round: the odd primes 3 .. 2 size + 3
+sieve :: Int -> Int
+sieve n = runST $ do
+  flags <- newFlags n
+  count <- newSTRef 0
+  forM_ [0 .. n] $ \i -> do
+    f <- readArray flags i
+    when f $ do
+      let prime = i + i + 3
+      forM_ [i + prime, i + prime + prime .. n] $ \k ->
+        writeArray flags k False
+      modifySTRef' count (+ 1)
+  readSTRef count
+
+-- k rounds, the last one's count. The c < 0 guard reads each
+-- round's count: GHC is lazy, without it only the last round runs
+rounds :: Int -> Int -> Int
+rounds k c
+  | c < 0     = 0
+  | k == 0    = c
+  | otherwise = rounds (k - 1) (sieve size)
+
+main :: IO ()
+main = do
+  putStrLn "10 iterations"
+  putStr "primes: "
+  print (rounds 10 0)
+```
+
+Written for the grammar: the array's type in a signature
+(newFlags), not inline (`:: ST s (..)` in an expression would need
+skipping); the count an STRef (a slot), not a local loop function
+(no local functions with guards yet).
+
+### Why no aliasing analysis
+
+Updating an array in place is only right when nothing else holds
+it. In general that needs a uniqueness analysis. Here the ST monad
+gives it: runST's type (rank 2, the `s`) keeps the array from
+escaping, and GHC checks the same file. So hs.bnf trusts it, as it
+trusts GHC for all types. Not supported (an error): runSTUArray /
+freeze (the array returned), IOArray, an array passed to another
+function (newFlags returns one: allowed only as the pattern
+`flags <- newFlags n` with newFlags a plain newArray, step 3).
+
+### The target: the .c's and the .l's code
+
+```
+test-byte-sieve-array.c (-O): the round's core
+0021  t040c21 >0046            for i (t: <= loop)
+0025  [0a04                    flags[i]
+0028  zj1b >0044 <04> +04 +10 S05 <04> +05 S06
+0035  t060c09 >0042            while k <= SIZE
+0039  <0b> ]0a06 U0605         flags[k] = 0; k += prime
+0040  B0d >0035
+0042  I07                      count++
+0044  n25 >0021
+```
+
+The .l (SAFE: tagged, as hs.bnf) does the same with `:21` (untag)
+before each index and `:31` (tag) after a read: 14.5 M zsim cycles
+against the .c's 11.6 M. hs.bnf values are tagged too, so the .l's
+code is the realistic target.
+
+### The mapping: each form, its ops
+
+```
+Haskell                          IVM (l.bnf SAFE's ops)
+-------------------------------  ---------------------------------
+x <- e  (in a do)                e  S x   (a new name, the do's
+                                 scope: as let)
+runST $ do {..}                  the block, its last value
+newArray (0, n) v                a byte array of n + 1, all v
+readArray a i                    i :21  [ a t  :31   (index, tag)
+writeArray a i v                 v  S t  i :21 ... ] a  (as Q's
+                                 aref setf in l.bnf)
+newSTRef e                       e  S r   (r: a slot)
+readSTRef r                      L r
+writeSTRef r e                   e  S r
+modifySTRef' r (+ 1)             L r :12 S r   (I r: untagged)
+modifySTRef' r (+ e) / (- e)     L r + e S r
+when c $ e                       c ?G[x] e  x:   (if, no else: 0)
+unless c $ e                     c ??G[x] e  x:
+forM_ [a .. b] $ \i -> e         as now (l.bnf SAFE's dotimes)
+forM_ [a, b .. c] $ \k -> e      step = b - a in a temp; k <= c:
+                                 body, k += step (U k step)
+True / False in an array         1 / 0 bytes (the array is :char)
+```
+
+The array: `newArray (0, n) v` with n a constant (size, a
+top-level `x = 8190`, already a 0-ary function: fold it, or a
+const) is a static :char array in the bss (as l.bnf's defarray,
+`\'c\+ .. \:`), set to v each time newArray runs (the memset: op m,
+as the .c's `m0a0e`). n not a constant: op M (calloc) at run time,
+freed at runST's end (op F). Which one: a design question (below).
+
+### Steps, easiest first
+
+Each step: its own small test (test-hs-st-NAME.hs, the test
+format, the .out GHC's), ./ptest it, then the next.
+
+1. `x <- e` in a do (rule d), the name in the block's scope (as
+   let: a scope of its own for the rest, `$d`, not `\<`)
+2. STRef: newSTRef readSTRef writeSTRef modifySTRef' (`(+ 1)`
+   `(- 1)` `(+ e)`), inside `runST $ do` (the block inline, its
+   last statement's value is runST's). test-hs-st-ref.hs: a sum
+   with an STRef, GHC's output
+3. arrays: newArray (constant bounds: the bss) readArray
+   writeArray, Bool and Int elements (Int: a word array, tagged
+   words as they are: no :21 :31 for the value, only the index).
+   The signature form `newFlags n = newArray (0, n) True` (a
+   function whose body is newArray: inline it at `<-`).
+   test-hs-st-array.hs
+4. when / unless
+5. `forM_ [a, b .. c]` (enumFromThenTo: the stride loop). The .c's
+   while k <= SIZE loop is the shape (t's <= test, U for k +=
+   prime)
+6. test-byte-sieve-array.hs (above): ./ptest byte-sieve-array: the
+   .c .l .hs side by side
+7. test-big-byte-sieve.hs: 10000 rounds, primes: 1899, as
+   test-big-byte-sieve.c .l (arm, GHC): the timing comparison
+
+### Done when
+
+- test-byte-sieve-array.hs prints `10 iterations` / `primes: 1899`
+  on every backend (ivm asm fix zsim jit zit arm), and on GHC
+- zsim within about 10% of the .l's 14.5 M cycles; arm-Or near the
+  .l's 1,522 us. Its bytecode next to the .l's (parse.x -O -v), the
+  difference explained
+- test-big-byte-sieve.hs: arm-Or against test-big-byte-sieve.l
+  (523,825 us) and GHC
+- ptest-host: no regressions; the new tests in HASKELL.md's list
+  and the manual's Haskell chapter
+
+### Open (Jonas to decide)
+
+- the array's memory: the bss (static, constant bounds only; one
+  array per newArray site: a recursive function would share it) or
+  calloc / free (op M / F: any bounds, a malloc a round)
+- the index's tag: `:21` before every access, as the .l. A loop
+  variable used only as an index and in + - < could stay untagged
+  (no :21 :31): a small type inference for loop counters. Later, if
+  the .l's 25% over the .c matters
+- GHC's Bool STUArray is bits (packed); ours bytes: the same
+  results, 8 x the memory (8 KB here, as the .c)
+
+
 ## Next, easiest first
 
+0. NEXT-STUArray (above): the byte-sieve in Haskell, STRef and
+   STUArray in the ST monad as grammar patterns
 1. More equations a function, the pre-pass merges them into a case:
 
        f [] = a                f a1 = case a1 of { [] -> a
