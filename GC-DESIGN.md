@@ -535,10 +535,12 @@ policy (a major when free < 1/4) was the weak part. Its numbers:
   - [Tags](#tags)
   - [Images](#images)
 - [Objects: a 16 byte header block (DESIGN, Jonas, 2026-12-24)](#objects-a-16-byte-header-block-design-jonas-2026-12-24)
+  - [arm: the same tags, a 32 byte block (2026-12-24)](#arm-the-same-tags-a-32-byte-block-2026-12-24)
 - [Heap objects](#heap-objects)
   - [Layout](#layout)
   - [Does it work out: the arithmetic](#does-it-work-out-the-arithmetic)
   - [One meta byte for everything xx01](#one-meta-byte-for-everything-xx01)
+  - [OPEN: a cell shaped header, 8 aligned (Jonas, 2026-12-21)](#open-a-cell-shaped-header-8-aligned-jonas-2026-12-21)
 - [The access costs](#the-access-costs)
   - [6502](#6502)
   - [arm64, measured](#arm64-measured)
@@ -815,8 +817,7 @@ one unwritten since has only marked children. A wrap makes one written
   else the object is taken as written (always scanned)
 - the GC's object test: (w & 15) == 9, then its start bit: a bit per
   16 bytes (today a bit per 4: 4x the bitmap)
-- arm: p = 16k + 25, also 9 mod 16; its header wider (8 byte words),
-  read by p - offsets there. The design is the 6502's: p & ~15
+- arm: below ("arm: the same tags, a 32 byte block")
 - sizes: an object 16 + 16n bytes. A one word closure block 16 (today
   12), a 4 word one 32 (16): small ones cost, big ones ~9 bytes more
 - changes: gc_obj, gc_sweep, mark_word's object part (ivm-gc.c);
@@ -825,6 +826,43 @@ one unwritten since has only marked children. A wrap makes one written
 - OPEN (Jonas): the header's order; len 16 bit or 8; the spare flag
   bits (a dirty bit instead of the version: no count, the sweep
   clears it)
+- it follows "OPEN: a cell shaped header, 8 aligned (2026-12-21)"
+  (above): that one's object ...101, symbol ...001, header at p & ~7;
+  here the patterns swapped, the object a bit longer, p & ~15
+
+### arm: the same tags, a 32 byte block (2026-12-24)
+
+The tags are low bits only: they carry over to 64 bit words as they
+are. A number ...0; a cons ...11 (arm's cells at 16k + 3 already); a
+symbol ...101 (24 byte atom cells: 24 a multiple of 8, so 8k + 5
+stays 5 mod 8); an object ...1001.
+
+What doesn't carry over: 9 bytes of header before p, the block at
+p & ~15. With 8 byte words a link and a car are 16 bytes alone.
+
+So arm's block is 32 aligned, p = 32k + 25. 25 is 11001: its low 4
+bits are 1001, the same tag, and the header is at p & ~31 (the same
+one AND, a bigger mask). Its 25 bytes, by the address's low 5 bits:
+
+```
+bits         what
+00000-00111  link     the next older object (8)
+01000-01111  car      a class / descriptor (8)
+10000-10011  len      the words (4)
+10100-10101  spare
+10110        version  the collection count at its last write
+10111        flags    the mark, the kind
+11000        type     8 bits: the byte before p
+11001        elem 0   p (32k + 25), the elements 8 apart
+```
+
+- the elements at 32k + 25 + 8i: unaligned by 1, as today's arm
+  objects already (accepted: free on the A75, ~33% slower streaming
+  on the A55, "arm64, measured")
+- an object 32 + 32n bytes rounded: 25 + 8n up to 32
+- the 6502's and arm's: the same tags, the same p & ~mask, the
+  same field order (link, car, len, version, flags, type, elem 0);
+  only the widths and the mask differ (15 / 31)
 
 ## Heap objects
 
