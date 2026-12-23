@@ -2,9 +2,9 @@
 # ptest - compile a test-NAME.c with parse.x (as ./pc), run it on every backend,
 # compare the output to test-NAME.out (if any), report cycles and sizes.
 #
-#   ./ptest              all test-*.c, .l, .p, .b, .panda, .sql (each its own
+#   ./ptest              all test-*.c, .l, .p, .b, .panda, .sql, .hs (each its own
 #                        section: a test-NAME.l (Lisp: ./lc), test-NAME.p
-#                        (Pascal: ./tc), .b .panda (./mc), .sql (./sql,
+#                        (Pascal: ./tc), .b .panda .hs (./mc), .sql (./sql,
 #                        test-NAME.csv its input) get their own
 #                        .ivm, all compared with the one test-NAME.out, or
 #                        its own test-NAME.EXT.out (test-sieve.l.out) when
@@ -90,6 +90,12 @@
 #          executable is all of SBCL: 37 MB)
 #   ecl    the same NAME.cl.lisp on ECL (via C): c:build-program.
 #          size: the executable (libecl.so not counted)
+#   ghc    a .hs (hs.bnf) on GHC, when installed: ghc -O2 -optl-s,
+#          native, on an aarch64 host only (as arm), us. GHC links the
+#          Haskell libraries (base, the RTS) in statically, its default;
+#          libc stays dynamic (Termux has no static libc: -optl-static
+#          fails, as clang.s's).  size: the stripped executable (~1 MB:
+#          the RTS)
 #   node   a test-NAME.js next to the test (any language: the same
 #          program in JavaScript), node's start (~0.4 s) counted, us.
 #          size: the .js
@@ -122,7 +128,7 @@
 #          (main), timed in it (not the start, not the load)
 #
 # Native times (arm clang sbcl ...): runs back to back for 0.1 s
-# (BENCH_S). clang clang.s sbcl ecl: cached while their inputs are the
+# (BENCH_S). clang clang.s sbcl ecl ghc: cached while their inputs are the
 # same (TMP/*.ref, ref_key): not built, run or timed again.
 #
 # A test-NAME-asm.asm (6502 asm, ivm-lib's routines on their own, no
@@ -177,7 +183,7 @@ exact_s = 0      # -T[=S]: native times to 3 digits, at most S s a binary
 EXACT_S = 120    # -T's default S
 EXACT_MIN = 5    # -T: at least that many runs (a std dev of 2 means little)
 NATIVE = ("arm", "arm-Or", "clang", "clang.s", "sbcl", "ecl", "sbcl-i",
-          "ecl-i", "node", "guile", "duckdb", "mclisp")   # run here (aarch64): us, not cycles
+          "ecl-i", "node", "guile", "duckdb", "mclisp", "ghc")   # run here (aarch64): us, not cycles
 
 # C-only backends: omit from summary tables when every test is .l
 C_ONLY = ("cc65", "oscar", "clang", "clang.s", "Csyntax")
@@ -186,7 +192,7 @@ C_ONLY = ("cc65", "oscar", "clang", "clang.s", "Csyntax")
 # -host shows the ones it runs (HOSTRUN), NATIVE only on aarch64
 # safe next to ivm; node last (often empty on .l runs)
 ORDER = ["pc-O0", "asm", "jit", "zit", "zsim", "ztap", "cc65", "oscar",
-         "arm-Or", "clang.s", "clang", "sbcl", "ecl", "guile", "duckdb",
+         "arm-Or", "clang.s", "clang", "sbcl", "ecl", "ghc", "guile", "duckdb",
          "arm", "ivm", "safe", "fix", "lib", "Csyntax",
          "mclisp", "sbcl-i", "ecl-i", "node"]
 HOSTRUN = ("pc-O0", "ivm", "safe", "zsim", "arm-Or", "Csyntax")
@@ -254,7 +260,7 @@ def base(t):
 # A new language: its line here (the globs and names follow).
 LANGS = {"c": ("pc", ""), "l": ("lc", "-l"), "p": ("tc", "-p"),
          "b": ("mc", "-b"), "panda": ("mc", "-panda"),
-         "sql": ("sql", "-sql")}
+         "sql": ("sql", "-sql"), "hs": ("mc", "-hs")}
 LANG = {}                      # TMP stem -> its language ext (default c)
 MAXTIME = {}                   # TMP stem -> its test-NAME.maxtime (s)
 OUTSRC = {}                    # TMP stem -> the .out it has (test-NAME.EXT.out, .out)
@@ -535,6 +541,7 @@ def repro(name, t):
         "lib":   "cl65 -t sim6502 -o {t}.sim {t}.asm ivm-lib.asm && " + SIM65 + " -c {t}.sim",
         "Csyntax": shlex.join(CSYNTAX) + " {t}.c",
         "sbcl":  shlex.join(cl_build("sbcl", t)) + " && {t}.sbcl.x",
+        "ghc":   shlex.join(GHC) + " -outputdir {t}.ghc.o -o {t}.ghc.x {t}.hs && {t}.ghc.x",
         "ecl":   shlex.join(cl_build("ecl", t)) + " && {t}.ecl",
         "mclisp": "./mclisp -v {t}.mclisp.in",
         "safe":  "./parse.x -DSAFE l.bnf {t}-safe.l",
@@ -1079,6 +1086,10 @@ def ref_cached(t, name, x, key, res, log):
     return True
 
 
+# ghc: a .hs's reference (native, as clang for a .c): -O2, stripped
+GHC = ["ghc", "-O2", "-optl-s", "-v0"]
+
+
 # the same program in another language: its runner, its file's ext
 SIBLINGS = (("node", ".js"), ("guile", ".scm"))
 
@@ -1188,6 +1199,29 @@ def native(t, res, io, have_ivm):
             o = between("--- RUN\n" + s, r"--- RUN", r"--- %s: exit" % name)
             us = timed(x)
         res.append((name, us, fsize(src), x, o, "%s.%s.log" % (t, name)))
+
+    # ghc: a .hs on GHC, when installed (the same file: valid Haskell)
+    if lang(t) == "hs" and not host and shutil.which("ghc"):
+        name, x = "ghc", t + ".ghc.x"
+        step(t, name)
+        cc = GHC + ["-outputdir", t + ".ghc.o", "-o", x, csrc(t)]
+        key = ref_key(cc, [csrc(t)])
+        if not ref_cached(t, name, x, key, res, "%s.%s.log" % (t, name)):
+            rm(x)
+            run(cc, "%s.%s-build.log" % (t, name))
+            took[name] = ran_us
+            s, o, us = "", None, None
+            if os.path.exists(x):
+                s = run(["bash", "-c", '"$0"; c=$?; echo; echo "--- GHC: exit $c"',
+                         x], "%s.%s.log" % (t, name), limit=running())
+                code = last_int(r"^--- GHC: exit (\d+)", s)
+                if code is not None and code < 128:
+                    o = between("--- RUN\n" + s, r"--- RUN", r"--- GHC: exit")
+                    us = timed(x)
+                ref_put(x, key, us, took[name], o)
+            res.append((name, us, fsize(x), x, o,
+                        built(x, "%s.%s.log" % (t, name),
+                              "%s.%s-build.log" % (t, name))))
 
     # sbcl ecl: a .l as Common Lisp (cl-prelude.lisp), when installed
     if lang(t) != "l" or host:
@@ -1736,13 +1770,13 @@ def results(t, res, have_ivm):
         # - jit zit: B/BC, its code (only what the JIT made) / the bytecode
         # - the others: B/ivm, all of the image (the lib, the loader ...)
         #   / the .ivm file (the VM it needs is not counted either)
-        # - sbcl ecl: none (not from the .ivm)
+        # - sbcl ecl ghc: none (not from the .ivm)
         bbc = ""
         ref = "arm-Or" if ARM else "pc-O0"
         ref_n = next((c for n_, c, *_ in res if n_ == ref), None)
         if name == "mclisp" and cyc and ref_n:
             bbc = "%7.1f x %s" % (cyc / ref_n, ref)
-        elif name not in ("ivm", "asm", "fix", "pc-O0", "sbcl", "ecl",
+        elif name not in ("ivm", "asm", "fix", "pc-O0", "sbcl", "ecl", "ghc",
                           "safe", "mclisp", "sbcl-i", "ecl-i") and size:
             hj = name in ("jit", "zit")
             k = bc_of(t + ".ivm") if hj else ivm_size
@@ -1982,7 +2016,7 @@ def main():
         if ARM and host:
             say("= (arm-Or: us of one run, user + sys: noisy, ~2x; Csyntax: clang -fsyntax-only)")
         elif ARM:
-            say("= (arm arm-Or clang clang.s sbcl ecl: us per run, user + sys, of runs back to back for " + str(BENCH_S) + " s (clang clang.s sbcl ecl: cached, TMP/*.ref); arm-Or: arm -Or, slots in registers; clang.s: static, clang-mini.c; sbcl ecl: a .l as Common Lisp, cl-prelude.lisp)")
+            say("= (arm arm-Or clang clang.s sbcl ecl: us per run, user + sys, of runs back to back for " + str(BENCH_S) + " s (clang clang.s sbcl ecl ghc: cached, TMP/*.ref); arm-Or: arm -Or, slots in registers; clang.s: static, clang-mini.c; sbcl ecl: a .l as Common Lisp, cl-prelude.lisp; ghc: a .hs, -O2)")
         say()
 
         if host:                               # ops and cycles: no ratios

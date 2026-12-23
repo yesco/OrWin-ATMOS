@@ -2512,6 +2512,16 @@ static uchar match_ident(void) {
 
   s = &syms[i];
   last_sym = i;
+
+  // #arity (hs.bnf): \a takes a variable only, not a function's value
+  // cell (\f declares one, Pascal's f := x): f n is f's call
+#ifdef BNF_TEXT
+  if (bnf_arity && as == ' ') {
+    word j = sym_find(id_buf, SYM_FUNC, 0);
+
+    if (j != SYM_NONE && syms[j].ret_slot == s->address) return 0;
+  }
+#endif
   if (s->type == SYM_FUNC) {
 
     // It's a function name? (in the frame: later \i matches, the call
@@ -4239,9 +4249,23 @@ int run() {
 
   // \l (l.bnf): after a call argument: not the last one (no ) next): store
   //   it in its param slot (C does this with [S\k], it has the , to see)
+  //   #arity (hs.bnf): the last one is the callee's last parameter; one
+  //   past it fails (f x y with f of one: no match). A variable callee
+  //   (apply): as l.bnf, a ) next
   else if (c == HIDIR('l')) {
+    uchar last;
+
     skip_ws();
-    if (nextc != ')') {
+    last = nextc == ')';
+#ifdef BNF_TEXT
+    if (bnf_arity && sp >= 1 && stack[sp - 1].func_vec != 0xff) {
+      uchar np = frame_nparams[stack[sp - 1].func_vec];
+
+      if (cur.arg_i >= np) ok = 0;
+      last = cur.arg_i + 1 >= np;
+    }
+#endif
+    if (ok && !last) {
       uchar cv = (sp >= 1) ? stack[sp - 1].func_vec : 0xff;
       extern void recurse_ensure(void);
       extern uchar recurse_vec;
@@ -4285,7 +4309,14 @@ int run() {
   }
 
   // \e: the count of the arguments just parsed (Z's end)
+  //   #arity (hs.bnf): fewer than the callee's parameters fails (a
+  //   partial application: not yet, HASKELL.md)
   else if (c == HIDIR('e')) {
+#ifdef BNF_TEXT
+    if (bnf_arity && sp >= 1 && stack[sp - 1].func_vec != 0xff &&
+        cur.arg_i != frame_nparams[stack[sp - 1].func_vec])
+      ok = 0;
+#endif
     apply_n = cur.arg_i;
     apply_pfp = apply_vec != 0xff ? apply_vec : 0;   // the proxy's vector (fptab)
     if (sp >= 1 && stack[sp - 1].func_vec == 0xff) {

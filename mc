@@ -5,6 +5,7 @@
 # - .l  l.bnf (Lisp, as ./lc)
 # - .p  p.bnf (Pascal; tpi.bnf, the old one, until p.bnf is there)
 # - .b  b.bnf (BCPL, as ./bcpl)
+# - .hs hs.bnf (Haskell: HASKELL.md)
 # - any .x with an x.bnf
 #
 # EXT-pre.awk, if there is one, rewrites the source first: into PROG.pp,

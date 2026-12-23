@@ -359,6 +359,10 @@ static uchar nbnf_defs;
 static uchar bnf_tagged;
 static uchar bnf_signed;     // #signed: math is signed (BLOB_SIGNED)
 
+// #arity (hs.bnf): a call's last argument is found by the callee's
+// parameter count, not by a ) after it (Haskell's f x y)
+static uchar bnf_arity;
+
 // is NAME (up to a space or the end) defined?
 static uchar bnf_defined(const char *name) {
   uchar i, n = 0;
@@ -423,6 +427,7 @@ static void load_bnf_text(const char *path) {
     if (skip) continue;
     if (!strncmp(line, "#tagged", 7)) { bnf_tagged = 1; continue; }
     if (!strncmp(line, "#signed", 7)) { bnf_signed = 1; continue; }
+    if (!strncmp(line, "#arity", 6)) { bnf_arity = 1; continue; }
     if (!strncmp(line, "#i=", 3)) {
       copy_tok(id_chars, skipsp(line + 3));
       continue;

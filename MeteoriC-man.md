@@ -1,4 +1,4 @@
-# MeteoriC-65 C / Lisp / SQL Manual
+# MeteoriC-65 C / Lisp / SQL / Haskell Manual
 
 <!-- toc -->
 
@@ -52,6 +52,7 @@
   - [Pascal forms, A to Z](#pascal-forms-a-to-z)
   - [Pascal: what is done, what is not](#pascal-what-is-done-what-is-not)
 - [Lisp (`l.bnf`)](#lisp-lbnf)
+  - ["The Lisp Dialect" by Gemini](#the-lisp-dialect-by-gemini)
   - [A program](#a-program-1)
   - [Values and types](#values-and-types)
   - [Control](#control)
@@ -61,6 +62,7 @@
   - [Lists](#lists)
   - [Memory, input, output](#memory-input-output)
   - [Silent differences to Common Lisp](#silent-differences-to-common-lisp)
+  - [SAFE: tagged values (`-DSAFE`)](#safe-tagged-values--dsafe)
   - [Errors](#errors-2)
   - [GC: garbage collection](#gc-garbage-collection)
   - [Performance: MeteoriC vs SBCL and ECL](#performance-meteoric-vs-sbcl-and-ecl)
@@ -80,6 +82,18 @@
   - [Limits and silent differences](#limits-and-silent-differences)
   - [Running](#running)
   - [SQL: what is done, what is not](#sql-what-is-done-what-is-not)
+- [Haskell (`hs.bnf`)](#haskell-hsbnf)
+  - [Overview](#overview-1)
+  - [A program](#a-program-3)
+  - [Layout](#layout)
+  - [Functions and calls](#functions-and-calls)
+  - [Expressions](#expressions-2)
+  - [Lists and case](#lists-and-case)
+  - [Input and output](#input-and-output-1)
+  - [How it is compiled](#how-it-is-compiled)
+  - [Limits and silent differences](#limits-and-silent-differences-1)
+  - [Running](#running-1)
+  - [Haskell: what is done, what is not](#haskell-what-is-done-what-is-not)
 - [Optimizations](#optimizations)
   - [ARM register allocation (`-Or`, ptest's `arm-Or`)](#arm-register-allocation--or-ptests-arm-or)
   - [Unused functions optimizations (`gen_drop_unused`, under `-O`)](#unused-functions-optimizations-gen_drop_unused-under--o)
@@ -268,12 +282,12 @@ On simulated 6502:
 Both write `prog.ivm`; a `-DRUN` build also runs it (on the VM in C).
 
 
-| flag | effect                                                                                                             |
-| ---- | ------------------------------------------------------------------------------------------------------------------ |
-| `-O` | optimize: packs variables (registers 0..31, globals, frames by call graph), peephole                               |
-| `-Ow`| page align the arrays of 256 bytes or more (oscar64's `-Ox`): no page crossing indexing them, the `.ivm` bigger     |
-| `-S` | stripe all arrays of structs (faster on the JIT, slower on the VMs: see [`__striped` and `-S`](#__striped-and--s)) |
-| `-v` | `-v -v` shows each statement's source and bytecode (`GEN:`), `-v -v -v` traces the rules                           |
+| flag  | effect                                                                                                             |
+| ----- | ------------------------------------------------------------------------------------------------------------------ |
+| `-O`  | optimize: packs variables (registers 0..31, globals, frames by call graph), peephole                               |
+| `-Ow` | page align the arrays of 256 bytes or more (oscar64's `-Ox`): no page crossing indexing them, the `.ivm` bigger    |
+| `-S`  | stripe all arrays of structs (faster on the JIT, slower on the VMs: see [`__striped` and `-S`](#__striped-and--s)) |
+| `-v`  | `-v -v` shows each statement's source and bytecode (`GEN:`), `-v -v -v` traces the rules                           |
 
 The compiler predefines `__MC65__` (the `.ivm` version) and
 `__TARGET_6502__` (1), so a file can be compiled with gcc too:
@@ -1678,14 +1692,14 @@ niche alongside historical systems Lisps such as **Lisp 1.5**, **ZIL
 
 #### 2. Comparison with Other Lisp Dialects
 
-| **Feature** | **OrWin-ATMOS Lisp (`l.bnf`)** | **Common Lisp** | **Scheme** | **Embedded Lisps (uLisp, PicoLisp)** | **Systems Lisps (Pre-Scheme, ThinLisp)** |
-|---|---|---|---|---|---|
-| **Syntax & Forms** | CL-flavored (`defun`, `dotimes`, `setf`, `c..r`) with Scheme nested `defun` | Full ANSI standard | Minimalist core | CL/Scheme subsets | Restricted CL/Scheme subsets |
-| **Type System** | Optional C-like hints (`:char`, `:char*`, `:word*`) + optional `SAFE` tags | Dynamic with optional type declarations | Strictly dynamic | Strictly dynamic | Statically typed (inferred or declared) |
-| **Low-Level Access** | First-class (`peek`, `poke`, `deek`, `doke`, `aref`, C-strings) | FFI / implementation-specific | FFI / implementation-specific | Basic `peek`/`poke` primitives | Direct C/memory mapping |
-| **Execution Model** | Ahead-of-time native compiler (`l.bnf` -> IVM -> 6502/ARM) | Native compiler / bytecode | Native compiler / bytecode | Tree-walking interpreter | Compiles directly to C or native |
-| **Tail Call Optimization** | Guaranteed in tail positions (self-calls compile to loops) | Implementation-dependent | Mandatory | Supported | Mandatory |
-| **Memory Management** | Manual / static allocation / region copy; mark-sweep GC (host VM) | Generational / tracing GC | Tracing GC | Mark-and-sweep GC | Manual / region-based (no GC) |
+| **Feature**                | **OrWin-ATMOS Lisp (`l.bnf`)**                                              | **Common Lisp**                         | **Scheme**                    | **Embedded Lisps (uLisp, PicoLisp)** | **Systems Lisps (Pre-Scheme, ThinLisp)** |
+| -------------------------- | --------------------------------------------------------------------------- | --------------------------------------- | ----------------------------- | ------------------------------------ | ---------------------------------------- |
+| **Syntax & Forms**         | CL-flavored (`defun`, `dotimes`, `setf`, `c..r`) with Scheme nested `defun` | Full ANSI standard                      | Minimalist core               | CL/Scheme subsets                    | Restricted CL/Scheme subsets             |
+| **Type System**            | Optional C-like hints (`:char`, `:char*`, `:word*`) + optional `SAFE` tags  | Dynamic with optional type declarations | Strictly dynamic              | Strictly dynamic                     | Statically typed (inferred or declared)  |
+| **Low-Level Access**       | First-class (`peek`, `poke`, `deek`, `doke`, `aref`, C-strings)             | FFI / implementation-specific           | FFI / implementation-specific | Basic `peek`/`poke` primitives       | Direct C/memory mapping                  |
+| **Execution Model**        | Ahead-of-time native compiler (`l.bnf` -> IVM -> 6502/ARM)                  | Native compiler / bytecode              | Native compiler / bytecode    | Tree-walking interpreter             | Compiles directly to C or native         |
+| **Tail Call Optimization** | Guaranteed in tail positions (self-calls compile to loops)                  | Implementation-dependent                | Mandatory                     | Supported                            | Mandatory                                |
+| **Memory Management**      | Manual / static allocation / region copy; mark-sweep GC (host VM)           | Generational / tracing GC               | Tracing GC                    | Mark-and-sweep GC                    | Manual / region-based (no GC)            |
 
 ---
 
@@ -1974,20 +1988,20 @@ Limits:
 
 ### Memory, input, output
 
-| form                      |                                                              |
-| ------------------------- | ------------------------------------------------------------ |
-| `(print x)`               | the number, a newline                                        |
-| `(print "text")`          | the text, a newline                                          |
-| `(prin1 x)`               | the number                                                   |
-| `(princ x)`               | the number; text for a `:char*` / `:char` array, or `"text"` |
-| `(terpri)`                | a newline                                                    |
-| `(putchar c)` `(getchar)` | as C                                                         |
-| `(aref a i)`              | an element (`:char` arrays: a byte)                          |
-| `(strlen s)`              | as C                                                         |
-| `(peek a)` `(poke a v)`   | a byte at address `a`                                        |
-| `(deek a)` `(doke a v)`   | a word at address `a`                                        |
-| `(exit n)` `(exit)`       | the program ends, `n` (0) its code                           |
-| `(clock)`                 | ms, 16 bits (SAFE 15): only a difference means anything      |
+| form                      |                                                                                                            |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `(print x)`               | the number, a newline                                                                                      |
+| `(print "text")`          | the text, a newline                                                                                        |
+| `(prin1 x)`               | the number                                                                                                 |
+| `(princ x)`               | the number; text for a `:char*` / `:char` array, or `"text"`                                               |
+| `(terpri)`                | a newline                                                                                                  |
+| `(putchar c)` `(getchar)` | as C                                                                                                       |
+| `(aref a i)`              | an element (`:char` arrays: a byte)                                                                        |
+| `(strlen s)`              | as C                                                                                                       |
+| `(peek a)` `(poke a v)`   | a byte at address `a`                                                                                      |
+| `(deek a)` `(doke a v)`   | a word at address `a`                                                                                      |
+| `(exit n)` `(exit)`       | the program ends, `n` (0) its code                                                                         |
+| `(clock)`                 | ms, 16 bits (SAFE 15): only a difference means anything                                                    |
 | `(gc x)`                  | a collection now (x 0 minor: none yet, a major; else major): the live cons cells after it (0: no GC there) |
 
 `print` is not Common Lisp's: no leading newline, no quotes, no space
@@ -2203,18 +2217,18 @@ budget, as the conses do.
 
 The host VM's 32K heap, best of 3, `-DGC_K=`:
 
-| test       | GC_K       | collections | GC % | longest pause | pages at end |
-| ---------- | ---------- | ----------: | ---: | ------------: | -----------: |
-| gc1        | all (0)    |           2 | 1.85 |      0.034 ms |          127 |
-| gc1        | 1          |          45 | 5.67 |      0.007 ms |            8 |
-| gc1        | 2          |          24 | 4.34 |      0.009 ms |           16 |
-| gc1        | 4          |          14 | 3.37 |      0.013 ms |           32 |
-| gc1        | 8          |          10 | 2.90 |      0.023 ms |           64 |
-| gc1        | 16         |           8 | 2.54 |      0.030 ms |          127 |
-| churn      | all (0)    |          25 | 2.69 |      0.062 ms |          127 |
-| churn      | 4          |          31 | 3.04 |      0.062 ms |          127 |
-| man-or-boy | all (0)    |         299 | 6.59 |      0.114 ms |           18 |
-| man-or-boy | 4          |         303 | 6.67 |      0.137 ms |           18 |
+| test       | GC_K    | collections | GC % | longest pause | pages at end |
+| ---------- | ------- | ----------: | ---: | ------------: | -----------: |
+| gc1        | all (0) |           2 | 1.85 |      0.034 ms |          127 |
+| gc1        | 1       |          45 | 5.67 |      0.007 ms |            8 |
+| gc1        | 2       |          24 | 4.34 |      0.009 ms |           16 |
+| gc1        | 4       |          14 | 3.37 |      0.013 ms |           32 |
+| gc1        | 8       |          10 | 2.90 |      0.023 ms |           64 |
+| gc1        | 16      |           8 | 2.54 |      0.030 ms |          127 |
+| churn      | all (0) |          25 | 2.69 |      0.062 ms |          127 |
+| churn      | 4       |          31 | 3.04 |      0.062 ms |          127 |
+| man-or-boy | all (0) |         299 | 6.59 |      0.114 ms |           18 |
+| man-or-boy | 4       |         303 | 6.67 |      0.137 ms |           18 |
 
 churn: [`test-lisp-gc-churn.l`](test-lisp-gc-churn.l), 200 numbers
 kept, copied, reversed and merge sorted 60 times (~120,000 conses).
@@ -2243,15 +2257,15 @@ gc1: [`test-gc1.l`](test-gc1.l), 20,000 conses, 10 kept.
 What a program does decides what the GC costs: a collection costs
 the roots and the live data, never the garbage.
 
-| the program                            | conses           | the GC                                              |
-| -------------------------------------- | ---------------- | --------------------------------------------------- |
-| a loop, a tail call                    | none             | nothing to do                                       |
-| recursion (not a tail call)            | none             | each level an R record: roots, scanned every time   |
-| a list built, used, dropped            | one a cell       | cheap: the dropped cells are never looked at        |
-| a big list kept all the run            | once             | marked every collection: its size is the cost       |
-| a closure made each call (`#'b`)       | a block + a cons | blocks of one size, reused                          |
-| a closure returned (`make-adder`)      | a block + a cons | the same: the GC can't tell it from a passed one    |
-| no conses at all (C style, arrays)     | none             | never runs                                          |
+| the program                        | conses           | the GC                                            |
+| ---------------------------------- | ---------------- | ------------------------------------------------- |
+| a loop, a tail call                | none             | nothing to do                                     |
+| recursion (not a tail call)        | none             | each level an R record: roots, scanned every time |
+| a list built, used, dropped        | one a cell       | cheap: the dropped cells are never looked at      |
+| a big list kept all the run        | once             | marked every collection: its size is the cost     |
+| a closure made each call (`#'b`)   | a block + a cons | blocks of one size, reused                        |
+| a closure returned (`make-adder`)  | a block + a cons | the same: the GC can't tell it from a passed one  |
+| no conses at all (C style, arrays) | none             | never runs                                        |
 
 - Loops and tail calls are free: a self tail call is a loop (`op T`),
   no frame saved.
@@ -2694,12 +2708,12 @@ primes(30);
 
 ### Values and tagging
 
-| tag / sentinel | meaning |
-| -------------- | ------- |
-| even word      | number `n << 1` |
+| tag / sentinel | meaning                                                  |
+| -------------- | -------------------------------------------------------- |
+| even word      | number `n << 1`                                          |
 | odd word       | string (NUL-terminated, valid for the current line only) |
-| EOL            | −3 (word width: 16-bit `0xfffd`, arm 64-bit) |
-| EOF            | −1 |
+| EOL            | −3 (word width: 16-bit `0xfffd`, arm 64-bit)             |
+| EOF            | −1                                                       |
 
 Constants in WHERE are doubled at compile time (`\=!`). On the 16-bit
 IVM, numbers are effectively −16384..16383; on arm JIT they are full
@@ -2775,6 +2789,293 @@ CSV/gzip IO on both sides.
 
 Design notes, timing vs DuckDB, and the TODO list for optimizers and
 result sinks live in [`SQL.md`](SQL.md).
+
+---
+
+
+## Haskell (`hs.bnf`)
+
+`hs.bnf` compiles a subset of Haskell to the same IVM bytecode as
+the C, Pascal, Lisp and SQL grammars. It is the Lisp front end's
+machinery with Haskell's syntax: l.bnf SAFE's tagged values,
+static frames with R for recursion and T for tail calls, cons
+cells and the GC. A pre-pass (`hs-pre.awk`) turns the layout
+(indentation) into `{ ; }` first. Every backend runs the result
+(ivm, asm, fix, zsim, jit, zit, arm), with no VM changes.
+
+The design, the implementation choices rule by rule, and the plans
+(thunks, `data`): [`HASKELL.md`](HASKELL.md).
+
+### Overview
+
+- functions: `f x y = e`, guards `| c = e | otherwise = e`, one
+  equation each
+- calls: `f x (g y) z`, `f $ e`, saturated, by the callee's
+  parameter count
+- recursion: R (not a tail call), T (a self tail call: a loop)
+- expressions: `if then else`, `let {..} in`, `case`, the
+  operators at Haskell's levels
+- lists: `[]`, `x : xs`, `[a, b, c]`, case on `[]` / `(x:xs)`, `_`
+- do: statements in a row, `let` in a do
+- IO: `putStr` `putStrLn` of a literal, `print n`,
+  `forM_ [a .. b] $ \i -> ..`
+- values: Int (15 bit, signed), Bool (0 / 1), lists
+- strict: every argument is evaluated before the call
+- types: none checked, the signatures are dropped (GHC can check
+  the same file)
+
+### A program
+
+A `.hs` file is valid Haskell (GHC runs the same file):
+
+```haskell
+-- test-fun-recurse.hs
+import Control.Monad (forM_)
+
+fac :: Int -> Int
+fac n = if n <= 1 then 1 else n * fac (n - 1)
+
+fib :: Int -> Int
+fib n
+  | n <= 1    = n
+  | otherwise = fib (n - 1) + fib (n - 2)
+
+putn :: Int -> IO ()
+putn x = putStr (show x ++ " ")
+
+main :: IO ()
+main = do
+  putStr "factorial:\t1 1 2 6 24 120 5040\n\t\t"
+  forM_ [0 .. 5] $ \i -> putn (fac i)
+  print (fac 7)
+```
+
+- `main = ...` is the program; it exits 0
+- type signatures, `import` and `module` lines are dropped by the
+  pre-pass
+- comments: `--` and `{- -}`
+- names may have `'` after their first char (`x'`)
+
+### Layout
+
+`hs-pre.awk` writes the layout as braces, line for line (an
+error's `foo.pp:LINE` is the source's line):
+
+```
+main = do                      main = do{
+  let x = 3                      let { x = 3 }
+  print (x + 1)          ->    ;   print (x + 1) } ;
+```
+
+- `do` `of` `where` `let` open a block at the next token's column
+- a line at a block's column starts an item (`;`), a line left of
+  it closes the block (`}`)
+- `in` closes a `let` on its line
+- each top level declaration ends with `;`
+- explicit `{ ; }` in the source work too
+
+### Functions and calls
+
+A call is a function's name and its arguments, each an atom: a
+name, a number, `( e )`, `[ .. ]`, or `$ e` as the last one.
+
+- The callee's parameter count decides which argument is the last:
+  it stays in ACC, the others go to the callee's parameter slots
+  (as a C call)
+- Too few arguments (a partial application) or too many: a parse
+  error, never a wrong call
+- `f g x` is f of two arguments, never `f (g x)`
+- A call alone in tail position (the function's value, a branch of
+  if / case / a guard) is a tail call: T when it calls itself (a
+  loop, no stack)
+- Not alone (`n * fac (n - 1)`): R, the frame saved and restored
+  (as Lisp's recursion)
+
+### Expressions
+
+Haskell's precedence, tightest first:
+
+```
+level  operators                      notes
+10     application f x
+7      * `quot` `rem` `div` `mod`     div mod truncate (a warning)
+6      + -
+5      :                              right associative
+4      == /= < <= > >=                not chained
+3      &&                             short circuit
+2      ||                             short circuit
+```
+
+- `(-x)`, `(- 3)`: negation
+- `if c then a else b`, `let { x = e ; y = e } in body`
+- `True` `False` `otherwise`
+
+### Lists and case
+
+```haskell
+sumL :: [Int] -> Int
+sumL xs = case xs of
+  [] -> 0
+  (y:ys) -> y + sumL ys
+
+evens :: [Int] -> [Int]
+evens xs = case xs of
+  [] -> []
+  (y:ys)
+    | y `rem` 2 == 0 -> y : evens ys
+    | otherwise      -> evens ys
+```
+
+- `case` on a list: `[]` and `(x:xs)`, in either order, `_` for a
+  name not used
+- an alternative's body: `-> e`, or guards `| c -> e`
+- a list literal `[1, 2, 3]` is consed at run time, from its end
+- the cons cells are the Lisp's: the GC collects them
+
+### Input and output
+
+These are patterns the grammar matches as a whole (as SQL's
+forms), not functions:
+
+```
+putStr "text"                  the text
+putStrLn "text"                the text, a newline
+putStr (show e)                a number
+putStr (show e ++ " ")         a number, a space (C's putn)
+putStrLn (show e)              a number, a newline
+print e                        a number, a newline
+forM_ [a .. b] $ \i -> body    a loop, i from a to b (both in)
+```
+
+### How it is compiled
+
+```
+foo.hs --hs-pre.awk--> foo.pp --parse.x hs.bnf--> foo.ivm
+```
+
+- values: a number `n << 1` (even), `[]` 0, a cons `...11`, a Bool
+  0 / 1 (the compares' result as it is)
+- the operators: the left operand in ACC, a simple right one used
+  in place, else the left goes to a temp (as SQL's)
+- `#arity` (a grammar flag, parse.c): calls by the parameter
+  count, the `\l` `\e` directives (HASKELL.md, "parse.c: #arity")
+- case: the scrutinee in a temp, a null test, car / cdr into the
+  pattern's names
+
+```
+len xs n = case xs of            <04> S07 zj11 >L1
+  (_:ys) -> len ys (n + 1)       @07 S05 D07 S06 S04 <03> +0e
+  [] -> n                        T0100 X
+                                 L1: <03> X
+```
+
+### Limits and silent differences
+
+- define before use: a function is called only after its
+  definition (`main` last); two functions calling each other
+  can't be written yet
+- one definition a name: no overloading (nor in Haskell, by
+  arity)
+- the compiler runs on the host only (`#arity`, as Lisp's
+  `-DSAFE`, is read from the grammar's text)
+- Int is 15 bits (-16384..16383); no Integer, no Double
+- `div` `mod` truncate (C's): negative operands give another
+  result than Haskell's floor. A warning at each use; `quot` `rem`
+  are exact
+- `print` / `show` know numbers only: a list or a Bool prints
+  garbage or nothing. Print a list with a function (a case and
+  `putn`), a Bool as `if b then 1 else 0`
+- a case alternative's guards, none true: 0 (Haskell: the next
+  alternative)
+- `f x || y` in tail position: a parse error, write `(f x) || y`
+- non-tail recursion deeper than 62 hangs on the 6502 JIT (its
+  hardware stack); the VMs and arm are fine. Use an accumulator
+- an arity error's message names the furthest failure, often not
+  the call ("undefined function: print")
+
+### Running
+
+```text
+./mc test-fun-recurse.hs          # compile, run on the host VM
+./ptest fun-recurse.hs            # every backend
+./ptest '*.hs'                    # every Haskell test
+```
+
+On an aarch64 host ptest also runs each `.hs` on GHC (the `ghc`
+row: `ghc -O2`, native), the reference for the output and for
+arm-Or's time.
+
+Tests:
+
+- `test-fun-recurse.hs`: the same output as its `.c` and `.l`
+- `test-hs-ops.hs`
+- `test-hs-list.hs`
+
+### Haskell: what is done, what is not
+
+Done:
+
+| feature                                    | status |
+| ------------------------------------------ | ------ |
+| functions, guards, saturated calls, `$`    | yes    |
+| R / T: recursion, self tail calls          | yes    |
+| `if` `let..in` `case` (lists), `_`         | yes    |
+| operators at Haskell's levels, `&&` `\|\|` | yes    |
+| lists: `[]` `:` `[a, b]`, the GC           | yes    |
+| do blocks, `let` in do                     | yes    |
+| IO: literals, numbers, `forM_` ranges      | yes    |
+| layout (indentation)                       | yes    |
+
+Near (a grammar or pre-pass change, HASKELL.md "Next"):
+
+- several equations, patterns in them: the pre-pass merges them
+  into a case
+- `where`: the pre-pass moves it in front, as a let
+- functions as values, map / filter / foldr: l.bnf's apply (`e`
+  `f` `y 42`)
+- a Prelude in Haskell, as `cl-prelude.lisp`
+- `show` / `print` of lists and Bools: a lib routine beside prin1
+- a case alternative's guards, none true: on to the next
+  alternative (a jump)
+- arity errors that say so: a message from `\e`
+- `div` `mod` with floor: a lib routine, or two \ ops
+- nested patterns: the pre-pass, as nested cases
+- `data`, constructors: needs a type tester (objects)
+- functions in any order, mutual recursion: declarations made by
+  the pre-pass (a prototype form in the grammar)
+- lazy list tails (`[1 ..]`, `take`, `iterate`): a thunk object
+  (HASKELL.md)
+
+Hard, or slow on this machine:
+
+- full laziness
+  - why: a thunk per argument, a test at every use, 16 bit memory;
+    a thunk's code runs in static frames, it can't re-enter
+  - instead: strict, lazy list tails only; loops (`forM_`)
+- partial application of an unknown function
+  - why: an arity test and a heap object at every such call
+  - instead: saturated calls, a lambda
+- type inference, type classes
+  - why: big C code, never on the 6502
+  - instead: GHC checks the file; Eq Ord Show by the value's tag
+- return type polymorphism (`read`, `mempty`)
+  - why: needs the types
+  - instead: one function per type
+- user monads, `>>=`
+  - why: higher order and dictionaries
+  - instead: IO as statements, state passed by hand
+- `String` as `[Char]`
+  - why: a cons per char, 4 bytes each
+  - instead: string literals; char arrays (later)
+- deep recursion, not tail calls
+  - why: R saves a frame a level; the 6502 JIT stops at 62
+  - instead: an accumulator (T, a loop)
+- Integer, Double
+  - why: 16 bit words
+  - instead: Int; scaled integers
+- shared infinite structures (`fibs = 0 : 1 : zipWith ..`)
+  - why: thunks kept alive, the memory grows
+  - instead: an accumulator loop
 
 ---
 

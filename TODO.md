@@ -207,6 +207,36 @@ not call_check's. TODO:
 - ptest the straddle tests (test-fun-straddle*, test-lisp-msort.l)
   and the Lisp ones: nothing worse
 
+## NEXT: a grammar's flags in its .bin (2026-12-24)
+
+A grammar's flags are read from its text only (bnf2bin.c
+load_bnf_text, under BNF_TEXT: the host's parse.x). X.bnf.bin, what
+the 6502's parse.sim loads, doesn't carry them:
+
+- `#tagged` (l.bnf SAFE): numbers n << 1, the atoms' anchor,
+  BLOB_SAFE
+- `#signed` (l.bnf, sql.bnf): BLOB_SIGNED
+- `#arity` (hs.bnf): calls by the callee's parameter count
+  (HASKELL.md "parse.c: #arity")
+
+What the .bin has: the comment styles (b[7], from BNF_HDR) and
+id_chars (`#i=`, b + 8). Its block's first 6 bytes are unused (the
+header's comment says so): room for a flags byte.
+
+So today Lisp (SAFE) and Haskell compile on the host only; only
+c.bnf.bin is built and loaded on the 6502. The parse.c code that
+reads the flags is under `#ifdef BNF_TEXT` (cc65 doesn't see it).
+
+To do:
+1. bnf2bin.c: write the flags into the header (one byte, a bit
+   each), bnf_use reads them back
+2. parse.c: the flag uses out of `#ifdef BNF_TEXT` (their bytes on
+   cc65: measure)
+3. `#if NAME` is decided when the .bin is built: a SAFE l.bnf is
+   its own .bin (l-safe.bnf.bin?), as -DSAFE picks it today
+4. then l.bnf.bin, hs.bnf.bin on parse.sim, a test each
+
+
 ## HANDOVER (2026-12-19): where it stands, what's next
 
 Done (1f1add1, 915e983): parse.c call_unstage (a self R in a plain
@@ -674,6 +704,13 @@ No sweep (2026-12-18, GC-DESIGN.md): cons walks the mark bits.
     cycles. test-lisp-gc-array.l (words) must not change, stay right
   - then the data half: strings first and skipped, the atoms by the
     chain (the anchor at load)
+- TODO (2026-12-21, low): cc65 ./ivm +~500 cycles a run since f1bb682
+  (dataw, names 0..63), the same on every test (test-empty.c 130,493
+  -> 131,005): a fixed cost, not per op. ivm.sim +39 B (ivm.c code
+  +33, BSS +2, the lib's intern +6). Not pinned: likely load / startup
+  (the header 2 B longer, Nevm's ranges, ivm_lisplib's strlen). Also
+  asm fix +0.3 - 0.5% on test-byte-sieve-array.l (no GC used: likely
+  layout, the VMs link ivm.c)
 - TODO (2026-12-20): the static atoms by their chain, not by the
   data's scan. Today:
     - the compiler links them by data offset in cdr (parse.c "A

@@ -1,0 +1,171 @@
+# -- BNF for Haskell (a subset) -> IVM engine (the same one as l.bnf)
+#
+#   ./mc test-fun-recurse.hs      (hs-pre.awk first: the layout as { ; })
+#
+# Its design, what works, what's next: HASKELL.md.
+#
+# Values are l.bnf SAFE's tagged words: a number n << 1 (signed, 15
+# bits), a cons ...11, [] 0. A Bool is 0 / 1 (the compares'). Strict:
+# every argument is evaluated before the call.
+#
+# Functions: name params = body, or name params | guard = body ... .
+# One equation each (several: HASKELL.md TODO). Calls by arity
+# (#arity: f x y, f's parameter count decides the last argument); too
+# few or too many arguments: no match (an error).
+#
+# Rules:
+#   P program    A params     B body: = or guards   G guards
+#   R tail expr  E expr       D do block            V let bindings
+#   O ||   N &&   C compares   L :   S + -   M * div mod
+#   F application, the builtins   X an atom   Z call arguments
+#   W a list literal's elements   K case's alternatives (tail: k)
+#   Their helpers lower case:
+#   t an optional ;   v more bindings   d a do's statements
+#   h j a case alternative's body (tail: j)   o n c l s m the operators
+#   z no arguments   w more elements   q a simple operand (a slot)
+
+#= --
+#= {- -}
+
+# names: x' too
+#i= '
+
+#tagged
+#signed
+#arity
+
+# - Top level: main (its value not returned: exit 0), the functions
+P=\fmain\`m\o\{\r = $E\}\z[Q]\`i\o;\<
+|\o\f\`m\{$A\r$B\}\z[X]\`i\o;\<
+|
+
+A=\'w\p$A|
+
+# - A body: = expr, or guards (each true one returns; none: 0)
+B== $R|$G
+G=\|otherwise = $R
+|\| $E[?G\x] = $R[\y]\<
+|[0X]
+
+# - Tail position: the value is returned from here. A call alone (no
+# operator after it): a tail call (T when it's the function itself)
+R=if $E[?G\x]$t then $R[\y]$t else $R
+|let {\{$V in $R\}
+|case $E of {$k
+|\h\i$Z \;+\;-\;*\;/\;=\;<\;>\;:\;&\;.\;!\;^\;`[\vX]
+|$E[X]
+
+# DoAndIfThenElse: a ; before then / else (the pre-pass's, in a do)
+t=;|
+
+# - Expressions: the value in ACC
+E=if $E[?G\x]$t then $E[_\x\w\y]$t else $E[\y]
+|let {\{$V in $E\}
+|case $E of {$K
+|$D
+|$O
+
+# let's bindings (in its scope: the body, or the do block's rest)
+V=\'w\+ = $E[S\1]$v
+v=; $V|}
+
+# - case on a list: [] and (x:xs), in either order (_: the pre-pass
+# names it). The value in ACC, kept in a temp (t). An alternative's
+# body: -> expr, or guards (h, tail: j; none true: 0). Tail (k): each
+# alternative returns. captures: 1 the temp, 2 the [] body, 3 4 x xs (the
+# other order: 1 2 x xs, 3 the temp)
+K=\[\] -> [S\t??G\x]$E[_\x\w\y]; \{(\'w\+:\'w\+)[L\1:\#a0S\3L\1dS\4]$h\}}[\y]
+|\{(\'w\+:\'w\+)[S\t?G\xL\3:\#a0S\1L\3dS\2]$h\}[_\x\w\y]; \[\] -> $E}[\y]
+k=\[\] -> [S\t??G\x]$R[\y]; \{(\'w\+:\'w\+)[L\1:\#a0S\3L\1dS\4]$j\}}
+|\{(\'w\+:\'w\+)[S\t?G\xL\3:\#a0S\1L\3dS\2]$j\}[\y]; \[\] -> $R}
+h=-> $E|\| $E[?G\x] -> $E[_\x\w\y]$h[\y]|[0]
+j=-> $R|\| $E[?G\x] -> $R[\y]\<|[0X]
+
+# - do: its statements in a row, each one's temps free after it. A let:
+# its names seen to the end of the block (a scope of its own: the rest
+# of the block, so \w frees only the temps after it)
+D=do {\{$d\}
+d=}[]|; \<|let {\{$V$d\}|$E\w\<
+
+# - Operators, loosest first. The left operand in ACC; a simple right
+# one (q, no tighter operator after it) is used where it is, else the
+# left goes to a temp
+O=$N$o
+o=\|\| [G\x]$N[\y]\<|
+N=$C$n
+n=&& [?G\x]$C[_\x\w\y0\y]\<|
+
+# compares (signed: the \ ops): not chained. A right in ACC: swapped
+C=$L$c
+c=== $q \;+\;-\;*\;:\;`\;!\;.[=\1]
+|== [S\j]$L[=\a1]
+|/= $q \;+\;-\;*\;:\;`\;!\;.[=\1?]
+|/= [S\j]$L[=\a1?]
+|<= $q \;+\;-\;*\;:\;`\;!\;.[\\>\1?]
+|<= [S\j]$L[\\<\a1?]
+|>= $q \;+\;-\;*\;:\;`\;!\;.[\\<\1?]
+|>= [S\j]$L[\\>\a1?]
+|< $q \;+\;-\;*\;:\;`\;!\;.[\\<\1]
+|< [S\j]$L[\\>\a1]
+|> $q \;+\;-\;*\;:\;`\;!\;.[\\>\1]
+|> [S\j]$L[\\<\a1]
+|
+
+# : (right): cons, the left the car. ++: HASKELL.md TODO
+L=$S$l
+l=: [S\t]$L[c\a1]|
+
+S=$M$s
+s=+ $q \;*\;`\;!\;.[+\1]\<
+|+ [S\j]$M[+\a1]\<
+|- $q \;*\;`\;!\;.[-\1]\<
+|- [S\t]$M[S\tL\a1-\a3]\<
+|
+
+# div mod: C's (truncate), not Haskell's (floor): the same for
+# operands >= 0. A warning: HASKELL.md TODO
+M=$F$m
+m=* $q \;!\;.[\\x\1]\<
+|* [S\j]$F[\\x\a1]\<
+|`quot` $q[\\d\1]\<
+|`quot` [S\t]$F[S\tL\a1\\d\a3]\<
+|`rem` $q[\\m\1]\<
+|`rem` [S\t]$F[S\tL\a1\\m\a3]\<
+|`div` \"W:div: truncates (quot), Haskell's floors (negative operands differ)"$q[\\d\1]\<
+|`div` \"W:div: truncates (quot), Haskell's floors (negative operands differ)"[S\t]$F[S\tL\a1\\d\a3]\<
+|`mod` \"W:mod: as rem, Haskell's takes the divisor's sign (negative operands differ)"$q[\\m\1]\<
+|`mod` \"W:mod: as rem, Haskell's takes the divisor's sign (negative operands differ)"[S\t]$F[S\tL\a1\\m\a3]\<
+|
+
+# - Application, the builtins (IO: done as they are reached)
+#   putStr (show x ++ " "): a number and a space (as C's putn)
+#   forM_ [a .. b] $ \i -> body: a loop, i from a to b
+F=putStrLn ""[N]
+|putStrLn "["]\u[N]
+|putStrLn (show $E)[\\.N]
+|putStr "["]\u
+|putStr (show $E ++ " ")[\\.O ]
+|putStr (show $E)[\\.]
+|print $X[\\.N]
+|forM_ \[$E[S\t] .. $E[S\t]\] \x24 \\\{\'w\+ -> [L\2S\5\(\mL\5\\>\4G\x]$E[\-L\5:\#12S\5B\z\y\)0]\}
+|\h\i$Z[\v]
+|$X
+
+# call arguments: atoms, the last one may follow a $
+Z=$X\l\<|\x24 $E\l\e|\e
+
+# - Atoms. A function alone: only one of no parameters (its call)
+X=$q[\l1]
+|\h\i$z[\v]
+|(-$M)[\\-]
+|($E)
+|\[$W
+z=\e
+
+# a list literal: consed from the end
+W=$E[S\t]$w[c\2]
+w=, $W|\][0]
+
+# simple: a variable, a number, [] True False (no code)
+q=\d|\a\i|\[\]\#0000|True\#0001|False\#0000|otherwise\#0001
+.

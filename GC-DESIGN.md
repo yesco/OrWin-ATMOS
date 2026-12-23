@@ -798,6 +798,59 @@ The static symbols don't need one (never marked).
 
 OPEN: agree on this (vs. symbols and objects in separate ranges).
 
+### OPEN: a cell shaped header, 8 aligned (Jonas, 2026-12-21)
+
+Not built, not decided: an option. Today's header is one link
+(2 B), len (1 B), check (1 B), type (1 B), 4 aligned ("today's
+Claude mess" above). The idea: the header a cell, car and cdr,
+the block 8 aligned, so `p & ~7` is the header's start.
+
+An object, p = ...101 (xx01):
+
+```
+bits  object
+000   car lo   len      <- p & ~7: the header
+001   car hi   check    (p hi ^ 'G'^'C')
+010   cdr lo   link     the next older object
+011   cdr hi
+100   type     mark | $40 (not a symbol) | kind   <- p - 1
+101   elem 0            <- p
+```
+
+- 5 bytes, as today: the same fields, in a cell's shape
+- the object list a cdr chain: the sweep walks it as a list
+- the header by `p & ~7` (an AND on the low byte), the type at
+  p - 1, the elements at p + 2i
+- len one byte (bodies up to 255 words) beside the check byte.
+  Without the check: len 2 bytes (car)
+
+A symbol, 8 aligned too, p = ...001 (xx01):
+
+```
+bits  symbol (8 B)
+000   meta     len 0..63 (bits 7, 6 clear)  <- p & ~7 = p - 1
+001   car lo   its value                   <- p
+010   car hi
+011   cdr lo   the next symbol
+100   cdr hi
+101   name     2 chars
+110            ...
+111   0        the end
+```
+
+- 8 bytes: names of 1 - 2 chars; 16 bytes: up to 10 chars; 24:
+  up to 18. Objects in 16 or more (typically bigger)
+- the meta byte at p - 1 = `p & ~7`, the same place as an
+  object's type: one byte says symbol or object (bit 6)
+- a symbol's p ends 001, an object's 101: the low 3 bits tell
+  them apart too, before any byte is read
+
+OPEN:
+- 8 alignment on cc65's malloc: up to 7 bytes lost a block
+- the start bitmap: still needed for a pointer into a body?
+  (the check byte, the alignment, the low bits narrow it)
+- arm64: the same shape in 8 byte cells (16 aligned today)
+
 ## The access costs
 
 ### 6502
