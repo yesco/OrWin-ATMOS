@@ -338,6 +338,9 @@
 .export _opmalloc, _opfree, _oppagealloc, _oppagenew
 .ifndef IVM_VM
 .export _opcons, _opgc
+.ifdef GC_STICKY
+.export _opwb                           ;; the write barrier (the JIT's stores)
+.endif
 .export _ivmlib_gcpages, _ivmlib_gcr1, _ivmlib_gcr1n, _ivmlib_gcr2, _ivmlib_gcr2n
 .export _ivmlib_gctop, _ivmlib_gcr3
 .export _opclomake, _opcloin, _oprcin, _opcloout
@@ -2014,7 +2017,13 @@ _opcons:
         ;;   C:   if (!(pg = gc_new_page())) return 0;
 consnext:
         ldx     gccur
+.ifdef GC_STICKY
+        beq     :+                      ;; (bne conspage: out of reach)
+        jmp     conspage
+:
+.else
         bne     conspage
+.endif
 
         ;; GC_HEADROOM: the budget used up (gcnpg pages made), no new
         ;; page: a collection first (gcbudget 0: any)
@@ -2037,8 +2046,55 @@ consnopg:
         bne     consover
         inc     gcdone
         jsr     gccollect
+.ifdef GC_STICKY
+        ;; GC_STICKY (GC-POLICY.md): the collection's kind was gcmajor.
+        ;; A minor: cells free (the old fewer than the pages' cells), the
+        ;; policy. None (all live: a growth): a page more under the cap,
+        ;; else a major now (a failed minor if the first since a major)
+        ;;   C: (gc_cons) if (!gc_major) { cell = gc_take(); ... }
+        lda     gcmajor
+        bne     consmaj
+        ldx     gcnpg
+        jsr     gcx60
+        lda     gcnold
+        cmp     gcw
+        lda     gcnold+1
+        sbc     gcw+1
+        bcc     conspol
+
+        ;; a page more under the cap: a good minor, cons from a new page
+        ;;   C: if (... gc_budget * GC_NCELL < gc_live0 + 2 * GC_HEADROOM * GC_NCELL)
+        jsr     gccap
+        bcc     consmajor
+        inc     gcbudget
+        jsr     gcpolicy
+        jmp     consnext
+
+        ;; a major now
+        ;;   C: f.failed = !gc_nmin; gc_major = 1; gc_collect(a, d);
+consmajor:
+        lda     gcnmin
+        bne     :+
+        inc     gcfail
+:
+        lda     #1
+        sta     gcmajor
+        jsr     gccollect
+
+        ;; after a major: the budget's growth, the objects and cells it
+        ;; kept (the objects rule, the cap)
+        ;;   C: gc_nobj0 = gc_nobj; gc_live0 = gc_nold;
+consmaj:
+        jsr     gcgrow
+        jsr     gcmajend
+
+        ;; the next collection's kind
+conspol:
+        jsr     gcpolicy
+.else
 .ifdef GC_HEADROOM
         jsr     gcgrow
+.endif
 .endif
         ldx     gcfirst
         stx     gccur
@@ -2197,11 +2253,30 @@ consput:
 ;;; The cursor at the first page after it, as _opcons after its own.
 ;;;   C: (op_x) gc_collect(0, 0); ACC = gc_nlive;
 _opgc:
+.ifdef GC_STICKY
+        ;; GC_STICKY: (gc 0) a minor (a beat), else a major
+        ;;   C: gc_major = zp.acc != 0;
+        stx     gcw
+        ora     gcw
+        beq     :+
+        lda     #1
+:
+        sta     gcmajor
+.endif
         ;; no cdr in flight: a collection
         lda     #0
         sta     consd
         sta     consd+1
         jsr     gccollect
+.ifdef GC_STICKY
+        ;; a major: the counts after it; the next one a minor (as C)
+        lda     gcmajor
+        beq     :+
+        jsr     gcmajend
+:
+        lda     #0
+        sta     gcmajor
+.endif
 
         ;; cons from the first page again
         lda     gcfirst
@@ -2328,6 +2403,326 @@ gcgrow:
 .endif
 
 
+;;; ===========================================================================
+;;; GC_STICKY: minor collections, sticky mark bits (GC-POLICY.md, ivm-gc.c
+;;; the reference). A minor keeps the marks (marked: old), marks from the
+;;; roots and stops at what's marked; the young dead are cons's again. A
+;;; major clears them first. Which kind: gcpolicy, after each one. The
+;;; JIT's word stores call _opwb (the barrier). Needs GC_HEADROOM
+;;; ===========================================================================
+.ifdef GC_STICKY
+.ifndef GC_HEADROOM
+.error "GC_STICKY needs GC_HEADROOM (the budget, the cap)"
+.endif
+GC_CNTMIN = 4                           ;; a minor from this credit on
+GC_CNTUP  = 5                           ;; a minor's credit
+GC_OSLACK = 8                           ;; old objects past 2x + this: a major
+
+;;; gcx60: gcw = X pages' cells (X x 60, adds: no multiply). X 0: 0
+gcx60:
+        lda     #0
+        sta     gcw
+        sta     gcw+1
+        cpx     #0
+        beq     @done
+@add:
+        clc
+        lda     gcw
+        adc     #GC_NCELL
+        sta     gcw
+        bcc     :+
+        inc     gcw+1
+:
+        dex
+        bne     @add
+@done:
+        rts
+
+
+;;; gccap: C = 1 if a dry minor may add a page: the budget's cells under
+;;; the last major's live + 2 x GC_HEADROOM pages', the budget under 255
+;;;   C: gc_budget * GC_NCELL < gc_live0 + 2 * GC_HEADROOM * GC_NCELL
+gccap:
+        ldx     gcbudget
+        beq     @no
+        cpx     #$FF
+        beq     @no
+        jsr     gcx60
+
+        ;; wbv = the cap: live0 + 2K pages' cells
+        clc
+        lda     gclive0
+        adc     #<(2 * GC_HEADROOM * GC_NCELL)
+        sta     wbv
+        lda     gclive0+1
+        adc     #>(2 * GC_HEADROOM * GC_NCELL)
+        sta     wbv+1
+
+        ;; the budget's cells under it: yes
+        lda     gcw
+        cmp     wbv
+        lda     gcw+1
+        sbc     wbv+1
+        bcc     @yes
+@no:
+        clc
+        rts
+@yes:
+        sec
+        rts
+
+
+;;; gcmajend: after a major, what it kept: the old objects (gcolive:
+;;; gcsweep's, the marks stay), the old cells (the cap)
+;;;   C: gc_nobj0 = gc_nobj; gc_live0 = gc_nold;
+gcmajend:
+        lda     gcolive
+        sta     gcnobj0
+        lda     gcolive+1
+        sta     gcnobj0+1
+        lda     gcnold
+        sta     gclive0
+        lda     gcnold+1
+        sta     gclive0+1
+        rts
+
+
+;;; gcpolicy: the next collection's kind (gcmajor), after one (gcmajor
+;;; its kind). The credit gccnt (Jonas's): a minor adds GC_CNTUP, a major
+;;; halves it and adds 1 (under GC_CNTMIN only adds 1), a failed minor
+;;; resets it first. A minor next while it's at least GC_CNTMIN; the old
+;;; objects past 2x their count after the last major + 8: a major.
+;;;   C: ivm-gc.c gc_pol_cnt, gc_policy
+gcpolicy:
+        ;; a failed minor: 0 first
+        lda     gcfail
+        beq     :+
+        lda     #0
+        sta     gccnt
+        sta     gcfail
+:
+        lda     gcmajor
+        beq     @minor
+
+        ;; a major: c >= T: c / 2 + 1, else c + 1; no minors since
+        lda     #0
+        sta     gcnmin
+        lda     gccnt
+        cmp     #GC_CNTMIN
+        bcc     :+
+        lsr
+:
+        clc
+        adc     #1
+        sta     gccnt
+        jmp     @set
+
+        ;; a minor: c + GC_CNTUP (255 at most), one more since a major
+@minor:
+        lda     gccnt
+        clc
+        adc     #GC_CNTUP
+        bcc     :+
+        lda     #$FF
+:
+        sta     gccnt
+        inc     gcnmin
+        bne     @set
+        dec     gcnmin
+
+        ;; the next a minor while c >= T
+@set:
+        ldx     #0
+        lda     gccnt
+        cmp     #GC_CNTMIN
+        bcs     :+
+        inx
+:
+        ;; the old objects past 2 x nobj0 + 8: a major (only it frees them)
+        lda     gcnobj0
+        asl
+        sta     wbv
+        lda     gcnobj0+1
+        rol
+        sta     wbv+1
+        clc
+        lda     wbv
+        adc     #GC_OSLACK
+        sta     wbv
+        bcc     :+
+        inc     wbv+1
+:
+        lda     wbv
+        cmp     gcolive
+        lda     wbv+1
+        sbc     gcolive+1
+        bcs     :+
+        ldx     #1
+:
+        stx     gcmajor
+        rts
+
+
+;;; gcounmark: the objects' marks cleared (a major's: gcsweep keeps them)
+gcounmark:
+        lda     gcohead
+        ldx     gcohead+1
+@obj:
+        sta     gcop
+        stx     gcop+1
+        ora     gcop+1
+        beq     @done
+        jsr     gcobase0
+        ldy     #GC_O_TYPE
+        lda     (ptr2),y
+        and     #<~GC_OMARK
+        sta     (ptr2),y
+        ldy     #GC_O_LINK+1
+        lda     (ptr2),y
+        tax
+        dey
+        lda     (ptr2),y
+        jmp     @obj
+@done:
+        rts
+
+
+;;; _opwb: the write barrier, after a word store through a zero page
+;;; pointer: the JIT emits "jsr _opwb, .byte zp" after its stores (its
+;;; ")" "!" rules, slot-set#). The word at (zp) + (Y & ~1) stored into a
+;;; marked (old) cons cell, a pointer: its value marked now, all it
+;;; reaches. Else a minor stops at the old cell and frees what only it
+;;; holds. A X Y P kept.
+;;;
+;;; After the store: nothing collects between. Through zp04 (cons's
+;;; page pointer: its lo always 0, no root; cons sets its page again),
+;;; Y a low byte: no scratch pointer left holding a stale cell (the
+;;; lib's ptr1 ptr2 are roots). ivm-gc.c gc_wb, gc_store
+_opwb:
+        php
+        sta     wbsa
+        stx     wbsx
+        sty     wbsy
+
+        ;; the inline byte, skipped on return: the return address (the
+        ;; stack: P, then its lo, hi) + 1 is its address
+        tsx
+        inc     $0102,x
+        bne     :+
+        inc     $0103,x
+:
+        ldy     $0102,x
+        lda     $0103,x
+        sta     zp04+1
+        lda     (zp04),y
+        tax
+
+        ;; the word's address: the pointer at zp X + (Y & ~1): its lo in
+        ;; Y, its page in A
+        lda     wbsy
+        and     #$FE
+        clc
+        adc     0,x
+        tay
+        lda     1,x
+        adc     #0
+
+        ;; on a cons page (gcfirst .. the heap's next page), a pointer
+        ;; (..x1) stored: else nothing
+        cmp     gcfirst
+        bcc     @out
+        cmp     _ivmlib_heap+1
+        bcs     @out
+        sta     zp04+1
+        lda     (zp04),y
+        lsr
+        bcc     @out
+
+        ;; its cell's mark: slot j = (lo - 3) / 4, byte j / 8 of the page,
+        ;; bit j & 7; not marked (young): nothing
+        sty     wbl
+        tya
+        sec
+        sbc     #3
+        lsr
+        lsr
+        tax
+        lsr
+        lsr
+        lsr
+        tay
+        txa
+        and     #7
+        tax
+        lda     gcbit,x
+        and     (zp04),y
+        beq     @out
+
+        ;; old: the value (its words: at the address lo, wbl) marked
+        ldy     wbl
+        iny
+        lda     (zp04),y
+        tax
+        dey
+        lda     (zp04),y
+        jsr     gcwbmark
+
+        ;; the lib's ptr1 ptr2 cleared: they're roots (gcroots: GC_ZP1),
+        ;; a stale cell address left there by other lib code kept a dead
+        ;; list (gc-window: 102 -> 92 pages). TODO: which code leaves them
+        ;; A X Y P back
+@out:
+        lda     #0
+        sta     ptr1
+        sta     ptr1+1
+        sta     ptr2
+        sta     ptr2+1
+        lda     wbsa
+        ldx     wbsx
+        ldy     wbsy
+        plp
+        rts
+
+
+;;; gcwbmark: AX marked (gcmark, the rescan rounds if the stack ran
+;;; out), counted into the old cells (gcnold); gclive kept
+gcwbmark:
+        pha
+        lda     gclive
+        sta     wbv
+        lda     gclive+1
+        sta     wbv+1
+        lda     #0
+        sta     gclive
+        sta     gclive+1
+        sta     gcover
+        pla
+        jsr     gcmark
+@over:
+        lda     gcover
+        beq     @count
+        lda     #0
+        sta     gcover
+        sta     gcnew
+        jsr     gcrescan
+        lda     gcnew
+        bne     @over
+@count:
+        clc
+        lda     gcnold
+        adc     gclive
+        sta     gcnold
+        lda     gcnold+1
+        adc     gclive+1
+        sta     gcnold+1
+        lda     wbv
+        sta     gclive
+        lda     wbv+1
+        sta     gclive+1
+        rts
+.endif
+
+
 ;;; gccurs0: cons's cursor at a page's first cell: cell 0 ($0F), its
 ;;; mark byte $04, bit 0. A clobbered, X Y kept.
 ;;;   C: gc_ck = 0;
@@ -2357,7 +2752,20 @@ gccollect:
         ;; the marks cleared, 8 bytes a page (was a sweep: ~4000 cycles
         ;; a page)
         ;;   C: (gc_mark) gc_unmark();
+        ;; GC_STICKY: only a major clears the marks, the cells' and the
+        ;; objects' (a minor keeps them: marked is old)
+.ifdef GC_STICKY
+        lda     gcmajor
+        beq     :+
         jsr     gcunmark
+        jsr     gcounmark
+        lda     #0
+        sta     gcnold
+        sta     gcnold+1
+:
+.else
+        jsr     gcunmark
+.endif
 
         ;;   C: gc_overflow = 0; gc_nlive = 0;
         ;;   C: mark_word(a); mark_word(d); gc_roots();
@@ -2377,6 +2785,15 @@ gccollect:
         ldx     consd+1
         jsr     gcmark
         jsr     gcroots
+
+        ;; GC_STICKY, a minor: the old objects' words are roots (the
+        ;; closures' frames are written into their blocks, no barrier)
+.ifdef GC_STICKY
+        lda     gcmajor
+        bne     :+
+        jsr     gcrescano
+:
+.endif
 
         ;; out of stack: again, till nothing new
         ;;   C: while (gc_overflow) {
@@ -2398,6 +2815,16 @@ gccollect:
         ;; the objects swept: the unmarked onto the free list
         ;;   C: (gc_collect) gc_sweep();
 @done:
+.ifdef GC_STICKY
+        ;; the cells marked since the last major
+        clc
+        lda     gcnold
+        adc     gclive
+        sta     gcnold
+        lda     gcnold+1
+        adc     gclive+1
+        sta     gcnold+1
+.endif
         jsr     gcsweep
 
         ;; cons from the first page's first cell (_opcons sets gccur)
@@ -2426,10 +2853,20 @@ gccollect:
         sbc     gct+1
         tax
 
-        ;; "[GCms" and the ms
+        ;; "[GCms" and the ms (GC_STICKY: "[gcms" a minor)
+.ifdef GC_STICKY
+        ldy     gcmajor
+        bne     @maj
+        lda     gct
+        jsr     _opprintstr
+        .byte   "[gcms", 0
+        jmp     @ms
+@maj:
+.endif
         lda     gct
         jsr     _opprintstr
         .byte   "[GCms", 0
+@ms:
         jsr     _opputnum               ;; AX: its ms
 
         ;; the objects: live / all
@@ -3666,8 +4103,10 @@ gcsweep:
         bne     :+
         inc     gcolive+1
 :
+.ifndef GC_STICKY
         and     #<~GC_OMARK
         sta     (ptr2),y
+.endif
         jmp     @next
 
         ;; not marked, not free already: free (kind 0), its body[0] the
@@ -3730,6 +4169,20 @@ gcdone:  .byte  0                       ;; collected in this cons
 .ifdef GC_HEADROOM
 gcbudget: .byte 1                       ;; pages cons may make (0: any),
                                         ;;   GC_START 1 (an image starts fresh)
+.endif
+.ifdef GC_STICKY
+gcmajor: .byte  0                       ;; 1: the next collection a major one
+gcnold:  .word  0                       ;; cells marked since the last major
+gccnt:   .byte  0                       ;; gcpolicy's credit
+gcfail:  .byte  0                       ;;   1: the last minor failed
+gcnmin:  .byte  0                       ;;   minors since the last major
+gcnobj0: .word  0                       ;;   old objects after the last major
+gclive0: .word  0                       ;;   old cells after it (gccap)
+wbsa:    .byte  0                       ;; _opwb: A X Y kept
+wbsx:    .byte  0
+wbsy:    .byte  0
+wbv:     .word  0                       ;; gccap, gcpolicy: a word
+wbl:     .word  0                       ;; _opwb: gclive kept
 .endif
 .ifdef GC_STRESS
 gcstress: .byte GC_STRESS               ;; conses till the next forced one

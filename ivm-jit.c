@@ -429,7 +429,7 @@ extern void   ivm_free(ivmvar p);
     SIM_oplength, SIM_opmember, SIM_opassoc, SIM_opequal,
     SIM_opintern, SIM_opprin1, SIM_opreadline,
     SIM_opclomake, SIM_opcloin, SIM_oprcin, SIM_opcloout,
-    SIM_opclock, SIM_opgc, SIM_opclocku,
+    SIM_opclock, SIM_opgc, SIM_opclocku, SIM_opwb,
     SIM_end
   };
   #define SIM_ivmlib_args  0xFDF0        // their arguments (a0 a1 a2)
@@ -443,6 +443,7 @@ extern void   ivm_free(ivmvar p);
   static uchar *hl_lib;
   static word hl_sym(const char *name);
   static word hl_ref(const char *name);
+  static uchar hl_has(const char *name);
   static word hl_at(word a);                      // lib address a: needed
   static word hl_vec(const char *name, uchar i);   // word i of a lib table
   #define REF(f) (hl_lib ? hl_ref("_" #f) : (word)SIM_##f)
@@ -2292,11 +2293,29 @@ again:
   if (r->acc & R_AGAIN) goto again;
   return 1;
 }
+// emit_wb: the GC's write barrier after a word store through zero page
+// pointer zp (Y at the word): "jsr _opwb, .byte zp" (ivm-lib.asm,
+// GC_STICKY). Only when the image's lib has it (a sticky lib); the host
+// simulator's (no lib): none
+static void emit_wb(uchar zp) {
+  #ifdef HOSTSIM
+  static uchar has = 2;                  // 2: not asked yet
+
+  if (!hl_lib) return;
+  if (has == 2) has = hl_has("_opwb");
+  if (!has) return;
+  ema(JSR, REF(opwb));
+  em(zp);
+  #else
+  (void)zp;
+  #endif
+}
+
 // emit template t (len bytes) on the slot operands p; op: for A_ALU,
 // LIB_MULDIV
 static void emit_tpl(const uchar *t, uchar len, const uchar *p, uchar op) {
   const uchar *e, *rs = 0, *re = 0;
-  uchar b, c, a, zp = lc_tzp, rn = 0;
+  uchar b, c, a, zp = lc_tzp, rn = 0, sti = 0;
   word fx[4], top = 0, smfix = 0, a16;
   uchar nfx = 0;
 
@@ -2411,8 +2430,12 @@ static void emit_tpl(const uchar *t, uchar len, const uchar *p, uchar op) {
       }
     }
 
-    // (zp),Y: on the pointer of A_PTR / A_ELW / A_ELB
-    else if ((b & 0x10) && c == 1) em2(b, zp);
+    // (zp),Y: on the pointer of A_PTR / A_ELW / A_ELB (a store: sti,
+    // the barrier after a word store's rule)
+    else if ((b & 0x10) && c == 1) {
+      em2(b, zp);
+      if (b == STAIY) sti = 1;
+    }
 
     // JSR library routine
     else if (b == JSR) {
@@ -2439,6 +2462,10 @@ static void emit_tpl(const uchar *t, uchar len, const uchar *p, uchar op) {
     // end of an R_REP body: again
     if (t == re && --rn) t = rs;
   }
+
+  // a word stored through a pointer (")" "!"): the GC's barrier. A
+  // static array's (absolute: no (zp),Y) needs none: a root
+  if (sti && (op == ')' || op == '!')) emit_wb(zp);
 }
 static int jit_rule(uchar op, const uchar *p) { return jit_rule_k(op, op, p); }
 
@@ -2618,6 +2645,7 @@ static void emit_colon(const uchar *p) {
       em2(LDYN, (uchar)(n * JW + 1));
       emit_lda_pend(1); em2(STAIY, (uchar)slotlo(p[1])); em(DEY);
       emit_lda_pend(0); em2(STAIY, (uchar)slotlo(p[1]));
+      emit_wb((uchar)slotlo(p[1]));              // the GC's barrier
       acc_keep();
       return;
     }
@@ -2625,6 +2653,7 @@ static void emit_colon(const uchar *p) {
     if (slotlo(p[1]) <= 0xfe && !is_const(p[1])) {
       em2(LDYN, (uchar)(n * JW)); em2(STAIY, (uchar)slotlo(p[1]));
       em(INY); em(PHA); em(TXA); em2(STAIY, (uchar)slotlo(p[1])); em(PLA);
+      emit_wb((uchar)slotlo(p[1]));
       acc_keep();
       return;
     }
@@ -2637,6 +2666,7 @@ static void emit_colon(const uchar *p) {
     }
     em2(LDYN, (uchar)(n * JW)); em2(STAIY, tmp1);
     em(INY); em(PHA); em(TXA); em2(STAIY, tmp1); em(PLA);
+    emit_wb(tmp1);
     acc_keep();
     return;
   }

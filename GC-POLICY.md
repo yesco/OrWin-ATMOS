@@ -7,8 +7,8 @@ one (a major one). The measurements, the policies tried, what each
 cost. The GC itself: GC-DESIGN.md.
 
 Measured 2026-12-22, -23: cc65 ./ivm (ivm-gc.c's C) on sim65, ms at 1
-MHz (sim65's cycles / 1000). The JIT's asm GC (ivm-lib.asm) has none
-of this yet.
+MHz (sim65's cycles / 1000). The JIT's asm GC (ivm-lib.asm): the
+same, an opt-in, measured on zsim 2026-12-24 ("The asm GC").
 
 <!-- toc -->
 
@@ -21,6 +21,7 @@ of this yet.
   - [With a beat (frames)](#with-a-beat-frames)
   - [What it costs](#what-it-costs)
   - [Repeating it](#repeating-it)
+- [The asm GC: the JIT's images (2026-12-24)](#the-asm-gc-the-jits-images-2026-12-24)
 - [The signals](#the-signals)
 - [Alternatives studied](#alternatives-studied)
   - [The estimate: shadow bits (wrong)](#the-estimate-shadow-bits-wrong)
@@ -292,6 +293,57 @@ then `(gc 0)`), frames 2 - 100, ms a frame:
 GC_TRACE's line, a collection: `{R kind why c pg b ms mk old free cons
 grow on of ol}` (ivm-gc.c's header).
 
+## The asm GC: the JIT's images (2026-12-24)
+
+The same in ivm-lib.asm (the JIT's 6502 images), an opt-in: a lib
+built with `MKLIB_DEFINES="GC_HEADROOM=3 GC_STICKY=1" ./mklib`. A lib
+without it is byte-identical to before; the JIT emits the barrier only
+when the image's lib has `_opwb`.
+
+- gccollect a major or a minor (gcmajor); gcunmark, gcounmark on a
+  major only; a minor's roots + the old objects' words (gcrescano)
+- _opcons: a dry minor (the old cells as many as the pages' cells) a
+  page more under the cap (gccap), else a major; gcpolicy the credit
+  counter (as gc_pol_cnt), the objects rule; gcmajend
+- gcsweep keeps the marks; the line "[gcms..]" a minor; (gc 0) a minor
+- the barrier: the JIT emits `jsr _opwb, .byte zp` after a word store
+  through (zp),Y: its ")" "!" rules (a static array's, absolute: none,
+  a root) and slot-set# (rplaca rplacd). After the store: the word at
+  (zp) + (Y & ~1); a pointer into a marked cell: gcwbmark marks it.
+  A X Y P kept, 4 bytes a store
+
+zsim (sim65), H3, the run against the asm GC without it:
+
+| test          |    base |  sticky |    run | pages    |
+| ------------- | ------: | ------: | -----: | -------- |
+| gc-window     | 100.9 M |  74.8 M | -25.9% | 86 -> 92 |
+| gc-filter     | 222.2 M | 211.5 M |  -4.8% | 42 -> 42 |
+| gc-churn      | 114.1 M | 128.3 M | +12.4% | 17 -> 22 |
+| gc-strings    | 138.0 M |  75.2 M | -45.5% | 37 -> 40 |
+| gc-array      | 223.4 M | 109.6 M | -50.9% | 54 -> 41 |
+| closure-churn |  31.1 M |  32.0 M |  +3.0% | 4 -> 4   |
+
+The collections (ms avg, majors / minors), the same counts as the C
+GC's st6i:
+
+| test          | base M    | sticky M  | sticky m  |
+| ------------- | --------- | --------- | --------- |
+| gc-window     | 155 (437) | 26 (400)  | 580 (9)   |
+| gc-filter     | 251 (289) | 138 (314) | 372 (36)  |
+| gc-churn      | 495 (113) | 182 (126) | 634 (30)  |
+| gc-strings    | 420 (244) | 158 (223) | 127 (68)  |
+| gc-array      | 402 (453) | 158 (333) | 129 (171) |
+| closure-churn | 18 (47)   | 3 (44)    | 23 (68)   |
+
+- a collection ~8x cheaper than the C GC's; a minor 9 - 171 ms
+- gc-churn: the GC 25% cheaper (55.8 -> 42.0 s), the rest of the run
+  +28 M cycles: the barrier (~130 cycles a store, 105k stores) and
+  more not pinned down (TODO.md NEXTGC)
+- _opwb clears ptr1 ptr2 (lib scratch, roots): without it stale cell
+  addresses there kept dead lists (gc-window 102 pages)
+- repeat: the lib with the defines, then ./ivm-jit.x -z -tsim6502
+  -oT.sim T.ivm, sim65 -c T.sim; ./mklib after (the default lib)
+
 ## The signals
 
 What a collection can know about itself, and what they said
@@ -477,7 +529,8 @@ Run time against baser (the plain GC, GC_OREUSE), the same HEADROOM:
 - tenuring at the first survival: a query caught in flight is old till
   a major. A second survival (a second bit) was not wanted: memory
 - closures: the spaghetti-stack retrace (above)
-- the JIT's asm GC (ivm-lib.asm): none of this yet
+- the asm GC (ivm-lib.asm): done as an opt-in ("The asm GC"); its
+  open items: TODO.md NEXTGC
 - (gc 0) at a beat needs the program's help; a REPL's prompt, a key
   wait could do it themselves
 

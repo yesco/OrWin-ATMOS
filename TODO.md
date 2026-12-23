@@ -7,10 +7,31 @@
 GC-POLICY.md: the C GC (ivm-gc.c: the host, cc65 ./ivm) has minor
 collections (GC_STICKY, the credit policy). In this order:
 
-1. the asm GC (ivm-lib.asm: the JIT's images, the asm VMs): sticky
-   marks, the barrier in the store paths (the JIT's inline car / cdr
-   stores, slot-set), the credit policy. Its roots: push a run of
-   words (16) and one call pops and marks them, not a call a word
+1. the asm GC (ivm-lib.asm: the JIT's images): DONE as an opt-in,
+   2026-12-24: MKLIB_DEFINES="GC_HEADROOM=3 GC_STICKY=1" ./mklib, the
+   JIT's barrier (_opwb) only with such a lib (GC-POLICY.md "The asm
+   GC"). Its numbers on zsim: gc-array -51%, gc-strings -46%,
+   gc-window -26%, gc-filter -5%, gc-churn +12%, closure-churn +3%.
+   Open:
+   - gc-churn +12%: the GC 25% cheaper, the rest of the run +28 M
+     cycles: half the barrier (~130 cycles a store, 105k stores), half
+     not pinned down (cons over more marked cells?)
+   - the barrier's cost (Jonas): a cheaper way to handle setcar /
+     setcdr's marking. E.g. a store into an old cell only logs the
+     cell (a small buffer, no tracing); the next minor takes the
+     logged cells' car and cdr as roots; full: a major (or trace then).
+     A value dead before the minor is never marked; the store's cost a
+     test and an index. Or: the JIT tests the value inline (a number:
+     no jsr), or a jsr per zp (no inline byte to skip)
+   - _opwb clears ptr1 ptr2 (lib scratch, scanned as roots): stale cell
+     addresses there kept dead lists (gc-window 102 -> 92 pages). Find
+     what leaves them; or no root scan of the lib's scratch where no
+     lib routine keeps a value there across a cons
+   - the JIT on the 6502 (ivm-jit.sim, cc65): no barrier yet (only the
+     host's image writer emits it): a sticky lib only for host images
+   - the asm VMs (ivm-asm): still ivm.c's old block cons, no GC
+   - its roots: push a run of words (16) and one call pops and marks
+     them, not a call a word
 2. closures: their own spaghetti stack, enumerable (frames,
    region_owner, R records, the blocks): retraced every minor, a block
    pinned only when a cell (not its own closure's) holds it. Today a

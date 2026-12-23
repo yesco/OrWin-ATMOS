@@ -51,6 +51,18 @@ static word hl_sym(const char *name) {
   return 0;
 }
 
+// hl_has: 1 if the lib has symbol name (no message: an optional one)
+static uchar hl_has(const char *name) {
+  const uchar *p = hl_syms;
+  word i;
+
+  for (i = 0; i < hl_nsym; i++) {
+    if (!strcmp((const char *)p + 2, name)) return 1;
+    p += 2 + strlen((const char *)p + 2) + 1;
+  }
+  return 0;
+}
+
 #define HL(a) (hl_lib + (word)((a) - hl_org))
 
 int arm_host_image(uchar *blob, const char *outfile);
