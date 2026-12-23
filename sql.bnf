@@ -223,12 +223,13 @@ j=or [_\/\-]$A\<
 #   slots, names, \~ too: the input stays):
 #     G  col = const, math =          (one cmp; the selective)
 #     H  col = 'str'                  (strcmp: the first char, mostly)
-#     I  the numbers: T's other tests (the written order)
+#     I  the numbers: T's > < >= <= (the written order)
+#     K  <> (a number's, a string's: keeps most rows, last)
 #     J  the rest: not, ( ), exists, in
 #   "and" is skipped (a cheat: a = 1 b = 2 parses too). An or group
 #   is one test (J), its own and-groups get their own passes. No side
 #   effects in a test: any order gives the same rows
-A=\`>$G\`<$H\`<$I\`<$J
+A=\`>$G\`<$H\`<$I\`<$K\`<$J
 
 # - Pass 1: the = of numbers: col = const (as T's $v=$v), then the
 #   math ones (as T's $E=$E; length() too)
@@ -245,17 +246,27 @@ H=and \<
 |$N\`_\<
 |
 
-# - Pass 3: T's tests, not G's or H's
+# - Pass 3: T's tests, not G's, H's or K's
 I=and \<
 |\`+=$k \;+\;-\;*\;/\;%\`_\<
 |$k=\`+ \;+\;-\;*\;/\;%\`_\<
 |$E=[S\j]$E\`_\<
 |\`+ =$s\`_\<
+|\`+ <>$s\`_\<
+|$E<>[S\j]$E\`_\<
 |$T\<
 |$N\`_\<
 |
 
-# - Pass 4: the rest, not T's
+# - Pass 4: <> (as T's)
+K=and \<
+|\`+ <>$s\#0001[\l1&\3?G\~\l2x\x10\1?G\~]\<
+|$v<>$v \;+\;-\;*\;/\;%[\l1=\2??G\~]\<
+|$E<>[S\j]$E[=\a2??G\~]\<
+|$N\`_\<
+|
+
+# - Pass 5: the rest, not T's
 J=and \<
 |$T\`_\<
 |$N\<

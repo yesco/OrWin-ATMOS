@@ -63,22 +63,29 @@ Smaller:
 
 ## NEXT: sql.bnf, the where's tests in passes (2026-12-23)
 
-In: rule A (each and-group) parses its tests 4 times (\`> \`<), a
+In: rule A (each and-group) parses its tests 5 times (\`> \`<), a
 pass emits its kind, \`_ (state_rewind(REWIND_GEN)) drops the rest:
 - G the = of numbers (col = const, math =), H col = 'str', I T's
-  other tests, J the rest (not, ( ), exists, in).
-  test-sql-where-order
+  > < >= <=, K the <> (2026-12-23), J the rest (not, ( ), exists,
+  in). test-sql-where-order
 
 test-big-sql-heavy, arm-Or, the where in the worst order: 238 ms,
 now 145; the best order 141.
 
+K: test-big-sql-ne, two <> written before a > and a < (16M rows,
+arm-Or): 207 ms -> 74 ms, the best order (test-big-sql-ne-best) 74.
+Tiny tests lose a few ops (test-sql ivm +5, zsim +45 cyc; test-sql-
+ops ivm +7, zsim +31): on their few rows the <> is the selective one.
+The pass more leaks the pool more (next item): test-sql-backslash +14
+B data, +6 consts; test-sql-expr +2 B, +1
+
 Next:
-- I keeps the written order: > < >= <= before <> (1 more letter)
 - the data pool: a string parsed in a dropped pass stays (test-sql-
   expr: 'b' 3 more times, +6 B data, 3 const slots). \`_ (and a
   failed alt) could take the pool back
 - test-sql-fixme-temps: q's pass 1 temps stay; gen_pack keeps slots
-  no code reads (squeeze the unread temps)
+  no code reads (squeeze the unread temps). Do it BEFORE the asm GC:
+  frame sizes change everywhere, the GC's roots (2026-12-23)
 - the or's groups: the likely true and cheap first (not done)
 
 ## TODO: the 6502 GC's stats line behind a switch (2026-12-22)
