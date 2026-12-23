@@ -1069,6 +1069,13 @@ uchar  consleft = 0;
 
 // a region's block it holds now (closures, see clo_call), by its vf
 static ivmvar region_owner[256];
+static word region_hi;           // past the highest region in use (gc_roots scans to it)
+
+// region_set: region vf's current block b, region_hi kept past it
+static void region_set(uchar vf, ivmvar b) {
+  region_owner[vf] = b;
+  if (vf >= region_hi) region_hi = vf + 1;
+}
 
 #ifdef GC_ON
 
@@ -1332,9 +1339,9 @@ ivmvar ivm_colon(word bits, ivmvar acc, ivmvar p) {
 
   case 7: // slot-set# vv
     CHKL(p + n * sizeof(ivmvar), sizeof(ivmvar));
-  #if defined(GC_STICKY) && defined(GC_ON)
-  gc_store(p + n * sizeof(ivmvar), acc);                 // the barrier (ivm-gc.c)
-  #endif
+    #if defined(GC_STICKY) && defined(GC_ON)
+    GC_STORE(p + n * sizeof(ivmvar), acc);   // the barrier (ivm-gc.c)
+    #endif
     *IVM_PTR(p + n * sizeof(ivmvar)) = acc;
     return acc;
   }
@@ -1794,6 +1801,7 @@ Process* Nevm(uchar *loaded) {
       gc_static(gc_bssw, gc_bsse, GC_SLOTS);
     #else
       memset(region_owner, 0, sizeof region_owner);   // the last run's blocks
+      region_hi = 0;
       if (bh->data) gc_static(bh->dataw, (word)((unsigned)loaded + bh->len), GC_SLOTS);
       gc_static((word)p->mem, (word)(p->mem + cells), GC_SLOTS);
       gc_static(gc_bssw, gc_bsse, GC_SLOTS);
@@ -1897,7 +1905,7 @@ static void gc_roots(void) {
     gc_nwork += n + 1u;
     #endif
   }
-  for (i = 0; i < 256; i++) if ((w = region_owner[i]) & 1) mark_word(w);
+  for (i = 0; i < region_hi; i++) if ((w = region_owner[i]) & 1) mark_word(w);
 
   if (gc_anchor)
     for (p = gw((word)(gc_anchor + 2)); p; p = gw((word)(p + 2)))
@@ -1970,7 +1978,7 @@ static uchar region_back(ivm_rframe *rf) {
     for (i = 0; rf->cfrom && i < n; i++)
       (LISP_PTR(cur) + 1)[rf->cfrom - rf->dest + i] = rf->data[rf->size + i];
   }
-  region_owner[vf] = rf->owner;
+  region_set(vf, rf->owner);
   if (!rf->owner) return 0;
   region_io(rf->owner, rf->dest, rf->size, 0);
   return 1;
@@ -2077,7 +2085,7 @@ static ivmvar clo_make(uchar id, word d, ivmvar vec) {
     if (!b) ivm_nomem("a closure block", vec, 0);
     *LISP_PTR(b) = d;
     if (id == XY_CLOCOPY) region_io(b, base, n, 1);
-    else region_owner[vf] = b;
+    else region_set(vf, b);
   }
   return ivm_cons(vec, b);                 // b in flight: a GC root
 }
@@ -2135,7 +2143,7 @@ static uchar clo_call(uchar id, word n, ivmvar f) {
     for (i = 0; i < (uchar)(base + sz - nfp); i++)
       rf->data[sz + i] = zp.mem[nfp + i];
   }
-  region_owner[d & 0xff] = b;
+  region_set(d & 0xff, b);
 
   apply_stage(nfp, nn, pfp);
   rf->resume = tail ? xret : zp.ipc + 3;
@@ -2593,7 +2601,7 @@ static uchar slice_back(ivm_rframe *rf) {
     for (i = 0; rf->cfrom && i < n; i++)
       (LISP_PTR(cur) + 1)[rf->cfrom - rf->dest + i] = rf->data[rf->size + i];
   }
-  region_owner[vf] = rf->owner;
+  region_set(vf, rf->owner);
   if (!rf->owner) return 0;
   slice_io(rf->owner, rf->dest, rf->size, 0);
   return 1;
@@ -2616,7 +2624,7 @@ void clo_op(void) {
       if (!(b = clo_block(sz))) ivm_nomem("a closure block", ivm_acc, 0);
       *LISP_PTR(b) = d;
       if (id == XY_CLOCOPY) slice_io(b, base, sz, 1);
-      else region_owner[d & 0xff] = b;
+      else region_set(d & 0xff, b);
     }
     ivm_acc = ivm_cons(ivm_acc, b);       // no room: it stops
     return;
@@ -2673,7 +2681,7 @@ void clo_op(void) {
     for (i = 0; i < (uchar)(base + sz - nfp); i++)
       rf->data[sz + i] = SLICE(nfp + i);
   }
-  region_owner[d & 0xff] = b;
+  region_set(d & 0xff, b);
 
   for (i = 0; (uchar)(i + 1) < nn; i++)
     SLICE_SET(nfp + FR_ACC + 1 + i, SLICE(pfp + FR_ACC + 1 + i));
@@ -2940,7 +2948,7 @@ ZL(op_at,  '@')  CHKP(PAR, sizeof(ivmvar)); zp.acc = *IVM_PTR(PAR); goto pnext;
 #endif
 ZL(op_bang,'!')  CHKP(PAR, sizeof(ivmvar));
   #if defined(GC_STICKY) && defined(GC_ON)
-  gc_store(PAR, zp.acc);                 // the barrier (ivm-gc.c)
+  GC_STORE(PAR, zp.acc);                // the barrier (ivm-gc.c)
   #endif
   *IVM_PTR(PAR) = zp.acc; goto pnext;
 
@@ -3080,9 +3088,9 @@ ZL(op_idxl,'(')
 // ) aa ii - word index write
 ZL(op_idxs,')')
     CHKP(PAR + sizeof(ivmvar) * zp.mem[zp.ipc[1]], sizeof(ivmvar));
-  #if defined(GC_STICKY) && defined(GC_ON)
-  gc_store(PAR + sizeof(ivmvar) * zp.mem[zp.ipc[1]], zp.acc);                 // the barrier (ivm-gc.c)
-  #endif
+    #if defined(GC_STICKY) && defined(GC_ON)
+    GC_STORE(PAR + sizeof(ivmvar) * zp.mem[zp.ipc[1]], zp.acc);   // the barrier
+    #endif
     IVM_PTR(PAR)[zp.mem[zp.ipc[1]]] = zp.acc;
     zp.ipc += 2; goto xnext; // 2 args
 
@@ -3229,10 +3237,10 @@ ZL(op_A,   'A') {
     ivmvar *b = IVM_PTR(PAR);
     word i = zp.mem[zp.ipc[1]], j = zp.mem[zp.ipc[2]];
     CHKP(PAR + sizeof(ivmvar) * i, sizeof(ivmvar)); CHKP(PAR + sizeof(ivmvar) * j, sizeof(ivmvar));
-  #if defined(GC_STICKY) && defined(GC_ON)
-    gc_store(PAR + sizeof(ivmvar) * i, b[j]);
-    gc_store(PAR + sizeof(ivmvar) * j, b[i]);
-  #endif
+    #if defined(GC_STICKY) && defined(GC_ON)
+    GC_STORE(PAR + sizeof(ivmvar) * i, b[j]);   // the barrier (ivm-gc.c)
+    GC_STORE(PAR + sizeof(ivmvar) * j, b[i]);
+    #endif
     zp.acc = b[i]; b[i] = b[j]; b[j] = zp.acc;
     zp.ipc += 3; goto xnext; } // 3 args
 

@@ -17,6 +17,7 @@ of this yet.
   - [How a collection works](#how-a-collection-works)
   - [The policy: a credit (gc_pol_cnt)](#the-policy-a-credit-gc_pol_cnt)
   - [What it achieves](#what-it-achieves)
+  - [Two fixes (2026-12-23)](#two-fixes-2026-12-23)
   - [With a beat (frames)](#with-a-beat-frames)
   - [What it costs](#what-it-costs)
   - [Repeating it](#repeating-it)
@@ -45,19 +46,20 @@ behind its flags; a build without them is the GC as before.
 - a minor collection marks only what's new since the last collection
   and reuses the young dead cells. Where a program keeps big data and
   works on it with short-lived temporaries (an editor, a server's
-  requests, a query), the majors nearly stop: gc-window's GC time -82%,
-  the run -33% (H3), its minors 84 ms against 2.5 s majors
+  requests, a query), the majors nearly stop: gc-window's GC time -86%,
+  the run -36% (H3, after the two fixes below), its minors 44 ms
+  against 2.5 s majors
 - the choice of kind is a counter (0 .. 255): minors earn it, majors
   spend it, a minor that gains nothing resets it. Simple, adapts in a
   few collections, keeps trying minors now and then
 - every smarter policy tried (free fractions, backoffs, a predicted
   rate, a rate veto) was no better overall, most worse
-- where a program replaces all its data all the time (gc-churn) it
-  costs: the run +2% (H3) to +12% (H2), mostly the write barrier and
-  cons stepping over more marked cells, not the GC
+- where a program replaces all its data all the time (gc-churn): the
+  run -2% (H3) to +8% (H2) since the cheaper barrier (+3 - 12%
+  before); what's left is cons stepping over more marked cells
 - memory: +0 to +5 pages over the plain GC at the same HEADROOM
-- code: ivm.sim +1.2 KB (39,408 B against 38,2xx: the barrier, the
-  policy, the old objects' scan)
+- code: ivm.sim +1.6 KB (39,508 B against 37,874: the policy, the
+  old objects' scan, the barrier ~15 B a store op + its test)
 
 ## The current policy: sticky marks and a credit
 
@@ -165,6 +167,39 @@ The collections (H3; M majors, m minors, ms avg +- sd):
   gc-strings, worse for gc-array (~10%) and gc-churn (the plain GC at
   22 pages: 227 s, st6i 358 s)
 
+### Two fixes (2026-12-23)
+
+- the roots: region_owner (the closures' current blocks) scanned up
+  to its highest slot in use, not all 256 (region_set keeps region_hi).
+  It was ~46 ms of every collection in cc65's C, major or minor, also
+  in the plain GC: gc-churn's tiny minor 80 -> ~35 ms
+- the barrier cheaper (GC_STORE, gc_wb): the address and value in
+  statics, a call with no arguments, the tests in it
+
+The run against the plain GC before the fixes (baser):
+
+The "both" column: the barrier inline (n6, +523 B); with gc_wb (n7,
++64 B, kept): gc-churn -1.9% / +7.7%, gc-window -35.6% / -39.9%,
+gc-filter -10.2% / -16.5% (H3 / H2), closure-churn the same.
+
+| test          | H   | base, roots |   st6i | st6i, both |
+| ------------- | --- | ----------: | -----: | ---------: |
+| gc-window     | H3  |       -0.6% | -33.3% |     -35.9% |
+|               | H2  |       -0.7% | -37.8% |     -40.2% |
+| gc-filter     | H3  |       -0.8% |  -8.8% |     -10.4% |
+|               | H2  |       -0.8% | -15.3% |     -16.7% |
+| gc-churn      | H3  |       -1.6% |  +2.7% |      -2.9% |
+|               | H2  |       -1.6% | +12.0% |      +6.7% |
+| gc-strings    | H3  |       -1.3% | -35.8% |     -36.7% |
+|               | H2  |       -1.4% | -36.2% |     -37.1% |
+| gc-array      | H3  |       -0.9% | -23.2% |     -24.1% |
+|               | H2  |       -1.0% | -27.4% |     -28.2% |
+| closure-churn | H3  |       +0.8% |  +2.6% |      +3.1% |
+|               | H2  |       +0.7% |  +2.4% |      +2.9% |
+
+- every collection 43 - 44 ms shorter; gc-window's minors 88 -> 44 ms
+- closure-churn's +3%: the old blocks' scan in a minor (NEXTGC 2)
+
 ### With a beat (frames)
 
 A program that calls `(gc 0)` at its beat (a frame's end, a request's):
@@ -190,9 +225,12 @@ then `(gc 0)`), frames 2 - 100, ms a frame:
 
 ### What it costs
 
-- the barrier: every word store into the heap tests the target's mark
-  bit (~390 cycles in cc65's C, the call). gc-churn: 105,259 stores,
-  ~41 M cycles (3% of its run); 4,986 of them into an old cell
+- the barrier: every word store op calls gc_wb, its input in two
+  statics (GC_STORE: no arguments pushed, a jsr): a pointer into a
+  cons page whose cell is marked, only then gc_store. As a call with
+  two arguments (the first version) it was ~390 cycles a store,
+  gc-churn's 105,259 stores ~41 M cycles; 4,986 of them into an old
+  cell. All of it inline: 492 B more for ~1% (below)
 - the tail-append cascade: once a list's tail cell is old, each rplacd
   onto it marks the new cell at once (gc-window: 23,946 of 24,450
   stores). Correct, the cell is live; it is tenured at birth
@@ -408,11 +446,11 @@ Run time against baser (the plain GC, GC_OREUSE), the same HEADROOM:
 
 ## Problems found, open
 
-- churn: the barrier and the cursor cost more than the GC saves (st6i
-  gc-churn: GC -23%, run +2%). A cheaper barrier (inline, asm), or
-  none for cells a minor never sees as old
-- the roots are a minor's floor (80 ms to 1.3 s): only up to
-  region_owner's highest slot; the static atoms by their chain
+- churn at H2: +8% (the cursor over more marked cells, the barrier's
+  tests). H3: -2%
+- closure-churn: region_set's call (TODO.md: the regression)
+- the roots are a minor's floor (~35 ms to 1.3 s): gc-array's root
+  array; the asm GC could push a run of words and pop them in one call
 - the worst pause is a major's, unchanged: the C GC's ~1,300 cycles a
   cell (the asm's ~170: GC-DESIGN.md plan B)
 - tenuring at the first survival: a query caught in flight is old till

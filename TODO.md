@@ -2,6 +2,44 @@
 
 --- 
 
+## NEXTGC: sticky marks beyond the C GC (Jonas, 2026-12-23)
+
+GC-POLICY.md: the C GC (ivm-gc.c: the host, cc65 ./ivm) has minor
+collections (GC_STICKY, the credit policy). In this order:
+
+1. the asm GC (ivm-lib.asm: the JIT's images, the asm VMs): sticky
+   marks, the barrier in the store paths (the JIT's inline car / cdr
+   stores, slot-set), the credit policy. Its roots: push a run of
+   words (16) and one call pops and marks them, not a call a word
+2. closures: their own spaghetti stack, enumerable (frames,
+   region_owner, R records, the blocks): retraced every minor, a block
+   pinned only when a cell (not its own closure's) holds it. Today a
+   minor scans every old block's words (closure-churn: minors 398 ms
+   against majors 281)
+3. arm (ivm-lib-arm.asm): the same as 1
+
+Smaller:
+- REGRESSION closure-churn: region_hi (region_owner scanned only up to
+  its highest slot in use, region_set) takes ~44 ms off every
+  collection, but closure-churn's run grows: base H3 232,636,489 ->
+  234,471,777 cycles (+1.8 M, +0.8%) while its GC 5,731 -> 4,948 ms.
+  Likely region_set's call (a function since region_hi), now on every
+  region switch of the closure path (clo_call, slice_back: 6 sites).
+  Try: region_set as a macro (an inline compare), or bump region_hi
+  only where a region is entered first. Reproduce (sim65 cycles):
+    ./gc-bench rh "-DGC_OREUSE" 3 -- closure-churn
+    grep cycles TMP/gc/closure-churn.rh.3.log
+  against the same at 40d2de0 (before region_hi): a worktree in TMP/,
+  ./gc-bench there. The test: test-lisp-closure-churn.l (4,000
+  closures, 2 kept); its output 4000 6 11 either way
+- (gc 0) by itself at a beat: readline (a line typed: a major can wait
+  for it), a key wait (a minor: a major takes seconds, too long to
+  wait for a key). Today only a program's own (gc 0)
+- an object's type could say "no words to scan" beyond GC_K_RAW
+  (buffers, byte arrays by type)
+- GC_STICKY on by default for the cc65 VMs (Jonas): after the barrier
+  and roots fixes are measured
+
 ## NEXT: sql.bnf, the where's tests in passes (2026-12-23)
 
 In: rule A (each and-group) parses its tests 4 times (\`> \`<), a

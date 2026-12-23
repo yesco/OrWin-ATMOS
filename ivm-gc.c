@@ -1282,20 +1282,19 @@ took:
 }
 
 #ifdef GC_STICKY
-// gc_store: the write barrier, before a word store of v at a. Into a
-// marked (old) cell: v marked, all it reaches, now; else a minor
-// collection stops at the old cell and frees what only it holds.
-// Objects need none: a minor one scans the old ones' words
-//   a  the word's address (a cell's car or cdr: slot j's)
+// gc_store: the write barrier's call (GC_STORE, below: a pointer v
+// stored into a marked, old, cell): v marked, all it reaches, now.
+// Else a minor collection stops at the old cell and frees what only it
+// holds. Objects need none: a minor one scans the old ones' words
+//   a  the word's address (a cell's car or cdr)
 //   v  the value
-static void gc_store(word a, word v) {
-  word pg = a & ~0xFF, before;
-  uchar j = ((uchar)a - 3) >> 2;
+static word gc_sa;               // GC_STORE's address (cc65: a static)
 
-  if (a < GC_PG || a >= GC_HI || !(v & 1)) return;
-  if (!(GC_MARKS(pg, j) & GC_KBIT(j))) return;
+static void gc_store(word a, word v) {
+  word before;
 
   // marked as gc_mark does: rescan till nothing new after an overflow
+  (void)a;
   gc_overflow = 0;
   mark_word(v);
   while (gc_overflow) {
@@ -1305,6 +1304,23 @@ static void gc_store(word a, word v) {
     if (gc_nmarked == before) break;
   }
 }
+
+// gc_wb: the barrier's tests, before a word store of gc_sv at gc_sa:
+// gc_store only for a pointer stored into a marked (old) cell. Its
+// input in statics, no arguments: a call is a jsr (cc65 pushes no
+// words), each store op ~15 bytes (GC_STORE)
+static word gc_sv;               // the value (gc_sa: the address)
+
+static void gc_wb(void) {
+  static uchar j;
+
+  if (!(gc_sv & 1) || gc_sa < GC_PG || gc_sa >= GC_HI) return;
+  j = ((uchar)gc_sa - 3) >> 2;
+  if (GC_MARKS(gc_sa & ~0xFF, j) & GC_KBIT(j)) gc_store(gc_sa, gc_sv);
+}
+
+// GC_STORE(a, v): the barrier, in a word store op (ivm.c)
+#define GC_STORE(a, v) (gc_sa = (a), gc_sv = (v), gc_wb())
 #endif
 
 // gc_ocollect: a collection for an object or malloc that failed: a
