@@ -149,15 +149,20 @@
 // (a 16-bit inc); the mark's a long, added a few times a collection.
 // -DGC_NO_BUDGET: off
 //
-// GC_STICKY: minor collections, sticky mark bits (off; GC-DESIGN.md
-// "Sticky marks: measured"). The policy (which kind the next one is):
+// GC_STICKY: minor collections, sticky mark bits (cc65: on,
+// -DGC_NO_STICKY off; the host: off; GC-POLICY.md). The policy (which kind the next one is):
 // GC_POL_CNT (default), GC_POL_RATE, GC_POL_VETO or GC_POL_LAZY, at
 // "the policies". With it the line is "[gcms..]" for a minor one,
 // "[bt..]" / "[BT..]" for (gc x)'s (the program's beat)
 //
 // GC_OREUSE: cc65 keeps the dead objects on the free list, reused by
 // gc_obj (as the host), not free()'d back to malloc: cc65's free walks
-// its list (closure-churn: 71% of a collection)
+// its list (closure-churn: 71% of a collection). cc65: on,
+// -DGC_NO_OREUSE off
+//
+// GC_HEADROOM K: the budget's growth (below, gc_cons). cc65: 3 by
+// default (Jonas, 2026-12-23), -DGC_NO_HEADROOM: GC_K's doubling. The
+// host: GC_K (a big heap) unless -DGC_HEADROOM=K
 //
 // GC_TRACE: a line a collection, the raw data for the gc-*.py scripts
 // (GCTRACE): "{R kind why c pg b ms mk old free cons grow on of ol}"
@@ -177,6 +182,19 @@
 #endif
 #if !defined(GC_NO_BUDGET)
   #define GC_BUDGET
+#endif
+// the 6502 (cc65): sticky marks, H3, dead objects reused (Jonas,
+// 2026-12-23: memory first). The host keeps GC_K, no sticky for now
+#ifdef __CC65__
+  #if !defined(GC_NO_STICKY) && !defined(GC_STICKY)
+    #define GC_STICKY
+  #endif
+  #if !defined(GC_NO_OREUSE) && !defined(GC_OREUSE)
+    #define GC_OREUSE
+  #endif
+  #if !defined(GC_NO_HEADROOM) && !defined(GC_HEADROOM)
+    #define GC_HEADROOM 3
+  #endif
 #endif
 #if defined(GC_TRACE) && !defined(GC_STATS)
   #error "GC_TRACE prints the counts: needs GC_STATS"

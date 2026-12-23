@@ -410,10 +410,11 @@ def no_gc(text):
     gc_stats: from where they start, mid-line too; the line they split
     joined again), a collection's "[GCms27o3/120c+1/3@42]" (its ms,
     the objects live / all, the cons cells' change / live, the pages;
-    ivm-gc.c, ivm-lib.asm, ivm-lib-arm.asm: inline, no newlines; alone
-    on a line: the line too)"""
+    GC_STICKY: "[gcms..]" a minor one, "[bt..]" / "[BT..]" (gc x)'s,
+    f the free cells; ivm-gc.c, ivm-lib.asm, ivm-lib-arm.asm: inline,
+    no newlines; alone on a line: the line too)"""
     text = re.sub(r"(\[GC\][^\n]*\n)+", "", text)
-    line = r"\[GCms\d+o\d+/\d+c[-+]\d+/\d+@\d+\]"
+    line = r"\[(?:GC|gc|BT|bt)ms\d+o\d+/\d+c[-+]\d+/\d+(?:f\d+)?@\d+\]"
     text = re.sub(r"(?m)^(" + line + r")+\n", "", text)
     return re.sub(line, "", text)
 

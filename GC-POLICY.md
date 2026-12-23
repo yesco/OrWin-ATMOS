@@ -39,9 +39,27 @@ of this yet.
 
 ## Decision (2026-12-23)
 
-Sticky mark bits with a credit counter: `-DGC_STICKY` (st6i, Jonas's
-counter). Off by default for now: the code is in ivm-gc.c, all of it
-behind its flags; a build without them is the GC as before.
+Sticky mark bits with a credit counter (st6i, Jonas's counter), H3:
+the default on the 6502 (cc65 ./ivm) since 2026-12-23, memory first;
+opt out: -DGC_NO_STICKY, -DGC_NO_HEADROOM (GC_K), -DGC_NO_OREUSE. The
+host keeps GC_K (a big heap), no sticky, for now.
+
+Against the old default (GC_K: the heap grows freely), the 6502:
+
+| test          | old default | sticky H3 | pages    |
+| ------------- | ----------: | --------: | -------- |
+| gc-window     |       599 M |     +4.3% | 89 -> 68 |
+| gc-filter     |       813 M |    +53.8% | 90 -> 42 |
+| gc-churn      |       870 M |    +50.8% | 88 -> 22 |
+| gc-strings    |       486 M |    +64.3% | 81 -> 40 |
+| gc-array      |       571 M |    +99.3% | 72 -> 41 |
+| closure-churn |       242 M |     -1.0% | 8 -> 4   |
+
+- run cycles; the plain GC at H3 would be +54 - 163%: sticky marks
+  win back much of a small heap's cost
+- sticky marks with GC_K (a big heap): gc-window -2.2%, gc-filter
+  -0.6%, gc-churn +9.7%, gc-strings +16.9%, gc-array +26.8%: with
+  room to spare, majors are rare anyway
 
 - a minor collection marks only what's new since the last collection
   and reuses the young dead cells. Where a program keeps big data and
