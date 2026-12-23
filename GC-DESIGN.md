@@ -534,6 +534,7 @@ policy (a major when free < 1/4) was the weak part. Its numbers:
   - [The compare (intern, eq of a name)](#the-compare-intern-eq-of-a-name)
   - [Tags](#tags)
   - [Images](#images)
+- [Objects: a 16 byte header block (DESIGN, Jonas, 2026-12-24)](#objects-a-16-byte-header-block-design-jonas-2026-12-24)
 - [Heap objects](#heap-objects)
   - [Layout](#layout)
   - [Does it work out: the arithmetic](#does-it-work-out-the-arithmetic)
@@ -714,6 +715,10 @@ frequent ones. Two other extra chars than 1 2: at most +1%.
 
 ### Tags
 
+Superseded by "Objects: a 16 byte header block" below (2026-12-24):
+the atom cell's and the object's patterns swapped, the object's one
+bit longer. Kept here as it was:
+
 | low bits | what                                |
 | -------: | ----------------------------------- |
 |    xxxx0 | a number                            |
@@ -739,6 +744,87 @@ arm widens it in memory when loading (ivm-image.c arm_host_image), as
 it does today's symbols: car cdr 8 bytes each, the key copied, a long
 name's offset recomputed. The 24 byte cell is arm's run time form,
 not a file format.
+
+## Objects: a 16 byte header block (DESIGN, Jonas, 2026-12-24)
+
+Today's object (5 byte header, base 4 aligned) has no room for what
+minor collections want (GC-POLICY.md): a version a write leaves, the
+mark and the kind beside an 8 bit type. And a symbol looks like an
+object (both xx01). So the low bits tell all four apart, and an object
+gets a header of 9 bytes, its block 16 aligned.
+
+The tags:
+
+```
+xxxxxxx0   a number
+xxxxxx11   a cons            a 4 byte cell, 4k + 3 (as today)
+xxxxx101   a symbol, string  an 8 byte atom cell, 8k + 5
+xxxx1001   an object         16k + 9: its header block at p & ~15
+xxxx0001   free (later)
+```
+
+An object, p = ...1001: the header block at p & ~15 (the 6502's one
+and: the old design's p & ~7), the elements from p. Its 16 bytes, by
+the address's low 4 bits:
+
+```
+bits  what
+0000  link lo      p & ~15: the next older object (all chained)
+0001  link hi
+0010  len lo       the words (16 bit)
+0011  len hi
+0100  car lo       a class / descriptor: an OO method table, an
+0101  car hi       hs.bnf data type (0: none)
+0110  version      the collection count at its last write
+0111  flags        bit 7 the mark, the kind (free vector raw
+                   closure), bits spare
+1000  type         8 bits: 256 types
+1001  elem 0       p
+1010  elem 0 hi
+1011  elem 1 ...   (the block goes on: 16 + 16n bytes in all)
+```
+
+A symbol or string, p = ...101: an 8 byte atom cell (the New atoms
+design: car, cdr, the 4 byte key), no header; atom pages as the cons
+pages, the marks in the page's header:
+
+```
+bits  what
+101   car lo      p: its value
+110   car hi
+111   cdr lo      the next symbol
+000   cdr hi
+001   key         w2: 2 chars packed, or the hash
+010
+011   key         w3: the rest packed, or the long name's pointer
+100
+```
+
+The version (Jonas's): every collection, minor or major, counts on (8
+bits, wrapping). A store into an object writes the count into its
+version byte. A minor scans the old objects whose version is the
+count now (written since the last collection), not every old one:
+one unwritten since has only marked children. A wrap makes one written
+256 collections ago look written: one scan more, no harm.
+
+- the stores that write it: where the code knows the base, ")"
+  (aref, a slot) and slot-set#; and slice_io (a closure's frames into
+  its block), the one store with no barrier today
+- "!" stores through any pointer: an element's address has no way to
+  its header. For an object the codegen emits ")" instead (it knows),
+  else the object is taken as written (always scanned)
+- the GC's object test: (w & 15) == 9, then its start bit: a bit per
+  16 bytes (today a bit per 4: 4x the bitmap)
+- arm: p = 16k + 25, also 9 mod 16; its header wider (8 byte words),
+  read by p - offsets there. The design is the 6502's: p & ~15
+- sizes: an object 16 + 16n bytes. A one word closure block 16 (today
+  12), a 4 word one 32 (16): small ones cost, big ones ~9 bytes more
+- changes: gc_obj, gc_sweep, mark_word's object part (ivm-gc.c);
+  gcobj, gcmarko, gcsweep, the bitmap (ivm-lib.asm, -arm.asm);
+  clo_make, prin1's symbol test; the atom cells: New atoms
+- OPEN (Jonas): the header's order; len 16 bit or 8; the spare flag
+  bits (a dirty bit instead of the version: no count, the sweep
+  clears it)
 
 ## Heap objects
 

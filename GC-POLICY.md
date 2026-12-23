@@ -493,6 +493,12 @@ closure-churn's collection on the 6502 (base, H3, 571 ms):
 - open (Jonas): closures as their own spaghetti stack, enumerable
   (frames, region_owner, R records, blocks): retraced every minor, a
   block pinned only when a cell (not its own closure's) holds it
+- the objects' version (Jonas, 2026-12-24, GC-DESIGN.md "Objects: a
+  16 byte header block"): every collection counts on, a store into an
+  object writes the count into its header, a minor scans only the old
+  objects written since the last collection. closure-churn's minors
+  scan every old block today; its dead ones are never written again.
+  Needs the new header (9 bytes, the block at p & ~15)
 
 ## All the policies, measured
 
@@ -529,6 +535,7 @@ Run time against baser (the plain GC, GC_OREUSE), the same HEADROOM:
 - tenuring at the first survival: a query caught in flight is old till
   a major. A second survival (a second bit) was not wanted: memory
 - closures: the spaghetti-stack retrace (above)
+- objects: the version byte (above), with the 16 byte header block
 - the asm GC (ivm-lib.asm): done as an opt-in ("The asm GC"); its
   open items: TODO.md NEXTGC
 - (gc 0) at a beat needs the program's help; a REPL's prompt, a key
