@@ -789,7 +789,7 @@ static void gc_collect(word a, word d) {
   char title[32];
   #endif
   #if defined(GC_STATS) && !defined(GC_VERBOSE)
-  word t0 = ivm_clock();                  // its ms (ivm.c, wraps: a difference)
+  word t0 = ivm_clock(CLOCK_MS);          // its ms (ivm.c, wraps: a difference)
   #endif
 
   // the mark
@@ -820,7 +820,7 @@ static void gc_collect(word a, word d) {
   // live, the pages (60 cells each: the free ones, a %, from these).
   // The time: before the printing
   #if defined(GC_STATS) && !defined(GC_VERBOSE)
-    printf("[GCms%uo%u/%uc%c%u/%u@%u]", (unsigned)(word)(ivm_clock() - t0),
+    printf("[GCms%uo%u/%uc%c%u/%u@%u]", (unsigned)(word)(ivm_clock(CLOCK_MS) - t0),
       (unsigned)gc_olive, (unsigned)gc_onum,
       gc_nlive >= gc_plive ? '+' : '-',
       (unsigned)(gc_nlive >= gc_plive ? gc_nlive - gc_plive : gc_plive - gc_nlive),

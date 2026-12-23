@@ -301,6 +301,7 @@
 ;;;     _opputfn             7  ()
 ;;;     _opputfn0            9  ()
 ;;;     _opputfout           7  ()
+;;;     _opclocku           14  ()                    x 1 1: us (.timer), Atmos: 3
 ;;;       _ivmlib_pf*        6  var: putf's control block (pad prec count out)
 ;;;       pfw .. pfc         7  var: putf's state
 ;;;       pfbuf              5  var: putf's digits (TODO: NUMBUF too?)
@@ -333,6 +334,7 @@
 .endif
 .export _opputchar, _opgetchar, _opputs, _opprintstr
 .export _opclock                        ;; x 1, the GC's ms; ivm.c ivm_clock
+.export _opclocku                       ;; x 1 1: us (.timer on)
 .export _opmalloc, _opfree, _oppagealloc, _oppagenew
 .ifndef IVM_VM
 .export _opcons, _opgc
@@ -5979,6 +5981,32 @@ _opputfout:
         sta     _ivmlib_pfout
         stx     _ivmlib_pfout+1
         rts
+
+
+;;; ---------------------------------------------------------------------------
+;;; clocku: AX = us now, 16 bits (wraps every 65.5 ms). x 1 1 (ivm.c
+;;; CLOCK_US: sql.bnf's .timer on). The last routine: an image ending at
+;;; a cut gets it only when it uses it (not the GC's ms: _opclock, cut 3)
+.ifdef SIM
+;;; sim65: the clock cycles' low 16 bits (1 MHz: us).
+;;; C: (sim65.h) peripherals.counter.latch = 0;
+;;; C:   peripherals.counter.select = COUNTER_SELECT_CLOCKCYCLE_COUNTER;
+;;; C:   return (word)peripherals.counter.value32[0];
+;;; 14 B; ~22 c
+_opclocku:
+        sta     SIM_LATCH               ;; any value: latch them all
+        lda     #0                      ;; 0: clock cycles
+        sta     SIM_SELECT
+        lda     SIM_VALUE
+        ldx     SIM_VALUE+1
+        rts
+.else
+;;; the Atmos: ms for now (TODO: us, the 6522's T1: see _opclock)
+;;; C: return ivm_clock(CLOCK_MS);
+;;; 3 B
+_opclocku:
+        jmp     _opclock
+.endif
 
 
 _ivmlib_end:

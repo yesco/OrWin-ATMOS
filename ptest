@@ -430,10 +430,23 @@ def between(text, start, end):
     return lines if on else None
 
 
+# a .sql's .timer on lines, a statement's time: ours (sql.bnf) us,
+# DuckDB's real s. Compared as "Run Time" (each run differs), their
+# times shown apart (results)
+RUN_TIME = re.compile(r"^Run Time \((us|s)\):(?: real)? ([\d.]+)")
+
+
+def run_time_us(m):
+    """a RUN_TIME match's time, us"""
+    return int(m.group(2)) if m.group(1) == "us" \
+        else int(round(float(m.group(2)) * 1e6))
+
+
 def norm(lines):
     if lines is None: return None
     # whitespace runs count as one space: oscar64 prints tabs as spaces
-    lines = [" ".join(l.split()) for l in lines]
+    lines = ["Run Time" if RUN_TIME.match(l) else " ".join(l.split())
+             for l in lines]
     while lines and not lines[0]: lines.pop(0)
     while lines and not lines[-1]: lines.pop()
     return lines
@@ -1310,6 +1323,8 @@ def duck_query(src):
     timing: a PREPARE and EXECUTEs of it). More: each statement a line
     of its own, a prepare's params $1 .."""
     text = re.sub(r"(--|//)[^\n]*", "", open(src, encoding="latin-1").read())
+    # .timer on / off: a line of its own, a statement (as DuckDB's)
+    text = re.sub(r"(?m)^\s*(\.timer\s+\w+)\s*;?", r"\1;", text)
     stmts = [x for x in unquoted(text, lambda x: x.replace(";", "\0"))
              .split("\0") if x.strip()]
     if len(stmts) == 1:
@@ -1317,6 +1332,9 @@ def duck_query(src):
         return q and q + ";\n"
     out_ = []
     for st in stmts:
+        if st.strip().startswith(".timer"):
+            out_.append(st.strip())
+            continue
         m = DUCK_PREP.match(st)
         if m:
             name, params, sel = m.groups()
@@ -1355,7 +1373,9 @@ def duck_times(q):
     # PREPAREs once (the prepare), the rest DUCK_EXEC rounds: the first
     # of them is cold (a new process: threads, the CSV sniffer) and not
     # counted, as with one select; the others the execute
-    lines = q.splitlines()
+    # .timer on / off (the .sql's): this one has its own
+    lines = [x for x in q.splitlines() if not x.startswith(".timer")]
+    q = "\n".join(lines) + "\n"
     many = len(lines) > 1
     if many:
         pre = [x for x in lines if x.startswith("PREPARE ")]
@@ -1630,6 +1650,7 @@ def results(t, res, have_ivm):
     for name, cyc, size, f, o, log in res:
         say()
         say("-- %s --" % name.upper())
+        tm = [str(run_time_us(m)) for m in map(RUN_TIME.match, o or []) if m]
         o = norm(o)
         if name in NORUN or name in norun_now:
             if size is None:
@@ -1654,6 +1675,8 @@ def results(t, res, have_ivm):
             continue
         say("%8s bytes %s" % (size if size is not None else "?", f))
         say("%8d cycles" % cyc)
+        if tm:
+            say("%8s us each statement (.timer): %s" % ("", " ".join(tm)))
         got = "%s.%s.got" % (t, name)
         with open(got, "w") as gf:
             gf.write("".join(l + "\n" for l in o))

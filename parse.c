@@ -115,6 +115,9 @@
 //   \#xx       result := hex const xx
 //
 //   \o         commit: drop line buffer up to current point
+//   \`> \`<    mark the input place (one per rule), go back to it: a
+//              second pass over the same text, the names declared on
+//              the way kept (sql.bnf: from before select). Not \> \<
 //
 // (tail-recursive rules, instead of Kleenex!)
 //   \>         (load-time) mark current alt as jump target for \<
@@ -545,6 +548,7 @@ typedef struct {
 
   // -- UNDO INFO - when backtracking
   word save_abs;      // abs file pos at alt start (input rewind / commit floor)
+  word back_abs;      // \`>: the input place \`< goes back to (per rule)
 
   word nsym_save;     // symbol count at alt entry (backtrack drops newer ones)
   uchar scope_save;   // scope_depth at alt entry
@@ -2867,6 +2871,12 @@ static void code_mark(void) {
   cur.pend_out = cur.mark_pend;
   cur.mark = bin_ptr;
   cur.mark_pend = pending_func_entry;
+
+  // its entry here already (a second pass, \`<: the first one's code
+  // made it, then went): as if pending, \`c keeps it at the mark
+  if (cur.mark_pend == 0xff && last_func_vec < MAX_VECTORS &&
+      vectors[last_func_vec] == bin_ptr)
+    cur.mark_pend = last_func_vec;
   for (b = 0; b < held_len; b += HELD_HEAD + held_word(b + 2))
     if (held_word(b) >= cur.save_abs) break;
   if (b == held_len) return;
@@ -3839,6 +3849,24 @@ static int state_rewind(void) {
   return 1;
 }
 
+// \`< back to the input place of this rule's \`> (a second pass over
+// the same text).
+//
+// Only the input goes back: the names declared since stay (sql.bnf: a
+// subquery's from names, then its select again, which finds them).
+// Code: the grammar's (\`m \`c, a second \`m drops the first cut).
+// Not \> \< (an alt jump).
+//
+// Returns:
+//   1  back there
+//   0  \o dropped that text
+static uchar input_back(void) {
+  if (cur.back_abs < line_abs) return 0;
+  line_pos = (word)(cur.back_abs - line_abs);
+  load_nextc();
+  return 1;
+}
+
 // ------------------------------------------------------------
 // ONE STEP
 
@@ -4011,8 +4039,11 @@ int run() {
   // \`m \`c \`i: code mark, cut, insert (see code_mark); \`j: insert the
   //   newest cut only
   // \`v \`w \`r: closure value, a name's, a region call (see clo_value)
-  else if (c == HIBIT('`') && a[1] && strchr("()mcijvwr", a[1])) {
+  // \`> \`<: mark the input place, back to it (see input_back)
+  else if (c == HIBIT('`') && a[1] && strchr("()mcijvwr<>", a[1])) {
     if (a[1] == '(') ok = nest_enter();
+    else if (a[1] == '>') cur.back_abs = abs_pos();
+    else if (a[1] == '<') ok = input_back();
     else if (a[1] == 'v') clo_value(cur.func_vec);
     else if (a[1] == 'w') ok = clo_name();
     else if (a[1] == 'r') ok = clo_rcall();

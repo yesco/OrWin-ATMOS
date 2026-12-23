@@ -40,6 +40,7 @@ ALTCODE=1
 
 .import         _opvmmul, _opvmdiv, _opvmmod, _opputnum, _opbsl
 .import         _opclock                ;; x 1: ACC = ms (ivm-lib.asm)
+.import         _opclocku               ;; x 1 1: ACC = us
 XY_CLOCK  = 1                           ;; ivm.c XY_CLOCK
 .import         _putchar, _getchar
 ;.import         _malloc, _free
@@ -2035,11 +2036,16 @@ op_x:   FIXIPC                          ; ipc -> id a
         bne     :+
         lda     #2
         jmp     anext
-        ;; x 1 a: ACC = the clock, ms (a unused)
+        ;; x 1 a: ACC = the clock, a 0: ms, else us
 :       cmp     #XY_CLOCK
-        bne     :+
-        jsr     _opclock
-        sta     _ivm_acc
+        bne     :++
+        iny
+        lda     (_ivm_ipc),y
+        beq     :+
+        jsr     _opclocku
+        jmp     x_clk
+:       jsr     _opclock
+x_clk:  sta     _ivm_acc
         stx     _ivm_acc+1
         lda     #2
         jmp     anext

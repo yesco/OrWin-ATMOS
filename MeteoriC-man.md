@@ -73,6 +73,7 @@
   - [WHERE](#where)
   - [Expressions](#expressions-1)
   - [PREPARE / EXECUTE](#prepare--execute)
+  - [.timer on](#timer-on)
   - [EXISTS and IN subqueries](#exists-and-in-subqueries)
   - [Values and tagging](#values-and-tagging)
   - [How a query is compiled](#how-a-query-is-compiled)
@@ -1327,7 +1328,7 @@ brings into the image:
 | `strcpy`, `strncpy`           |     135 | both, the argument code 65                                                                                 |
 | `strchr`, `memchr`            |     115 | both, the argument code 64                                                                                 |
 | `memmove`                     |     151 | move 97, the argument code 54                                                                              |
-| `clock()`, `(clock)`          |      61 | clock (its / 1000); Atmos 46 (TIMER3 * 10)                                                                 |
+| `clock()`, `(clock)`          |      70 | clock (its / 1000; us: its low 16 bits); Atmos 46 (TIMER3 * 10, ms only)                                   |
 | a lisp cons (`.l`)            |         | the JIT's own routine + malloc                                                                             |
 
 
@@ -2493,7 +2494,7 @@ Integer ranges use `int(from, to[, step])` (both ends inclusive, like
 
 | area            | what works |
 | --------------- | ---------- |
-| statements      | plain `select ...`, `prepare name(params) as select ...`, `execute name(args)` or `name(args)` |
+| statements      | plain `select ...`, `prepare name(params) as select ...`, `execute name(args)` or `name(args)`, `.timer on` / `.timer off` |
 | FROM            | `'file.csv'`, `'file.csv.gz'`, `''` / `'-'` (stdin), `int(from, to[, step]) alias` |
 | SELECT          | expressions, string literals, `length(...)`, `abs(...)`, unary `-`, `as alias` (alias dropped; no header) |
 | WHERE           | `and` `or` `not`, parentheses, `= <> < > <= >=` (numbers signed; strings via `strcmp`) |
@@ -2635,6 +2636,28 @@ name(a1, a2, ...);          -- same as execute
   repeating a filter with different bounds without re-parsing.
 - A plain `select` without prepare lives in `main`.
 
+### .timer on
+
+```sql
+.timer on
+select i from int(1, 4) i;
+odd(7);
+.timer off
+```
+
+- DuckDB's dot command: after it, each statement prints its time after
+  its rows, `Run Time (us): N`. A `prepare` gets one too (as DuckDB's;
+  its code runs elsewhere, so ~0). `.timer off`: no more.
+- Its own clock, inside the program: no process start, no compile.
+  `x 1 1` (the clock in us) before the statement, again after it, the
+  difference printed.
+- The clock: arm the generic timer (64 bit, no wrap); sim65 its cycle
+  counter (1 MHz: us, 16 bits, wraps after 65 ms); the host VM its cpu
+  time. The Atmos: ms (us is a TODO).
+- ptest compares these lines as `Run Time` (each run differs), and
+  shows the times per backend, DuckDB's next to ours. Test:
+  `test-sql-timer.sql`.
+
 ### EXISTS and IN subqueries
 
 ```sql
@@ -2654,6 +2677,9 @@ where not in (...)
   `e = outer_x` and return 1.
 - Dependent only. Independent scalar subqueries / sets are still TODO
   (hoist once, or build a dynamic set).
+- Scope: a subquery's (and a prepare's) from names are its own, an
+  outer name of the same name hidden. The compiler reads the from
+  first (two passes: `` \`> `` `` \`< ``), then the select.
 
 Example (primes):
 
@@ -2738,6 +2764,7 @@ CSV/gzip IO on both sides.
 | `FROM int(from,to[,step])` | yes |
 | `WHERE` and/or/not, compares, string `=` | yes |
 | `PREPARE` / `EXECUTE` / bare call | yes |
+| `.timer on` / `off` (a statement's us) | yes |
 | `EXISTS` / `IN` (dependent) | yes |
 | multi-table join | no |
 | `GROUP BY`, aggregates, `ORDER BY`, `LIMIT` | no |

@@ -592,6 +592,12 @@ first order formula above)
   - [6502: pages](#6502-pages)
   - [arm64: aligned cells, the tag in the offset](#arm64-aligned-cells-the-tag-in-the-offset)
 - [Symbols](#symbols)
+- [New atoms (DESIGN, Jonas, 2026-12-22)](#new-atoms-design-jonas-2026-12-22)
+  - [The cell](#the-cell)
+  - [The forms](#the-forms)
+  - [The compare (intern, eq of a name)](#the-compare-intern-eq-of-a-name)
+  - [Tags](#tags)
+  - [Images](#images)
 - [Heap objects](#heap-objects)
   - [Layout](#layout)
   - [Does it work out: the arithmetic](#does-it-work-out-the-arithmetic)
@@ -709,6 +715,94 @@ OPEN: the name length. Today 0..127, and the anchor's 128 means
 bit 6 "a heap object". With the meta byte at p-1 for both (below) the
 length byte needs no bits for the GC: 0..63 is then only a choice, and
 the anchor's 128 no clash.
+
+## New atoms (DESIGN, Jonas, 2026-12-22)
+
+A symbol (and a string) as a fixed 8 byte cell: car, cdr, a 4 byte
+key. Short names inline in the key, long ones a hash and a pointer.
+
+TODO: consider a mark bit for strings (they die, symbols don't).
+
+### The cell
+
+| 6502 | arm64 | what                                     |
+| ---: | ----: | ---------------------------------------- |
+|   +0 |    +0 | car: its value                           |
+|   +2 |    +8 | cdr: the next symbol (the oblist)        |
+|   +4 |   +16 | w2: the key's first 2 bytes, or the hash |
+|   +6 |   +18 | w3: the key's last 2 bytes, or the name  |
+
+On arm (in memory, run time) the key stays 4 bytes: a 24 byte cell,
+still 1 mod 8. The .ivm has the 6502's 8 byte cell (Images, below).
+
+### The forms
+
+Bit 7 of the byte at +4 picks the form, bit 7 at +5 the inline kind:
+
+| +4 bit 7 | +5 bit 7 | form         | the key                                     |
+| -------: | -------: | ------------ | ------------------------------------------- |
+|        1 |        0 | inline 5 bit | 6 chars x 5 bits (30 bits), 0 = the end     |
+|        1 |        1 | inline ascii | 4 chars, 7 bit: c0+$80 c1+$80 c2 c3, 0 ends |
+|        0 |          | long         | w2 the hash (15 bits), w3 the name's ptr    |
+
+- The 5 bit alphabet: end a-z - _ ? 1 2 (32 codes). Literal lower
+  case: no case folding, escapes (|a b|) are the reader's matter
+- ascii: the names a-z can't spell, <= -> 1+ *x* (4 chars at most)
+- long: the name elsewhere (the image: its data; the heap: a raw
+  object). The pointer: from the cell (self relative), so the image
+  needs no relocation in its data and it is the same in the heap
+- a string: the long form, one more bit (the hash 14 bits). Its car
+  is itself (eval: self evaluating), its cdr free (its length?)
+- OPEN: a static string's car = itself is a word in the image's data,
+  which isn't relocated: the first intern's walk sets it, or eval
+  returns a string by its string bit (the car then unused)
+- expanding a packed name: into the number buffer (NUMBUF, $0100),
+  zeroed first; NUMBUFN 6 -> 7 (6 chars and the 0)
+
+### The compare (intern, eq of a name)
+
+The reader makes the name's key once: packed if it fits, else the
+hash. A packed key's w2 has bit 7 set, a hash's clear: they never
+match each other. Per oblist entry:
+
+1. w2 (2 bytes): almost every entry fails here
+2. a match: w3, by the form
+   - packed: compare w3
+   - long, string: strcmp through the pointer
+
+Measured (2026-12-22, paip-lisp alexandria cl-ppcre quicklisp-client
+sbcl, scratchpad symstat.py): of the distinct names 7-32% fit 5 bit,
+2-8% more ascii, the rest long (CL names are long, with -). Of the
+uses (each occurrence) 42-65% fit 5 bit: the short names are the
+frequent ones. Two other extra chars than 1 2: at most +1%.
+
+### Tags
+
+| low bits | what                                |
+| -------: | ----------------------------------- |
+|    xxxx0 | a number                            |
+|     xx11 | a cons                              |
+|     x001 | a symbol or a string (an atom cell) |
+|     x101 | another heap object (mutable)       |
+
+- an atom cell at 1 mod 8: atom pages of 8 byte cells, as the cons
+  pages (no object header: the 5 bytes of a run time interned one
+  gone today)
+- an object at 5 mod 8: p = base + 5, its base 8 aligned (0..4 bytes
+  of padding)
+- the GC tells them apart by the tag, no more by the byte at +4 (an
+  atom's len 0..127 against an object's type bits)
+
+### Images
+
+One .ivm for all targets: the compact 16 bit cell in its data (as
+today's LISP ATOMS: the cdrs data offsets, linked by the first
+intern). No arm variant of the .ivm.
+
+arm widens it in memory when loading (ivm-image.c arm_host_image), as
+it does today's symbols: car cdr 8 bytes each, the key copied, a long
+name's offset recomputed. The 24 byte cell is arm's run time form,
+not a file format.
 
 ## Heap objects
 

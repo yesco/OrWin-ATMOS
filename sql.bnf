@@ -74,10 +74,13 @@
 #   P program    Q query      S select list    C cols (col 1)
 #   W where      O or         A and        N not, ( )
 #   T test       E expression X subquery (exists)
+#   M statements V statement  U timed statements (.timer on)
+#   D from's names (pass 1)
 #   Their helpers lower case:
 #   l , more     i as alias   n cols 2..       y col type
 #   a and more   h j or more  v value      k const          o optional ;
 #   m term       u * / %      b + -            p operand    r primary
+#   q prepare's query (2 passes)  c D's cols
 #   x a subquery's select     e the select's code into the loop
 
 #= --
@@ -96,10 +99,23 @@ P=\f:main\`m\o\{\r$M\}\z[Q]\`i
 #   execute NAME(args) / NAME(args): a call (\v); args (Z) as C's: each
 #     staged (S\k), the last in ACC
 #   select ..: a query, in main
-M=prepare \`(\`m\f\{($R)\r as $Q\}\z[X]\`c\`)\o\<
-|execute \i($Z)[\v]$o\o\<
-|\i($Z)[\v]$o\o\<
-|$Q\o\<
+M=.timer on$o\o$U
+|$V\o\<
+|
+
+# - A statement (M, U loop over them)
+V=prepare \`(\`m\f\{($R)\r as $q\}\z[X]\`c\`)
+|execute \i($Z)[\v]$o
+|\i($Z)[\v]$o
+|$Q
+
+# - Timed statements, after .timer on (DuckDB's): each one's time, a
+#   line after its rows: "Run Time (us): N". The clock (x 1 1: us,
+#   16 bits on the 6502: wraps after 65 ms; arm 64) before it, in a
+#   temp; after it the difference printed. A prepare too (as DuckDB's:
+#   its code is cut, so ~0). .timer off: back to M
+U=.timer off$o\o$M
+|[x\x01\x01S\j]$V[x\x01\x01-\1"Run\x20Time\x20(us):\x20\x00.N]\o\<
 |
 R=\p, $R|\p|
 Z=$E,[S\k]\<|$E|
@@ -108,14 +124,31 @@ Z=$E,[S\k]\<|$E|
 #   select's code is cut (\`m \`c) and put in after the where (rule n)
 Q=select \`m$S\`c$f$o
 
+# - A prepare's query: two passes (\`> \`<). Pass 1 declares its from's
+#   names (rule D, in its own scope), its code dropped (the second \`m
+#   drops the first cut). Pass 2: the query, its select's names now the
+#   from's, not main's (an i in both: test-sql-timer's odd). No from:
+#   one pass (Q)
+q=select \`>\`m$S from $D\`c\`<\`m$S\`c$f$o
+|$Q
+
+# - A from's names only (pass 1 of q X N): \+ declares each in this
+#   scope (one the select made first: the same). Rule c: its cols.
+#   int's args: E, its value in ACC (d spills to a temp: a slot kept,
+#   its code dropped)
+D=\s \+ ($c)
+|int($E, $E, $E) \+
+|int($E, $E) \+
+c=\+$y, $c|\+$y
+
 # - from: a loop (rule F); none: one row, the select's code once
 f= from $F|\`m\`j
 
 # - From: a file (its loop, rule C), or int(from, to[, step]) i: i from
 #   .. to (both in, as DuckDB's generate_series), by step (1). One parse
 #   of the select (a failed alt would leave its strings)
-F=\s[x\x1a\1] \`+ ([\(\m]$C[B\z\)]
-|int($d, $d$z) \`+[\l1S\4\(\m\l4\\>\2??G\/]$g[\l4+\3S\4B\z\)]
+F=\s[x\x1a\1] \+ ([\(\m]$C[B\z\)]
+|int($d, $d$z) \+[\l1S\4\(\m\l4\\>\2??G\/]$g[\l4+\3S\4B\z\)]
 
 # - int's step: 1 (doubled) if none. Its from, to, step: expressions
 #   (rule d), once, before the loop: int(1, k * k) (k a param) goes past
@@ -151,12 +184,12 @@ i= as \{\+\}|
 
 # - Col 1: EOF ends the loop, EOL is an empty line (also csv_read's
 #   first call): continue. \( opens the block cols 2.. break out of
-C=\`+\#0002\#0001$y[x\x18\1S\1|\2+\3??G\x\l1+\3?G\/_\~\y\(]$n[Z\1]
+C=\+\#0002\#0001$y[x\x18\1S\1|\2+\3??G\x\l1+\3?G\/_\~\y\(]$n[Z\1]
 
 # - Cols 2..: EOL / EOF: this one 0, out of the block (break)
 #   ) : drain to the EOL (\1 only a dummy arg), close the block, then
 #   where, select's code, the continue target
-n=, \`+\#0002\#0001$y[x\x18\1S\1|\2+\3??G\xZ\1_\/\y]$n[Z\1]
+n=, \+\#0002\#0001$y[x\x18\1S\1|\2+\3??G\xZ\1_\/\y]$n[Z\1]
 |)\#0002\#0001[\mx\x18\1|\1+\2?G\xB\z\y\)]$g
 
 # - A col's type, optional (t(a text, b int)): not used here, the value
@@ -186,6 +219,7 @@ a=and $N\<|
 #   enclosing loop: false). ( or ): grouped, else a test
 N=not [\(]$N[_\~1\-\)]
 |exists (\`(\`m\f:\{\r$X\}\z\`c\`)[\v?G\~]
+|\`+ in (\#0001\`(\`m\f:\{\r select \`>\`m$E from $D\`c\`<\`m$E[=\1?G\x\l2X\y]\`c$f)[0X]\}\z\`c\`)[\v?G\~]
 |\`+ in (\#0001\`(\`m\f:\{\r select \`m$E[=\1?G\x\l2X\y]\`c$f)[0X]\}\z\`c\`)[\v?G\~]
 |($O)
 |$T
@@ -201,7 +235,11 @@ N=not [\(]$N[_\~1\-\)]
 #   place) returns 1, else the next row (not the ? G's ACC: -O0 its not). In one alt: \1
 #   and the select's $E both seen (\`m \`c nest one level: parse.c
 #   mark_out)
-X=select\#0001 $x\`m[\l1X]\`c$f)[0X]
+# - Two passes, as a prepare's (rule q): the from's names first (D),
+#   back (\`<), then the select: its names the subquery's own (an i in
+#   both: test-sql-shadow). No from: one pass (the second alt)
+X=select\#0001\`>\`m $x from $D\`c\`< $x\`m[\l1X]\`c$f)[0X]
+|select\#0001 $x\`m[\l1X]\`c$f)[0X]
 x=*|\`+|\d
 
 # - A test: false continues the loop (\~)

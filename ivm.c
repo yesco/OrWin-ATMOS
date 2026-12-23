@@ -278,7 +278,8 @@
 //  xy  - library call "x id a", "y id a b": ACC = id(a, [b,] ACC), the
 //        last argument in ACC (as cc65's AX); ids from 16: ivm_libv
 //        "x 0 s": #TIMED, s the name (a string in data, 0: none); ACC kept
-//        "x 1 0": ACC = the clock, ms (16 bits, wraps), ivm_clock
+//        "x 1 u": ACC = the clock, u 0 ms, 1 us (16 bits, wraps),
+//        ivm_clock
 //        "x 2 0": a collection, ACC its kind -> the live cells (XY_GC)
 
 //  [ - read index byte array "[ bb ii"  => ACC
@@ -725,13 +726,20 @@ static word ivm_lib(uchar *m, uchar id, word a0, word a1, word a2) {
   return (word)(int)r;                     // a compare: an int, its sign
 }
 
-// x 1 a: the clock, ACC = ms now, 16 bits (wraps each 65.5 s: take
-// differences), a unused. The GC's [GC..ms..] too. cc65: ivm-lib.asm's
-// _opclock (sim65: its cycle counter / 1000, ~/GIT/cc65's sim65, 2.18
-// has none: 0; the Atmos: TIMER3 * 10), linked by ./ivm ./ivm-asm
-// ./ivm-fix ./ivm-jit; without the lib (NOIVM, parse's RUN) 0. The
-// host: its cpu time. (The JIT's REF(opclock) takes this one's address)
+// x 1 a: the clock, ACC = the time now in unit a, 16 bits (wraps:
+// take differences). The GC's [GC..ms..] too.
+//   a  CLOCK_MS  ms (wraps each 65.5 s)
+//   a  CLOCK_US  us (wraps each 65.5 ms; arm: 64 bit, no wrap)
+//
+// cc65: ivm-lib.asm's _opclock (ms) _opclocku (us: its own unit, the
+// GC's images don't get it) (sim65: its cycle counter, / 1000 for ms,
+// ~/GIT/cc65's sim65, 2.18 has none: 0; the Atmos: TIMER3 * 10, us
+// TODO), linked by ./ivm ./ivm-asm ./ivm-fix ./ivm-jit; without the lib
+// (NOIVM, parse's RUN) 0. The host: its cpu time. (The JIT's
+// REF(opclock) REF(opclocku) take these ones' addresses)
 #define XY_CLOCK 1
+#define CLOCK_MS 0
+#define CLOCK_US 1
 
 // x 2 a: a collection now ((gc x)): ACC its kind, 0 minor (none yet: a
 // major one), else major; a unused. ACC = the live cons cells after it
@@ -739,14 +747,16 @@ static word ivm_lib(uchar *m, uchar id, word a0, word a1, word a2) {
 #define XY_GC 2
 #ifdef __CC65__
   #if defined(NOIVM) || defined(RUN)
-    #define ivm_clock() ((word)0)
+    #define ivm_clock(u) ((word)0)
   #else
     extern word opclock(void);
-    #define ivm_clock() opclock()
+    extern word opclocku(void);
+    #define ivm_clock(u) ((u) ? opclocku() : opclock())
   #endif
 #else
   #include <time.h>
-  #define ivm_clock() ((word)((unsigned long)clock() * 1000 / CLOCKS_PER_SEC))
+  #define ivm_clock(u) ((word)((unsigned long)clock() * \
+                       ((u) ? 1000000 : 1000) / CLOCKS_PER_SEC))
 #endif
 
 // a symbol's name: 0..63 bytes, intern of a longer one is nil (its len
@@ -3346,11 +3356,11 @@ ZL(op_k,   'k')  {
 
 // library calls (ivm_libv): x id a / y id a b, the last argument in ACC
 // x 0 name: #TIMED, nothing here (the JIT on the host sim times it)
-// x 1 a: ACC = the clock, ms (ivm_clock)
+// x 1 a: ACC = the clock, in unit a: ms, us (ivm_clock)
 // x 2 a: a collection (XY_GC): ACC = the live cells
 ZL(op_x,   'x')
                  if (zp.ipc[0] == XY_CLOCK) {
-                   zp.acc = ivm_clock();
+                   zp.acc = ivm_clock(zp.ipc[1]);
                    zp.ipc += 2; goto xnext;
                  }
                  if (zp.ipc[0] == XY_GC) {

@@ -344,7 +344,8 @@ extern void opintern(void);   // JT = the anchor, AX = name -> AX (SAFE)
 extern void opprin1(void);    // AX = a value, printed (SAFE)
 extern void opreadline(void); // JT = buf, AX = size -> AX = its length
 extern void opclomake(void);  // closures: args in ivmlib_args -> AX
-// opclock: AX = ms (x 1, XY_CLOCK): ivm.c declares it (ivm_clock)
+// opclock opclocku: AX = ms / us (x 1, XY_CLOCK): ivm.c declares them
+// (ivm_clock)
 extern void opgc(void);       // x 2 (XY_GC): a collection -> AX = live cells
 extern void opcloin(void), oprcin(void), opcloout(void);
 extern void opmemset(void);   // A = fill, X = pages, Y = rest; see 'm'
@@ -428,7 +429,7 @@ extern void   ivm_free(ivmvar p);
     SIM_oplength, SIM_opmember, SIM_opassoc, SIM_opequal,
     SIM_opintern, SIM_opprin1, SIM_opreadline,
     SIM_opclomake, SIM_opcloin, SIM_oprcin, SIM_opcloout,
-    SIM_opclock, SIM_opgc,
+    SIM_opclock, SIM_opgc, SIM_opclocku,
     SIM_end
   };
   #define SIM_ivmlib_args  0xFDF0        // their arguments (a0 a1 a2)
@@ -3792,13 +3793,17 @@ static word ivm_jit1(const uchar *code, word code_len,
       }
     #endif
 
-      // x 1 a: the clock, ACC = ms, a unused: ivm-lib's _opclock (cut 3;
-      // the host sim: its trap, the sim's cycles / 1000)
+      // x 1 a: the clock, ACC = ms (a 0) / us: ivm-lib's _opclock /
+      // _opclocku (cut 3; the host sim: its traps, the sim's cycles, /
+      // 1000 for ms)
       // x 2 a: a collection (XY_GC), ACC its kind -> the live cells:
       // ivm-lib's _opgc (cut 4, with cons; the host sim: its trap, 0: no
       // GC there). ACC read (the kind)
       if (op == 'x' && (p[0] == XY_CLOCK || p[0] == XY_GC)) {
-        if (p[0] == XY_CLOCK) { r = REF(opclock); acc_drop(); }
+        if (p[0] == XY_CLOCK) {
+          r = p[1] == CLOCK_MS ? REF(opclock) : REF(opclocku);
+          acc_drop();
+        }
         else { r = REF(opgc); acc_need(); }
         if (r > lc_libtop) lc_libtop = r;
         ema(JSR, r);
@@ -4798,9 +4803,13 @@ static int sim_trap(Cpu6502 *c) {
                 (word)SIM_W(SIM_ivmlib_args + 4));
     SIM_AX(c, t);
     break;
-  // x 1: the clock, ms: the sim's cycles / 1000 (as sim65's _opclock)
+  // x 1: the clock, the sim's cycles / 1000: ms (as sim65's _opclock);
+  // x 1 1 its cycles: us (_opclocku)
   case SIM_opclock:
     SIM_AX(c, (word)(c->cycles / 1000));
+    break;
+  case SIM_opclocku:
+    SIM_AX(c, (word)c->cycles);
     break;
   // x 2: a collection: the host sim's cons has no GC, its live cells 0
   case SIM_opgc:
@@ -6393,9 +6402,12 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
       continue;
     }
 
-    // x 1 a: the clock, ACC = ms (a unused), inline: the generic
-    // timer's count / (its frequency / 1000), x10 x11 scratch. 64 bits:
-    // no 16 bit wrap here (a difference is right either way)
+    // x 1 a: the clock, ACC = the time in unit a, inline: the generic
+    // timer's count, x10 .. x12 scratch. 64 bits: no 16 bit wrap here
+    // (a difference is right either way)
+    //   CLOCK_MS  count / (its frequency / 1000)
+    //   CLOCK_US  count * 10^6 / frequency, as q * 10^6 + r * 10^6 / f
+    //             (q r: count / f): no 64 bit overflow, no rounded f
     // x 2 a: a collection (the lib's _opgc), ACC = the live cells. A
     // program that doesn't cons has no GC: 0
     if (op == 'x' && w == XY_GC) {
@@ -6410,6 +6422,20 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
       acc_drop();
       arm_em(0xD53BE040u);                  // mrs  x0, cntvct_el0
       arm_em(0xD53BE00Au);                  // mrs  x10, cntfrq_el0
+
+      // us: q, r = count / f; q * 10^6 + r * 10^6 / f
+      if (aj_code[i + 2] == CLOCK_US) {
+        arm_em(0x9ACA080Bu);                // udiv x11, x0, x10
+        arm_em(0x9B0A8160u);                // msub x0, x11, x10, x0
+        arm_movi(12, 1000000);              // mov  x12, #1000000
+        arm_em(0x9B0C7C00u);                // mul  x0, x0, x12
+        arm_em(0x9ACA0800u);                // udiv x0, x0, x10
+        arm_em(0x9B0C0160u);                // madd x0, x11, x12, x0
+        acc_ax();
+        continue;
+      }
+
+      // ms: count / (f / 1000)
       arm_movi(11, 1000);                   // mov  x11, #1000
       arm_em(0x9ACB094Au);                  // udiv x10, x10, x11
       arm_em(0x9ACA0800u);                  // udiv x0, x0, x10

@@ -2,6 +2,61 @@
 
 --- 
 
+## NEXT: sql.bnf, the where's tests in passes (\`> \`<, 2026-12-21)
+
+\`> \`< (parse.c: mark the input place, one per rule; back to it, the
+names declared kept) are in: sql.bnf's two passes, a from's names
+before its select (test-sql-shadow). Use 2: the where-order optimizer.
+
+The where of one query, its tests in several passes:
+- \`> at "where"
+- pass 1: emit only the col = const tests; the others parsed, their
+  code dropped (\`m \`c: a second \`m drops the first cut)
+- \`< back, pass 2: the math ones (* / % then a compare), then
+  \`< again: > < >= <=, then <>, then the strings (strcmp, length())
+- each pass its own rule (emits its kind, drops the rest)
+
+The order (SQL.md "a mini optimizer"): cheap and selective first, a
+false test skips the row. No side effects in a test: any order gives
+the same rows.
+
+Limits:
+- only within one and group: an or group is one unit (a pass emits it
+  or drops it whole), a not too
+- a string or const parsed twice: a duplicate in the data pool (as a
+  failed alt's). Keep the string tests in one pass
+- the temps of a dropped pass stay allocated (a slot more: q's select,
+  test-sql-heavy-small +1)
+
+Measure: test-big-sql-heavy (arm-Or, 16M rows), the where written in
+the worst order and the best.
+
+## TODO: the 6502 GC's stats line behind a switch (2026-12-22)
+
+ivm-lib.asm's gccollect always prints "[GCms27o3/120c+1/3@42]": every
+image that conses links _opclock and the print block (a few hundred
+bytes). In ivm-gc.c it is GC_STATS. The same switch for the asm (an
+image without it: no _opclock, no print). To decide: when it's on
+(ptest cuts the [GC] lines out of the outputs, the GC tests read them).
+
+## TODO: the lib's hot loops off page crossings by order, not padding (2026-12-23)
+
+A loop branch that crosses a page costs +1 c per turn. Today it moves
+with whatever grew in front: _opclocku put ivm-fixed's _opmul loop
+across a page (+1 c per turn), and took ivm-asm's _opdiv byte loop
+off one. Padding fixes one build and costs bytes; the order of the
+routines inside a cut mostly doesn't matter, so it's a packing
+problem:
+
+- the hot loops: print num, print string, memcpy, memset, mul, div
+- per build (ivm.sim, ivm-asm, ivm-fixed, the images): pick an order
+  where no hot loop's branch crosses a page
+- what binds the order: fall-throughs into the next routine, the
+  cuts (a unit stays inside its cut), short branches' reach
+- ld65 already warns (the page-crossing check): the tool can try
+  orders until the warnings are gone, or a few bytes of slack go
+  between cold routines, never inside a hot one
+
 ## NEXT: the GC's roots are the processes' structs (Jonas, 2026-12-20)
 
 ivm.c and ivm-asm are VMs for many processes; a process's persistent

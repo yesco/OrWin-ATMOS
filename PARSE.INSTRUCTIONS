@@ -190,6 +190,8 @@ GRAMMAR ENCODING (parse.c, current)
   \`( \`) nest / unnest function, \`m \`c \`i code mark, cut, insert
   (l.bnf: nested functions), \`v \`w \`r closure value, a name's, a
   region call (l.bnf: closures), \`+ \i if known, else \+ (sql.bnf),
+  \`> \`< mark the input place (per rule), go back to it (a second
+  pass, names kept; sql.bnf),
   \` alone a raw initializer (c.bnf).
   Free directive chars: none (add to \`'s dispatch).
 

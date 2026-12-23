@@ -32,6 +32,7 @@ TRACE=0
 
 .import         _opvmmul, _opvmdiv, _opvmmod, _opputnum, _opbsl
 .import         _opclock                ;; x 1: ACC = ms (ivm-lib.asm)
+.import         _opclocku               ;; x 1 1: ACC = us
 XY_CLOCK  = 1                           ;; ivm.c XY_CLOCK
 .import         _putchar, _getchar
 .import         _ivm_zalloc, _ivm_free
@@ -1303,17 +1304,21 @@ x_none:
         sta     _ivm_acc+1
         jmp     pnext
 
-;;; x 1 a: ACC = the clock, ms (a unused). pnext: past a
+;;; x 1 a: ACC = the clock, a 0: ms, else us. pnext: past a
 x_clock:
         iny
         sty     savey
-        jsr     _opclock
-        sta     _ivm_acc
+        lda     (_ivm_ipc),y
+        beq     @ms
+        jsr     _opclocku
+        jmp     @acc
+@ms:    jsr     _opclock
+@acc:   sta     _ivm_acc
         stx     _ivm_acc+1
         jmp     pnext
 
 ;;; x 0 name: #TIMED, nothing here (ACC kept)
-;;; x 1 a: the clock, ACC = ms (x_clock)
+;;; x 1 a: the clock, ACC = ms / us (x_clock)
 ;;; x 2 .. x 15 a: ACC = 0 (x_none; x 2: (gc x), no GC here yet)
 ;;; x 16 a .. x 31 a: the C lib (x_c)
 ;;; x 32 a / x 33 a: nth / nthcdr, n = mem[a], into the : loop

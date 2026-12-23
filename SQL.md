@@ -51,7 +51,11 @@ TODO: optimizations
   file again (x 26 csv_open). See test-big-sql-prepare.sql: ptest gives
   DuckDB the same as PREPARE / EXECUTE ($1 ..): its PREPARE ~100 ms
   (it sniffs the .gz), ours 12 ms; run 330 ms vs 8.7 ms (arm-Or)
-- timiing --- see below
+- Done (2026-12-21): .timer on / off (DuckDB's): each statement's
+  time, "Run Time (us): N", in the program (x 1 1: the clock in us; no
+  process start). ptest compares it as "Run Time", shows the times
+  next to DuckDB's. test-sql-timer.sql. TODO: the tables below again
+  with these (like for like), the Atmos' us (the 6522's T1)
 
 TODO: a query's rows to something else than a print (2026-12-16)
 - a callback, the last arg of a prepared query: cb, a magic constant
@@ -80,6 +84,16 @@ TODO: a query's rows to something else than a print (2026-12-16)
   directly. test-sql-exists.sql: the primes to 30
 - Done (2026-12-16): x in (select e ..), not in: exists (.. and e =
   x), the same function, x read in place. test-sql-in.sql
+- Done (2026-12-21): a subquery's or a prepare's from names are its own
+  (SQL's scope: the inner i hides an outer i). Two passes, parse.c's
+  \`> \`< (mark the input place, back to it): the from's names first
+  (rule D, \+), then the select. Before: \`+ took the outer i, the
+  inner loop wrote it (exists: wrong rows, in: no end).
+  test-sql-shadow.sql. Costs: a csv file name twice in the data (a
+  prepare's: +20 B), a temp of pass 1's select stays (+1 slot)
+- Next: the where's tests in passes, the same \`> \`< (TODO.md NEXT)
+- hoisting: a subquery that reads no outer name is independent (all
+  its names declared after its \f): run it once, before the loop
 - subqueries: a scalar (select ..). Not dependent (no outer name): hoisted, once
   before the loop (in: a set, the dynamic array). Dependent: run each
   row, its own function, best a static lexical one (an outer name: a
@@ -142,7 +156,7 @@ Conclusions:
   10-70 ms (it reads the file). And ours doesn't read the data.
 - Size: our .ivm 105-373 B, the arm ELF 0.8-3 KB (its lib in it).
 - Not like for like yet: our times include a process start, theirs
-  don't; a timer in parse.c (TODO) for ours in process.
+  don't. Now .timer on gives ours in process (2026-12-21): to redo.
 
 ## 2026-12-15: a heavy query, no IO (test-big-sql-heavy.sql)
 
