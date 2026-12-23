@@ -58,8 +58,8 @@ behind its flags; a build without them is the GC as before.
   run -2% (H3) to +8% (H2) since the cheaper barrier (+3 - 12%
   before); what's left is cons stepping over more marked cells
 - memory: +0 to +5 pages over the plain GC at the same HEADROOM
-- code: ivm.sim +1.6 KB (39,508 B against 37,874: the policy, the
-  old objects' scan, the barrier ~15 B a store op + its test)
+- code: ivm.sim +1.7 KB (39,594 B against 37,874: the policy, the
+  old objects' scan, the barrier ~30 B a store op + its test)
 
 ## The current policy: sticky marks and a credit
 
@@ -178,9 +178,11 @@ The collections (H3; M majors, m minors, ms avg +- sd):
 
 The run against the plain GC before the fixes (baser):
 
-The "both" column: the barrier inline (n6, +523 B); with gc_wb (n7,
-+64 B, kept): gc-churn -1.9% / +7.7%, gc-window -35.6% / -39.9%,
-gc-filter -10.2% / -16.5% (H3 / H2), closure-churn the same.
+The "both" column: the barrier inline (n6, +523 B). With gc_wb (n7,
++64 B): gc-churn -1.9% / +7.7%, gc-window -35.6% / -39.9%, gc-filter
+-10.2% / -16.5% (H3 / H2). With the number test in GC_STORE and the
+byte page test (n8, kept, +150 B): gc-churn -2.1% / +7.5%, gc-window
+-35.7% / -40.0%, gc-filter -10.4% / -16.7%; the rest as inline.
 
 | test          | H   | base, roots |   st6i | st6i, both |
 | ------------- | --- | ----------: | -----: | ---------: |
@@ -225,9 +227,10 @@ then `(gc 0)`), frames 2 - 100, ms a frame:
 
 ### What it costs
 
-- the barrier: every word store op calls gc_wb, its input in two
-  statics (GC_STORE: no arguments pushed, a jsr): a pointer into a
-  cons page whose cell is marked, only then gc_store. As a call with
+- the barrier: a word store op of a pointer (a number: nothing) calls
+  gc_wb, its input in two statics (GC_STORE: no arguments pushed, a
+  jsr). Its page test one byte compare (the page's high byte from the
+  first's under the pages' count); a marked cell, only then gc_store. As a call with
   two arguments (the first version) it was ~390 cycles a store,
   gc-churn's 105,259 stores ~41 M cycles; 4,986 of them into an old
   cell. All of it inline: 492 B more for ~1% (below)

@@ -322,6 +322,7 @@ static uchar gc_safe;            // a SAFE image: tagged values
 // end of the last one (gc_cons, the policy). gc_store: the barrier
 #ifdef GC_STICKY
 static word gc_nold;             // cells marked since the last major
+static uchar gc_pg8, gc_npg8;    // the pages: the first's high byte, how many
 static uchar gc_major;           // 1: the next collection a major one
 static uchar gc_beat;            // 1: (gc x)'s collection, the beat
 static uchar gc_nmin;            // minors since the last major
@@ -428,6 +429,9 @@ static uchar gc_init(uchar safe) {
   gc_nstatic = 0;
   gc_anchor = 0;
   gc_safe = safe;
+  #ifdef GC_STICKY
+  gc_npg8 = 0;                        // no pages: the barrier's test fails
+  #endif
 
   // the host: the soft heap. Its pages from the top down, the objects
   // from soft_top up
@@ -505,6 +509,10 @@ static word gc_new_page(void) {
   // the page below the lowest one: zeroed, its marks, its check byte
   pg = GC_PG - GC_PAGE;
   GC_PG = pg;
+  #ifdef GC_STICKY
+  gc_pg8 = pg >> 8;                   // the barrier's page test (gc_wb)
+  gc_npg8 = (GC_HI - pg) >> 8;
+  #endif
   #ifndef SOFT_HEAP
   _heapend = (unsigned *)pg;          // malloc's ceiling: below it
   #endif
@@ -1305,22 +1313,25 @@ static void gc_store(word a, word v) {
   }
 }
 
-// gc_wb: the barrier's tests, before a word store of gc_sv at gc_sa:
-// gc_store only for a pointer stored into a marked (old) cell. Its
-// input in statics, no arguments: a call is a jsr (cc65 pushes no
-// words), each store op ~15 bytes (GC_STORE)
+// gc_wb: the barrier's tests, before a word store of the pointer gc_sv
+// at gc_sa: gc_store only into a marked (old) cell. Its input in
+// statics, no arguments: a call is a jsr (cc65 pushes no words). The
+// page test one byte compare: the address's page from the first one
+// under the pages' count (gc_pg8, gc_npg8: gc_new_page)
 static word gc_sv;               // the value (gc_sa: the address)
 
 static void gc_wb(void) {
   static uchar j;
 
-  if (!(gc_sv & 1) || gc_sa < GC_PG || gc_sa >= GC_HI) return;
+  if ((uchar)((gc_sa >> 8) - gc_pg8) >= gc_npg8) return;
   j = ((uchar)gc_sa - 3) >> 2;
   if (GC_MARKS(gc_sa & ~0xFF, j) & GC_KBIT(j)) gc_store(gc_sa, gc_sv);
 }
 
-// GC_STORE(a, v): the barrier, in a word store op (ivm.c)
-#define GC_STORE(a, v) (gc_sa = (a), gc_sv = (v), gc_wb())
+// GC_STORE(a, v): the barrier, in a word store op (ivm.c): a number
+// stored (...0) calls nothing
+#define GC_STORE(a, v) \
+  do { if ((v) & 1) { gc_sa = (a); gc_sv = (v); gc_wb(); } } while (0)
 #endif
 
 // gc_ocollect: a collection for an object or malloc that failed: a
