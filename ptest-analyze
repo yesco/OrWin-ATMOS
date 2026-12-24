@@ -4,6 +4,12 @@
 #
 #   ./ptest-analyze                 the run (ptest.out) vs ptest.result
 #   ./ptest-analyze ptest-host.out  vs ptest-host.result
+#   ./ptest-analyze ptest-host.result   vs its previous version: HEAD's
+#                                   if it's changed, else the one before
+#                                   its last commit
+#   ./ptest-analyze ptest-host.result -1   (a .out too) vs HEAD's
+#                                   ptest-host.result: a file names the
+#                                   family, -N REV are its .result
 #   ./ptest-analyze ptest-loop.out  a part (./ptest 'loop*') vs ptest.result
 #   ./ptest-analyze -30             the run vs ptest.result 30 lines down
 #                                   in git log
@@ -23,9 +29,10 @@
 #   REV      a git rev: HEAD~3, 9a55d74 (HEAD-3 is HEAD~3 too)
 #   REV:PATH git's own form
 #
-# One argument: a file or - is NEW (vs its .result), else it is OLD (vs
-# 0). In git: ptest.result (ptest-host.result for a ptest-host*.out),
-# ptest.out in commits from before there was a .result.
+# One argument: a file or - is NEW (vs its .result; a .result vs its
+# previous version), else it is OLD (vs 0). In git: ptest.result
+# (ptest-host.result for a ptest-host* file given), ptest.out in
+# commits from before there was a .result.
 #
 # Options:
 #
@@ -122,6 +129,14 @@ def result_of(f):
     compared with"""
     return ("ptest-host" if os.path.basename(f).startswith("ptest-host")
             else "ptest") + ".result"
+
+def prev_result(f):
+    """a .result's previous version: HEAD's if f is changed, else the
+    one before its last commit (a REV:PATH, or -1)"""
+    if subprocess.run(["git", "diff", "--quiet", "HEAD", "--", f]).returncode:
+        return "-1"
+    revs = git("log", "-2", "--format=%h", "--", f).split()
+    return "%s:%s" % (revs[1], f) if len(revs) > 1 else "-1"
 
 def git(*a):
     r = subprocess.run(["git"] + list(a), capture_output=True, text=True)
@@ -340,12 +355,15 @@ def main():
     if not args and not sys.stdin.isatty():
         args = ["-"]
 
-    # Which runs
-    file = next((x for x in args if x.endswith(".out") and os.path.isfile(x)),
-                "ptest.out")
+    # Which runs: a file given (a .out, a .result) names the family
+    # (ptest, ptest-host): its .result is what -N REV 0 read
+    file = next((x for x in args if re.search(r"\.(out|result)$", x)
+                 and os.path.isfile(x)), "ptest.out")
     res_file = result_of(file)
     if len(args) > 1:
         new, old = args[:2]
+    elif args and args[0].endswith(".result") and os.path.isfile(args[0]):
+        new, old = args[0], prev_result(args[0])
     elif args and (args[0] == "-" or os.path.isfile(args[0])):
         new, old = args[0], res_file if os.path.isfile(res_file) else "-1"
     else:
