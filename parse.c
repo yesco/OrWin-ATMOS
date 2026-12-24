@@ -583,6 +583,8 @@ typedef struct {
 
   word code_save; // bin_ptr at alt entry (backtrack)
   uchar ginit_save;   // ginit_len at alt entry (global init code, backtrack)
+  word data_save;     // data_len, nconst at alt entry (its strings, consts)
+  uchar const_save;
   slot_t slot_save;   // next_slot at alt entry (backtrack frees slots)
   uchar reg_save;     // next_reg (REGISTER globals)
 #ifdef SLOT_RANGES
@@ -3753,6 +3755,8 @@ static void alt_mark(void) {
 #endif
   cur.code_save = bin_ptr;
   cur.ginit_save = ginit_len;
+  cur.data_save = data_len;
+  cur.const_save = nconst;
   cur.rec_save = cur.rec;
   cur.loop_save = nloop;
   cur.brk_save = nbrk;
@@ -3844,6 +3848,46 @@ static void restore_scope(void) {
   next_reg = cur.reg_save;
 }
 
+// pool_rewind: the data and consts the alt added, given back (a string
+// parsed in a dropped where pass: test-sql-expr's 'b' once, not 4
+// times). Nothing else holds them: the code, the captures, the names
+// (restore_scope) go too. Kept:
+// - all, if the bss's end marker is one of the consts (the arrays'
+//   sizes stay counted)
+// - the atoms (l.bnf SAFE): the chain is cut at the first one dropped
+static void pool_rewind(void) {
+  uchar i;
+
+  if (bss_end_slot && bss_end_slot <= (slot_t)(CONST_TOP - cur.const_save))
+    return;
+  if (nconst > cur.const_save) {
+    if (acc_valid && isconst(acc_slot) &&
+        acc_slot <= (slot_t)(CONST_TOP - cur.const_save))
+      acc_invalidate();                  // ACC held a const now gone
+    for (i = cur.const_save; i < nconst; i++)
+      if (const_is_reloc[i]) nreloc_const--;
+    nconst = cur.const_save;
+    constidx = nconst ? (slot_t)(CONST_TOP + 1 - nconst) : CONST_NONE;
+  }
+
+  if (data_len > cur.data_save) {
+#ifdef BNF_TEXT
+    if (bnf_tagged) {
+      word off = SYM_ANCHOR, next;
+
+      while ((next = data_word(off + 2)) != 0) {
+        if (next >= cur.data_save) {
+          data_pool[off + 2] = data_pool[off + 3] = 0;
+          break;
+        }
+        off = next;
+      }
+    }
+#endif
+    data_len = cur.data_save;
+  }
+}
+
 // state_rewind: what goes back to the alt's start
 #define REWIND_ALL   0   // a failed alt: the codegen, then the input
 #define REWIND_INPUT 1   // the input only
@@ -3873,6 +3917,7 @@ static int state_rewind(uchar what) {
   nloop = cur.loop_save;
   nbrk = cur.brk_save;
   if (cur.rule == 'V' - 'A') static_decl = 0;   // (a static V failed)
+  pool_rewind();
 
   // Function entry code (and main's global inits) is emitted lazily,
   // by the first emit after \f (pending_func_entry). If this rewind

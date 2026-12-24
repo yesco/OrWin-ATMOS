@@ -76,13 +76,22 @@ K: test-big-sql-ne, two <> written before a > and a < (16M rows,
 arm-Or): 207 ms -> 74 ms, the best order (test-big-sql-ne-best) 74.
 Tiny tests lose a few ops (test-sql ivm +5, zsim +45 cyc; test-sql-
 ops ivm +7, zsim +31): on their few rows the <> is the selective one.
-The pass more leaks the pool more (next item): test-sql-backslash +14
-B data, +6 consts; test-sql-expr +2 B, +1
+The pass more leaked the pool more: test-sql-backslash +14 B data, +6
+consts; test-sql-expr +2 B, +1. Fixed by:
+
+The pool (2026-12-24): a failed alt, \`_, give back the data and the
+consts they added (parse.c pool_rewind; alt_mark saves data_len,
+nconst). Kept: all if the bss's end marker is among them, the atoms'
+chain cut. ptest-host: 387 images smaller, none bigger, outputs the
+same: most -2 B (a failed alt's pad), test-sql-where-order -321 B,
+backslash -82 (below the 4 passes' 329 B: 274), test-pascal.p -68,
+test-string -54, test-pointers.p -38, test-byte-sieve-prime.p -29.
+ivm-gen.c data_words_at: the words at 0 only behind a pad word (0
+ends the reloc walk; test-compare-signed's -O arrays had lived on a
+failed alt's pad), no words: not past the data's end (the asm GC's
+gcr2n wrapped: 64K of roots)
 
 Next:
-- the data pool: a string parsed in a dropped pass stays (test-sql-
-  expr: 'b' 3 more times, +6 B data, 3 const slots). \`_ (and a
-  failed alt) could take the pool back
 - test-sql-fixme-temps: q's pass 1 temps stay; gen_pack keeps slots
   no code reads (squeeze the unread temps). Do it BEFORE the asm GC:
   frame sizes change everywhere, the GC's roots (2026-12-23)
@@ -1002,12 +1011,8 @@ NEXT ---- parse.c: string consts are never shared, nor taken back (2026-12-15) -
 
     - the same literal twice ('b' ... 'b') is two copies: 2 slots, the
       text twice in the data area
-    - a failed alt's string stays: alt_mark saves code, slots, syms,
-      ginit_len, but not data_len / nconst. Seen: sql.bnf's or (its
-      first group parsed twice) left a second "b": a slot and 2 bytes
-      (test-sql-expr 294 -> 298 B). sql.bnf avoids it (one parse of the
-      select, rule F; of an or's first group, rule h), c.bnf / p.bnf
-      backtrack a lot: check theirs (ivm-print: string0N twice)
+    - DONE (2026-12-24, pool_rewind): a failed alt's string stayed
+      (alt_mark saved no data_len / nconst)
     - all reloc consts are packed, used or not
 
     Fix: dedup strings by text (memcmp in data_pool, as add_const_raw

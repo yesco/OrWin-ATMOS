@@ -772,9 +772,11 @@ slot_t add_words_reloc(word off) {
   return add_const_raw((unsigned int)off, (uchar)(optimize ? 4 : 1));
 }
 
-// where the words start in the data section: past data_pool, even
+// where the words start in the data section: past data_pool, even.
+// Words at 0: a pad word first (0 ends the reloc walk); no words: the
+// data's end (dataw past it: the GC's gcr2n would wrap)
 word data_words_at(void) {
-  return (word)((data_len + 1) & ~1u);
+  return data_len || !data_wlen ? (word)((data_len + 1) & ~1u) : 2;
 }
 
 // the data section's size: data_pool, then the words

@@ -194,7 +194,8 @@ GRAMMAR ENCODING (parse.c, current)
   region call (l.bnf: closures), \`+ \i if known, else \+ (sql.bnf),
   \`> \`< mark the input place (per rule), go back to it (a second
   pass, names kept; sql.bnf), \`_ reset: the alt's codegen undone
-  (code, slots, names, loops), the input stays (sql.bnf's where
+  (code, slots, names, loops, the pool's strings and consts: as a
+  failed alt's), the input stays (sql.bnf's where
   passes), \`s a string as \s, no \ escapes (SQL's '..'),
   \` alone a raw initializer (c.bnf).
   Free directive chars: none (add to \`'s dispatch).
