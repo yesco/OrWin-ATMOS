@@ -203,7 +203,8 @@
 ;;;     _opdiv              94  ()
 ;;;     _opclock            61  ()                    x 1, Atmos: 46
 ;;;
-;;; --- CUT 4 ---  101 B vars, 1986 B code (IVM_VM: no cons, no GC)
+;;; --- CUT 4 ---  101 B vars, 1986 B code (IVM_VM: no cons, no GC but
+;;;                 in ./ivm-asm, IVM_LIBGC)
 ;;;     _opmalloc           74  (_opmemset)
 ;;;     _oppagealloc        51  (_opmemset)  and _oppagenew: not zeroed
 ;;;     _opcons            165  (gcnewpage gccollect gccurs0)  ivm-gc.c's
@@ -336,8 +337,20 @@
 .export _opclock                        ;; x 1, the GC's ms; ivm.c ivm_clock
 .export _opclocku                       ;; x 1 1: us (.timer on)
 .export _opmalloc, _opfree, _oppagealloc, _oppagenew
+.if .defined(IVM_LIBGC) .or (.not .defined(IVM_VM))
+.export _opcons
+.endif
+.ifdef IVM_LIBGC
+.export _ivm_cons                       ;; ivm.c's conses (clo_op)
+.exportzp JT                            ;; _opcons's car (ivm-vm.asm op_c)
+.importzp _ivm_memlo, _ivm_memhi        ;; the running VM's slots (roots;
+                                        ;;   _ivm_acc: IVM_ASM's above)
+.import popax
+.import __heaporg, __heapptr, __heapend ;; cc65's malloc (the pages, roots)
+.import __MAIN_START__, __MAIN_SIZE__, __STACKSIZE__  ;; the C stack's top
+.endif
 .ifndef IVM_VM
-.export _opcons, _opgc
+.export _opgc
 .ifdef GC_STICKY
 .export _opwb                           ;; the write barrier (the JIT's stores)
 .endif
@@ -1885,11 +1898,18 @@ pagenull:
         rts
 
 
-;;; A cc65 VM (IVM_VM: ivm.sim, ivm-asm, ivm-fix) links the lib, but its
-;;; cons is ivm.c's ivm_cons today (op_c; ivm-vm.asm: jsr _ivm_cons): no
-;;; cons, no GC here then. TODO: the VMs call _opcons (the GC under it),
-;;; then this .ifndef goes (GC-DESIGN.md NEXT).
-.ifndef IVM_VM
+;;; A cc65 VM (IVM_VM: ivm.sim, ivm-asm, ivm-fix) links the lib. Its
+;;; cons and GC here only with IVM_LIBGC:
+;;; - ./ivm-asm: on (op_c calls _opcons, C's conses _ivm_cons)
+;;; - ./ivm-fix: off, ivm.c's ivm_cons (the old blocks, no GC)
+;;; - ./ivm: off, ivm-gc.c's (C)
+;;;
+;;; In a VM the pages come off cc65 malloc's ceiling, as ivm-gc.c's
+;;; (gcvmpage), and the roots are the VM's (gcroots).
+.if .defined(IVM_LIBGC) .or (.not .defined(IVM_VM))
+LIB_GC = 1
+.endif
+.ifdef LIB_GC
 
 ;;; ===========================================================================
 ;;; Cons pages and their GC: ivm-gc.c's, in asm.
@@ -2244,6 +2264,34 @@ consput:
         rts
 
 
+.ifdef IVM_VM
+;;; ivm_cons: a cons for ivm.c (clo_op), _opcons's. IVM_LIBGC only.
+;;;   C: ivmvar __fastcall__ ivm_cons(ivmvar a, ivmvar d);
+;;;
+;;;   (C stack)  a, the car
+;;;   AX         d, the cdr
+;;;
+;;; The cdr kept on the stack page across popax (it uses AX).
+_ivm_cons:
+        ;; the cdr kept, the car to JT
+        pha
+        txa
+        pha
+        jsr     popax
+        sta     JT
+        stx     JT+1
+
+        ;; AX the cdr: the cons
+        pla
+        tax
+        pla
+        jmp     _opcons
+.endif
+
+
+;;; _opgc: not in a VM (no (gc) there: ivm.c's x 2)
+.ifndef IVM_VM
+
 ;;; gc: a collection now -> AX = the live cons cells after it.
 ;;;
 ;;;   AX  its kind: 0 minor (none yet: a major one), else major. Not read
@@ -2286,6 +2334,7 @@ _opgc:
         lda     gclive
         ldx     gclive+1
         rts
+.endif ; !IVM_VM
 
 
 ;;; gcnewpage: a new cons page (pagenew), its header zeroed, linked last,
@@ -2293,13 +2342,19 @@ _opgc:
 ;;; room (Z set).
 ;;;
 ;;; ivm-gc.c gc_new_page. A cons page by range (gcmark: gcfirst up to
-;;; pagealloc's next; csv's line buffer the exception). Its cells not zeroed (the host
-;;; zeroes them): a word that hits one not handed out yet marks it,
-;;; its garbage followed. Kept till the next collection, nothing broken.
+;;; pagealloc's next; csv's line buffer the exception; a VM: malloc's
+;;; ceiling up to gcpgtop). Its cells not zeroed (the host zeroes
+;;; them): a word that hits one not handed out yet marks it, its
+;;; garbage followed. Kept till the next collection, nothing broken.
 gcnewpage:
-        ;; a page from pagealloc (not cleared: Y 1); none: 0
+        ;; a page from pagealloc (not cleared: Y 1); a VM: off malloc's
+        ;; ceiling. None: 0
+.ifdef IVM_VM
+        jsr     gcvmpage
+.else
         lda     #1
         jsr     _oppagenew
+.endif
         tax
         beq     @none
         inc     gcnpg                   ;; the pages (the line's @42)
@@ -2348,6 +2403,47 @@ gcnewpage:
         txa
 @none:
         rts
+
+
+.ifdef IVM_VM
+;;; gcvmpage: a page off cc65 malloc's ceiling -> A = its number; 0: no
+;;; room. A VM's pages (IVM_LIBGC), as ivm-gc.c's gc_new_page on cc65.
+;;;
+;;; The ceiling (__heapend) comes down a page: malloc's blocks stay
+;;; below it, the pages above (gcmark: a cons page by that range). The
+;;; first time it's rounded down to a page (the bytes above lost, < 256;
+;;; ivm-gc.c gives them back: _heapadd), that's gcpgtop.
+;;;   C: if (GC_PG - GC_PAGE < (word)_heapptr) return 0;
+;;;   C: pg = GC_PG - GC_PAGE; _heapend = (unsigned *)pg;
+gcvmpage:
+        ;; the first page: the ceiling a page boundary, the top
+        ;;   C: (gc_init) gc_hi = gc_top & ~(GC_PAGE - 1); _heapend = gc_hi;
+        lda     gcpgtop
+        bne     :+
+        sta     __heapend
+        lda     __heapend+1
+        sta     gcpgtop
+:
+        ;; the page below the ceiling: not below malloc's top (__heapptr):
+        ;; its page above it, or that one if __heapptr is its start
+        ldx     __heapend+1
+        dex
+        cpx     __heapptr+1
+        beq     @eq
+        bcs     @take
+@none:
+        lda     #0
+        rts
+@eq:
+        lda     __heapptr
+        bne     @none
+
+        ;; the ceiling down to it, its number in A
+@take:
+        stx     __heapend+1
+        txa
+        rts
+.endif
 
 
 ;;; gcgrow: GC_HEADROOM K, after a collection: fewer than K pages'
@@ -2742,7 +2838,29 @@ gccurs0:
 ;;; ivm-gc.c gc_mark, gc_collect: the cons in flight (its cdr: consd;
 ;;; its car JT is in the zero page), the roots; marked cells' children
 ;;; again while the marking ran out of stack (gcover) and finds more.
+;;;
+;;; A VM: cc65's sp kept around it (the line's printing moves it: pvio
+;;; points it at its frame, as in _ivmlib_xlisp)
+.ifdef IVM_VM
+.ifdef GC_STICKY
+.error "ivm-lib: GC_STICKY not in a VM yet (_opwb's page range)"
+.endif
 gccollect:
+        lda     CSP
+        pha
+        lda     CSP+1
+        pha
+        jsr     gccoll
+        pla
+        sta     CSP+1
+        pla
+        sta     CSP
+        rts
+
+gccoll:
+.else
+gccollect:
+.endif
         ;; its time from here (_opclock: JT, the car in flight, kept)
         ;;   C: (gc_collect, GC_STATS) word t0 = ivm_clock();
         jsr     _opclock
@@ -2825,7 +2943,9 @@ gccollect:
         adc     gclive+1
         sta     gcnold+1
 .endif
+.ifndef IVM_VM
         jsr     gcsweep
+.endif
 
         ;; cons from the first page's first cell (_opcons sets gccur)
         ;;   C: gc_cur = gc_first; gc_ck = 0;
@@ -2966,8 +3086,10 @@ gccollect:
 ;;; ivm-gc.c mark_word (there: the car by recursion, the cdr a loop).
 
 ;;; gcmnc's trampoline (above gcmark: in a branch's reach)
+.ifndef IVM_VM
 gcmobj:
         jmp     gcmarko
+.endif
 
 gcmark:
         ;; not a pointer (..x0): most root words, out at once
@@ -2989,10 +3111,13 @@ gcmarkrol:
         bne     gcmloop                 ;; always (A ..x1)
 
         ;; not on a cons page: an object (..01) to gcmarko, else nothing
+        ;; (a VM: no objects, nothing)
 gcmnc:
+.ifndef IVM_VM
         and     #3
         cmp     #1
         beq     gcmobj
+.endif
 
         ;; nothing to go on with: a pushed one (its page, then its lo),
         ;; or the sentinel (page 0): done
@@ -3005,13 +3130,20 @@ gcmpop:
         ;; ---- the loop: AX a word ----
         ;; on a cons page: by range, the first cons page up to the next
         ;; one pagealloc gives (pages bump up, only cons takes them;
-        ;; csv's line buffer the exception: sql, TODO.md)
+        ;; csv's line buffer the exception: sql, TODO.md). A VM: malloc's
+        ;; ceiling (the lowest page) up to gcpgtop (gcvmpage)
         ;;   C: if (w < GC_PG || w >= GC_HI) return;
 gcmloop:
         sta     gcw
+.ifdef IVM_VM
+        cpx     __heapend+1
+        bcc     gcmnc
+        cpx     gcpgtop
+.else
         cpx     gcfirst
         bcc     gcmnc
         cpx     _ivmlib_heap+1
+.endif
         bcs     gcmnc
         stx     zp04+1                  ;; a cons page: its pointer
 
@@ -3118,6 +3250,91 @@ gcmloop:
 ;;; - the image's mem[] (gcr1; -z: in the zero page) and its data
 ;;;   (gcr2: the atoms)
 ;;; - malloc's blocks and the static arrays: heapend .. gctop
+.ifdef IVM_VM
+
+;;; gcroots, a VM's (IVM_LIBGC: ./ivm-asm). One VM, the running one, for
+;;; now. All conservative:
+;;; - in the zero page only: _ivm_acc (ACC), JT (the car in flight),
+;;;   cc65's regbank (a C function's register variables across a
+;;;   cons: clo_op). Not the rest: the VM's and C's scratch (PAR,
+;;;   tmp_lo, ptr1 ..) live within an op or a call, not across a cons
+;;; - the stack page above S, twice (LE, BE: as the JIT's)
+;;; - the C stack: sp up to its top (a C function's locals across a
+;;;   cons: clo_op)
+;;; - the process's slots: slice_lo[i] with slice_hi[i] (_ivm_memlo
+;;;   _ivm_memhi: the running process's)
+;;; - cc65's heap, every byte offset: its blocks hold the rest. The
+;;;   image (the static atoms, data), the bss, intern's symbols (the
+;;;   atoms' values), the R records, the closure blocks
+;;;
+;;; Not region_owner[]: its words point to closure blocks (malloc's, in
+;;; the heap scanned), never to a cell. Multi VM: TODO.md (each VM's
+;;; struct, its saved zero page, its slots)
+GC_CSTOP = __MAIN_START__ + __MAIN_SIZE__ + __STACKSIZE__  ;; C stack's top
+
+gcroots:
+        ;; ACC, the car in flight
+        lda     _ivm_acc
+        ldx     _ivm_acc+1
+        jsr     gcmark
+        lda     JT
+        ldx     JT+1
+        jsr     gcmark
+
+        ;; cc65's register variables
+        lda     #<regbank
+        sta     ptr1
+        lda     #0
+        sta     ptr1+1
+        lda     #regbanksize
+        ldx     #0
+        jsr     gcscan
+
+        ;; the stack page: LE only. The JIT's BE scan (gcroots below)
+        ;; is for its R saves; here R is malloc's, the stack C's return
+        ;; addresses: BE, a code page byte ($13 $17 ..) as a cell's,
+        ;; each a false root keeping a whole list (test-lisp-gc-array:
+        ;; out of memory with it)
+        jsr     gcstack
+
+        ;; the C stack: sp .. its top
+        lda     CSP
+        sta     ptr1
+        lda     CSP+1
+        sta     ptr1+1
+        lda     #<GC_CSTOP
+        ldx     #>GC_CSTOP
+        jsr     gcrange
+
+        ;; the slots: lo[i] with hi[i], i 255 .. 0 (gcmark keeps no Y:
+        ;; gck2, rescan's, free now)
+        ldy     #0
+@slot:
+        dey
+        lda     (_ivm_memhi),y
+        tax
+        lda     (_ivm_memlo),y
+        lsr
+        bcc     @snext
+        sty     gck2
+        jsr     gcmarkrol
+        ldy     gck2
+@snext:
+        tya
+        bne     @slot
+
+        ;; cc65's heap: its bottom .. its top (malloc's blocks; the pages
+        ;; above its ceiling, not in it)
+        lda     __heaporg
+        sta     ptr1
+        lda     __heaporg+1
+        sta     ptr1+1
+        lda     __heapptr
+        ldx     __heapptr+1
+        jmp     gcrange
+
+.else
+
 .ifdef SIM
 GC_ZP1   = ZP_LIB                       ;; ptr1 ptr2 tmp3 tmp4: $08-$0D
 GC_ZP1N  = ZP_LIBN
@@ -3263,6 +3480,8 @@ gcroots:
         bne     @next
         rts
 
+.endif ; IVM_VM
+
 
 ;;; gcrange: [ptr1, AX) scanned (gcscan); none when it ends below its
 ;;; start (not set: 0).
@@ -3351,6 +3570,9 @@ gcscan:
         rts
 
 
+;;; gcslots: not in a VM (its slots are planes: gcroots' own loop)
+.ifndef IVM_VM
+
 ;;; gcslots: the words of a range of slots, marked: from its start, every
 ;;; 2 bytes (little endian). mem[] and the static arrays: a value there
 ;;; is a whole word at an even offset, the odd ones' words straddle two
@@ -3401,6 +3623,7 @@ gcslots:
         jmp     @loop
 @done:
         rts
+.endif ; !IVM_VM
 
 
 ;;; gcrescan: each marked cell's car and cdr marked (again).
@@ -3479,7 +3702,11 @@ gcrescan:
         lda     (zp04),y
         jmp     @page
 @done:
+.ifdef IVM_VM
+        rts
+.else
         jmp     gcrescano
+.endif
 
 
 ;;; gcunmark: each page's marks cleared, before a mark (8 bytes a page).
@@ -3548,6 +3775,10 @@ GC_K_RAW   = 2                          ;;     bytes, not scanned
 GC_K_CLO   = 3                          ;;     a closure's block, scanned
 GC_MAGIC   = 'G' ^ 'C'                  ;; the check byte: p's hi XOR it
 
+
+;;; The objects, gcobj .. gcsweep: not in a VM (IVM_VM: its closure
+;;; blocks are C's, malloc'd; no objects there yet)
+.ifndef IVM_VM
 
 ;;; gcobj: a new object, zeroed -> AX = its p (...01); 0: no room.
 ;;;
@@ -4137,6 +4368,7 @@ gcsweep:
         jmp     @obj
 @done:
         rts
+.endif ; !IVM_VM
 
 
 ;;; the GC's state. _ivmlib_gcpages .. gcplive: 16 bytes (gcfirst gclast
@@ -4204,7 +4436,8 @@ gcrp:    .word  0                       ;; gcrescano: the object
 gcolive: .word  0                       ;; gcsweep: objects kept (the line)
 gconum:  .word  0                       ;;   all of them
 
-;;; the roots (the image writer: ivm-image.c, ivm.c)
+;;; the roots (the image writer: ivm-image.c, ivm.c). Not in a VM
+.ifndef IVM_VM
 _ivmlib_gcr1:  .word 0                  ;; mem[] (not -z): from
 _ivmlib_gcr1n: .word 0                  ;;   bytes
 _ivmlib_gcr2:  .word 0                  ;; the data (the atoms): from
@@ -4212,8 +4445,12 @@ _ivmlib_gcr2n: .word 0                  ;;   bytes
 _ivmlib_gctop: .word 0                  ;; malloc's first top: the blocks
                                         ;; and static arrays below it
 _ivmlib_gcr3:  .word 0                  ;; the static arrays: from (to gctop)
+.else
+gcpgtop: .byte  0                       ;; past the highest page (its first:
+                                        ;;   malloc's ceiling then; 0: none yet)
+.endif
 
-.endif ; IVM_VM
+.endif ; LIB_GC
 
 
 ;;; nth nthcdr: (nth n l) (nthcdr n l): n cdrs, nth its car.

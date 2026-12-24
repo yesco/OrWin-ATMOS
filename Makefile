@@ -127,9 +127,10 @@ ivm.sim: $(IVM_SRC) $(LIB_SRC) $(MK)
 ivm-noivm.sim: $(IVM_SRC) $(MK)
 	cl65 -DNOIVM -vm -C sim6502.cfg -Oirs -t sim6502 -m ivm-noivm.map -o $@ ivm.c
 
-# the asm VMs: ./ivm-asm ./ivm-fix
+# the asm VMs: ./ivm-asm ./ivm-fix. IVM_LIBGC (./ivm-asm): ivm-lib.asm's
+# cons and GC
 ivm-asm.sim: $(IVM_SRC) $(LIB_SRC) ivm-vm.asm $(MK)
-	cl65 -DIVMASM -DCSV_READ -Oirs -C sim6502.cfg -t sim6502 -vm -m ivm-asm.map -o $@ --asm-define CSV_READ ivm-vm.asm ivm.c --asm-define IVM_VM --asm-define IVM_ASM ivm-lib.asm
+	cl65 -DIVMASM -DIVM_LIBGC -DCSV_READ -Oirs -C sim6502.cfg -t sim6502 -vm -m ivm-asm.map -o $@ --asm-define CSV_READ ivm-vm.asm ivm.c --asm-define IVM_VM --asm-define IVM_ASM --asm-define IVM_LIBGC ivm-lib.asm
 
 ivm-fixed.sim: $(IVM_SRC) $(LIB_SRC) ivm-fixed.asm $(MK)
 	cl65 -DFIXED -DCSV_READ -Oirs -C sim6502.cfg -t sim6502 -vm -m ivm-fixed.map -o $@ --asm-define CSV_READ ivm-fixed.asm ivm.c --asm-define IVM_VM --asm-define IVM_ASM ivm-lib.asm

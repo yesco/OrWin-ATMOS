@@ -551,6 +551,7 @@ policy (a major when free < 1/4) was the weak part. Its numbers:
   - [Generational? Sticky mark bits (OPEN, after the above)](#generational-sticky-mark-bits-open-after-the-above)
 - [arm64's GC (2026-12-19)](#arm64s-gc-2026-12-19)
 - [B: one GC for the JIT's images and the asm VMs (PLAN, 2026-12-18)](#b-one-gc-for-the-jits-images-and-the-asm-vms-plan-2026-12-18)
+- [NEXT: ivm-asm's roots, the zero page and the heap scan (2026-12-24)](#next-ivm-asms-roots-the-zero-page-and-the-heap-scan-2026-12-24)
 - [The cc65 VMs' GC (PLAN, from TODO.md 2026-12-10)](#the-cc65-vms-gc-plan-from-todomd-2026-12-10)
 - [Closures: their allocations, sbcl's way (from TODO.md 2026-12-10)](#closures-their-allocations-sbcls-way-from-todomd-2026-12-10)
 - [Out of memory](#out-of-memory)
@@ -1517,9 +1518,113 @@ Order:
    ones, timeouts); churn right at N 16 (10,386 collections)
 2. the roots table (gcr1 / gcr2 into it), gcscan2
 3. the VMs: op_c -> _opcons, their roots registered, the heap region;
-   ivm.c's ivm_cons out of their build
+   ivm.c's ivm_cons out of their build. ivm-asm DONE 2026-12-24
+   (IVM_LIBGC), not as planned here:
+   - no roots table: gcroots (IVM_VM) scans by place, one VM's: in
+     the zero page only _ivm_acc, JT (the car in flight) and cc65's
+     regbank; the stack page (LE: the BE scan is the JIT's), the C stack, the slices
+     (_ivm_memlo[i] with _ivm_memhi[i]), cc65's whole heap (every
+     byte offset: the R records, intern's symbols, the image)
+   - not in a VM: the objects (gcobj .. gcsweep, gcmarko), _opgc,
+     gcslots, the gcr vars (-528 B). The JIT's lib: the same bytes
+   - no region: the pages off cc65 malloc's ceiling (gcvmpage), as
+     ivm-gc.c; intern keeps its 1K malloc'd blocks
+   - the car in JT, nothing on the C stack (op_c); C's conses
+     (clo_op) through _ivm_cons
+   - ivm-fix: not yet (the old block cons)
+   test-lisp-gc-churn.l, right on ./ivm-asm now (2026-12-24, cycles
+   a run; ivm and zsim from ptest.result):
+
+     backend     cycles   its GC
+     asm           236M   ivm-lib.asm's, in the VM (was: out of
+                          conses at 12.7M, no GC)
+     ivm           869M   ivm-gc.c (cc65 C)
+     zsim           52M   ivm-lib.asm's (the JIT's image)
+
+   Its collections, the roots tried (one build's layout):
+
+     roots                  GCs  ms each    live
+     zp: acc JT regbank,     27  336 - 385  ~1,680
+       the stack LE only
+     the stack LE, BE        29  354 - 415  ~1,970
+     zp: all of $06 - $FF    29  446 - 450  ~2,160
+     no heap scan (a test)   26  256 - 282  ~1,410
+
+   The whole heap scan: ~100 ms a collection, and ~560 dead cells
+   kept by its false hits (how many: where things land, it moved
+   with the lib's size). Not safe to drop (R records, closure
+   blocks, symbols): by name, from the process (TODO.md "NEXT:
+   ivm-asm's roots outside the process")
 4. step 2: objects (closures) in the lib
 5. man-or-boy's zsim row
+
+## NEXT: ivm-asm's roots, the zero page and the heap scan (2026-12-24)
+
+ivm-asm's gcroots (ivm-lib.asm, IVM_VM) is conservative, by place.
+Measured on test-lisp-gc-churn.l (one build's layout, its output
+right in all three):
+
+    roots                  GCs  ms each    live
+    zp: acc JT regbank,     27  336 - 385  ~1,680
+      the stack LE only
+    the stack LE, BE        29  354 - 415  ~1,970
+    zp: all of $06 - $FF    29  446 - 450  ~2,160
+    no heap scan (a test)   26  256 - 282  ~1,410
+
+The stack page (DONE): little endian only. The BE scan is the JIT's
+(its R saves, pha lo pha hi); the VM's R records are malloc's, its
+stack C's return addresses. Read BE, a code page byte ($13 $17 ..)
+is a cell's low byte: a false root keeping a whole list.
+test-lisp-gc-array.l and -gc-bytes.l ran out of conses with it (all
+6,720 cells live by the third collection), right without (57
+collections, 158M cycles; 790 - 1015 ms, ~4,720 live: the heap
+scan's, below)
+
+The JIT's stack scan in one pass (TODO): today two, LE then BE, each
+every byte offset. A cell's low byte is $0F + 4k (odd): one pass, at
+each byte that is one, try LE (the byte above it the high) and BE
+(the byte below it). Nearly no hits: ~1/3 of the work. The JIT's lib
+only (the VM scans LE)
+
+The VM's BE scan again when it has objects (TODO): lisp has none yet
+(defarray is static: the bss, the image; closures malloc's blocks;
+the VM leaves out gcobj .. gcsweep). Dynamic vectors as GC objects,
+one staged pha lo / pha hi on the 6502 stack: LE alone misses it.
+Then the one pass above, its test an object's low byte too (the 16
+byte header block) as well as a cell's. The by-name roots skip
+:char arrays (the bss's words only), the heap scan reads them today
+
+The zero page (DONE): only three roots there, not all of $06 - $FF:
+- _ivm_acc (ACC)
+- JT (the car in flight: op_c, _ivm_cons)
+- cc65's regbank (6 B: a C function's register variables across a
+  cons, clo_op)
+
+Not the rest: PAR, the VM's tmp_lo .., cc65's ptr1 .. are scratch
+within an op or a call, never live across a cons. The whole page cost
+~70 ms a collection and ~190 more cells kept.
+
+The heap scan (TODO): cc65's whole heap, __heaporg .. __heapptr, a
+word at every byte offset. It holds the image (the static atoms, the
+data), the bss, intern's symbols (the atoms' values), the R records,
+the closure blocks. It costs:
+- ~100 ms of a ~380 ms collection (grows with the heap)
+- ~560 dead cells kept by its false hits (code bytes, stale freed
+  blocks). How many: where things land; it moved with the lib's size
+  (the first build: ~1,400 live, 26 collections)
+
+Not safe to drop as it is. By name instead, from the process
+(TODO.md "NEXT: ivm-asm's roots outside the process"):
+- the image's data: its word arrays by slot (gcslots, as the JIT's
+  gcr2), the static atoms by their chain
+- the bss: its word arrays only (bssw .. the end), by slot
+- intern's symbols: the chain from the anchor (gcanchor, the JIT's
+  way), not the block
+- the R records: the chain from recurse_stack, each its words
+- the closure blocks: through region_owner[] and the records (or as
+  GC objects, the lib's gcobj)
+
+Then the no heap scan row is the target: ~260 ms, ~1,400 live.
 
 ## The cc65 VMs' GC (PLAN, from TODO.md 2026-12-10)
 
@@ -1609,7 +1714,8 @@ the GC collected there (2026-12-16):
 | where                               | what it does                                      |
 | ----------------------------------- | ------------------------------------------------- |
 | ivm.c ivm_cons (host)               | the statistics, `[IVM] out of conses`, exit(255)  |
-| ivm.c ivm_cons (asm, fix VMs: cc65) | `[IVM] out of conses`, exit(255) (no GC there)    |
+| ivm.c ivm_cons (fix VM: cc65)       | `[IVM] out of conses`, exit(255) (no GC there)    |
+| ivm-lib.asm _opcons (ivm-asm: cc65) | exit 255, after a collection                      |
 | ivm-lib.asm _opcons (sim65)         | exit 255                                          |
 | ivm-lib.asm _opcons (Atmos)         | the dummy cell $0103 (no clean exit to BASIC yet) |
 | ivm-lib-arm.asm _opcons             | exit 255 (its region full, or mmap failed)        |

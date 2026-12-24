@@ -61,7 +61,8 @@ XY_INTERN = 38                          ;; intern prin1 readline: in C
 XY_LAST   = 40                          ;; readline
 XY_CLOSURE = 41                         ;; closures: x 41 44, y 42 43 (ivm.c
 XY_CLOCOPY = 44                         ;; clo_op, in C as R's recurse_op)
-.import         _ivm_cons, _clo_op, _ivm_lisplib, pusha
+.import         _opcons, _clo_op, _ivm_lisplib, pusha
+.importzp       JT                      ;; _opcons's car (ivm-lib.asm)
 .endif
 
 
@@ -2527,11 +2528,14 @@ op_hash:
 
 .if ALTCODE
 ;;; c vv: ACC = cons(mem[vv], ACC)
+;;; The lib's cons and its GC (ivm-lib.asm _opcons, IVM_LIBGC): JT the
+;;; car, AX the cdr. Nothing on the C stack.
 op_c:   PARAX
-        jsr     pushax                  ; car
-        lda     _ivm_acc                ; cdr
+        sta     JT                      ;; the car
+        stx     JT+1
+        lda     _ivm_acc                ;; the cdr
         ldx     _ivm_acc+1
-        jsr     _ivm_cons
+        jsr     _opcons
         sta     _ivm_acc
         stx     _ivm_acc+1
         jmp     pnext

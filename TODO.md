@@ -134,10 +134,13 @@ Today:
   ivm-asm keeps them in the zero page (_ivm_ipc _ivm_fp _ivm_acc)
 - per process, but in globals: recurse_stack (the R records),
   region_owner[] (the closures' blocks), the atoms' anchor
-- ivm-asm: no GC. op_c (ivm-vm.asm) calls ivm.c's ivm_cons, in the
-  IVMASM build the old block cons (256 B blocks, never freed):
-  test-lisp-gc-churn.l DIFFERS on asm and fix. ivm-lib.asm's GC is
-  .ifndef IVM_VM (not assembled there)
+- ivm-asm: ivm-lib.asm's GC (IVM_LIBGC, 2026-12-24): op_c calls
+  _opcons, C's conses (clo_op) _ivm_cons; the pages off cc65 malloc's
+  ceiling (gcvmpage, as ivm-gc.c's). Its roots one VM's, conservative
+  (gcroots: acc JT regbank, both stacks, the slices, cc65's whole
+  heap). See
+  "NEXT: ivm-asm's roots outside the process" below
+- ivm-fix: still the old block cons (no GC): gc-churn DIFFERS there
 
 The plan:
 1. a list of the live processes: Nevm adds one, freeing it removes it
@@ -153,13 +156,62 @@ The plan:
 4. ivm-gc.c / ivm.c first (the reference: cc65 ./ivm, the host), then
    ivm-asm with ivm-lib.asm's GC: the struct's offsets for the asm
    (an .inc), op_c calls _opcons, the GC section built for IVM_VM
+   (the last two done 2026-12-24, its roots by place: below)
 
-Open for ivm-asm (Jonas to design):
-- the pages: the lib's GC takes them from its own bump (_oppagenew,
-  _ivmlib_heap up); the interpreters' heap is cc65's malloc (the
-  pages off its ceiling: ivm-gc.c). The same there, or a region
-- many VMs at once: one heap, a collection marks every process's
-  roots (the list, 1)
+Decided for ivm-asm (Jonas, 2026-12-24):
+- the pages: off cc65 malloc's ceiling, as ivm-gc.c (done: gcvmpage)
+- one VM for now, but not assumed. Maybe each process its own pages
+- the collection atomic for now. Later piecemeal: a cons that finds
+  no cell sets a flag, the VM yields; when it runs again a slice of
+  GC (max 4 ms), then it yields again. Needs a restartable cons (op_c
+  again after the yield); a cons deep in C (clo_op) can't yield
+
+## NEXT: ivm-asm's roots outside the process (2026-12-24)
+
+ivm-asm's GC (gcroots, IVM_VM) finds its roots by place, not by the
+process: what's not in the struct today, the plumbing missing for
+many VMs (or a GC of one process's pages):
+
+- the registers: the zero page (_ivm_ipc _ivm_acc _ivm_par ..), the
+  running VM's only. ProcessHead has hdr ipc fp mem acc, written back
+  only at run_ivm's end (gcroots: _ivm_acc, JT, cc65's regbank)
+- the slots: slice_lo[] slice_hi[], one pair of globals (pivot copies
+  mem[] in, unpivot back): the running VM's. Each VM its own planes,
+  or a switch swaps them
+- the R records: recurse_stack, a global head (C malloc'd records)
+- region_owner[]: a global, 256 words (the closures' blocks). No root
+  today (its blocks are malloc's), one once blocks are GC objects
+- intern's symbols: the lib's malloc block (_ivmlib_heap heapend,
+  globals; ivm_lisplib a new 1K block when full), shared. The atoms'
+  anchor: the image's (gcanchor unused in a VM: the heap scan)
+- everything malloc'd: cc65's heap, every byte offset (the image, the
+  bss, the records, the closure blocks, the symbols). Right for any
+  number of VMs, but every byte a root: false hits, and its cost grows
+  with the heap. gc-churn: ~100 ms of a ~380 ms collection, ~560 dead
+  cells kept (GC-DESIGN.md "B"). By name instead, from each
+  process's struct
+
+The C stack and the stack page: a cooperative switch is between ops,
+nothing of the other VMs there.
+
+## NEXT: ivm-asm's closure blocks as GC objects (2026-12-24)
+
+A closure is a cons (vector . block), the block a copy of the outer
+function's frame (ivm.c clo_block). ./ivm (GC_ON): an ivm-gc.c object
+(GC_K_CLO), collected. ./ivm-asm: calloc'd, never freed. A region
+reuses its current block (region_owner), XY_CLOCOPY always a new one:
+test-lisp-closure-churn.l out of memory (HEAD too). The lib GC marks
+the cons, its cdr no cons page: the block's slots are kept only by
+the heap scan. GC-DESIGN.md "B" step 2 (the JIT's closures leak too:
+_opclomake).
+
+- the blocks the lib's objects (gcobj, kind CLO; its slots words): the
+  object code back in the VM (.ifndef IVM_VM today: gcobj .. gcsweep,
+  _opgc, gcslots, -528 B)
+- region_owner[] and the R records' owner a root then (by name)
+- the VM's stack BE scan back if one is staged pha lo / pha hi
+  (GC-DESIGN.md "NEXT: ivm-asm's roots, the zero page and the heap
+  scan")
 
 ## NEXT: the GC after the backport (2026-12-20, 8b5495b)
 

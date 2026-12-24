@@ -1034,8 +1034,10 @@ void ivm_free(ivmvar p) {
 
 // IVM_GC: cons pages + a mark-sweep GC (ivm-gc.c, see its header). On
 // by default, -DIVM_NO_GC: off. The host's soft heap, cc65's ./ivm (the
-// C VM). Not ./ivm-asm ./ivm-fix ./ivm-jit: their cons is ivm-lib.asm's
-// (_opcons, its GC; TODO: the asm VMs' op_c still calls ivm_cons below)
+// C VM). Not ./ivm-asm ./ivm-fix ./ivm-jit:
+// - ./ivm-jit: ivm-lib.asm's _opcons and its GC
+// - ./ivm-asm (IVM_LIBGC): the same, ivm_cons is the lib's (below)
+// - ./ivm-fix: ivm_cons's old blocks below, no GC (TODO)
 #if defined(IVM_LISP) && !defined(IVM_NO_GC) && (defined(SOFT_HEAP) || \
     (defined(__CC65__) && !defined(IVMASM) && !defined(FIXED) && !defined(JIT)))
   #define GC_ON
@@ -1086,6 +1088,11 @@ ivmvar ivm_cons(ivmvar a, ivmvar d) {
   if (!c) ivm_nomem("conses", a, d);
   return c;
 }
+
+#elif defined(IVM_LIBGC)
+
+// ivm-lib.asm's: _opcons and its GC, the VM's roots (./ivm-asm)
+ivmvar __fastcall__ ivm_cons(ivmvar a, ivmvar d);
 
 #else
 
@@ -4462,7 +4469,9 @@ int main(int argc, char** argv) {
 
   // NULL: 00 00 at $00-$01, a NULL pointer reads 0 (as the JIT's
   // images do: ivm-lib.asm _ivmlib_start). 6502 builds only. cc65:
-  // $02-$03 too, nil's cdr (sim6502.cfg: its zp from $05)
+  // $02-$03 too, nil's cdr (sim6502.cfg: its zp from $05). $04:
+  // ivm-lib.asm's zp04, its low byte always 0 (cons, the print loop:
+  // (zp04),Y); sim65 doesn't zero what it doesn't load
 #if defined(__CC65__) || defined(OSCAR64)
   *(uchar *)0 = 0;
   *(uchar *)1 = 0;
@@ -4470,6 +4479,7 @@ int main(int argc, char** argv) {
 #ifdef __CC65__
   *(uchar *)2 = 0;
   *(uchar *)3 = 0;
+  *(uchar *)4 = 0;
 #endif
 
   printf("ivm started.. doing args..\n");
