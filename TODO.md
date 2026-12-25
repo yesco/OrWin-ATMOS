@@ -30,6 +30,49 @@ Progress (2026-12-26): the list sieve's asm read by hand instead:
 big-hs-sieve-strict arm-Or 352,855 -> 310,070 us (-12.1%), what's
 left: HASKELL.md "arm: the drops loop".
 
+## TODO: a leaf's parameters alias the caller's slots (2026-12-26)
+
+A call down to a leaf (it calls nothing) copies each argument
+into the callee's parameter slot, then the callee often copies it
+again. test-byte-sieve-prime.hs, foldM's body calling step (its
+.ivm, ivm-print.x):
+
+```
+006e  L27 S04 L26 S05 L2a S06 L2b $7f (01)  sieve -> step
+0003  <03> :21 S08 [0408 S07                step: copies again
+```
+
+On arm -Or, both sides' slots are registers: a mov each, every
+element (8190 x 10). Inlining step by hand (-inlined.hs) gave
+arm-Or -12%, zsim -14%: what it removed is these copies and the
+call.
+
+The idea: static frames already give each function its own slots;
+give a leaf's parameter the caller's slot (the same register
+on arm, the same zero page byte on the 6502) when
+- the leaf never writes that parameter (flags, n: read only), and
+- each call site passes it from the same slot (one caller: easy;
+  more callers: only if they all agree)
+Then the L x S p pair goes away, in the bytecode (gen_pack's slot
+assignment), so every backend gets it, not only arm's registers.
+A parameter the leaf writes (a counter) still copies.
+
+## TODO: Lisp's list sieve 12% slower than Haskell's (2026-12-26)
+
+test-big-lisp-sieve-strict.l is big-hs-sieve-strict.hs function
+for function: arm-Or 350,833 us against 310,070 (3,066 B /
+3,378 B, 149 / 189 BC: Lisp's code smaller, slower). Likely:
+l.bnf has no #typed (car / cdr keep the SAFE number / t tests),
+and `null` may not get the ? zj -> cbnz fusion (hs's case: S t
+??G). Diff the two drops loops on arm (jit-arm, the .s) and the
+bytecode, see which fits Lisp: SAFE tests only where a type can
+be wrong (a cdr of a cons just tested non-nil can't be).
+
+Also there: sbcl-i FAILED: "TIMEOUT after 30 s" (ptest's limit;
+ecl-i took 24.5 s, mclisp 13.6 s). Give the interpreters a longer
+limit on test-big-*, or skip them there (a FAILED that's only
+slow).
+
 ## NEXT: parse.sim doesn't fit, 228 B over (2026-12-25)
 
 The 6502's compiler (make parse.sim, cl65 -t sim6502) fails: "Segment

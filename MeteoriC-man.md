@@ -2994,6 +2994,14 @@ foo.hs --hs-pre.awk--> foo.pp --parse.x hs.bnf--> foo.ivm
   count, the `\l` `\e` directives (HASKELL.md, "parse.c: #arity")
 - case: the scrutinee in a temp, a null test, car / cdr into the
   pattern's names
+- `#typed` (a grammar flag, BLOB_TYPED in the image): the types
+  say a car / cdr only ever gets a cons or `[]`, so the JITs skip
+  SAFE's tests on them (arm: a number or `t`, an error each); a
+  car / cdr is the nil test and the load. No type inference: the
+  signatures are dropped (hs-pre.awk), the program is trusted to
+  type-check (GHC checks the same file: ptest's ghc). Lisp,
+  untyped, keeps the tests: the same list sieve is 12% slower in
+  l.bnf (test-big-lisp-sieve-strict.l)
 
 ```
 len xs n = case xs of            <04> S07 zj11 >L1
@@ -3011,6 +3019,9 @@ len xs n = case xs of            <04> S07 zj11 >L1
   arity)
 - the compiler runs on the host only (`#arity`, as Lisp's
   `-DSAFE`, is read from the grammar's text)
+- types aren't checked (`#typed`): a program GHC rejects may
+  compile; a car of a number (it can't happen in typed code) reads
+  memory instead of stopping on an error
 - Int is 15 bits (-16384..16383); no Integer, no Double
 - compares and `show` / `print` as Lisp's: unsigned on the 16 bit
   VMs (the 6502): a negative is bigger than any positive, `-1 < 0`

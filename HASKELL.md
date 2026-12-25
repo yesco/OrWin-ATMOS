@@ -202,7 +202,11 @@ L x S x peephole                 310,070  3,378   -12.1%
 ```
 
 - #typed (hs.bnf, BLOB_TYPED): a car / cdr only ever sees a cons
-  or nil (the types), so arm_lisp_steps drops the number / t tests
+  or nil (the types), so arm_lisp_steps drops the number / t
+  tests. The types are known without inferring them: the program
+  type-checks (GHC), hs.bnf trusts that (the signatures dropped).
+  Lisp keeps the tests: test-big-lisp-sieve-strict.l, the same
+  sieve in l.bnf, arm-Or 350,833 us (sbcl 584,859)
 - `? zj` (case's [] test: S t ??G) was cmp, cset, cbz: one cbnz
 - `L x S x`: a tail call's unchanged parameter loaded and stored
   back, a missing gen_peephole rule (all languages: ptest-host 69
