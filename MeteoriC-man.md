@@ -96,6 +96,7 @@
   - [Haskell: what is done, what is not](#haskell-what-is-done-what-is-not)
 - [Optimizations](#optimizations)
   - [ARM register allocation (`-Or`, ptest's `arm-Or`)](#arm-register-allocation--or-ptests-arm-or)
+  - [ARM GC summary (`-G`)](#arm-gc-summary--g)
   - [Unused functions optimizations (`gen_drop_unused`, under `-O`)](#unused-functions-optimizations-gen_drop_unused-under--o)
 - [Deviations from standard C](#deviations-from-standard-c)
 - [Not supported: a summary](#not-supported-a-summary)
@@ -3249,6 +3250,23 @@ a call.
   registers (plain `arm`) the loops wait on memory: aligning showed
   nothing there.
 
+
+### ARM GC summary (`-G`)
+
+`jit-arm.x -tarm -G` (with `-Or` or not): a program that conses
+prints its GC's summary at exit, after its own output, as the
+host's (ivm-gc.c gc_summary):
+
+```
+[GC] total:   29 collections, GC 16.508 ms of 309.309 ms run: 5.33%
+[GC] pause:   1.152 ms the longest
+[GC] pages:   4096, budget 4096
+[GC] conses:  18284250
+```
+
+The times are the clock's since `_opgcinit` (the run, not its CPU).
+The counts add up at each collection, no cost a cons. A program
+that never conses prints nothing.
 
 ### Unused functions optimizations (`gen_drop_unused`, under `-O`)
 

@@ -64,7 +64,7 @@
 	.global _opmalloc, _opfree, _opmemset, _opmemset_adr
 	.global _opmove, _opstrlen, _opstrcmp, _opstrncmp, _opmemcmp
 	.global _oplength, _opmember, _opassoc, _opequal
-	.global _opgcinit, _opcons, _opgc
+	.global _opgcinit, _opcons, _opgc, _opgcsummary
 	.global _opintern, _opprin1, _opreadline
 	.global _opclomake, _opcloin, _oprcin, _opcloout
 	.global _opstrchr, _opmemchr, _opstrcpy, _opstrncpy, _opwrite
@@ -1508,6 +1508,11 @@ _opcloout:
 	.equ	GS_OEND, 152			// their top: the start bitmap's address
 	.equ	GS_OLIVE, 160			// objects the last sweep kept
 	.equ	GS_ONUM, 168			//   all of them
+	.equ	GS_NCOLL, 176			// the run's: collections (-G)
+	.equ	GS_TGC, 184			//   their ticks (cntvct)
+	.equ	GS_TMAX, 192			//   the longest one's
+	.equ	GS_NCONS, 200			//   conses, till the last one
+	.equ	GS_T0, 208			//   the clock at _opgcinit
 
 	// Objects: ivm-gc.c's (gc_obj). A base 16 aligned, p = base + 13
 	// (ends in %01, as the reference's p = base + 5), the body at p:
@@ -1573,6 +1578,10 @@ _opgcinit:
 	// the roots' ranges: the stack's top, the RW segment
 	str	x9, [x20, #GS_SP]
 	str	x10, [x20, #GS_RW]
+
+	// the run's clock from here (the -G summary)
+	mrs	x9, cntvct_el0
+	str	x9, [x20, #GS_T0]
 
 	// the pages from the second one, the budget
 	//   C: gc_budget = GC_START;
@@ -1668,7 +1677,14 @@ _consmore:
 	mov	x12, #GC_GROW
 	mul	x9, x9, x12
 	str	x9, [x20, #GS_BUDGET]
-2:	str	xzr, [x20, #GS_NALLOC]
+
+	// the run's conses (the -G summary), then the count from 0
+	//   C: gc_ncons += gc_nalloc; gc_nalloc = 0;
+2:	ldr	x9, [x20, #GS_NALLOC]
+	ldr	x10, [x20, #GS_NCONS]
+	add	x10, x10, x9
+	str	x10, [x20, #GS_NCONS]
+	str	xzr, [x20, #GS_NALLOC]
 
 	//   C: cell = gc_take();
 	bl	_gctake
@@ -1926,6 +1942,22 @@ _gccollect:
 	//   C:   sign, diff, gc_nlive, npg); gc_plive = gc_nlive;
 	mrs	x0, cntvct_el0
 	sub	x0, x0, x26
+
+	// the run's totals (the -G summary): one more, its ticks, the
+	// longest
+	//   C: gc_ncollect++; gc_tgc += t; if (t > gc_tmax) gc_tmax = t;
+	ldr	x9, [x20, #GS_NCOLL]
+	add	x9, x9, #1
+	str	x9, [x20, #GS_NCOLL]
+	ldr	x9, [x20, #GS_TGC]
+	add	x9, x9, x0
+	str	x9, [x20, #GS_TGC]
+	ldr	x9, [x20, #GS_TMAX]
+	cmp	x0, x9
+	csel	x9, x0, x9, hi
+	str	x9, [x20, #GS_TMAX]
+
+	// the line's ms
 	mov	x9, #1000
 	mul	x0, x0, x9
 	mrs	x9, cntfrq_el0
@@ -1981,6 +2013,157 @@ _gccollect:
 	ldp	x28, x29, [sp, #160]
 	ldr	x30, [sp, #176]
 	add	sp, sp, #192
+	ret
+
+
+// _opgcsummary: the run's GC at its end (jit-arm -G: _start and q call
+// it before exit, a program that conses). X0 kept (the exit code).
+//
+// ivm-gc.c gc_summary's lines, the time the clock's since _opgcinit
+// (the run, not its CPU):
+//   [GC] total:   29 collections, GC 2.104 ms of 351.682 ms run: 0.59%
+//   [GC] pause:   1.012 ms the longest
+//   [GC] pages:   4096, budget 4096
+//   [GC] conses:  18120450
+_opgcsummary:
+	stp	x29, x30, [sp, #-48]!
+	stp	x0, x21, [sp, #16]
+	stp	x22, x23, [sp, #32]
+
+	// the run's ticks (x21), the GC's (x22)
+	mrs	x21, cntvct_el0
+	ldr	x9, [x20, #GS_T0]
+	sub	x21, x21, x9
+	ldr	x22, [x20, #GS_TGC]
+
+	// the collections, their time against the run's
+	bl	_opprintstr
+	.asciz	"\n[GC] total:   "
+	.align	2
+	ldr	x0, [x20, #GS_NCOLL]
+	bl	_opputnum
+	bl	_opprintstr
+	.asciz	" collections, GC "
+	.align	2
+	mov	x0, x22
+	bl	_gcputms
+	bl	_opprintstr
+	.asciz	" ms of "
+	.align	2
+	mov	x0, x21
+	bl	_gcputms
+	bl	_opprintstr
+	.asciz	" ms run: "
+	.align	2
+
+	// the share, in 1/100 % (0: no run)
+	//   C: p = run ? 10000 * gc / run : 0; printf("%u.%02u%%", p / 100, p % 100)
+	mov	x9, #10000
+	mul	x0, x22, x9
+	cbz	x21, 1f
+	udiv	x0, x0, x21
+1:	mov	x9, #100
+	udiv	x23, x0, x9
+	msub	x22, x23, x9, x0
+	mov	x0, x23
+	bl	_opputnum
+	mov	w0, #'.'
+	bl	_opputchar
+	mov	x0, x22
+	mov	x1, #2
+	bl	_gcputdig
+	bl	_opprintstr
+	.asciz	"%\n[GC] pause:   "
+	.align	2
+
+	// the longest collection
+	ldr	x0, [x20, #GS_TMAX]
+	bl	_gcputms
+	bl	_opprintstr
+	.asciz	" ms the longest\n[GC] pages:   "
+	.align	2
+
+	// the pages, the budget
+	ldr	x0, [x20, #GS_NPAGE]
+	bl	_opputnum
+	bl	_opprintstr
+	.asciz	", budget "
+	.align	2
+	ldr	x0, [x20, #GS_BUDGET]
+	bl	_opputnum
+
+	// the conses: till the last collection, and since
+	bl	_opprintstr
+	.asciz	"\n[GC] conses:  "
+	.align	2
+	ldr	x0, [x20, #GS_NCONS]
+	ldr	x9, [x20, #GS_NALLOC]
+	add	x0, x0, x9
+	bl	_opputnum
+	mov	w0, #'\n'
+	bl	_opputchar
+
+	ldp	x22, x23, [sp, #32]
+	ldp	x0, x21, [sp, #16]
+	ldp	x29, x30, [sp], #48
+	ret
+
+// _gcputms: ticks as ms, 3 decimals ("2.104")
+//   X0  the clock's ticks (cntvct)
+//
+//   C: us = t * 1000000 / freq; printf("%u.%03u", us / 1000, us % 1000)
+_gcputms:
+	stp	x29, x30, [sp, #-32]!
+	stp	x21, x22, [sp, #16]
+
+	// the us: ticks * 1e6 / the clock's frequency
+	mov	x9, #16960
+	movk	x9, #15, lsl #16		// 1000000
+	mul	x0, x0, x9
+	mrs	x9, cntfrq_el0
+	udiv	x0, x0, x9
+
+	// ms, then the 3 digits after the point
+	mov	x9, #1000
+	udiv	x21, x0, x9
+	msub	x22, x21, x9, x0
+	mov	x0, x21
+	bl	_opputnum
+	mov	w0, #'.'
+	bl	_opputchar
+	mov	x0, x22
+	mov	x1, #3
+	bl	_gcputdig
+
+	ldp	x21, x22, [sp, #16]
+	ldp	x29, x30, [sp], #32
+	ret
+
+// _gcputdig: a number's last digits, 0 padded ("04")
+//   X0  the number (below 10 ^ X1)
+//   X1  how many digits: 2 or 3
+_gcputdig:
+	stp	x29, x30, [sp, #-32]!
+	stp	x21, x22, [sp, #16]
+
+	// the divisor: 10 ^ (X1 - 1)
+	mov	x21, x0
+	mov	x22, #10
+	cmp	x1, #3
+	b.ne	1f
+	mov	x22, #100
+
+	// each digit: the number / the divisor, the divisor / 10
+1:	udiv	x0, x21, x22
+	msub	x21, x0, x22, x21
+	add	w0, w0, #'0'
+	bl	_opputchar
+	mov	x9, #10
+	udiv	x22, x22, x9
+	cbnz	x22, 1b
+
+	ldp	x21, x22, [sp, #16]
+	ldp	x29, x30, [sp], #32
 	ret
 
 

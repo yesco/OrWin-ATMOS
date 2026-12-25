@@ -5162,6 +5162,7 @@ static void arm_mov(word imm) { arm_em(AR_MOV | ((unsigned)imm << 5)); }
 static const uchar arm_regs[ARM_NREG] =
   { 21, 22, 23, 24, 25, 26, 27, 28, 13, 14, 15, 16, 17, 5, 6, 7 };
 int arm_nregs = 0;                     // -Or[N]: N of them (-Or: all)
+int arm_gcsum = 0;                     // -G: the GC's summary at exit
 static uchar  arm_reg[256];            // slot -> x register, 0: memory
 static uchar  arm_noreg[256];          // its address is taken
 static double arm_score[256], arm_curw;
@@ -6137,6 +6138,7 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
     if (arm_reg[v] && aj_img[v])
       arm_em(AR_LDR | (unsigned)v << 10 | arm_reg[v]);
   arm_br(AR_BL, aj_flab[aj_main]);
+  if (aj_cons && arm_gcsum) arm_br(AR_BL, LIB("_opgcsummary"));
   arm_br(AR_B, LIB("_ivmlib_exit"));
 
   // e f's table (never run): entries (from it), FR_ACC offsets
@@ -6538,6 +6540,7 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
     // q: exit with ACC from any depth (_start's own: B exit too)
     case 'q':
       acc_need();
+      if (aj_cons && arm_gcsum) arm_br(AR_BL, LIB("_opgcsummary"));
       arm_br(AR_B, LIB("_ivmlib_exit"));
       acc_ax(); dead = 1;
       break;

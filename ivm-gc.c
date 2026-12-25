@@ -396,6 +396,7 @@ static clock_t gc_t0;            // gc_init's (the run's start)
 static clock_t gc_tgc;           // the collections' (mark, sweep)
 static clock_t gc_tprint;        // the printing's: not counted
 static clock_t gc_tmax;          // the longest collection
+static unsigned long gc_allcons; // the run's conses (the summary)
 static uchar gc_quiet;           // 1: no [GC] lines (parse.x -q)
 #endif
 
@@ -909,6 +910,7 @@ static void gc_summary(void) {
   #ifdef GC_BUDGET
   printf("[GC] pages:   %u, budget %u\n", (unsigned)gc_npage, (unsigned)gc_budget);
   #endif
+  printf("[GC] conses:  %lu\n", gc_allcons);
 }
 #endif
 
@@ -1299,6 +1301,9 @@ took:
   if (gc_nalloc != 0xFFFF) gc_nalloc++;
   #endif
   GCTRACE(gr_cons++);
+  #ifdef GC_VERBOSE
+  gc_allcons++;
+  #endif
   #ifdef GC_STICKY
   if (gc_ncons != 0xFFFF) gc_ncons++;
   #endif
