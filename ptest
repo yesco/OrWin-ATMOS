@@ -165,6 +165,8 @@ RUN_TIMEOUT = 10  # -host: a test's run (pc's VM, sim65, the arm binary).
                 # (the build step), so parse.x only compiles and runs
 # sim65: ../cc65's when built (its cycle counter at $FFC0: the GC's ms,
 # x 1, ivm-lib.asm _opclock), else PATH's (2.18: none, 0 ms). As deps
+# ARM_FLAGS="-Cb -G": added to the arm rows' jit-arm (an experiment's)
+ARM_FLAGS = (" " + os.environ["ARM_FLAGS"]) if os.environ.get("ARM_FLAGS") else ""
 SIM65 = os.environ.get("SIM65") or (
     os.path.abspath("../cc65/bin/sim65")
     if os.access("../cc65/bin/sim65", os.X_OK) else "sim65")
@@ -532,8 +534,8 @@ def repro(name, t):
         "ztap":  "./ivm-jit.x -z -tatmos -o{t}.tap {t}.ivm",
         "jit":   "./ivm-jit.x {t}.ivm",
         "zit":   "./ivm-jit.x -z {t}.ivm",
-        "arm":   "./jit-arm.x -tarm -o{t}.arm.x {t}.ivm && {t}.arm.x",
-        "arm-Or": "./jit-arm.x -tarm -Or -o{t}.arm-Or.x {t}.ivm && {t}.arm-Or.x",
+        "arm":   "./jit-arm.x -tarm" + ARM_FLAGS + " -o{t}.arm.x {t}.ivm && {t}.arm.x",
+        "arm-Or": "./jit-arm.x -tarm -Or" + ARM_FLAGS + " -o{t}.arm-Or.x {t}.ivm && {t}.arm-Or.x",
         "clang": "clang -O2 -s -w -o {t}.clang.x {t}.c putn.c '-Dputz(s)=fputs(s,stdout)' && {t}.clang.x",
         "clang.s": "clang -O2 -s -w -static -nostdlib -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro -o {t}.clang.s.x {t}.c putn.c clang-mini.c '-Dputz(s)=fputs(s,stdout)' && llvm-objcopy --strip-sections {t}.clang.s.x && {t}.clang.s.x",
         "cc65":  "cl65 -Dxputz=puts -Iptest-include -t sim6502 -Cl -Os -o {t}.sim {t}.c" + putn + " && " + SIM65 + " -c {t}.sim",
@@ -1117,7 +1119,8 @@ def native(t, res, io, have_ivm):
         step(t, name)
         x = "%s.%s.x" % (t, name)
         rm(x)
-        run(["./jit-arm.x", "-T", "-tarm"] + opt + ["-o" + x, t + ".ivm"],
+        run(["./jit-arm.x", "-T", "-tarm"] + opt + ARM_FLAGS.split() +
+            ["-o" + x, t + ".ivm"],
             "%s.%s-build.log" % (t, name))
         took[name] = compile_cpu(name)
         s, o = "", None

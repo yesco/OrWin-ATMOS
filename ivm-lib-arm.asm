@@ -64,7 +64,7 @@
 	.global _opmalloc, _opfree, _opmemset, _opmemset_adr
 	.global _opmove, _opstrlen, _opstrcmp, _opstrncmp, _opmemcmp
 	.global _oplength, _opmember, _opassoc, _opequal
-	.global _opgcinit, _opcons, _opgc, _opgcsummary
+	.global _opgcinit, _opcons, _opgc, _opgcsummary, _opconsbump
 	.global _opintern, _opprin1, _opreadline
 	.global _opclomake, _opcloin, _oprcin, _opcloout
 	.global _opstrchr, _opmemchr, _opstrcpy, _opstrncpy, _opwrite
@@ -1513,6 +1513,7 @@ _opcloout:
 	.equ	GS_TMAX, 192			//   the longest one's
 	.equ	GS_NCONS, 200			//   conses, till the last one
 	.equ	GS_T0, 208			//   the clock at _opgcinit
+	.equ	GS_BUMP, 216			// -Cb: the next cell (0: none yet)
 
 	// Objects: ivm-gc.c's (gc_obj). A base 16 aligned, p = base + 13
 	// (ends in %01, as the reference's p = base + 5), the body at p:
@@ -1544,6 +1545,7 @@ _opcloout:
 	.equ	SYS_BRK, 214
 	.equ	SYS_EXIT, 93
 	.equ	MMAP_RW, 3			// PROT_READ | PROT_WRITE
+	.equ	BUMP_REGION, 0x100000000	// -Cb: 4 GB of address space
 	.equ	MMAP_ANON, 0x4022		// MAP_PRIVATE | MAP_ANONYMOUS |
 						//   MAP_NORESERVE
 
@@ -1705,6 +1707,47 @@ _consmore:
 3:	ldp	x1, x0, [sp, #16]
 	ldp	x29, x30, [sp], #32
 	b	_consput
+
+// _opconsbump: a new cell (car . cdr) -> X0, ends in %11: a bump, no
+// GC (jit-arm -Cb: what the cons path costs; nothing is freed).
+//   X1  car
+//   X0  cdr
+//
+// Its own region, made by the first cons (BUMP_REGION reserved: a
+// page costs when used), not the GC's: the GC never sees these cells,
+// so a program that makes closures (GC objects) can't use it. x0-x4
+// x8-x12 only, as _opcons (x5, an -Or slot, saved around the mmap).
+_opconsbump:
+	// the cell, the next one 16 bytes on
+	//   C: cell = bump; bump += 16; gsetw(cell, a); gsetw(cell + 2, d);
+	ldr	x12, [x20, #GS_BUMP]
+	cbz	x12, 2f
+1:	stp	x1, x0, [x12]
+	mov	x0, x12
+	add	x12, x12, #16
+	str	x12, [x20, #GS_BUMP]
+	ret
+
+	// the first one: the region (none: out of memory), its first cell
+	// a cons's (16 aligned + 3: ends in %11)
+2:	stp	x29, x30, [sp, #-48]!
+	stp	x0, x1, [sp, #16]
+	str	x5, [sp, #32]
+	mov	x0, #0
+	mov	x1, #BUMP_REGION
+	mov	x2, #MMAP_RW
+	mov	x3, #MMAP_ANON
+	mov	x4, #-1
+	mov	x5, #0
+	mov	x8, #SYS_MMAP
+	svc	#0
+	cmn	x0, #4095			// -errno: -4095 .. -1
+	b.hs	_gcoom
+	add	x12, x0, #3
+	ldr	x5, [sp, #32]
+	ldp	x0, x1, [sp, #16]
+	ldp	x29, x30, [sp], #48
+	b	1b
 
 	// out of memory: exit 255 (GC-DESIGN.md "Out of memory")
 _gcoom:

@@ -4452,6 +4452,7 @@ static const char usage[] =
 #ifdef HOSTSIM
   " -Or[N]  arm: the hottest slots in registers (N of them, default 16)\n"
   " -G      arm: the GC's summary at exit (a program that conses)\n"
+  " -Cb     arm: cons by a bump, no GC (what cons costs; no closures)\n"
 #endif
 #ifdef HOST
   " -T      CPU us per stage, and the compile total (or env TIMING)\n"
@@ -4506,6 +4507,9 @@ int main(int argc, char** argv) {
                 else goto xusage;
                 break;
       case 'G': arm_gcsum = 1; break;             // -tarm: the GC's summary
+      case 'C': if (s[2] == 'b') arm_consb = 1;   // -tarm: cons by a bump
+                else goto xusage;
+                break;
     #endif
     default: goto xusage;
     }
