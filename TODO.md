@@ -2,6 +2,30 @@
 
 --- 
 
+## NEXT: ivm-asm's heap scan out, its roots by name (2026-12-25)
+
+ivm-asm's gcroots scans cc65's whole heap (__heaporg .. __heapptr), a
+word at every byte offset: a garbage collector that keeps garbage. A
+free cell's stale car / cdr hit there is marked and followed, its
+dead list kept: gc-array ~3,600 dead cells, gc-churn ~560; ~100 ms of
+a ~380 ms collection, growing with the heap. No reason but a shortcut
+(78aa325): the reference (./ivm, ivm.c gc_roots) never scans malloc's
+heap, it names its roots:
+
+- gc_static's ranges, by slot: the data's word arrays (from dataw),
+  mem[] (ivm-asm: the slices, by slot already), the bss's word arrays
+  (gc_bssw .. gc_bsse)
+- ACC (ivm-asm: _ivm_acc, JT, regbank: done)
+- the R records: recurse_stack, each record's words, its owner
+- region_owner[], up to region_hi
+- intern's anchor chain (the atoms' values)
+
+ivm.c has them only under GC_ON: under IVM_LIBGC too, the lib's
+gcroots calls them (or reads gc_static's table), the heap scan goes.
+GC-DESIGN.md "Where everything lives" (the CAPS in ivm-asm's column),
+"NEXT: ivm-asm's roots outside the process" below. With the closure
+blocks as GC objects ("closure blocks as GC objects" below).
+
 ## NEXTGC: sticky marks beyond the C GC (Jonas, 2026-12-23)
 
 GC-POLICY.md: the C GC (ivm-gc.c: the host, cc65 ./ivm) has minor
@@ -202,8 +226,9 @@ function's frame (ivm.c clo_block). ./ivm (GC_ON): an ivm-gc.c object
 reuses its current block (region_owner), XY_CLOCOPY always a new one:
 test-lisp-closure-churn.l out of memory (HEAD too). The lib GC marks
 the cons, its cdr no cons page: the block's slots are kept only by
-the heap scan. GC-DESIGN.md "B" step 2 (the JIT's closures leak too:
-_opclomake).
+the heap scan. GC-DESIGN.md "B" step 2. The others' blocks are GC
+objects already: ./ivm (gc_obj), zsim (_opclomake: gcobj), arm
+(_gcobj); ivm-asm leaves the object code out.
 
 - the blocks the lib's objects (gcobj, kind CLO; its slots words): the
   object code back in the VM (.ifndef IVM_VM today: gcobj .. gcsweep,

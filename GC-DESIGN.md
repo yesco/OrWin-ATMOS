@@ -1,3 +1,43 @@
+# Where everything lives: the targets side by side (2026-12-25)
+
+One design (ivm-gc.c the reference, then the 6502 lib, then arm):
+each row a kind of thing, each target where it's allocated, how the
+GC finds it (scanned: a root range; followed: from a pointer; by
+name: C walks it, knowing its size), and if it's collected and
+reused. "every byte": a word at every byte offset, conservative (a
+free cell's stale pointers followed too). Deviations from ./ivm in
+CAPS: they're to be removed (harmonize).
+
+| what                       | ./ivm (cc65 C, ivm-gc.c)                   | ivm-asm (ivm-vm.asm, the lib's GC)         | ivm-fix          | zsim (6502 JIT, the lib)                  | arm (ivm-lib-arm.asm)                      |
+| -------------------------- | ------------------------------------------ | ------------------------------------------ | ---------------- | ----------------------------------------- | ------------------------------------------ |
+| cons cells                 | pages off malloc's ceiling; collected, the | pages off malloc's ceiling (gcvmpage);     | ivm.c's malloc'd | pages from the lib's heap, up; collected, | pages in an mmap'd region, up; collected,  |
+|                            | cursor reuses them (no sweep)              | collected, reused (no sweep)               | blocks; NO GC    | reused                                    | reused                                     |
+| closure blocks             | GC objects (gc_obj, malloc'd each); swept, | CALLOC'D, NEVER FREED (the object code     | calloc'd, no GC  | GC objects (gcobj, with malloc's, down);  | GC objects (_gcobj, the region's top       |
+|                            | dead ones reused                           | left out)                                  |                  | swept, a free list by len                 | down); swept, a free list by len           |
+| R records, closure records | ivm.c recurse_stack, malloc'd, freed on    | the same records; IN THE HEAP SCAN         | the same; no GC  | the 2 KB CLO_RSTACK block                 | on the stack                               |
+|                            | return; by name (each record's words)      |                                            |                  |                                           |                                            |
+| mem[] slots                | the Process (calloc'd); by slot            | the slices (slice_lo / hi); by slot        | -                | in the image; by slot                     | the RW segment: EVERY BYTE                 |
+| ACC, registers             | zp.acc                                     | _ivm_acc, JT (the car), cc65's regbank     | -                | its zero page                             | pushed by _gccollect: EVERY BYTE           |
+| stacks                     | not scanned                                | the 6502 stack LE, the C stack (sp ..)     | -                | the 6502 stack, LE and BE                 | sp .. its top: EVERY BYTE                  |
+| the data: strings, consts  | the loaded image (malloc'd); its word      | IN THE HEAP SCAN                           | -                | in the image; its word arrays (from       | the RW segment: EVERY BYTE                 |
+|                            | arrays (from dataw) by slot                |                                            |                  | dataw) by slot                            |                                            |
+| static arrays (bss)        | calloc'd, page aligned; the word arrays    | IN THE HEAP SCAN                           | -                | after the image; the word arrays by slot  | the RW segment: EVERY BYTE                 |
+| (defarray)                 | (bssw .. bsse) by slot                     |                                            |                  |                                           |                                            |
+| interned symbols           | intern's malloc'd 1K blocks; the anchor    | the same blocks; IN THE HEAP SCAN          | -                | the lib's heap; the anchor chain          | brk'd chunks (_opmalloc); the anchor chain |
+|                            | chain; never freed                         |                                            |                  |                                           |                                            |
+| region owners              | region_owner[] (ivm.c); up to region_hi    | region_owner[] (cc65's BSS): NOT SCANNED   | -                | in the descriptors (the data)             | the owners table, in the RW segment        |
+|                            |                                            | (its blocks no GC objects yet)             |                  |                                           |                                            |
+| M (calloc op: C's; lisp    | malloc; not scanned, never freed           | malloc; IN THE HEAP SCAN                   | malloc           | the lib's heap; not scanned               | brk'd; not scanned, never freed            |
+| never), csv's buffers      |                                            |                                            |                  |                                           |                                            |
+| cc65's heap, whole         | not scanned                                | SCANNED, EVERY BYTE (all the rows above in | -                | not scanned                               | - (brk chunks: not scanned)                |
+|                            |                                            | it)                                        |                  |                                           |                                            |
+
+To do, to one design: ivm-asm's roots by name as ./ivm's, the objects
+in (closure blocks), no heap scan (TODO.md "NEXT: ivm-asm's roots
+outside the process", "closure blocks as GC objects"); arm's roots
+by slot (mem[], the word arrays, the owners; the stack 8 byte words),
+the one-loop mark on its stack, slot marks; ivm-fix: the lib's GC.
+
 # today's Claude mess of uncommunicated assumptions, like bitmap crap
 
 (2026-12-21) What the code does that the design below doesn't say, or
@@ -538,6 +578,7 @@ policy (a major when free < 1/4) was the weak part. Its numbers:
 - [New atoms (DESIGN, Jonas, 2026-12-22)](#new-atoms-design-jonas-2026-12-22)
   - [The cell](#the-cell)
   - [The forms](#the-forms)
+  - [TODO: string literals interned (Jonas, 2026-12-24)](#todo-string-literals-interned-jonas-2026-12-24)
   - [The compare (intern, eq of a name)](#the-compare-intern-eq-of-a-name)
   - [Tags](#tags)
   - [Images](#images)
