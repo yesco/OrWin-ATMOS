@@ -1193,6 +1193,21 @@ NEXT ---- Lisp: SAFE, tagged values (2026-12-09) ---
     so (car t) (cdr t) are nil, as for nil. Unsafe (today's words) stays
     the default, for speed.
 
+    SORE POINT (2026-12-24): t is a symbol (xxx01), a symbol's car its
+    value, but (car t) is nil, not t. if cond and or: no car, right.
+    An eval by the car: t's value nil (repl.l tests (eq e t) first).
+    Worse, its car is $01-$02, inside nil's: (setf (car t) 7) and
+    (car nil) is 1792 ($0700, the host too); repl.l's (setq t 5) the
+    same (store: (setf (car x) v)). CL: (car t) an error, t a
+    constant (setq t: an error). The 6502: no zp layout gives car t t
+    and car nil nil both ($01 in both): a test of t (ACC == 1) each
+    step, or t elsewhere. Numbers' car / cdr: arm nil (tbz), the 6502
+    unguarded (whatever is there), for now.
+    The fix (Jonas, not yet): setcar / setcdr ignore a store to the
+    zero page (its high byte 0), a cheap test; no other op. Today
+    (setf (car ..)) rplaca rplacd are ) (l.bnf: the word store, aref's
+    and C's p[i] too): their own op (or an x call) first
+
     Done (2026-12-09): blob flags (BLOB_SAFE); the host, the 6502 JIT
     (zsim) and arm (t's car / cdr: cmp #1, b.ls nil); the 6502's
     $00-$04 0s (zp04, CSP $06); the data at 0 mod 4 (6502 image, host
