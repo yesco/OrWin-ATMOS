@@ -429,6 +429,13 @@ L=$I\+=0; \2<$E; \2++) \i\?\C\[\2\]=\d;[m\6\8]
 #   (emitted where it is parsed): needs a second mark to jump around it
 |$E; [\(\m] $E [?G\x] ;) $K[\-B\z\y\)]
 
+# none of the above (an init with a comma, E; E; E), or its body does not
+#   parse: an error here, the header skipped (to its first ")"), then the
+#   body, else it reported and skipped (\!: the error said once a place).
+#   Not "function not defined: for", nor the header's ; as statements
+|\"E:for: not a form this C has (one init x = E: no comma; a step i++ i-- i += n), or its body does not parse"\*)$K
+|\"E:for"\*)\!
+
 # the loop var: declared here (for (int i = ..), K's \{ \} scopes it)
 #   or an existing one. The result (slot + type) is the caller's capture
 l=$I\+|\i

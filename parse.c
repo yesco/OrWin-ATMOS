@@ -977,8 +977,9 @@ static cap_t cap_val(uchar n) {
 // Compiling again (see main): no \" warnings the second time.
 static uchar vn_again;
 
-// \": the furthest place already printed.
-static word  said_at;
+// \": the furthest place already printed. \"E: its own (a warning
+// further on, backtracked from: the error still said and counted)
+static word  said_at, said_e;
 
 // \"W:text": a warning at the current place (in ERROR SUPPORT)
 static void say_here(uchar kind, uchar *t);
@@ -4274,11 +4275,11 @@ int run() {
   //   warning: text, the line, a ^ where we are). E: counts as an error.
   // Once per place: backtracking may match it again.
   else if (c == HIBIT('"')) {
-    word at = abs_pos();
+    word at = abs_pos(), *said = a[1] == 'E' && a[2] == ':' ? &said_e : &said_at;
     uchar *t = a + 1;
 
-    if (!vn_again && at > said_at) {
-      said_at = at;
+    if (!vn_again && at > *said) {
+      *said = at;
       if (t[0] && t[1] == ':' && strchr("WEI", t[0]))
         say_here(t[0], t + 2);
       else {
@@ -4866,7 +4867,7 @@ static void init(char *src_path) {
   pending_const = static_decl = any_name = ident_as = hi_slot = 0;
   last_sym = pl_end = 0xffff;
   ws_at = ws_end = 0;
-  said_at = 0;
+  said_at = said_e = 0;
 
   next_slot = 0;
   pending_register = 0;
