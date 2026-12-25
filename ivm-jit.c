@@ -6021,6 +6021,12 @@ static void arm_rsave(const uchar *rl, uchar n, unsigned at, uchar ld) {
 
 static uchar aj_safe;                   // BLOB_SAFE: lisp tagged, t is 1
 static uchar aj_typed;                  // BLOB_TYPED: car / cdr of a cons
+// a slot known no nil here (0xff none): a ? zj's cbnz tested it, its
+// target reached only by that jump. Its car / cdr: no cbz (arm_nn)
+static uchar aj_nn = 0xff, aj_nn_s;
+static word aj_nn_at = 0xffff;          // that target (bc), aj_nn_s then
+static uchar arm_nn;                    // this car / cdr's x0 isn't nil
+static word aj_prev;                    // the op before this one (bc)
 
 // the car / cdr steps on x0. No cons test, but nil's: address 0 isn't
 // mapped here (the 6502 reads 0s there), so cbz to the end: nil.
@@ -6031,7 +6037,8 @@ static uchar aj_typed;                  // BLOB_TYPED: car / cdr of a cons
 // isn't mapped either: cmp #1, b.eq there too. 4 words a step, not 2
 //
 // BLOB_TYPED (aj_typed, hs.bnf): only a cons or nil gets here: the
-// plain steps, SAFE or not
+// plain steps, SAFE or not. arm_nn (a slot tested no nil): the first
+// step's cbz goes
 static void arm_lisp_steps(const uchar *cdr, uchar n) {
   unsigned end = arm_at + n * 8u, zero;
   uchar i;
@@ -6049,10 +6056,26 @@ static void arm_lisp_steps(const uchar *cdr, uchar n) {
     return;
   }
 
+  if (arm_nn) end -= 4;
   for (i = 0; i < n; i++) {
-    arm_em(AR_CBZ | ((((end - arm_at) >> 2) & 0x7FFFF) << 5));
+    if (i || !arm_nn) arm_em(AR_CBZ | ((((end - arm_at) >> 2) & 0x7FFFF) << 5));
     arm_em(AR_LDRX0 | (cdr[i] ? AW / 8u : 0u) << 10);
   }
+  arm_nn = 0;
+}
+
+// how many jumps land on bc (is_jump_to's, counted): aj_nn needs one
+static uchar arm_jumps_to(word bc) {
+  word i, n, t;
+  uchar c = 0;
+
+  for (i = 0; i < aj_len; i += n) {
+    if (!(n = ivm_oplen(aj_code + i))) n = 1;
+    t = IS_LOOP(aj_code[i]) && is_loop_head(i) ? (word)(i + 4)
+        : aj_code[i] == 'n' ? 0xffff : ivm_jump(aj_code + i, i);
+    if (t == bc && c < 2) c++;
+  }
+  return c;
 }
 
 // x 32 / x 33: x0 = (nth x1 x0) / (nthcdr x1 x0), a loop. x1 lost
@@ -6194,11 +6217,20 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
   lc_arm_rules = arm_rules;
   acc_ax();
 
-  for (i = 0, saves = dead = 0; i < aj_len; i += n) {
+  aj_nn = 0xff; aj_nn_at = 0xffff;
+  for (i = 0, saves = dead = 0; i < aj_len; aj_prev = i, i += n) {
     uchar op = aj_code[i], sb, sl = 0;   // sb sl: a \ op (signed), its slot
     n = ivm_oplen(aj_code + i);
     if (!n) n = 1;
     lc_op = op; lc_bc = i;
+
+    // aj_nn: from the cbnz's target (no way in but it: dead before),
+    // while only that slot's car / cdr and other slots' stores come
+    if (is_label(i))
+      aj_nn = i == aj_nn_at && dead && arm_jumps_to(i) == 1 ? aj_nn_s : 0xff;
+    else if (aj_nn != 0xff && op != '@' && op != 'D' &&
+             (op != 'S' || aj_code[i + 1] == aj_nn))
+      aj_nn = 0xff;
 
     // a label: ACC in x0 (falling in: loaded here, before its address),
     // or lost if its first op doesn't read it. After dead code only
@@ -6290,8 +6322,28 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
     #ifdef IVM_LISP
     // @ vv in lisp code: car of a slot, nil: nil
     if (op == '@' && aj_lisp) {
+      uchar a = aj_code[i + 3], b = aj_code[i + 7];
+
+      // @w S a D w S b, w no nil (aj_nn), all three in registers: the
+      // car and the cdr in one ldp xa, xb, [xw] (a case's (x:ys)).
+      // ACC: b's, pending
+      if (aj_nn == w && (!aj_safe || aj_typed) && i + 8 <= aj_len &&
+          aj_code[i + 2] == 'S' && aj_code[i + 4] == 'D' &&
+          aj_code[i + 5] == w && aj_code[i + 6] == 'S' &&
+          !is_label((word)(i + 2)) && !is_label((word)(i + 4)) &&
+          !is_label((word)(i + 6)) && a != w && b != w && a != b &&
+          arm_reg[w] && arm_reg[a] && arm_reg[b]) {
+        arm_score[w] += 2 * arm_curw;
+        arm_score[a] += arm_curw; arm_score[b] += arm_curw;
+        arm_em(0xA9400000u | (unsigned)arm_reg[b] << 10 |
+               (unsigned)arm_reg[w] << 5 | arm_reg[a]);  // ldp xa, xb, [xw]
+        acc_drop(); acc_ps(b);
+        n += 6;
+        continue;
+      }
       acc_drop();
       LD(0, (uchar)w);
+      arm_nn = aj_nn == w && (!aj_safe || aj_typed);
       arm_lisp_steps((const uchar *)"\0", 1);
       acc_ax();
       continue;
@@ -6490,6 +6542,13 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
       word t = fuse_branch((word)(i + n), &skip, &brc);
       if (t != 0xffff) {
         r = arm_acc();
+        // = 0: cbz / cbnz (no cmp). hs.bnf's x `rem` p == 0
+        if (op == '=' && K(w) && !aj_img[w]) {
+          arm_bc((brc == BCC ? AR_CBZ : AR_CBNZ) | r, aj_lab[t]);
+          n += skip;
+          acc_lost();
+          continue;
+        }
         if (K(w) && aj_img[w] < 4096) arm_em(AR_CMPI | (unsigned)aj_img[w] << 10 | r << 5);
         else arm_em(RN(RM(AR_CMP, SRC(9, w)), r));
         // BCS: it jumps if the compare is false
@@ -6510,6 +6569,10 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
           (x = ivm_jump(aj_code + nb, nb)) < aj_len && acc_unread(x)) {
         r = arm_acc();
         arm_bc(AR_CBNZ | r, aj_lab[x]);
+        // S vv just before: vv no nil at x (aj_nn, if only this jumps)
+        if (i >= 2 && aj_code[i - 2] == 'S' && aj_prev == i - 2) {
+          aj_nn_at = x; aj_nn_s = aj_code[i - 1];
+        }
         n += ivm_oplen(aj_code + nb);
         acc_lost();
         continue;
@@ -6622,7 +6685,11 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
 
     // d: ACC = cdr(ACC)   D vv: ACC = cdr(mem[vv]). nil: nil
     case 'd': case 'D':
-      if (op == 'd') acc_need(); else { acc_drop(); LD(0, (uchar)w); }
+      if (op == 'd') acc_need();
+      else {
+        acc_drop(); LD(0, (uchar)w);
+        arm_nn = aj_nn == w && (!aj_safe || aj_typed);
+      }
       arm_lisp_steps((const uchar *)"\1", 1);
       acc_ax();
       break;

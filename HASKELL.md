@@ -187,19 +187,26 @@ cost is computing, the cons op (a lib call), `rem`, the calls.
 jit-arm -Cb (cons by a bump, no GC): 403 ms, slower than the GC's
 353: the kernel zeroing fresh pages (sys) outweighs the 5% GC.
 
-### arm: the drops loop (2026-12-26)
+### arm: the drops loop, a log
 
-big-hs-sieve-strict's time is in drops (the filter), 50 arm
-instructions a step at first. Fixed, one at a time (./ptest
-big-hs-sieve-strict.hs, user + sys):
+big-hs-sieve-strict's time is in drops (the filter). One fix at a
+time, each a row (./ptest big-hs-sieve-strict.hs: user + sys, -T
+three digits; a new row's before is measured the same day):
 
 ```
-                               arm-Or us     B
-start (28c8628)                  352,855  3,474
-#typed: car / cdr no SAFE tests  324,383  3,410
-? zj -> cbnz                     315,810  3,394
-L x S x peephole                 310,070  3,378   -12.1%
+date        commit   change                  arm-Or us     B  ins
+2026-12-25  28c8628  start                     352,855 3,474   50
+2026-12-26  dda099d  #typed car / cdr          324,383 3,410
+                     ? zj -> cbnz              315,810 3,394
+                     L x S x peephole          310,070 3,378   41
+2026-12-26 (-T, the machine ~10% slower this day):
+            f203b47  before                    344,217 3,378   41
+            (next)   known non-nil, = 0 cbnz   339,405 3,354   38
+                     ldp: car and cdr in one   336,635 3,338   33
 ```
+
+ins: drops' arm instructions a step. All of them: -12.1% then
+-2.2% on the day's machine, -136 B, 50 -> 33 instructions.
 
 - #typed (hs.bnf, BLOB_TYPED): a car / cdr only ever sees a cons
   or nil (the types), so arm_lisp_steps drops the number / t
@@ -212,12 +219,17 @@ L x S x peephole                 310,070  3,378   -12.1%
   back, a missing gen_peephole rule (all languages: ptest-host 69
   tests smaller)
 - ptest-host: -limitedrecur 521,688 -> 477,091 us (-136 B)
+- known non-nil (aj_nn): the cbnz's target, reached by it only,
+  knows the slot it tested isn't nil: that slot's car / cdr there
+  lose their cbz (hs.bnf; plain Lisp too, not SAFE's)
+- `= 0` then a zero jump: cbz / cbnz, no cmp (x `rem` p == 0)
+- `@w S a D w S b`, w known non-nil, all in registers: one
+  ldp xa, xb, [xw] for the six (a case's (x:ys))
 
-drops is 41 instructions now. Left: the cbz before car / cdr
-after the cbnz (known non-nil), car and cdr as one ldp, the R
-saving 6 registers (only x is read after), `cmp; b.ne` after the
-msub as cbnz.
-
+Left: the R saving 6 registers (only x is read after: a slot
+liveness after the call, later, with thunks: their env is the
+same question, which slots are read), cons inlined (a lib call
+an element).
 
 ## Implementation in detail
 
