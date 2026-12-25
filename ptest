@@ -1323,7 +1323,8 @@ def duck_select(text, src):
     as sql.bnf reads it: no header line, a col not in the line is 0
     (coalesce), the cols past the last named ones read but not used.
     Our / is an integer one: DuckDB's // (its / gives a double)"""
-    text = unquoted(text, lambda x: re.sub(r"(?<!/)/(?!/)", "//", x))
+    text = unquoted(text, lambda x: duck_avg(re.sub(r"(?<!/)/(?!/)", "//",
+                                                    x)))
     m = DUCK_INT.match(text)
     if m:
         sel, args, i, where = m.groups()
@@ -1369,11 +1370,25 @@ def unquoted(text, f):
                    for i, x in enumerate(re.split(r"('[^']*')", text)))
 
 
+def duck_avg(x):
+    """our avg(..): an int, truncated (sql.bnf's: sum // count). DuckDB's
+    a double: trunc(avg(..))::BIGINT"""
+    m = re.search(r"\bavg\s*\(", x, re.I)
+    if not m:
+        return x
+    i, n = m.end(), 1
+    while i < len(x) and n:
+        n += {"(": 1, ")": -1}.get(x[i], 0)
+        i += 1
+    return x[:m.start()] + "trunc(" + x[m.start():i] + ")::BIGINT" + \
+        duck_avg(x[i:])
+
+
 def duck_query(src):
     """test t's .sql (src) for DuckDB, or None. One select: as it is (its
     timing: a PREPARE and EXECUTEs of it). More: each statement a line
     of its own, a prepare's params $1 .."""
-    text = re.sub(r"(--|//)[^\n]*", "", open(src, encoding="latin-1").read())
+    text = re.sub(r"--[^\n]*", "", open(src, encoding="latin-1").read())
     # .timer on / off: a line of its own, a statement (as DuckDB's)
     text = re.sub(r"(?m)^\s*(\.timer\s+\w+)\s*;?", r"\1;", text)
     stmts = [x for x in unquoted(text, lambda x: x.replace(";", "\0"))

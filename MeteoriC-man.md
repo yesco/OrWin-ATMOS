@@ -73,6 +73,7 @@
   - [FROM sources](#from-sources)
   - [SELECT list](#select-list)
   - [WHERE](#where)
+  - [Full table aggregates](#full-table-aggregates)
   - [Expressions](#expressions-1)
   - [PREPARE / EXECUTE](#prepare--execute)
   - [.timer on](#timer-on)
@@ -2530,15 +2531,16 @@ Integer ranges use `int(from, to[, step])` (both ends inclusive, like
 
 ### Overview
 
-| area            | what works |
-| --------------- | ---------- |
-| statements      | plain `select ...`, `prepare name(params) as select ...`, `execute name(args)` or `name(args)`, `.timer on` / `.timer off` |
-| FROM            | `'file.csv'`, `'file.csv.gz'`, `''` / `'-'` (stdin), `int(from, to[, step]) alias` |
-| SELECT          | expressions, string literals, `length(...)`, `abs(...)`, unary `-`, `as alias` (alias dropped; no header) |
-| WHERE           | `and` `or` `not`, parentheses, `= <> < > <= >=` (numbers signed; strings via `strcmp`) |
-| subqueries      | `exists (select ...)`, `x in (select e ...)`, `not exists` / `not in` (dependent, outer names in place) |
-| output          | TAB-separated values, one line per matching row (DuckDB `.mode tabs`) |
-| backends        | same `.ivm` → `ivm`, `ivm-jit`, `jit-arm` (`arm-Or` is the fast path for heavy filters) |
+| area       | what works                                                                                                                 |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------- |
+| statements | plain `select ...`, `prepare name(params) as select ...`, `execute name(args)` or `name(args)`, `.timer on` / `.timer off` |
+| FROM       | `'file.csv'`, `'file.csv.gz'`, `''` / `'-'` (stdin), `int(from, to[, step]) alias`                                         |
+| SELECT     | expressions, string literals, `length(...)`, `abs(...)`, unary `-`, `as alias` (alias dropped; no header)                  |
+| WHERE      | `and` `or` `not`, parentheses, `= <> < > <= >=` (numbers signed; strings via `strcmp`)                                     |
+| aggregates | `count(*)` `count(x)` `sum` `avg` `min` `max`: one row for the whole table (no `GROUP BY`)                                 |
+| subqueries | `exists (select ...)`, `x in (select e ...)`, `not exists` / `not in` (dependent, outer names in place)                    |
+| output     | TAB-separated values, one line per matching row (DuckDB `.mode tabs`)                                                      |
+| backends   | same `.ivm` → `ivm`, `ivm-jit`, `jit-arm` (`arm-Or` is the fast path for heavy filters)                                    |
 
 Not supported yet: multi-table joins, `GROUP BY` / aggregates, `ORDER BY`,
 `LIMIT`, views, updates, multi-column `IN` lists, independent scalar
@@ -2574,7 +2576,8 @@ prepare heavy(k) as
 heavy(4000);
 ```
 
-Comments: `--` and `//` line comments (grammar `#=` lines).
+Comments: `--` line comments (grammar `#=` lines). `//` is not a
+comment: it is DuckDB's integer division.
 
 ### FROM sources
 
@@ -2641,6 +2644,58 @@ that row. Prefer selective, cheap tests first (e.g. `int = const`
 before string `strcmp` or heavy arithmetic). There are no side effects
 in a test, so any order is semantically the same.
 
+### Full table aggregates
+
+```sql
+select count(*), sum(i), avg(i), min(i), max(i) from int(1, 99) i;
+-- 99  4950  50  1  99
+select count(*), sum(b), avg(b) from 'data.csv' t(a, b) where a <> 'x';
+select count(*), sum(3);              -- no from: one row, 1  3
+```
+
+One row out, after the whole table is read. No `GROUP BY` yet.
+
+- `count(*)` the rows; `count(x)` the same (there are no NULLs)
+- `sum(x)` the sum of x
+- `avg(x)` `sum // count`: an integer, truncated (DuckDB's is a
+  double; ptest compares with `trunc(avg(x))::BIGINT`)
+- `min(x)` `max(x)` the smallest, the largest
+- `x` any expression; `where` filters the rows first
+- `as name` is parsed and dropped, as for any item
+
+Limits:
+
+- Each aggregate is a whole select item: `sum(a) // count(*)` or
+  `sum(a) + 1` don't parse yet.
+- Don't mix them with plain items (`select a, count(*)`): with no
+  `GROUP BY` that is an error in SQL. Here it prints `a` each row.
+- No rows: every aggregate is 0 (DuckDB: NULL; `count` 0).
+- Sums are words: 16 bit on the 6502 and the VMs (wraps past 16383),
+  64 bit on arm.
+
+How it is compiled: each aggregate has a slot of its own and code in
+three places.
+
+```
+        Z sum                      ; before the loop: zeroed
+  TOP:  .. the row, where ..
+        L x  + sum  S sum          ; in the loop: added
+        B TOP
+        L sum  \.  O tab / N      ; after the loop: printed
+```
+
+- `count` adds 2 (a tagged 1) a row.
+- `avg` keeps a sum and a count, prints `sum \d count`.
+- `min` / `max` keep a count too: the first row's value is taken,
+  then only one that is smaller (larger).
+- The three blocks are held while the select list is parsed and put
+  in around the loop: `` \`b `` `` \`a `` cut a block for before /
+  after it, `` \`B `` `` \`A `` insert them (parse.c, held blocks
+  with a kind). The select's own block (`` \`j ``) is the in-loop
+  part, as for any query.
+
+Test: `test-sql-aggr.sql`.
+
 ### Expressions
 
 Operators (select list and WHERE), left-to-right within precedence:
@@ -2652,6 +2707,8 @@ Operators (select list and WHERE), left-to-right within precedence:
 - `+ - %` work on the tagged form directly.
 - `*` is `\x`: `(a >> 1) * b` (avoids `4ab` overflow when `a` is even).
 - `/` is `\d`: `(a / b) << 1`; `%` is `\m` (signed tagged ops).
+- `//` is the same as `/` (DuckDB's integer division; both truncate
+  toward zero).
 - `length(s)`: `strlen` of a string, 0 for a number; `length('lit')` works.
 - `abs(x)`, unary `-x` (`\a`, `\-`). Negative numeric literals are not
   folded into 16-bit constants; `-3` is unary minus at run time.
@@ -2795,21 +2852,22 @@ CSV/gzip IO on both sides.
 
 ### SQL: what is done, what is not
 
-| feature | status |
-| ------- | ------ |
-| `SELECT` expressions, literals, `length`, `abs`, unary `-` | yes |
-| `FROM 'csv' t(cols)` / `.gz` / stdin | yes (host) |
-| `FROM int(from,to[,step])` | yes |
-| `WHERE` and/or/not, compares, string `=` | yes |
-| `PREPARE` / `EXECUTE` / bare call | yes |
-| `.timer on` / `off` (a statement's us) | yes |
-| `EXISTS` / `IN` (dependent) | yes |
-| multi-table join | no |
-| `GROUP BY`, aggregates, `ORDER BY`, `LIMIT` | no |
-| `CREATE VIEW` | no |
-| independent scalar subquery / set | no (planned) |
-| result callback / iterator / non-print sink | no (planned) |
-| `UPDATE` / DDL | no |
+| feature                                                    | status       |
+| ---------------------------------------------------------- | ------------ |
+| `SELECT` expressions, literals, `length`, `abs`, unary `-` | yes          |
+| `FROM 'csv' t(cols)` / `.gz` / stdin                       | yes (host)   |
+| `FROM int(from,to[,step])`                                 | yes          |
+| `WHERE` and/or/not, compares, string `=`                   | yes          |
+| `PREPARE` / `EXECUTE` / bare call                          | yes          |
+| `.timer on` / `off` (a statement's us)                     | yes          |
+| `EXISTS` / `IN` (dependent)                                | yes          |
+| multi-table join                                           | no           |
+| `count` `sum` `avg` `min` `max` (one row, whole items)     | yes          |
+| `GROUP BY`, `ORDER BY`, `LIMIT`                            | no           |
+| `CREATE VIEW`                                              | no           |
+| independent scalar subquery / set                          | no (planned) |
+| result callback / iterator / non-print sink                | no (planned) |
+| `UPDATE` / DDL                                             | no           |
 
 Design notes, timing vs DuckDB, and the TODO list for optimizers and
 result sinks live in [`SQL.md`](SQL.md).

@@ -131,6 +131,9 @@
 //   \`c        cut: the code since the mark held
 //   \`i        insert: all held code at the mark
 //   \`j        insert: the newest held block only (sql.bnf: a select)
+//   \`b \`a     cut: a block for before / after the loop (sql.bnf's
+//              aggregates: the sums zeroed, printed)
+//   \`B \`A     insert: all the \`b / \`a blocks, in the order cut
 //
 // CLOSURES (l.bnf, see clo_value):
 //   \`v        closure value
@@ -181,7 +184,7 @@
 // Free (not directives; ok as \X literal or future ops):
 //   none (" is \"text", ` a number for an initializer: \`)
 //
-// \` + a char, used: ' ( ) + < > @ _ c i j m r s v w
+// \` + a char, used: ' ( ) + < > @ _ a b c i j m r s v w A B
 //   (\` alone, before a number: the initializer)
 //
 
@@ -2908,6 +2911,13 @@ static void apply_unstage(void) {
 //   \`c  cut: the code since the mark is held, in the order cut
 //   \`i  insert: all held code goes in at the mark
 //
+// sql.bnf's aggregates (sum(x) ..): a block has a kind, where it goes
+//   \`b  cut: before the loop (the sums zeroed)
+//   \`a  cut: after the loop (the sums printed)
+//   \`B  insert: all the \`b blocks at the mark, in the order cut
+//   \`A  insert: all the \`a blocks
+// \`j (the select's) skips them.
+//
 // Jumps are relative: a closed block (no open \x, loop) can move. A
 // vector in a held block moves with it; the code after the insert point
 // moves up (its vectors, main_offset).
@@ -2916,7 +2926,14 @@ static void apply_unstage(void) {
 // drops what the first try cut there and after, its vectors too.
 
 #define HELD      0x8000   // vectors[v]: HELD + its offset in held[]
-#define HELD_HEAD 4        // a block: source place (2), length (2), code
+#ifdef BNF_TEXT
+  #define HELD_HEAD 5      // a block: source place (2), length (2),
+  #define HELD_KIND 4      //   kind (0, 'a', 'b'), code
+  #define CUT_KIND(k) k    // (host only: sql.bnf)
+#else
+  #define HELD_HEAD 4      // parse.sim: no kinds (c.bnf)
+  #define CUT_KIND(k) void
+#endif
 
 static bcell *held;   // a block's head: a byte a cell
 static word held_len, held_cap;
@@ -2963,8 +2980,8 @@ static void code_mark(void) {
   if (k != 0xff) vec_rewind(k);
 }
 
-// \`c cut
-static void code_cut(void) {
+// \`c cut, \`a \`b: of that kind (0: \`c's)
+static void code_cut(CUT_KIND(uchar kind)) {
   word at = cur.mark, len = (word)(bin_ptr - at), h;
   uchar v;
 
@@ -2978,6 +2995,9 @@ static void code_cut(void) {
   held[held_len + 1] = (uchar)(cur.save_abs >> 8);
   held[held_len + 2] = (uchar)len;
   held[held_len + 3] = (uchar)(len >> 8);
+#ifdef BNF_TEXT
+  held[held_len + HELD_KIND] = kind;
+#endif
   memcpy(held + h, bin + at, len * sizeof(bcell));
   held_len = h + len;
 
@@ -3007,53 +3027,73 @@ static uchar held_func(word b) {
   return 0;
 }
 
-// \`i insert, \`j (last): the newest block only (sql.bnf: a select's
-//   code, the prepared functions held stay held)
+// put held block b in at at, take it out of held[]
+//   keep  an entry at the mark stays (\`j's block is this function's
+//         own code: sql.bnf a select, no from)
+//
+// Returns: the place after it (the next block's)
+static word held_put(word at, word b, uchar keep) {
+  word n = held_word(b + 2), h = HELD + b + HELD_HEAD, to = b + HELD_HEAD + n;
+  uchar v;
+
+  if (bin_ptr + n >= MAX_BIN_LEN - 1) FAIL("bytecode buffer overflow");
+
+  // the code after the mark moves up
+  memmove(bin + at + n, bin + at, (bin_ptr - at) * sizeof(bcell));
+  bin_ptr += n;
+  for (v = 0; v < nvector; v++)
+    if (vectors[v] >= at + (keep && vectors[v] == at) && vectors[v] < HELD)
+      vectors[v] += n;
+  if (main_offset >= at) main_offset += n;
+
+  // the block in, its vectors
+  memcpy(bin + at, held + b + HELD_HEAD, n * sizeof(bcell));
+  for (v = 0; v < nvector; v++)
+    if (vectors[v] != 0xFFFF && vectors[v] >= h && vectors[v] < h + n)
+      vectors[v] = at + vectors[v] - h;
+
+  // the blocks after it move down, their vectors too
+  memmove(held + b, held + to, (held_len - to) * sizeof(bcell));
+  for (v = 0; v < nvector; v++)
+    if (vectors[v] != 0xFFFF && vectors[v] >= HELD + to)
+      vectors[v] -= to - b;
+  held_len -= to - b;
+  code_forget();
+  return at + n;
+}
+
+// \`i insert all, \`j the newest plain block only (sql.bnf: a select's
+//   code, the prepared functions held stay held), \`A \`B all of
+//   that kind ('a' 'b'), in the order cut
 //
 // \`j skips the functions: a subquery's (exists), cut after the select's
 // code, stays held for \`i
-static void code_insert(uchar last) {
-  word at = cur.mark, b, n, h, all = 0, from = 0, to = held_len;
-  uchar v;
+static void code_insert(uchar how) {
+  word at = cur.mark, b, from = held_len;
 
-  if (!held_len) return;
-  for (b = 0; b < held_len; b += HELD_HEAD + held_word(b + 2))
-    if (last && !held_func(b)) from = b;
-  if (last) {
-    if (held_func(from)) return;
-    to = from + HELD_HEAD + held_word(from + 2);
-  }
-  for (b = from; b < to; b += HELD_HEAD + held_word(b + 2))
-    all += held_word(b + 2);
-  if (bin_ptr + all >= MAX_BIN_LEN - 1) FAIL("bytecode buffer overflow");
+  // \`i: each block, the oldest first
+  if (!how)
+    while (held_len) at = held_put(at, 0, 0);
 
-  // the code after the mark moves up. \`j's block is this function's
-  // own code: an entry at the mark stays (sql.bnf: a select, no from)
-  memmove(bin + at + all, bin + at, (bin_ptr - at) * sizeof(bcell));
-  bin_ptr += all;
-  for (v = 0; v < nvector; v++)
-    if (vectors[v] >= at + (last && vectors[v] == at) && vectors[v] < HELD)
-      vectors[v] += all;
-  if (main_offset >= at) main_offset += all;
-
-  // each block in, its vectors
-  for (b = from; b < to; b += HELD_HEAD + n) {
-    n = held_word(b + 2);
-    h = HELD + b + HELD_HEAD;
-    memcpy(bin + at, held + b + HELD_HEAD, n * sizeof(bcell));
-    for (v = 0; v < nvector; v++)
-      if (vectors[v] != 0xFFFF && vectors[v] >= h && vectors[v] < h + n)
-        vectors[v] = at + vectors[v] - h;
-    at += n;
+  // \`j: the newest not a function's, not a kind's
+  else if (how == 'j') {
+    for (b = 0; b < held_len; b += HELD_HEAD + held_word(b + 2))
+#ifdef BNF_TEXT
+      if (!held[b + HELD_KIND] && !held_func(b)) from = b;
+#else
+      if (!held_func(b)) from = b;
+#endif
+    if (from < held_len) held_put(at, from, 1);
   }
 
-  // the blocks after it move down, their vectors too
-  memmove(held + from, held + to, (held_len - to) * sizeof(bcell));
-  for (v = 0; v < nvector; v++)
-    if (vectors[v] != 0xFFFF && vectors[v] >= HELD + to)
-      vectors[v] -= to - from;
-  held_len -= to - from;
-  code_forget();
+  // \`A \`B: the kind's, each the oldest left (the next slides to b;
+  // host only: sql.bnf)
+#ifdef BNF_TEXT
+  else
+    for (b = 0; b < held_len; )
+      if (held[b + HELD_KIND] == how) at = held_put(at, b, 1);
+      else b += HELD_HEAD + held_word(b + 2);
+#endif
 }
 
 // ------------------------------------------------------------
@@ -4166,8 +4206,10 @@ int run() {
   // \`s: a string as \s, a \ is a char (SQL's '..', see match_str)
   // \`- \`=: \+ hidden, the alt's hidden shown (see match_ident_decl;
   //   host only: l.bnf hs.bnf)
+  // \`a \`b \`A \`B: a block for after / before the loop, cut, inserted
+  //   (host only: sql.bnf's aggregates, see code_cut)
   #ifdef BNF_TEXT
-    #define BT_DIRS "()mcijvwr<>_s-="
+    #define BT_DIRS "()mcijvwr<>_s-=abAB"
   #else
     #define BT_DIRS "()mcijvwr<>_s"
   #endif
@@ -4189,8 +4231,13 @@ int run() {
     else if (a[1] == 'r') ok = clo_rcall();
     else if (a[1] == ')') nest_leave();
     else if (a[1] == 'm') code_mark();
+  #ifdef BNF_TEXT
+    else if (a[1] == 'c') code_cut(0);
+    else if (a[1] == 'a' || a[1] == 'b') code_cut(a[1]);
+  #else
     else if (a[1] == 'c') code_cut();
-    else code_insert(a[1] == 'j');
+  #endif
+    else code_insert(a[1] == 'i' ? 0 : a[1] | 0x20);   // A B: a b
     adv = 2;
   }
 

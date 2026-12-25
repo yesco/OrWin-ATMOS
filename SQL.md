@@ -57,6 +57,28 @@ TODO: optimizations
   next to DuckDB's. test-sql-timer.sql. TODO: the tables below again
   with these (like for like), the Atmos' us (the 6522's T1)
 
+TODO: order by / group by for free on sorted input (2026-12-26)
+- reading the file for a GROUP BY or ORDER BY: an ordered flag, set
+  at the start. Each row: its key cols compared with the previous
+  row's, in the query's order (asc / desc). Out of order: the flag
+  reset (the rest of the scan doesn't compare any more)
+- the flag still set at the end: the file is in that order
+  - ORDER BY: free, the rows as they come (no sort, no buffer)
+  - GROUP BY: streaming, a group done when its key changes: one
+    group's sums at a time, no hash table (fits the 6502)
+- the catch: a row is printed before the end says "ordered". So:
+  - remember it: the flag kept per file and key (name, size, mtime),
+    the next query on it uses it; the first one sorts / hashes
+  - or a first pass that only compares the keys (a scan), then the
+    query streaming, or the fallback
+  - GROUP BY may stream optimistically: an out of order key that was
+    seen before means start over (or fall back from that row: merge)
+- the compare is cheap: one col = a cmp a row; a string key: the
+  previous one copied (csv_read's strings live for their line only)
+- DuckDB doesn't use sorted input for grouping (hash always, see
+  "Group by: hash, not order"): this is where ours can win on
+  already sorted data (TPC-H lineitem: by l_orderkey)
+
 TODO: a query's rows to something else than a print (2026-12-16)
 - a callback, the last arg of a prepared query: cb, a magic constant
   (even: a tagged number, as the values) or a function:
@@ -121,6 +143,19 @@ TODO: a query's rows to something else than a print (2026-12-16)
 - compiler fixes it took (parse.c ivm-gen.c): \~N \/N (or, not), a
   block's continues to the outer loop, main's frame not at slot 0,
   \`j (insert the newest cut), a cut keeps a pending function entry
+
+## 2026-12-25: aggregates, one row (test-sql-aggr.sql)
+
+- count(*) count(x) sum avg min max, a whole select item each (not in
+  an expression yet: sum(a) // count(*) doesn't parse). No group by,
+  no order by: one row, after the loop
+- avg: sum // count, truncated (ours are ints); ptest gives DuckDB
+  trunc(avg(..))::BIGINT. No rows: 0 (DuckDB: NULL)
+- // : DuckDB's integer division, the same as our / (truncates). The
+  // comment style is gone from sql.bnf (#= //), ptest's too
+- each aggregate is three blocks of code (parse.c's new block kinds):
+  zero its slot before the loop (\`b \`B), add in the loop (the
+  select's, \`j), print after it (\`a \`A)
 
 ## 2026-12-15: ours vs DuckDB, all the sql tests (./ptest NAME)
 
@@ -341,6 +376,58 @@ What it means for ours:
 - their choices (hash everything, vectors, adaptive) follow from lots
   of RAM and threads; ours: compiled streaming over sorted input,
   materialized only when there's no order to use
+
+
+# TPC-H single table queries
+
+(2026-12-25) A bigger target than our test-sql-big: TPC-H's lineitem
+at scale factor 0.1. PageData/README.md has the data (symlinks into
+../FastLanes_Data), why this table, and what sql.bnf lacks to run it.
+
+    PageData/lineitem.csv      75.4 MB  600,572 rows, 16 cols, | , a header
+    PageData/lineitem.parquet  14.6 MB  ZSTD, 5 row groups
+    native .duckdb             19.1 MB  create table li as from the csv
+
+Of TPC-H's 22 queries two use lineitem alone (Q1, Q6), one has a
+lineitem only part (Q15's revenue0 view and its max; the original
+joins supplier only for the name). Each a test, its .out DuckDB's:
+
+    test-big-sql-TPC-h-lineitem-q1.sql    group by 2 flags, sums, avgs, count
+    test-big-sql-TPC-h-lineitem-q6.sql    one sum, a date range, between
+    test-big-sql-TPC-h-lineitem-q15.sql   group by l_suppkey, sum, max subquery
+
+All three filter on dates, Q1 and Q15 group by: none is a plain
+sum/count/avg alone. A first step: Q6 without its dates,
+test-big-sql-TPC-h-lineitem-aggr.sql (count sum avg over all of it;
+the aggregates run now, test-sql-aggr.sql; its file still needs |,
+the header line skipped, decimals).
+
+## DuckDB: load once, then query
+
+DuckDB v2.0.1, its .timer (real), aarch64 Termux, 8 threads. The
+load (create table li as from 'PageData/lineitem.csv': sniffs,
+parses, compresses into its own storage):
+
+    load csv -> native table   2.73 s   (2.90 s another run)
+
+Then the queries, 3 runs each (the first cold). Q1x: a Q1 like one
+(group by the 2 flags, count, 2 sums), no date filter:
+
+    query   native table          parquet               read_csv (typed)
+    Q1x     0.025 0.016 0.016     0.067 0.058           0.497 0.471
+    Q1      0.069 0.041 0.043     0.127 0.084 0.085     0.562 0.542 0.521
+    Q6      0.013 0.012 0.013     0.037 0.041 0.038     0.477 0.462 0.465
+    Q15     0.022 0.022 0.019     0.066 0.051 0.050     0.507 0.476 0.449
+
+- read_csv is ~0.45-0.55 s whatever the query: parsing 75 MB is all
+  of it (our tests so far ran DuckDB on csvs: what we "beat")
+- native is 20-40x faster than the csv; Q6 at 12 ms is a scan of 4
+  cols with a filter, 600K rows: ~20 ns a row over 8 threads
+- parquet: 3x the native, ZSTD to decompress
+- the number to report against: native (load not counted, as their
+  PREPARE isn't), and the load beside it (2.7 s: our csv read is the
+  same work done every query)
+- FastLanes: not now (no DuckDB extension for android arm64)
 
 
 # US vs DUCKDB (2026-12-14, aarch64, Termux)

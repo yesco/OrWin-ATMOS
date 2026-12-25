@@ -6,6 +6,7 @@
 #   select a, b from 'data.csv' t(a, b, c) where a = 3 and b <> c;
 #   select a + 3 as x, length(b), 7 + length(b) * 2 from 'data.csv' t(a, b);
 #   select a, b from 'data.csv' t(a, b) where b = 'apa' and length(b) < 5;
+#   select count(*), sum(a), avg(a), min(b), max(b) from 'data.csv' t(a, b);
 #   select i, i * i from int(1, 10, 2) i where i > 3 or not i = 1;
 #
 # DuckDB's syntax: the file, then t(cols) names its cols (no header
@@ -36,6 +37,7 @@
 #   + - %   as they are (2a + 2b, 2a % 2b)
 #   *       \\x: (a >> 1) * b (exact: a even; no 4ab overflow)
 #   /       \\d: (a / b) << 1     %   \\m: a % b   (the tagged ops: signed)
+#   //      as /: DuckDB's integer division (truncates, as C's)
 #   length(s)  strlen of a string, 0 for a number; length('lit') too
 #   abs(x)     \\a        - x   \\- (not folded: consts are 16 bit, arm
 #              loads one zero extended)
@@ -84,9 +86,9 @@
 #   q prepare's query (2 passes)  c D's cols
 #   x a subquery's select     e the select's code into the loop
 #   s a string ('..' E'..')
+#   t an aggregate's slot  w its , more  a its tab / newline
 
 #= --
-#= //
 
 # math is signed (BLOB_SIGNED: the tagged \ ops, \. signed everywhere)
 #signed
@@ -144,13 +146,18 @@ D=$s \+ ($c)
 c=\+$y, $c|\+$y
 
 # - from: a loop (rule F); none: one row, the select's code once
-f= from $F|\`m\`j
+f= from $F|\`m\`B\`m\`j\`m\`A
 
 # - From: a file (its loop, rule C), or int(from, to[, step]) i: i from
 #   .. to (both in, as DuckDB's generate_series), by step (1). One parse
 #   of the select (a failed alt would leave its strings)
-F=$s[x\x1a\1] \+ ([\(\m]$C[B\z\)]
-|int($d, $d$z) \+[\l1S\4\(\m\l4\\>\2??G\/]$g[\l4+\3S\4B\z\)]
+F=$s[x\x1a\1]\`m\`B \+ ([\(\m]$C[B\z\)]$L
+|int($d, $d$z) \+\`m\`B[\l1S\4\(\m\l4\\>\2??G\/]$g[\l4+\3S\4B\z\)]$L
+
+# - L: after the loop, the aggregates' print code (\`A). Its own rule:
+#   its \`m at its place, after the where (one at F's would drop the
+#   blocks cut since F began: an exists' function)
+L=\`m\`A
 
 # - int's step: 1 (doubled) if none. Its from, to, step: expressions
 #   (rule d), once, before the loop: int(1, k * k) (k a param) goes past
@@ -180,10 +187,34 @@ s= E\s|\`s
 #   odd a string), a tab between, a newline at the end. A plain column (no
 #   operator or ( after it): its slot; a string literal: P; else an
 #   expression (rule E), in ACC
-S=$s[\l1P]$i$l
+S=count(*\`m$t)$i[\l1\\.]$a\`a\#0002[\l1+\4S\1]$w
+|count($E\`m$t)$i[\l2\\.]$a\`a\#0002[\l2+\5S\2]$w
+|sum($E[S\j]\`m$t)$i[\l3\\.]$a\`a[\l2+\3S\3]$w
+|avg($E[S\j]\`m$t$t)$i[\l3\\d\4\\.]$a\`a\#0002[\l2+\3S\3\l4+\7S\4]$w
+|min($E[S\j]\`m$t$t)$i[\l3\\.]$a\`a\#0002[\l4?G\x\l2\\<\3?G\x\w\y\l2S\3\y\l4+\7S\4]$w
+|max($E[S\j]\`m$t$t)$i[\l3\\.]$a\`a\#0002[\l4?G\x\l2\\>\3?G\x\w\y\l2S\3\y\l4+\7S\4]$w
+|$s[\l1P]$i$l
 |\`+ \;+\;-\;*\;/\;%\;([\l1\\.]$i$l
 |$E[\\.]$i$l
 l=, [O\x09]$S|[N]
+
+# - An aggregate (one row out, no group by): three blocks
+#   - in the loop (the select's): its sum += the value
+#   - after the loop (\`a, \`A in F): printed, then a tab ($a: a ,
+#     next) or the newline
+#   - before the loop (\`b, \`B in F): its sum zeroed (rule t)
+#   Its print code's \`m comes before t's block: a \`m drops the
+#   blocks cut there and after (parse.c code_mark)
+# - count(*), count(x): +2 a row (doubled 1). sum: + the value
+# - avg: sum // count (tagged /: truncated, as // on our ints); none:
+#   0 (/ 0 keeps it)
+# - min max: the value if the first (its count 0) or < (>) it
+# - none (no rows): 0 (DuckDB: NULL; count: 0)
+w=, $S|
+a= \;,[N]|[O\x09]
+
+# - t: a sum's slot (a temp, its result), zeroed before the loop
+t=\`m[Z\t]\`b\=1
 
 # - An alias: as name, dropped (no header printed). Its own scope: no var
 i= as \{\+\}|
@@ -342,6 +373,8 @@ r=length($s)\#0001[$\1\{\2]
 u=
 |\>* [S\j] $r[\\x\a1]\<
 |* $p[\\x\a1]\<
+|// [S\j] $r[S\tL\a1\\d\a3]\<
+|// $p[\\d\a1]\<
 |/ [S\j] $r[S\tL\a1\\d\a3]\<
 |/ $p[\\d\a1]\<
 |% [S\j] $r[S\tL\a1\\m\a3]\<

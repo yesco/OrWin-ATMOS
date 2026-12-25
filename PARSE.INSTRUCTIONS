@@ -201,7 +201,8 @@ GRAMMAR ENCODING (parse.c, current)
   rule: once there, a use 4 bytes); host only, parse.sim prints
   "error: %x" (c.bnf.bin keeps no texts). \` dispatches on the next char (more directives):
   \`( \`) nest / unnest function, \`m \`c \`i code mark, cut, insert
-  (l.bnf: nested functions), \`v \`w \`r closure value, a name's, a
+  (l.bnf: nested functions), \`b \`a cut a block for before / after
+  the loop, \`B \`A insert them all (sql.bnf's aggregates), \`v \`w \`r closure value, a name's, a
   region call (l.bnf: closures), \`+ \i if known, else \+ (sql.bnf),
   \`- \+ but hidden, \`= the alt's hidden shown (a let's init reads
   the name it shadows: l.bnf let, hs.bnf x <- e),
