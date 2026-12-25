@@ -2553,8 +2553,14 @@ static uchar match_ident(void) {
 // \+ — read and declare ident into current scope; result = new slot
 // \`+ — the same, but a name known in any scope is used as it is
 //   (sql.bnf: a column / select name, made untyped when first seen)
+// \`- — as \+, but a new name stays hidden till \`= (decl_show): its
+//   init still reads the name it shadows (l.bnf (let ((x (+ x 1)))),
+//   hs.bnf x <- f x)
 //
-//   any  1: \`+ (any scope), 0: \+ (the current one)
+//   any  DECL_ANY: \`+, DECL_LOCAL: \+, DECL_HIDDEN: \`-
+#define DECL_LOCAL  0
+#define DECL_ANY    1
+#define DECL_HIDDEN 2
 static uchar match_ident_decl(uchar any) {
   slot_t slot;
   word i;
@@ -2563,7 +2569,7 @@ static uchar match_ident_decl(uchar any) {
   pending_register = 0;
   if (!read_ident()) return 0;
 
-  i = sym_find(id_buf, SYM_VAR, !any);
+  i = sym_find(id_buf, SYM_VAR, any != DECL_ANY);
   if (i != SYM_NONE)
     slot = syms[i].address;
   else {
@@ -2577,7 +2583,8 @@ static uchar match_ident_decl(uchar any) {
 #endif
     } else
       slot = alloc_slot();
-    set_decl_type(sym_add(id_buf, SYM_VAR, slot));
+    set_decl_type(sym_add(id_buf,
+                          any == DECL_HIDDEN ? SYM_HIDDEN : SYM_VAR, slot));
     #ifdef SYMS
       if (scope_depth && !static_decl) syms[nsym - 1].func = last_func_vec;
     #endif
@@ -2590,6 +2597,21 @@ static uchar match_ident_decl(uchar any) {
     (char)CAP_TCHAR(cur_type), CAP_IS_PTR(cur_type) ? "*" : "");
 
   return 1;
+}
+
+// \`= — the alt's hidden names (\`-) made visible
+//
+// Only this alt's, from cur.nsym_save: an outer let still in its init
+// keeps its own hidden. After each binding: let*; once after all of
+// them: let
+//
+// s n static: on cc65's C stack they cost more bytes
+static void decl_show(void) {
+  static Symbol *s, *e;
+
+  e = syms + cur.nsym_save;
+  for (s = syms + nsym; s != e; )
+    if ((--s)->type == SYM_HIDDEN) s->type = SYM_VAR;
 }
 
 
@@ -4140,8 +4162,11 @@ int run() {
   // \`_: reset, the alt's code, slots, names, loops undone, the input
   //   stays (sql.bnf: a where pass drops the tests not its kind)
   // \`s: a string as \s, a \ is a char (SQL's '..', see match_str)
-  else if (c == HIBIT('`') && a[1] && strchr("()mcijvwr<>_s", a[1])) {
+  // \`- \`=: \+ hidden, the alt's hidden shown (see match_ident_decl)
+  else if (c == HIBIT('`') && a[1] && strchr("()mcijvwr<>_s-=", a[1])) {
     if (a[1] == 's') ok = match_str(STR_RAW);
+    else if (a[1] == '-') ok = match_ident_decl(DECL_HIDDEN);
+    else if (a[1] == '=') decl_show();
     else if (a[1] == '_') {
       state_rewind(REWIND_GEN);
       restore_scope();
@@ -4168,7 +4193,7 @@ int run() {
 
   // \`+: \i if the name is known, else \+ (see match_ident_decl)
   else if (c == HIBIT('`') && a[1] == '+') {
-    ok = match_ident_decl(1);
+    ok = match_ident_decl(DECL_ANY);
     adv = 2;
   }
 
@@ -4275,7 +4300,7 @@ int run() {
     ok = match_ident();
     if (ok) call_save(a);
   }
-  else if (c == HIBIT('+')) ok = match_ident_decl(0);
+  else if (c == HIBIT('+')) ok = match_ident_decl(DECL_LOCAL);
   else if (c == HIDIR('f')) {
     uchar n = 0, fix = a[1] == ':';
     while (isalnum(a[1 + fix + n]) || a[1 + fix + n] == '_') n++;

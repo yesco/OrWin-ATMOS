@@ -880,7 +880,9 @@ slot_t lit_addr(unsigned int v) {
 
 //#define SYM_GROW  250
 
-typedef enum { SYM_VAR, SYM_FUNC, SYM_STRUCT } SymbolType;
+// SYM_HIDDEN: a VAR declared by \`- not seen yet (sym_find looks for
+// SYM_VAR), \`= makes it one (parse.c decl_show)
+typedef enum { SYM_VAR, SYM_FUNC, SYM_STRUCT, SYM_HIDDEN } SymbolType;
 
 // ~15 bytes + name; shrink later if needed (pack flags into vtype etc.)
 typedef struct {

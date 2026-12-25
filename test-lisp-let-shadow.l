@@ -1,14 +1,13 @@
-; test-lisp-let-shadow.l - KNOWN BUG (to fix): a let binding whose
-; init reads the name it shadows, (let ((x (+ x 1))) ..)
+; test-lisp-let-shadow.l - a let binding whose init reads the name
+; it shadows, (let ((x (+ x 1))) ..): the outer x
 ;
-; What goes wrong: l.bnf's v=($T\+$E)[S\2]\< declares the new x (\+,
-; match_ident_decl in parse.c) before its init is parsed, so the init
-; reads the new, still empty slot, not the outer x. And let is let*:
-; (let ((x 2) (y x)) ..) gives y the new x (2, CL 1).
-;
-; The fix idea: \`- declares the name hidden (sym_find skips it), \`=
-; after the init makes it visible (Jonas's design, 2026-12-24). The
-; same for hs.bnf's x <- e (test-hs-st-bind-shadow.hs).
+; l.bnf's bindings declare the new x hidden (\`-, sym_find skips it)
+; and show it after its value is stored (\`=, parse.c decl_show):
+; let*'s (rule v) after each binding, let's (rule V) after the last.
+; Was \+: the value read the new, still empty slot (1, 2 3, 10, 3),
+; and let was let* (2 2). The REPL (repl.l, mclisp): let's values in
+; the a around it. The same for hs.bnf's x <- e
+; (test-hs-st-bind-shadow.hs).
 ;
 ; - let, the outer x: 6
 ; - let*, y then z from the new y: 14 15

@@ -1833,16 +1833,18 @@ All forms have a value (an `if` without else, `when` that is false:
 (cond (c1 a ...) (c2 b ...) (t z))
 (and a b ...)  (or a b ...)  (not x)  (null x)
 (progn a b ...)
-(let ((x 1) (y (+ x 1))) ...)         ; let is let*: y sees x
+(let ((x 1) (y x)) ...)               ; y: the x around the let
+(let* ((x 1) (y (+ x 1))) ...)        ; y sees this x
 (let ((:char c 65)) ...)              ; a type on a binding
 (while c body ...)                    ; not in CL; the value 0
 (dotimes (i n) body ...)              ; the value 0
 (dolist (x list) body ...)            ; the value 0
 ```
 
-- `let` and `let*` are the same: one binding after the other. Not
-  Common Lisp's `let`: `(let ((x 2) (y x)) y)` is 2 here, 1 in CL (y
-  gets the outer x). Write the bindings so it doesn't matter (TODO).
+- `let` and `let*` as Common Lisp's: `(let ((x 2) (y x)) y)` is the
+  outer x, `let*`'s y sees the x before it. `(let ((x (+ x 1))) ..)`
+  reads the outer x (each name hidden till its value is stored).
+  The same in the REPL (repl.l).
 - A binding needs a value: `(let ((x 0)) ...)`, not `(let (x) ...)`.
 - `dotimes` filling an array is a `memset` (one op):
   `(dotimes (i n) (setf (aref buf i) 0))`, see [memset loops](#memset-loops).
@@ -2453,7 +2455,7 @@ loads in a row. A local sits in a register:
 | `getchar` `putchar`            | yes | not CL                                                 |
 | `if`                           | yes |                                                        |
 | `length`                       | yes |                                                        |
-| `let` `let*`                   | yes | both are `let*`                                        |
+| `let` `let*`                   | yes | as CL                                                  |
 | `list`                         | yes |                                                        |
 | `logand` `logior` `logxor`     | yes | any number of operands                                 |
 | `lognot`                       | no  | `(logxor x 65535)`                                     |

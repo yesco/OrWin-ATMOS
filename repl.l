@@ -282,13 +282,16 @@
              (ev (car l) a))
            x))
 
-      ; progn, let let* (both one by one: the bindings onto a), when
-      ; unless: a body
+      ; progn, let let* (the bindings onto a), when unless: a body.
+      ; let's values in the a around it (x), let*'s each in the a so far
+      ; (f: which one, one code for both)
       ((or (zerop (decf j))
            (and (zerop (decf j))
                 (progn
+                  (setq x a)
+                  (setq f (eq (car e) 'let))
                   (dolist (p (cadr e))
-                    (setq y (if (consp p) (ev (cadr p) a) nil))
+                    (setq y (if (consp p) (ev (cadr p) (if f x a)) nil))
                     (setq a (cons (cons (if (consp p) (car p) p) y) a)))
                   (setq v t)))
            (and (= j 7) (ev (cadr e) a))

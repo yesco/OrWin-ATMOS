@@ -54,7 +54,8 @@
 #   P program  A params  T type  G global  N initializers  y constant
 #   B body (tail)  R tail expr  U tail forms  r tail else  C tail cond
 #   E expr (ACC)  S simple (slot, no code)  b body  e else  c cond
-#   L M O Q: list forms   Z call args   v let bindings   l list
+#   L M O Q: list forms   Z call args   l list
+#   V let bindings   v let* bindings
 #   F flet labels functions
 #   a + , m u -, x *, d /, p mod, k logand, o logior, w logxor,
 #   h <<, j >>, f <, g >, i <=, s >=, z =, n and, q or
@@ -139,7 +140,7 @@ U=\h\i\`r$Z[f\n\1]
 |unless $E[??G\x]$B[\y0X]
 |progn $B
 |let*\{($v)$B\}
-|let\{($v)$B\}
+|let\{($V)\`=$B\}
 r=)[0X]|$R)
 C=)[0X]|($E[?G\x]$B[\y]\<
 
@@ -196,7 +197,7 @@ L=\h\i\`r$Z[e\n\1]
 |unless $E[??G\x]$b[_\x\w\y0\y]
 |progn $b
 |let*\{($v)$b\}[]
-|let\{($v)$b\}[]
+|let\{($V)\`=$b\}[]
 |while [\(\m]$E[?G\x]$b[\-B\z\y\)0]
 # memset: (dotimes (i n) (setf (aref a i) v)), ACC = n; m ptr val
 #   :char array: any v. A word array: only 0 (2n bytes, * 2)
@@ -240,8 +241,14 @@ c=)[0]|($E[?G\x]$b[_\x\w\y]$c[\y]
 n=)[]|[?G\x]$E$n[_\x\w\y0\y]
 q=)[]|[S\t??G\x]$E$q[S\1\yL\1]
 
-# let is let*: one binding at a time.  captures: 1=type 2=name 3=value
-v=($T\+$E)[S\2]\<|
+# let*'s bindings: one at a time, each name hidden till its value is
+# stored (\`- \`=): (x (+ x 1)) reads the outer x, the next binding
+# the new one.  captures: 1=type 2=name 3=value
+v=($T\`-$E)[S\2]\`=\<|
+
+# let's bindings: all hidden till the last is stored (let's \`=):
+# every value reads the names around the let
+V=($T\`-$E)[S\2]\<|
 
 # - Assignment
 M=setq \a\i\?c$E)[s\1l\1]

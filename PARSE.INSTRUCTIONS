@@ -192,6 +192,8 @@ GRAMMAR ENCODING (parse.c, current)
   \`( \`) nest / unnest function, \`m \`c \`i code mark, cut, insert
   (l.bnf: nested functions), \`v \`w \`r closure value, a name's, a
   region call (l.bnf: closures), \`+ \i if known, else \+ (sql.bnf),
+  \`- \+ but hidden, \`= the alt's hidden shown (a let's init reads
+  the name it shadows: l.bnf let, hs.bnf x <- e),
   \`> \`< mark the input place (per rule), go back to it (a second
   pass, names kept; sql.bnf), \`_ reset: the alt's codegen undone
   (code, slots, names, loops, the pool's strings and consts: as a

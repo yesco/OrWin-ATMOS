@@ -84,8 +84,11 @@ j=-> $R|\| $E[?G\x] -> $R[\y]\<|[0X]
 # - do: its statements in a row, each one's temps free after it. A let:
 # its names seen to the end of the block (a scope of its own: the rest
 # of the block, so \w frees only the temps after it)
+#
+# x <- e: as a let of one name (e, S x), the same scope. x hidden
+# till stored (\`- \`=): x <- f x reads the earlier x
 D=do {\{$d\}
-d=}[]|; \<|let {\{$V$d\}|$E\w\<
+d=}[]|; \<|let {\{$V$d\}|\{\'w\`- <- $E[S\1]\`=$d\}|$E\w\<
 
 # - Operators, loosest first. The left operand in ACC; a simple right
 # one (q, no tighter operator after it) is used where it is, else the
@@ -140,6 +143,7 @@ m=* $q \;!\;.[\\x\1]\<
 # - Application, the builtins (IO: done as they are reached)
 #   putStr (show x ++ " "): a number and a space (as C's putn)
 #   forM_ [a .. b] $ \i -> body: a loop, i from a to b
+#   return e, pure e: e (for x <- return e)
 F=putStrLn ""[N]
 |putStrLn "["]\u[N]
 |putStrLn (show $E)[\\.N]
@@ -147,6 +151,10 @@ F=putStrLn ""[N]
 |putStr (show $E ++ " ")[\\.O ]
 |putStr (show $E)[\\.]
 |print $X[\\.N]
+|return \x24 $E
+|return $X
+|pure \x24 $E
+|pure $X
 |forM_ \[$E[S\t] .. $E[S\t]\] \x24 \\\{\'w\+ -> [L\2S\5\(\mL\5\\>\4G\x]$E[\-L\5:\#12S\5B\z\y\)0]\}
 |\h\i$Z[\v]
 |$X

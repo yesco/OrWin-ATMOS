@@ -60,8 +60,8 @@
     (print (and x 3))                    ;=> 3
     (print (cond (y 1) (x x) (t 3))))    ;=> 7
 
-  ; let is let*: a binding sees the earlier ones
-  (let ((a 1) (b (+ a 1)))
+  ; let*: a binding sees the earlier ones (let: the names around)
+  (let* ((a 1) (b (+ a 1)))
     (print b))                           ;=> 2
 
   ; loops

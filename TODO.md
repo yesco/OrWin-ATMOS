@@ -1356,9 +1356,6 @@ NEXT ---- Lisp: repl.l (./mclisp), the interpreter (2026-12-09) ---
     - a top level (main) in a .l: an error ("trailing input", only
       defun defvar defconstant defarray there). Skip it in l.bnf:
       one file for ./mc, ./mclisp and SBCL (which needs it)
-    - let is let* (one binding after the other): (let ((x 2) (y x)) y)
-      is 2, CL 1 (y the outer x). Compiled and repl.l alike. Real let:
-      the values to temps first, then bound (MeteoriC-man.md says so)
     - the 6502 JIT: recursion deeper than ~41 (merge-lists, 6 bytes a
       level) blows the hardware stack, no check (test-lisp-recurse-deep.l,
       test-lisp-GOL-sparse-R-pm.l on zsim). A check at the call, or R's

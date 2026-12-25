@@ -759,7 +759,10 @@ Each step: its own small test (test-hs-st-NAME.hs, the test
 format, the .out GHC's), ./ptest it, then the next.
 
 1. `x <- e` in a do (rule d), the name in the block's scope (as
-   let: a scope of its own for the rest, `$d`, not `\<`)
+   let: a scope of its own for the rest, `$d`, not `\<`).
+   Done: test-hs-st-bind.hs (e: return / pure). A rebind,
+   `x <- f x`, reads the earlier x: \`- declares it hidden, \`=
+   shows it after e (test-hs-st-bind-shadow.hs)
 2. STRef: newSTRef readSTRef writeSTRef modifySTRef' (`(+ 1)`
    `(- 1)` `(+ e)`), inside `runST $ do` (the block inline, its
    last statement's value is runST's). test-hs-st-ref.hs: a sum
