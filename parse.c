@@ -983,6 +983,15 @@ static word  said_at;
 // \"W:text": a warning at the current place (in ERROR SUPPORT)
 static void say_here(uchar kind, uchar *t);
 
+// \"E:%x": the text of the grammar's %x= line (bnf2bin.c bnf_msg).
+// Host only: parse.sim's c.bnf.bin has none, it prints "%x"
+#ifdef BNF_TEXT
+  #define BNF_MSG(t) ((t)[0] == '%' && isalpha((t)[1]) && (t)[2] == '"' && \
+    bnf_msg[(t)[1] - 'A'] ? (uchar *)bnf_msg[(t)[1] - 'A'] : (t))
+#else
+  #define BNF_MSG(t) (t)
+#endif
+
 static uchar pending_register; // set by \r after literal "register" in BNF
 static uchar pending_const;    // set by \c after literal "const"
 static uchar static_decl;      // in a static declaration: \_ in rule V,
@@ -4272,6 +4281,7 @@ int run() {
   // \"text": print the text on its own line (a warning).
   // \"W:text" \"E:text" \"I:text": as an error is printed (file:line:
   //   warning: text, the line, a ^ where we are). E: counts as an error.
+  //   \"E:%x": the text of the grammar's %x= line (BNF_MSG)
   // Once per place: backtracking may match it again. Only past the
   // furthest said: a warning further on (a failed alt) hides an \"E
   // before it, not said nor counted. So an \"E goes where no alt got
@@ -4284,7 +4294,7 @@ int run() {
     if (!vn_again && at > said_at) {
       said_at = at;
       if (t[0] && t[1] == ':' && strchr("WEI", t[0]))
-        say_here(t[0], t + 2);
+        say_here(t[0], BNF_MSG(t + 2));
       else {
         eputc('\n');
         while (*t && *t != '"') eputc(*t++);

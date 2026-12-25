@@ -30,31 +30,15 @@ Progress (2026-12-26): the list sieve's asm read by hand instead:
 big-hs-sieve-strict arm-Or 352,855 -> 310,070 us (-12.1%), what's
 left: HASKELL.md "arm: the drops loop".
 
-## TODO: grammar message constants, %x=E:text (Jonas, 2026-12-26)
+## DONE: grammar message constants, %x=text (Jonas, 2026-12-26)
 
-A message defined once in a .bnf, referred to by \"%x". c.bnf has 39
-\" messages, many the same: 13 x "precedence higher: use ( )", 8 x
-"using SIGNED compare", the struct pointer ones. Each copy is its
-whole text in c.bnf.bin (the precedence alts: +461 B).
-
-```
-%p=E:precedence higher: use ( ), or the tighter part first: i * 10 + s
-%s=W:using SIGNED compare
-
-|*\"%p"$n
-```
-
-- a line %x=K:text, x one letter (52 a grammar, not the rules' names),
-  K the kind as \"K: now (E W I). \"text" \"E:text" keep working
-- longer messages: stored once, a use a few bytes
-- parse.x (host): \" looks %x up, prints the text (from the .bnf
-  text, BNF_TEXT, and from c.bnf.bin's table)
-- parse.sim (6502): no lookup, no table in its c.bnf.bin: prints
-  "error: %p", the line, the caret; the user looks it up in c.bnf.
-  No 6502 code: parse.sim has ~4 B to spare (2026-12-26)
-- bnf2bin.c: reads the %x= lines, the table (host builds), keeps %x
-  in the \"
-- also hs.bnf (4 \"), the others when they get messages
+A message once in the .bnf (a line %x=text), said by \"E:%x" (W I):
+c.bnf's 16 SIGNED compare, 13 precedence, 10 struct pointer uses are
+%s %p %a now, c.bnf.bin 12,598 -> 11,338 B. The kind stays at the use:
+parse.sim (no lookup, no texts in its .bin) still counts the error,
+prints "error: %p". parse.x looks it up (BNF_MSG, the .bnf's text).
+bnf2bin.x / parse.x stop on a %x used, not defined. PARSE.INSTRUCTIONS.
+Left: the other grammars (hs.bnf's 4 \"), the once-used ones as is
 
 ## TODO: a leaf's parameters alias the caller's slots (2026-12-26)
 

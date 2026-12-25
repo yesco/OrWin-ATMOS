@@ -195,7 +195,11 @@ GRAMMAR ENCODING (parse.c, current)
   false #if branch. \j no temp after a plain load. \xHH exact byte.
   \@ \$ \: \, \. arrays (make, sizeof, init). \c const, \g init.
   \"text" prints text on its own line, once per source place (rule L:
-  the &x warning). \` dispatches on the next char (more directives):
+  the &x warning). \"E:text" \"W:text" \"I:text": an error (counted) /
+  warning / info at the place, a caret. \"E:%x": the text of the
+  grammar's line %x=text (x a letter, any place in the .bnf, not a
+  rule: once there, a use 4 bytes); host only, parse.sim prints
+  "error: %x" (c.bnf.bin keeps no texts). \` dispatches on the next char (more directives):
   \`( \`) nest / unnest function, \`m \`c \`i code mark, cut, insert
   (l.bnf: nested functions), \`v \`w \`r closure value, a name's, a
   region call (l.bnf: closures), \`+ \i if known, else \+ (sql.bnf),

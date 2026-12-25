@@ -364,6 +364,12 @@ static uchar bnf_typed;      // #typed: car / cdr of a cons or nil (BLOB_TYPED)
 // parameter count, not by a ) after it (Haskell's f x y)
 static uchar bnf_arity;
 
+// %x=text: a message, x a letter, said by \"E:%x" (W I too): once in the
+// grammar, a use 4 bytes. Host only: the .bin keeps "%x" (no table),
+// parse.sim prints "error: %x" (counted: the kind is at the use)
+static char *bnf_msg[NRULES];
+static uchar bnf_msg_used[NRULES];
+
 // is NAME (up to a space or the end) defined?
 static uchar bnf_defined(const char *name) {
   uchar i, n = 0;
@@ -447,6 +453,16 @@ static void load_bnf_text(const char *path) {
     }
     if (c == '#') continue;
 
+    // %x=text: a message (not a rule: the one being read goes on)
+    if (c == '%' && isalpha(line[1]) && line[2] == '=') {
+      free(bnf_msg[line[1] - 'A']);
+      bnf_msg[line[1] - 'A'] = strdup(line + 3);
+      continue;
+    }
+    for (p = line; (p = strstr(p, "\\\"")); p += 2)
+      if (p[2] && p[3] == ':' && p[4] == '%' && isalpha(p[5]))
+        bnf_msg_used[p[5] - 'A'] = 1;
+
     p = skipsp(line);
 
     // continuation: line starts with |  (p stays, text is appended below)
@@ -480,6 +496,13 @@ static void load_bnf_text(const char *path) {
 
   if (have_cur)
     build_one_rule(cr, acc);
+
+  // a \"E:%x" without its %x= line
+  for (cr = 0; cr < NRULES; cr++)
+    if (bnf_msg_used[cr] && !bnf_msg[cr]) {
+      eprintf("%s: \\\"..:%%%c\" has no %%%c= line\n", path, cr + 'A', cr + 'A');
+      FAIL("a message not defined");
+    }
 
   if (ncomments == 0)
     comments_set_default();

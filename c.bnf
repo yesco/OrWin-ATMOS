@@ -36,6 +36,12 @@
 #= /* */
 #= //
 
+# - messages, said where \"E:%x" (W I) is: once here, a use 4 bytes
+#   (parse.sim: "error: %x", look it up here)
+%s=using SIGNED compare
+%p=precedence higher: use ( )
+%a=struct pointer arithmetic (an index a[i].f, or an array of pointers)
+
 # - Program starts with P
 P=$D
 
@@ -486,14 +492,14 @@ Y=if ($S==\d\?c)[v\1\c2\x] $K else[_\x\w\y] $K[\y]
 #   (jump if signed ACC > 0)
 #   <= 0:  L x G skip                    3 B
 #   > 0:   L x G over 0?G skip over:     5 B (the peephole: 0 zj)
-|if ($S< 0\;x\#7fff\"W:using SIGNED compare")[u\2\1\x] $K else[_\x\w\y] $K[\y]
-|if ($S< 0\;x\#7fff\"W:using SIGNED compare")[u\2\1\x] $K[\y]
-|if ($S>=0\;x\#8000\"W:using SIGNED compare")[u\1\2\x] $K else[_\x\w\y] $K[\y]
-|if ($S>=0\;x\#8000\"W:using SIGNED compare")[u\1\2\x] $K[\y]
-|if ($S> 0\;x\"W:using SIGNED compare")[L\1G\x_\x\w\y] $K else[_\x\w\y] $K[\y]
-|if ($S> 0\;x\"W:using SIGNED compare")[L\1G\x_\x\w\y] $K[\y]
-|if ($S<=0\;x\"W:using SIGNED compare")[L\1G\x] $K else[_\x\w\y] $K[\y]
-|if ($S<=0\;x\"W:using SIGNED compare")[L\1G\x] $K[\y]
+|if ($S< 0\;x\#7fff\"W:%s")[u\2\1\x] $K else[_\x\w\y] $K[\y]
+|if ($S< 0\;x\#7fff\"W:%s")[u\2\1\x] $K[\y]
+|if ($S>=0\;x\#8000\"W:%s")[u\1\2\x] $K else[_\x\w\y] $K[\y]
+|if ($S>=0\;x\#8000\"W:%s")[u\1\2\x] $K[\y]
+|if ($S> 0\;x\"W:%s")[L\1G\x_\x\w\y] $K else[_\x\w\y] $K[\y]
+|if ($S> 0\;x\"W:%s")[L\1G\x_\x\w\y] $K[\y]
+|if ($S<=0\;x\"W:%s")[L\1G\x] $K else[_\x\w\y] $K[\y]
+|if ($S<=0\;x\"W:%s")[L\1G\x] $K[\y]
 |if ($S<=$S)[t\1\2\x] $K else[_\x\w\y] $K[\y]
 |if ($S<=$S)[t\1\2\x] $K[\y]
 |if ($S>=$S)[t\2\1\x] $K else[_\x\w\y] $K[\y]
@@ -512,10 +518,10 @@ Y=if ($S==\d\?c)[v\1\c2\x] $K else[_\x\w\y] $K[\y]
 |if ($S>$R[S\t])[u\3\1\x] $K[\y]
 
 # while (x OP 0): signed, as Y
-X=while ([\(\m]$S< 0\;x\#7fff\"W:using SIGNED compare") [u\2\1\x] $K[\-B\z\y\)]
-|while ([\(\m]$S>=0\;x\#8000\"W:using SIGNED compare") [u\1\2\x] $K[\-B\z\y\)]
-|while ([\(\m]$S> 0\;x\"W:using SIGNED compare") [L\1G\x_\x\w\y] $K[\-B\z\y\)]
-|while ([\(\m]$S<=0\;x\"W:using SIGNED compare") [L\1G\x] $K[\-B\z\y\)]
+X=while ([\(\m]$S< 0\;x\#7fff\"W:%s") [u\2\1\x] $K[\-B\z\y\)]
+|while ([\(\m]$S>=0\;x\#8000\"W:%s") [u\1\2\x] $K[\-B\z\y\)]
+|while ([\(\m]$S> 0\;x\"W:%s") [L\1G\x_\x\w\y] $K[\-B\z\y\)]
+|while ([\(\m]$S<=0\;x\"W:%s") [L\1G\x] $K[\-B\z\y\)]
 |while ([\(\m]$S<=$S) [t\1\2\x] $K[\-B\z\y\)]
 |while ([\(\m]$S>=$S) [t\2\1\x] $K[\-B\z\y\)]
 |while ([\(\m]$S<$S) [u\1\2\x] $K[\-B\z\y\)]
@@ -749,8 +755,8 @@ R=getchar()[K]
 #   for 1-byte elements. Before &\i below: a static array's &\i\$\=1
 #   alt would otherwise match just "&cb", leaving "[2]" dangling.
 #   captures: 1=p 2=E raw (unused) 3=const 1 / 4=temp (p-E only)
-|\i\?\P +\"E:struct pointer arithmetic (an index a[i].f, or an array of pointers)"$E
-|\i\?\P -\;>\"E:struct pointer arithmetic (an index a[i].f, or an array of pointers)"$E
+|\i\?\P +\"E:%a"$E
+|\i\?\P -\;>\"E:%a"$E
 |\i\?\P\[\"E:struct pointer index (an array of structs a[i].f, or of pointers ps[i])"$E\]
 |&\i\?\C\[$E\][+\1]
 |&\i\?\W\[$E\]\#0001[\{\3+\1]
@@ -869,10 +875,10 @@ O=
 # x OP 0, signed: one unsigned compare with a const (0\;x: not 0x..)
 #   x < 0  = x >u 7fff     x >= 0 = x <u 8000
 #   x > 0  = x-1 <u 7fff   x <= 0 = x-1 >u 7ffe   (INT_MIN too)
-|\><=0\;x\#0001\#7ffe\"W:using SIGNED compare"[-\a1>\a2]\<
-|>=0\;x\#8000\"W:using SIGNED compare"[<\a1]\<
-|< 0\;x\#7fff\"W:using SIGNED compare"[>\a1]\<
-|> 0\;x\#0001\#7fff\"W:using SIGNED compare"[-\a1<\a2]\<
+|\><=0\;x\#0001\#7ffe\"W:%s"[-\a1>\a2]\<
+|>=0\;x\#8000\"W:%s"[<\a1]\<
+|< 0\;x\#7fff\"W:%s"[>\a1]\<
+|> 0\;x\#0001\#7fff\"W:%s"[-\a1<\a2]\<
 # a plain S right operand: only when nothing follows it that makes it more
 #   (\; looks ahead): no operator of w (+ - * / % << >>), no id( id[ id.
 #   (an R). Those go to the v alts below
@@ -902,19 +908,19 @@ O=
 # an operator here: tighter than the last one (its level was skipped by
 #   \<: precedence never up). The error at it, the rest parsed (no errors
 #   after it)
-|*\"E:precedence higher: use ( )"$n
-|/\"E:precedence higher: use ( )"$n
-|%\"E:precedence higher: use ( )"$n
-|+\"E:precedence higher: use ( )"$n
-|-\"E:precedence higher: use ( )"$n
-|<<\"E:precedence higher: use ( )"$n
-|>>\"E:precedence higher: use ( )"$n
-|<\"E:precedence higher: use ( )"$n
-|>\"E:precedence higher: use ( )"$n
-|==\"E:precedence higher: use ( )"$n
-|!=\"E:precedence higher: use ( )"$n
-|&\;&\"E:precedence higher: use ( )"$n
-|^\;^\"E:precedence higher: use ( )"$n
+|*\"E:%p"$n
+|/\"E:%p"$n
+|%\"E:%p"$n
+|+\"E:%p"$n
+|-\"E:%p"$n
+|<<\"E:%p"$n
+|>>\"E:%p"$n
+|<\"E:%p"$n
+|>\"E:%p"$n
+|==\"E:%p"$n
+|!=\"E:%p"$n
+|&\;&\"E:%p"$n
+|^\;^\"E:%p"$n
 |
 
 # - The right side of a compare / == != (O): an arithmetic chain into ACC.
@@ -940,9 +946,9 @@ w=
 
 # - struct* (type P) arithmetic: an error. p++ would step 2 bytes, not
 #   the struct (C: sizeof). Its fields p->f, an array of them ps[i] only
-b=\i\?\P++\"E:struct pointer arithmetic (an index a[i].f, or an array of pointers)";|++\i\?\P\"E:struct pointer arithmetic (an index a[i].f, or an array of pointers)";|\i\?\P--\"E:struct pointer arithmetic (an index a[i].f, or an array of pointers)";|--\i\?\P\"E:struct pointer arithmetic (an index a[i].f, or an array of pointers)";
-|\i\?\P+=\"E:struct pointer arithmetic (an index a[i].f, or an array of pointers)"$E;|\i\?\P-=\"E:struct pointer arithmetic (an index a[i].f, or an array of pointers)"$E;
-|\i=\i\?\P+\"E:struct pointer arithmetic (an index a[i].f, or an array of pointers)"$E;|\i=\i\?\P-\;>\"E:struct pointer arithmetic (an index a[i].f, or an array of pointers)"$E;
+b=\i\?\P++\"E:%a";|++\i\?\P\"E:%a";|\i\?\P--\"E:%a";|--\i\?\P\"E:%a";
+|\i\?\P+=\"E:%a"$E;|\i\?\P-=\"E:%a"$E;
+|\i=\i\?\P+\"E:%a"$E;|\i=\i\?\P-\;>\"E:%a"$E;
 .
 
 
