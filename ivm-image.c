@@ -737,7 +737,7 @@ static void arm_elf(uchar *f, unsigned text, unsigned entry,
 
 // NAME.sym next to the .ivm: the arrays' types. "  ss  A  name  scope
 // w[n]": arm_an[ss] = n, arm_aw[ss] = 1 for words (8 bytes). c[n]:
-// bytes. Others (s[n]: striped structs) stay untyped (raw x4)
+// bytes (a striped array of structs too: its fields' lo, hi bytes)
 const char *arm_ivm;                   // the .ivm file (run_file sets it)
 static word  arm_an[256];
 static uchar arm_aw[256];
@@ -895,7 +895,7 @@ int arm_host_image(uchar *blob, const char *outfile) {
   // - mem[]: memsz slots of 8
   // - the blob's data (strings, char arrays) as is
   // - initialized word arrays (.sym w[n]), widened to 8 byte words
-  // - bss: by raw address, each array its .sym size, else its raw x4
+  // - bss: by raw address, each array its .sym size
   TIMING("prep", tclk);
   arm_syms();
   TIMING_SKIP("sym", tclk);
@@ -925,24 +925,35 @@ int arm_host_image(uchar *blob, const char *outfile) {
     for (k = 0; rel[v] && k < nsym; k++)
       if (raw[v] == hdata + sym_off[k]) at[v] = sym_at[k];
 
-  // bss: walk its raw addresses up. A typed array: its new size, its
-  // raw one skipped (2 n / n). A gap, or an untyped one: raw x4
+  // bss: its arrays by raw address up, each its .sym size (8 aligned)
   for (bss = wide, w = bh->len;;) {
     word next = 0xffff;
     for (v = cidx; v < memsz; v++)
-      if (rel[v] && raw[v] >= w && raw[v] < next) next = raw[v];
+      if (rel[v] && arm_an[v] && raw[v] >= w && raw[v] < next) next = raw[v];
     if (next == 0xffff) break;
-    bss += 4u * (unsigned)(next - w);
-    for (v = cidx, k = 0, w = next; v < memsz; v++)
-      if (rel[v] && raw[v] == next) {
-        at[v] = bss;
-        if (arm_an[v] && !k) {
-          k = arm_aw[v] ? 8u * arm_an[v] : (arm_an[v] + 7u) & ~7u;
-          w = (word)(next + (arm_aw[v] ? 2u : 1u) * arm_an[v]);
-        }
-      }
-    bss += k;
-    if (w == next) { w++; bss += 4; }           // untyped: its byte x4
+    for (v = cidx; v < memsz; v++)
+      if (rel[v] && arm_an[v] && raw[v] == next) at[v] = bss;
+    for (v = cidx; raw[v] != next || !rel[v] || !arm_an[v]; v++) ;
+    bss += arm_aw[v] ? 8u * arm_an[v] : (arm_an[v] + 7u) & ~7u;
+    w = (word)(next + (arm_aw[v] ? 2u : 1u) * arm_an[v]);
+  }
+
+  // a const into an array (an array of structs' field): its place in
+  // it, a word 8 bytes. Past the last one: the bss end (its marker).
+  // One in none, past the data: not in the .sym
+  for (v = cidx; v < memsz; v++) {
+    if (!rel[v] || arm_an[v]) continue;
+    for (k = cidx; k < memsz; k++)
+      if (rel[k] && arm_an[k] && raw[v] >= raw[k] &&
+          raw[v] <= raw[k] + (arm_aw[k] ? 2u : 1u) * arm_an[k]) break;
+    if (k < memsz)
+      at[v] = at[k] + (arm_aw[k] ? 4u : 1u) * (unsigned)(raw[v] - raw[k]);
+    else if (raw[v] >= w && raw[v] >= bh->len) at[v] = bss;
+    else if (raw[v] >= bh->len) {
+      printf("%%JIT arm: const %02x ($%04X): in no array of the .sym\n",
+             (unsigned)v, (unsigned)raw[v]);
+      goto done;
+    }
   }
   dmem = (bss + 15) & ~15u;
   hdr = 64 + 2 * 56;

@@ -6783,6 +6783,28 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
       break;
     }
 
+    // a ll ii: ACC = lo[i] | hi[i] << 8, a striped word (an array of
+    // structs' field, a c[] in the .sym: its lo bytes at mem[ll], its hi
+    // bytes at mem[ll + 1]): two [ ]s, the hi sign extended (16 bits,
+    // as stored). b: the same, ] ]
+    case 'a': case 'b': {
+      uchar lo, hi, ix;
+      if (op == 'a') acc_drop(); else r = arm_acc();
+      lo = SRC(9, (uchar)w); hi = SRC(10, (uchar)(w + 1));
+      ix = SRC(11, aj_code[i + 2]);
+      if (op == 'a') {
+        arm_em(0x38606800u | (unsigned)ix << 16 | lo << 5);          // ldrb w0, [lo, ix]
+        arm_em(0x38A0680Cu | (unsigned)ix << 16 | hi << 5);          // ldrsb x12, [hi, ix]
+        arm_em(0xAA0C2000u);                                          // orr x0, x0, x12, lsl #8
+        acc_ax();
+        break;
+      }
+      arm_em(0x38206800u | (unsigned)ix << 16 | lo << 5 | r);        // strb r, [lo, ix]
+      arm_em(0xD348FC0Cu | (unsigned)r << 5);                         // lsr x12, r, #8
+      arm_em(0x3820680Cu | (unsigned)ix << 16 | hi << 5);            // strb w12, [hi, ix]
+      break;
+    }
+
     case ' ': case 0x7f: acc_keep(); break;
     default:
       if (op < 32) { acc_ps(op); break; }

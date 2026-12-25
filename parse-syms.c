@@ -54,11 +54,17 @@ static void frame_line(uchar v) {
 }
 #endif
 
-// "c" "w*", an array "c[100]"
+// "c" "w*", an array "c[100]". An array is its memory: c[n] bytes, else
+// w[n] words (structs, an array of them: their fields' words), a
+// striped one (z) its lo and hi bytes: c[2n]
 static void sym_type_str(Symbol *s, char *buf) {
   buf[0] = (char)(s->vtype ? s->vtype : 'w');
   buf[1] = 0;
-  if (s->nelem) sprintf(buf + 1, "[%u]", (unsigned)s->nelem);
+  if (s->nelem) {
+    uchar z = s->vtype == 'z';
+    buf[0] = s->vtype == 'c' || z ? 'c' : 'w';
+    sprintf(buf + 1, "[%u]", (unsigned)s->nelem << z);
+  }
   else if (s->is_ptr) { buf[1] = '*'; buf[2] = 0; }
 }
 
