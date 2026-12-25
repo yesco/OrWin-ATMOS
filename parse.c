@@ -4884,6 +4884,7 @@ static void init(char *src_path) {
       blob_flags |= BLOB_SAFE;
     }
     if (bnf_signed) blob_flags |= BLOB_SIGNED;   // #signed: math signed
+    if (bnf_typed) blob_flags |= BLOB_TYPED;     // #typed: car / cdr of a cons
   #endif
 #ifdef IVM_PEVAL
   memset(shared_slot, 0, sizeof(shared_slot));

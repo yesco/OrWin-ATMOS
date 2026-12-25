@@ -867,6 +867,7 @@ int arm_host_image(uchar *blob, const char *outfile) {
   memsz = bh->memsz; cidx = bh->constidx;
   hcall = bh->call; hcon = bh->con; hdata = bh->data;
   aj_safe = (uchar)(bh->flags & BLOB_SAFE);    // car / cdr of t: nil
+  aj_typed = (uchar)(bh->flags & BLOB_TYPED);  // car / cdr: a cons or nil
   aj_signed = (uchar)(bh->flags & BLOB_SIGNED); // signed math (\ tagged, < > } / %)
   code = blob + bh->code;
   code_len = (word)((hdata > bh->code) ? (hdata - bh->code) : (bh->len - bh->code));

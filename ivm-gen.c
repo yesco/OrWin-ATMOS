@@ -1624,6 +1624,15 @@ static void gen_peephole(void) {
     }
     else if (a0 == 'S' && a2 == a1 && a1 < 32 && t2)
       DEL(pc + 2);
+
+    // xx S xx, L xx S xx: the slot just loaded stored back (a tail
+    // call's unchanged parameter, hs.bnf's p): the S goes
+    else if (a0 < 32 && a1 == 'S' && a2 == a0 && t1) {
+      DEL(pc + 1); DEL(pc + 2);
+    }
+    else if (a0 == 'L' && a2 == 'S' && a3 == a1 && t2) {
+      DEL(pc + 2); DEL(pc + 3);
+    }
     else if (a0 == '0' && a1 == 'X' && t1) {
       DEL(pc);
       a[1] = 'Q';

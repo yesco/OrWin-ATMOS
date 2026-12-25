@@ -34,6 +34,10 @@
 #signed
 #arity
 
+# car / cdr only of a cons or nil (Haskell's types): the JITs skip
+# SAFE's number / t tests (BLOB_TYPED)
+#typed
+
 # - Top level: main (its value not returned: exit 0), the functions
 P=\fmain\`m\o\{\r = $E\}\z[Q]\`i\o;\<
 |\o\f\`m\{$A\r$B\}\z[X]\`i\o;\<

@@ -26,6 +26,10 @@ Why: the byte-sieve .hs is 1.6 x the .l on arm and only 14% of it
 was the call per element (HASKELL.md STUArray); the list sieve's
 GC is 5% (jit-arm -G), the rest is not located.
 
+Progress (2026-12-26): the list sieve's asm read by hand instead:
+big-hs-sieve-strict arm-Or 352,855 -> 310,070 us (-12.1%), what's
+left: HASKELL.md "arm: the drops loop".
+
 ## NEXT: parse.sim doesn't fit, 228 B over (2026-12-25)
 
 The 6502's compiler (make parse.sim, cl65 -t sim6502) fails: "Segment

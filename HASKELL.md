@@ -184,6 +184,36 @@ collections, 4 ms GC, 68 ms computing. A bigger start heap doesn't
 help us (GC_START 1 / 4096 / 65535 pages: 0.33 s user each): the
 cost is computing, the cons op (a lib call), `rem`, the calls.
 
+jit-arm -Cb (cons by a bump, no GC): 403 ms, slower than the GC's
+353: the kernel zeroing fresh pages (sys) outweighs the 5% GC.
+
+### arm: the drops loop (2026-12-26)
+
+big-hs-sieve-strict's time is in drops (the filter), 50 arm
+instructions a step at first. Fixed, one at a time (./ptest
+big-hs-sieve-strict.hs, user + sys):
+
+```
+                               arm-Or us     B
+start (28c8628)                  352,855  3,474
+#typed: car / cdr no SAFE tests  324,383  3,410
+? zj -> cbnz                     315,810  3,394
+L x S x peephole                 310,070  3,378   -12.1%
+```
+
+- #typed (hs.bnf, BLOB_TYPED): a car / cdr only ever sees a cons
+  or nil (the types), so arm_lisp_steps drops the number / t tests
+- `? zj` (case's [] test: S t ??G) was cmp, cset, cbz: one cbnz
+- `L x S x`: a tail call's unchanged parameter loaded and stored
+  back, a missing gen_peephole rule (all languages: ptest-host 69
+  tests smaller)
+- ptest-host: -limitedrecur 521,688 -> 477,091 us (-136 B)
+
+drops is 41 instructions now. Left: the cbz before car / cdr
+after the cbnz (known non-nil), car and cdr as one ldp, the R
+saving 6 registers (only x is read after), `cmp; b.ne` after the
+msub as cbnz.
+
 
 ## Implementation in detail
 

@@ -34,6 +34,10 @@
 //   signed then, else unsigned; the arm JIT's plain < > } / % too
 //   (TODO: the 6502 JIT's plain ones)
 #define BLOB_SIGNED 2
+// - BLOB_TYPED: car / cdr only ever of a cons or nil (a grammar's
+//   #typed: hs.bnf, its types say so): no SAFE number / t test (arm:
+//   the cbz and the ldr alone)
+#define BLOB_TYPED 4
 
 // Calls: 0xC0 + v, one byte, vectors 0..62. IVM_CALLX nn: a call of
 // vector nn (2 bytes), nn < IVM_XVEC for now. Later nn could be the

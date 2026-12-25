@@ -358,6 +358,7 @@ static uchar nbnf_defs;
 // n << 1, 0..32767 (match_num)
 static uchar bnf_tagged;
 static uchar bnf_signed;     // #signed: math is signed (BLOB_SIGNED)
+static uchar bnf_typed;      // #typed: car / cdr of a cons or nil (BLOB_TYPED)
 
 // #arity (hs.bnf): a call's last argument is found by the callee's
 // parameter count, not by a ) after it (Haskell's f x y)
@@ -427,6 +428,7 @@ static void load_bnf_text(const char *path) {
     if (skip) continue;
     if (!strncmp(line, "#tagged", 7)) { bnf_tagged = 1; continue; }
     if (!strncmp(line, "#signed", 7)) { bnf_signed = 1; continue; }
+    if (!strncmp(line, "#typed", 6)) { bnf_typed = 1; continue; }
     if (!strncmp(line, "#arity", 6)) { bnf_arity = 1; continue; }
     if (!strncmp(line, "#i=", 3)) {
       copy_tok(id_chars, skipsp(line + 3));

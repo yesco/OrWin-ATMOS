@@ -5133,6 +5133,7 @@ static void arm_b(uchar c) {
 #define AR_CMPI  0xF100001Fu           // cmp x0, #imm12  (| imm << 10)
 #define AR_BC    0x54000000u           // b.cond imm19  (| cond)
 #define AR_CBZ   0xB4000000u           // cbz x0, imm19
+#define AR_CBNZ  0xB5000000u           // cbnz x0, imm19
 #define C_EQ 0
 #define C_NE 1
 #define C_HS 2
@@ -6019,6 +6020,7 @@ static void arm_rsave(const uchar *rl, uchar n, unsigned at, uchar ld) {
 #define AR_LSLI   0xD3400000u             // lsl x0, x0, #k: ubfm (64-k)&63, 63-k
 
 static uchar aj_safe;                   // BLOB_SAFE: lisp tagged, t is 1
+static uchar aj_typed;                  // BLOB_TYPED: car / cdr of a cons
 
 // the car / cdr steps on x0. No cons test, but nil's: address 0 isn't
 // mapped here (the 6502 reads 0s there), so cbz to the end: nil.
@@ -6027,11 +6029,14 @@ static uchar aj_safe;                   // BLOB_SAFE: lisp tagged, t is 1
 // SAFE (aj_safe): a word with its low bit 0 is no pointer (nil, a
 // number): tbz to a mov x0 #0 after the steps (a b over it). t (1)
 // isn't mapped either: cmp #1, b.eq there too. 4 words a step, not 2
+//
+// BLOB_TYPED (aj_typed, hs.bnf): only a cons or nil gets here: the
+// plain steps, SAFE or not
 static void arm_lisp_steps(const uchar *cdr, uchar n) {
   unsigned end = arm_at + n * 8u, zero;
   uchar i;
 
-  if (aj_safe) {
+  if (aj_safe && !aj_typed) {
     zero = arm_at + n * 16u + 4u;
     for (i = 0; i < n; i++) {
       arm_em(0x36000000u | (((zero - arm_at) >> 2) & 0x3FFF) << 5); // tbz x0, #0
@@ -6490,6 +6495,22 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
         // BCS: it jumps if the compare is false
         arm_bc(AR_BC | (brc == BCC ? c : c ^ 1u), aj_lab[t]);
         n += skip;
+        acc_lost();
+        continue;
+      }
+    }
+
+    // ? then a zero jump (not a label), ACC read on neither way after:
+    // it jumps when ACC wasn't 0: cbnz (no cmp, cset, cbz). hs.bnf's
+    // case ([] first: S t ??G)
+    if (op == '?') {
+      word nb = (word)(i + n), x;
+      if (nb < aj_len && (uchar)(aj_code[nb] - 0x80) < 64 && !is_label(nb) &&
+          acc_unread((word)(nb + ivm_oplen(aj_code + nb))) &&
+          (x = ivm_jump(aj_code + nb, nb)) < aj_len && acc_unread(x)) {
+        r = arm_acc();
+        arm_bc(AR_CBNZ | r, aj_lab[x]);
+        n += ivm_oplen(aj_code + nb);
         acc_lost();
         continue;
       }
