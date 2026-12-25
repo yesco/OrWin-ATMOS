@@ -38,7 +38,20 @@ c.bnf's 16 SIGNED compare, 13 precedence, 10 struct pointer uses are
 parse.sim (no lookup, no texts in its .bin) still counts the error,
 prints "error: %p". parse.x looks it up (BNF_MSG, the .bnf's text).
 bnf2bin.x / parse.x stop on a %x used, not defined. PARSE.INSTRUCTIONS.
-Left: the other grammars (hs.bnf's 4 \"), the once-used ones as is
+
+## TODO: hs.bnf's messages as %x= (2026-12-26)
+
+hs.bnf has 4 \", two texts each twice (lines 152-155, rule F's `div`
+`mod`): %d and %m lines, the uses \"W:%d" \"W:%m":
+
+```
+%d=div: truncates (quot), Haskell's floors (negative operands differ)
+%m=mod: as rem, Haskell's takes the divisor's sign (negative operands differ)
+```
+
+hs.bnf is host only (no .bin): its text, not bytes. The other
+grammars (l p b sql tpi panda) have no \" yet; c.bnf's once-used ones
+stay as they are
 
 ## TODO: a leaf's parameters alias the caller's slots (2026-12-26)
 
