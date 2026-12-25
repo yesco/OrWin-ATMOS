@@ -2583,8 +2583,12 @@ static uchar match_ident_decl(uchar any) {
 #endif
     } else
       slot = alloc_slot();
+#ifdef BNF_TEXT
     set_decl_type(sym_add(id_buf,
                           any == DECL_HIDDEN ? SYM_HIDDEN : SYM_VAR, slot));
+#else
+    set_decl_type(sym_add(id_buf, SYM_VAR, slot));
+#endif
     #ifdef SYMS
       if (scope_depth && !static_decl) syms[nsym - 1].func = last_func_vec;
     #endif
@@ -2599,6 +2603,8 @@ static uchar match_ident_decl(uchar any) {
   return 1;
 }
 
+// (host only: l.bnf hs.bnf; parse.sim loads c.bnf.bin, no \`- \`=)
+#ifdef BNF_TEXT
 // \`= — the alt's hidden names (\`-) made visible
 //
 // Only this alt's, from cur.nsym_save: an outer let still in its init
@@ -2613,6 +2619,7 @@ static void decl_show(void) {
   for (s = syms + nsym; s != e; )
     if ((--s)->type == SYM_HIDDEN) s->type = SYM_VAR;
 }
+#endif
 
 
 
@@ -4148,11 +4155,19 @@ int run() {
   // \`_: reset, the alt's code, slots, names, loops undone, the input
   //   stays (sql.bnf: a where pass drops the tests not its kind)
   // \`s: a string as \s, a \ is a char (SQL's '..', see match_str)
-  // \`- \`=: \+ hidden, the alt's hidden shown (see match_ident_decl)
-  else if (c == HIBIT('`') && a[1] && strchr("()mcijvwr<>_s-=", a[1])) {
+  // \`- \`=: \+ hidden, the alt's hidden shown (see match_ident_decl;
+  //   host only: l.bnf hs.bnf)
+  #ifdef BNF_TEXT
+    #define BT_DIRS "()mcijvwr<>_s-="
+  #else
+    #define BT_DIRS "()mcijvwr<>_s"
+  #endif
+  else if (c == HIBIT('`') && a[1] && strchr(BT_DIRS, a[1])) {
     if (a[1] == 's') ok = match_str(STR_RAW);
+  #ifdef BNF_TEXT
     else if (a[1] == '-') ok = match_ident_decl(DECL_HIDDEN);
     else if (a[1] == '=') decl_show();
+  #endif
     else if (a[1] == '_') {
       state_rewind(REWIND_GEN);
       restore_scope();
