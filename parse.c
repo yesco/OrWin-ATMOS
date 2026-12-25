@@ -622,7 +622,13 @@ typedef struct {
 // an inner \) keeps them (moved down to its loop_brk). A \) with no \-:
 // its continues pending are the outer loop's
 #define MAX_LOOP 8
-#define MAX_BRK  16
+// a pending break / continue a test, a col (sql.bnf: cols 2.. break
+// out of their block on EOL, TPC-H lineitem has 16): more on the host
+#ifdef BNF_TEXT
+  #define MAX_BRK  64
+#else
+  #define MAX_BRK  16
+#endif
 static uchar nloop, loop_brk[MAX_LOOP];
 static uchar nbrk, brk_cont[MAX_BRK];    // 1: continue, 0: break, 2: done
 static uchar brk_lvl[MAX_BRK];           // its loop (0: the outermost)

@@ -99,6 +99,33 @@ it, --force=sbcl-i reruns it (ptest's header). Left: ecl-i (24.5 s)
 close to the 30 s limit (a .maxtime, or precompute it too);
 --target=VARIANT (run only those): to do.
 
+## TODO: long jumps, goto etc (2026-12-26)
+
+The jumps are one byte (B back, G _ forward, a break / continue):
+a loop body, an if's branch, a function over 255 bytes doesn't
+compile ("jump too far"). Needs a long form: a 2 byte offset (an
+op or a variant: which letter, Jonas), or a chain (a B onto a B),
+and the JITs' rules for it. A goto (C, BCPL) is one of them.
+
+Needs it: test-big-sql-TPC-h-lineitem-aggr.sql (16 cols: their
+reads alone make the row loop too long; after it: | , the header,
+decimals). The TPC-H q1 q6 q15 tests too, then.
+
+## TODO: sql.bnf DECIMAL(x,y) as a scaled int (2026-12-26)
+
+Consider DECIMAL(x,y) a scaled int: the value times 10^y (TPC-H's
+decimal(15,2): cents), so 17.00 is 1700, + - compares as ints.
+- csv_read: a number's digits after its . read as y of them (pad /
+  cut), the . dropped
+- * and /: the scale fixed (a * b / 10^y, a * 10^y / b)
+- print: the . put back y digits from the right
+- avg: sum // count on the scaled value, truncated to y digits
+  (25.53, not 25); ptest's DuckDB avg the same, then Q1's .out
+- the 6502: 16 bit is 163.83 at 2 digits: arm only, or 32 bit
+Now: decimal is a type name only (sql.bnf ignores it, ptest gives
+DuckDB DECIMAL(15,2)); test-big-sql-TPC-h-lineitem-q1 DIFFERS on
+DuckDB's avg columns till then.
+
 ## NEXT: parse.sim doesn't fit, 228 B over (2026-12-25)
 
 The 6502's compiler (make parse.sim, cl65 -t sim6502) fails: "Segment

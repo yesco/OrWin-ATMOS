@@ -230,8 +230,9 @@ n=, \+\#0002\#0001$y[x\x18\1S\1|\2+\3??G\xZ\1_\/\y]$n[Z\1]
 |)\#0002\#0001[\mx\x18\1|\1+\2?G\xB\z\y\)]$g
 
 # - A col's type, optional (t(a text, b int)): not used here, the value
+#   (decimal: a number with 2 digits after its ., TPC-H's: not read yet)
 #   says (odd: a string). DuckDB gets it (ptest)
-y=bigint|integer|smallint|int|varchar|text|string|
+y=bigint|integer|smallint|int|varchar|text|string|decimal|
 
 # - Where: or, and, not, ( ). Each test's false continues (\~) the
 #   loop it is in: the row loop, or the block of an or / a not
