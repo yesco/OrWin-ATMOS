@@ -563,11 +563,17 @@ void emitop2(uchar op, slot_t arg) {
 // Slot addresses (CONST_TOP - i) stay stable for bytecode; only the *packed*
 // order for the blob puts reloc entries first.
 // ---------------------------------------------------------------------------
+// A const's kind (const_is_reloc), the compiler's only: build_blob
+// makes them offsets, the .ivm has none. All but CK_INT are relocated
+#define CK_INT    0   // an integer
+#define CK_LIT    1   // a literal in the data: shared by its text (add_string)
+#define CK_MUT    2   // M: mutable data, its own (an array's "text", an atom)
+#define CK_BSS    3   // the bss's bytes (static :char arrays)
+#define CK_BSSW   4   // the bss's words (word arrays, structs)
+#define CK_DATAW  5   // the data's words (-O: word \: arrays)
+
 uint16_t const_pool    [MAX_CONSTS];
-uchar    const_is_reloc[MAX_CONSTS]; // 1 = value is offset into data section
-                                     // 2 = offset into bss (static arrays)
-                                     // 3 = offset into bss's word area
-                                     // 4 = offset into the data's words
+uchar    const_is_reloc[MAX_CONSTS]; // its kind: CK_INT .. CK_DATAW
 uchar    nconst = 0;
 slot_t   constidx = CONST_NONE; // lowest const slot
 uchar    nreloc_const = 0; // how many reloc entries (for pack)
@@ -582,7 +588,7 @@ word  data_len = 0;
 
 // -O: the data's word \: arrays, after the rest (strings, :char arrays,
 // atoms): from the header's dataw, the GC scans them by slot, nothing
-// before (the atoms by their chain). Their consts kind 4. Without -O
+// before (the atoms by their chain). Their consts CK_DATAW. Without -O
 // (./parse: no IVM_OPT) all in data_pool, dataw the data's start
 #ifdef IVM_OPT
 uchar data_wpool[MAX_DATA];
@@ -595,11 +601,11 @@ word  blob_flags;     // the blob header's flags (ivm-blob.c BLOB_SAFE ...)
 // offset len + off, so a loader finds them as words >= len.
 //
 // Two areas (-O), the GC scans only the second:
-// - the bytes: :char arrays (no values), kind 2, from the bss's start
-// - the words: word arrays, structs, kind 3, from bss_words_at()
+// - the bytes: :char arrays (no values), CK_BSS, from the bss's start
+// - the words: word arrays, structs, CK_BSSW, from bss_words_at()
 //
 // The header's bssw: where the words start (the GC's static range).
-// One more kind 3 const marks the end: the largest, the loader's bss
+// One more CK_BSSW const marks the end: the largest, the loader's bss
 // size.
 //
 // -Ow: arrays of 256 bytes or more page aligned (and the words' area:
@@ -657,10 +663,12 @@ slot_t add_const_raw(unsigned int v, uchar reloc) {
   uchar i;
   slot_t addr;
 
-  // dedup only non-reloc (integer) values
-  if (!reloc) {
+  // dedup by value: an integer, M data (an atom: the same offset, the
+  // same symbol; an array's offset comes once). A literal by its text:
+  // add_string
+  if (reloc == CK_INT || reloc == CK_MUT) {
     for (i = 0; i < (uchar)nconst; i++)
-      if (!const_is_reloc[i] && const_pool[i] == v)
+      if (const_is_reloc[i] == reloc && const_pool[i] == v)
         return (slot_t)(CONST_TOP - i);
   }
 
@@ -705,7 +713,7 @@ void slot_check(void) {
 }
 
 slot_t add_const(unsigned int v) {
-  return add_const_raw(v, 0);
+  return add_const_raw(v, CK_INT);
 }
 
 // Append one byte to data_pool. Returns 0 if full.
@@ -721,7 +729,7 @@ void data_putc(char c) {
 // char as it's read, no buffer (c38131a: its 128 B static buffer and
 // the copy here gone; no length limit). Host only: its user, l.bnf's
 // atoms (parse.c BNF_TEXT)
-#if !defined(__CC65__) && !defined(OSCAR64)
+#ifndef BIN_BYTES
 word data_append(const uchar *bytes, word n) {
   word off = data_len;
 
@@ -731,25 +739,56 @@ word data_append(const uchar *bytes, word n) {
   data_len = (word)(data_len + n);
   return off;
 }
-#endif // !__CC65__ !OSCAR64
+#endif // BIN_BYTES
 
 // Start a string in the data pool.
 // Returns offset where the string will begin.
+#ifndef BIN_BYTES
+static word data_pad_from;   // data_len before its pad (add_string)
+#endif
+
 word data_string_start(void) {
   // Pad so offset 0 is never a string (0 ends the reloc walk).
   // A string starts even: an odd address is a lisp object (xxx1)
+#ifndef BIN_BYTES
+  data_pad_from = data_len;
+#endif
   if (data_len == 0) data_putc(0);
   if (data_len & 1) data_putc(0);
   return data_len;
 }
 
-// Register a relocatable const pointing at data offset off (string start).
-slot_t add_string_reloc(word off) {
-  return add_const_raw((unsigned int)off, 1);
+// a const at data offset off, M: mutable, its own (an array, an atom)
+slot_t add_data_reloc(word off) {
+  return add_const_raw((unsigned int)off, CK_MUT);
 }
 
+// add_string: the literal just written at off (to data_len, its 0
+// included): its const. The same text as an earlier literal (CK_LIT):
+// that one's const, this copy given back, its pad too (C: writing a
+// literal is undefined; sql, Pascal: constants). Not one with a 0
+// inside (strcmp stops there: parse.c's match_str, add_data_reloc).
+// Host only, an optimization: the 6502's compiler (BIN_BYTES) keeps
+// each copy (its code small)
+#ifndef BIN_BYTES
+slot_t add_string(word off) {
+  char *s = (char *)data_pool + off;
+  uchar i;
+
+  for (i = 0; i < (uchar)nconst; i++)
+    if (const_is_reloc[i] == CK_LIT &&
+        !strcmp((char *)data_pool + const_pool[i], s)) {
+      data_len = data_pad_from;
+      return (slot_t)(CONST_TOP - i);
+    }
+  return add_const_raw(off, CK_LIT);
+}
+#else
+#define add_string(off) add_const_raw((unsigned int)(off), CK_LIT)
+#endif
+
 // The data's words (word \: arrays): -O their own pool, else
-// data_pool's (as data_putc, data_string_start, add_string_reloc)
+// data_pool's (as data_putc, data_string_start, add_data_reloc)
 #ifdef IVM_OPT
 void data_wputc(char c) {
   if (!optimize) { data_putc(c); return; }
@@ -771,7 +810,7 @@ word data_wend(void) {
 }
 
 slot_t add_words_reloc(word off) {
-  return add_const_raw((unsigned int)off, (uchar)(optimize ? 4 : 1));
+  return add_const_raw((unsigned int)off, (uchar)(optimize ? CK_DATAW : CK_MUT));
 }
 
 // where the words start in the data section: past data_pool, even.
@@ -789,7 +828,7 @@ word data_size(void) {
 #define data_wputc         data_putc
 #define data_wstart        data_string_start
 #define data_wend()        data_len
-#define add_words_reloc    add_string_reloc
+#define add_words_reloc    add_data_reloc
 #define data_size()        data_len
 #endif
 
@@ -816,14 +855,14 @@ slot_t add_bss_array(word n, uchar bytes) {
 
   // the end marker, with the first array
   data_string_start();                       // no 0 offset (0 ends reloc)
-  if (!bss_end_slot) bss_end_slot = add_const_raw(0, 3);
+  if (!bss_end_slot) bss_end_slot = add_const_raw(0, CK_BSSW);
 
   // its place in its area
   off = page ? (word)((*len + 255) & ~255u) : (word)((*len + 1) & ~1u);
   if (page && !bytes) bss_wpage = 1;
   *len = (word)(off + n);
   const_pool[CONST_TOP - bss_end_slot] = bss_wlen;
-  return add_const_raw(off, (uchar)(bytes ? 2 : 3));
+  return add_const_raw(off, (uchar)(bytes ? CK_BSS : CK_BSSW));
 }
 
 #define isconst(a) ((slot_t)(a) >= constidx && (slot_t)(a) <= CONST_TOP)
@@ -1071,11 +1110,11 @@ void slots_dump(void) {
   for (i = 0; i < nconst; i++) {
     n = const_pool[i];
     fprintf(stderr, "  %3u const  ", (unsigned)(CONST_TOP - i));
-    if (const_is_reloc[i] == 2)
+    if (const_is_reloc[i] == CK_BSS)
       fprintf(stderr, "an array (bss +%u)\n", (unsigned)n);
-    else if (const_is_reloc[i] == 3)
+    else if (const_is_reloc[i] == CK_BSSW)
       fprintf(stderr, "an array (bss words +%u)\n", (unsigned)n);
-    else if (const_is_reloc[i] == 4)
+    else if (const_is_reloc[i] == CK_DATAW)
       fprintf(stderr, "an array (data words +%u)\n", (unsigned)n);
     else if (const_is_reloc[i] && (n & 1) && n + 5 < data_len &&
              data_pool[n + 3] < 128)
@@ -2984,10 +3023,10 @@ uchar *build_blob(int *out_len) {
       // the data's words past data_pool; the bss past data, its words
       // past its bytes
 #ifdef IVM_OPT
-      if (const_is_reloc[i] == 4) v = (word)(data_words_at() + v);
+      if (const_is_reloc[i] == CK_DATAW) v = (word)(data_words_at() + v);
 #endif
-      if (const_is_reloc[i] == 2) v = (word)(data_size() + v);
-      if (const_is_reloc[i] == 3) v = (word)(data_size() + bss_words_at() + v);
+      if (const_is_reloc[i] == CK_BSS) v = (word)(data_size() + v);
+      if (const_is_reloc[i] == CK_BSSW) v = (word)(data_size() + bss_words_at() + v);
       p[0] = (uchar)v;
       p[1] = (uchar)(v >> 8);
       p += 2;
@@ -3016,7 +3055,8 @@ uchar *build_blob(int *out_len) {
       k++;
     }
     nconst = (uchar)k;
-    // refresh pool from what we packed (blob LE); reloc flags: [1..nstr) then 0
+    // refresh pool from what we packed (blob LE): the relocs first (their
+    // kinds done: CK_MUT, never shared), then the ints
     {
       uchar nstr = 0;
       uchar *q = body + h.con;
@@ -3024,7 +3064,7 @@ uchar *build_blob(int *out_len) {
         if (const_is_reloc[i]) nstr++;
       for (i = 0; i < (int)nconst; i++) {
         const_pool[i] = (uint16_t)q[0] | ((uint16_t)q[1] << 8);
-        const_is_reloc[i] = (i < nstr) ? 1 : 0;
+        const_is_reloc[i] = (i < nstr) ? CK_MUT : CK_INT;
         q += 2;
       }
     }

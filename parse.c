@@ -2700,13 +2700,16 @@ static uchar make_array(void) {
 // to the size, the name points to it (in the data: the file). A word
 // one in the data's words (-O: after the rest, from dataw: the GC's)
 static word ia_start, ia_n;
+static uchar ia_char;    // the next \s its own, M (a :char array's
+                         // "text", a 0 inside): not shared
 
 static uchar init_start(void) {
   // set once (data): in a function C would set it on every call
   if (scope_depth && !static_decl)
     FAIL("an initialized array in a function needs static (set once)");
   ia_n = cap_count();
-  ia_start = nsym && ESIZE() == 2 ? data_wstart() : data_string_start();
+  ia_char = nsym && ESIZE() == 1;
+  ia_start = nsym && !ia_char ? data_wstart() : data_string_start();
   return nsym != 0;
 }
 
@@ -2747,12 +2750,13 @@ static uchar init_end(void) {
   }
 
   // the name: a "string" in the data (that of \s itself, if it was
-  // one); a word array its own
+  // one: M, ia_char); a word array its own
+  ia_char = 0;
   if (es == 2)
     k = add_words_reloc(ia_start);
   else if (!(is_lit(k) && const_val(k) == ia_start &&
-             const_is_reloc[CONST_TOP - k] == 1))
-    k = add_string_reloc(ia_start);
+             const_is_reloc[CONST_TOP - k] == CK_MUT))
+    k = add_data_reloc(ia_start);
   return array_sym((word)(n / es), k);
 }
 
@@ -3525,8 +3529,10 @@ static uchar match_str(uchar how) {
       return 0;
     if (emit_code)
       emit(c);
-    else
+    else {
+      if (!c) ia_char = 1;                  // a 0 inside: its own
       data_putc(c);
+    }
   }
   note_progress();
 
@@ -3535,8 +3541,11 @@ static uchar match_str(uchar how) {
     return 1;
   }
 
+  // a literal: shared (add_string); a :char array's "text", one with a
+  // 0 inside: its own
   data_putc(0);
-  slot = add_string_reloc(off);
+  slot = ia_char ? add_data_reloc(off) : add_string(off);
+  ia_char = 0;
   record_capture(MAKE_CAP(slot, TY_CHAR_PTR));
   return 1;
 }
@@ -3677,23 +3686,10 @@ static word data_word(word off) {
   return (word)(data_pool[off] | data_pool[off + 1] << 8);
 }
 
-// a symbol at data offset off: its const (relocated: its address), one
-// per symbol
-static uchar atom_const(word off) {
-  slot_t slot = 0;
-  uchar i;
-
-  for (i = 0; i < (uchar)nconst; i++)
-    if (const_is_reloc[i] == 1 && const_pool[i] == off)
-      slot = (slot_t)(CONST_TOP - i);
-  if (!slot) slot = add_string_reloc(off);
-  record_capture(MAKE_CAP(slot, TY_WORD));
-  return 1;
-}
-
 // \`@: the anchor's const (intern's argument: x 38)
 static uchar match_anchor(void) {
-  return atom_const(SYM_ANCHOR);
+  record_capture(MAKE_CAP(add_data_reloc(SYM_ANCHOR), TY_WORD));
+  return 1;
 }
 
 // \`': a lisp atom 'name: a const, the static symbol's address (nil t:
@@ -3757,7 +3753,9 @@ static uchar match_atom(void) {
     }
   }
 
-  return atom_const(off);
+  // its const: its address (relocated), one per symbol (add_const_raw)
+  record_capture(MAKE_CAP(add_data_reloc(off), TY_WORD));
+  return 1;
 }
 
 #endif // BNF_TEXT

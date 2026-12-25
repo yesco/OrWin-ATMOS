@@ -747,25 +747,17 @@ Bit 7 of the byte at +4 picks the form, bit 7 at +5 the inline kind:
 - expanding a packed name: into the number buffer (NUMBUF, $0100),
   zeroed first; NUMBUFN 6 -> 7 (6 chars and the 0)
 
-### TODO: string literals interned (Jonas, 2026-12-24)
+### String literals shared (2026-12-25)
 
-Today each literal is its own copy in the data and its own const slot
-(add_const_raw dedups only integers): 3 x "abc" in C, 3 strings, 3
-slots; sql: each query its csv file name again, each 'zz' again (+22
-B, +2 slots a query). Only l.bnf's atoms are shared (by name, the
-anchor's chain).
+Done without the hash or a new format: the compiler compares a new
+literal's text with the earlier ones' (ivm-gen.c add_string, host
+only: the 6502's compiler keeps each copy). The consts' kinds
+(ivm-gen.c CK_..):
+- CK_LIT a literal: shared (C's "fish", sql's 'file.csv', Pascal's)
+- CK_MUT mutable, its own: a char array's "text" (char s[] = "abc"),
+  an atom (by its offset, one per symbol), a literal with a 0 inside
 
-Needs the hashing and this format (not a byte search of the pool):
-- a literal: the long form, the string bit, its hash. The compiler
-  hashes it as the reader does: the same key, the same cell, one
-  const slot
-- shared: any literal in an expression (C: writing one is undefined;
-  gcc / clang merge them too; sql, Pascal, Lisp: constants)
-- not shared: an array's initializer, char s[] = "abc": a new
-  writable array (c.bnf init_end today uses \s's own bytes as the
-  array: it must get its own copy)
-- pool_rewind (parse.c): a dropped alt's literal found an older one,
-  nothing to give back; a new one goes with the alt
+Left for the new atoms: a string at run time interned by its hash.
 
 ### The compare (intern, eq of a name)
 
