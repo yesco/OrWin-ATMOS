@@ -626,8 +626,11 @@ Examples: [`man-expr.c`](Tests/Compiler/man-expr.c), errors: [`man-expr-err.c`](
 | `return E;` `return;`                                                    |                                 |
 
 **NOTE:** not supported: `do ... while`, `switch`, `goto` and labels,
-a step that is not `i++` `++i` `i--` `--i` `i += n` `i -= n`.
-`for (int i = 0; ...)` works.
+a step that is not `i++` `++i` `i--` `--i` `i += n` `i -= n` (`i /= 2`,
+`i = i + 1`), a comma in the init (`for (i = 0, s = 0; ...)`: set `s`
+before the loop, the counted loop keeps its fused op). Such a `for` is
+the error `for (...): not a form this C has ...`, at the end of its
+header. `for (int i = 0; ...)` works.
 
 **NOTE (silent):** compares are unsigned, so a loop counting down past
 its bound does not stop: `for (i = 20; i > 1; i -= 3)` goes 2, then
@@ -838,9 +841,11 @@ struct pt *q;
 - A struct is declared at the top (not inside a function).
 - Every field takes a cell (`sizeof(ivmvar)`: 2 bytes on the 6502, 8 on
   arm64). A `char` field is a byte as in C
-  (`v.c = 300;` reads back 44): the low byte of its cell, read and written
-  with the byte ops `[ ]`, in every kind of struct (a variable, a pointer,
-  an array of structs plain or `__striped`).
+  (`v.c = 300;` reads back 44). In a struct variable or through a
+  pointer it is its cell, read with `(` as the other fields, a store
+  `& 255` first. In an array of structs (plain or `__striped`) it is
+  its field's byte plane, the byte ops `[ ]`
+  ([`test-struct-char.c`](test-struct-char.c)).
 - A struct variable is static (like an array): its name is its address,
   so `q = &p;` `q = p;` and `move(&p, 3)` all work.
 - Different structs may have fields with the same name.
@@ -923,7 +928,9 @@ It is not the default, because the interpreters get slower:
 | `ivm`     | 32.14 M | 42.39 M |
 | bytecode  | 204 B   | 214 B   |
 
-Use `-S` / `__striped` when the program runs on the JIT.
+Use `-S` / `__striped` when the program runs on the JIT. On arm64 a
+striped array is bytes too (a `char` array in the `.sym`), an element
+two byte loads / stores.
 
 Examples: [`man-struct.c`](Tests/Compiler/man-struct.c), [`test-struct.c`](test-struct.c), errors:
 [`test-struct-err.c`](test-struct-err.c).
@@ -985,8 +992,14 @@ Examples: [`man-io.c`](Tests/Compiler/man-io.c). The silent cases of this manual
   run, no `.ivm`.
 - `cannot parse (identifier not defined: x)`: an undeclared name, or a
   construct not in the grammar. The name shown is sometimes a keyword
-  (`if`, `for`, `printf`): the statement as a whole did not match any
+  (`if`, `printf`): the statement as a whole did not match any
   rule; check it against the tables above.
+- `for (...): not a form this C has (...), or its body does not parse`:
+  the `for`'s header is none of the forms in [Statements](#statements)
+  (a comma in the init, a step as `i /= 2`). A body that does not parse
+  is also `cannot parse`, its caret in the body: often a tighter
+  operator after a looser one, `s + i * 10` (see
+  [Precedence](#precedence-left-to-right-never-up)).
 - `const modified`: a write to a `#define`, `const`, an array's or
   static struct's name (4).
 - `global / static initializer: a constant only` (4).
