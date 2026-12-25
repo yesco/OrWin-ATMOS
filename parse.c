@@ -977,9 +977,8 @@ static cap_t cap_val(uchar n) {
 // Compiling again (see main): no \" warnings the second time.
 static uchar vn_again;
 
-// \": the furthest place already printed. \"E: its own (a warning
-// further on, backtracked from: the error still said and counted)
-static word  said_at, said_e;
+// \": the furthest place already printed.
+static word  said_at;
 
 // \"W:text": a warning at the current place (in ERROR SUPPORT)
 static void say_here(uchar kind, uchar *t);
@@ -4273,13 +4272,17 @@ int run() {
   // \"text": print the text on its own line (a warning).
   // \"W:text" \"E:text" \"I:text": as an error is printed (file:line:
   //   warning: text, the line, a ^ where we are). E: counts as an error.
-  // Once per place: backtracking may match it again.
+  // Once per place: backtracking may match it again. Only past the
+  // furthest said: a warning further on (a failed alt) hides an \"E
+  // before it, not said nor counted. So an \"E goes where no alt got
+  // past (c.bnf for: after the header). A mark of its own: 79 B 6502
+  // code, parse.sim has none to spare
   else if (c == HIBIT('"')) {
-    word at = abs_pos(), *said = a[1] == 'E' && a[2] == ':' ? &said_e : &said_at;
+    word at = abs_pos();
     uchar *t = a + 1;
 
-    if (!vn_again && at > *said) {
-      *said = at;
+    if (!vn_again && at > said_at) {
+      said_at = at;
       if (t[0] && t[1] == ':' && strchr("WEI", t[0]))
         say_here(t[0], t + 2);
       else {
@@ -4867,7 +4870,7 @@ static void init(char *src_path) {
   pending_const = static_decl = any_name = ident_as = hi_slot = 0;
   last_sym = pl_end = 0xffff;
   ws_at = ws_end = 0;
-  said_at = said_e = 0;
+  said_at = 0;
 
   next_slot = 0;
   pending_register = 0;
