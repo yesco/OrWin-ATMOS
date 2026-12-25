@@ -91,7 +91,7 @@ def parse(line):
     Returns: dict cyc size be test da db line, or None
     """
     m = RES.match(line.rstrip("\n"))
-    if not m:
+    if not m or "  PRECOMPUTED" in line:   # read, not run: no change to see
         return None
     r = m.groupdict()
     r["be"] = RENAMED.get(r["be"], r["be"])

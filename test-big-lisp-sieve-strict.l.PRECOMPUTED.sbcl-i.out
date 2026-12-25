@@ -1,0 +1,6 @@
+; 2026-12-26 SBCL 2.6.11.termux: by hand, ptest's command, no time limit
+--- RUN
+10 iterations
+primes: 1899
+
+--- CL-I: us 1599734728

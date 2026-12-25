@@ -69,9 +69,12 @@ bytecode, see which fits Lisp: SAFE tests only where a type can
 be wrong (a cdr of a cons just tested non-nil can't be).
 
 Also there: sbcl-i FAILED: "TIMEOUT after 30 s" (ptest's limit;
-ecl-i took 24.5 s, mclisp 13.6 s). Give the interpreters a longer
-limit on test-big-*, or skip them there (a FAILED that's only
-slow).
+ecl-i took 24.5 s, mclisp 13.6 s). Run once by hand (2026-12-26):
+1,599.7 s, right (1899): 118 x mclisp, sb-eval is that slow. Kept
+as test-big-lisp-sieve-strict.l.PRECOMPUTED.sbcl-i.out: ptest reads
+it, --force=sbcl-i reruns it (ptest's header). Left: ecl-i (24.5 s)
+close to the 30 s limit (a .maxtime, or precompute it too);
+--target=VARIANT (run only those): to do.
 
 ## NEXT: parse.sim doesn't fit, 228 B over (2026-12-25)
 

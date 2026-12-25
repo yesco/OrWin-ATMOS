@@ -65,6 +65,15 @@
 # Every variant's run, -host or not: above the slowest that runs (the
 # cc65 C VM under sim65 in ./ptest). Else RUN_TIMEOUT / TIMEOUT.
 #
+# test-NAME.EXT.PRECOMPUTED.VARIANT.out: a run too slow to repeat (sbcl-i
+# on a test-big: 27 min), its log as ptest saved it (the output, the
+# time line), a ; comment first (date, version). ptest reads it instead
+# of running VARIANT, the row says PRECOMPUTED, ptest-analyze skips it.
+# --force=VARIANT[,VARIANT]: run them anyway, no time limit, and write
+# the file (a new one: ./ptest --force=sbcl-i big-lisp-sieve-strict.l)
+# Done for sbcl-i ecl-i (cl_interp); another variant: precomputed() at
+# its run
+#
 # Variants:
 #   ivm    ./ivm       cc65 C VM            size: .ivm
 #   asm    ./ivm-asm   asm VM               size: .ivm
@@ -182,6 +191,7 @@ res_out = None   # the = lines (ptest.out)
 host = False     # -host: the sanity check (HOSTRUN)
 named = False    # tests named (./ptest NAME), not all: safe runs too
 exact_s = 0      # -T[=S]: native times to 3 digits, at most S s a binary
+force = set()    # --force=VARIANT,..: run them, write their PRECOMPUTED
 EXACT_S = 120    # -T's default S
 EXACT_MIN = 5    # -T: at least that many runs (a std dev of 2 means little)
 NATIVE = ("arm", "arm-Or", "clang", "clang.s", "sbcl", "ecl", "sbcl-i",
@@ -266,6 +276,8 @@ LANGS = {"c": ("pc", ""), "l": ("lc", "-l"), "p": ("tc", "-p"),
 LANG = {}                      # TMP stem -> its language ext (default c)
 MAXTIME = {}                   # TMP stem -> its test-NAME.maxtime (s)
 OUTSRC = {}                    # TMP stem -> the .out it has (test-NAME.EXT.out, .out)
+SRC = {}                       # TMP stem -> its source (test-NAME.EXT)
+PRECOMP = set()                # (TMP stem, variant): read, not run
 run_limit = None               # the current test's (test(): MAXTIME)
 LANG_EXT = r"\.(%s)$" % "|".join(LANGS)   # foo.c foo.panda: the ext
 
@@ -587,6 +599,7 @@ def to_tmp(src):
     if ext in LANGS:                         # l, p: its own stem: own .ivm
         t += LANGS[ext][1]
         LANG[t] = ext
+    SRC[t] = src
     dest = t + "." + ext
     if ext == "c":
         with open(src, encoding="latin-1") as f:
@@ -1498,11 +1511,40 @@ def safe(t, res):
                 t + "-safe.ivm", o, t + ".safe.log"))
 
 
+def precomputed(t, name):
+    """the log of name's run on t: its PRECOMPUTED file (read, PRECOMP
+    has it), or None: run it (none, or --force)"""
+    f = "%s.PRECOMPUTED.%s.out" % (SRC.get(t, t), name)
+    if name in force or not os.path.exists(f):
+        return None
+    PRECOMP.add((t, name))
+    return f
+
+
+def precompute(t, name, log, version):
+    """--force: the run's log kept as t's PRECOMPUTED file for name"""
+    if name not in force:
+        return
+    f = "%s.PRECOMPUTED.%s.out" % (SRC.get(t, t), name)
+    with open(f, "w", encoding="latin-1") as o:
+        o.write("; %s %s: ./ptest --force=%s %s\n" %
+                (time.strftime("%F"), version, name, SRC.get(t, t)))
+        o.write(open(log, encoding="latin-1").read())
+    say("%% %s: %s" % (name, f))
+
+
 def cl_interp(name, t, res):
     """sbcl-i ecl-i: t.cl.lisp interpreted, SBCL's sb-eval (evaluator
     mode :interpret), ECL's bytecodes (load of the source). us: (main)
     only, timed in it (not the start, not the load)"""
     step(t, name)
+    log = precomputed(t, name)
+    if log:
+        s = open(log, encoding="latin-1").read()
+        o = between(s, r"^--- RUN", r"^--- CL-I: us")
+        res.append((name, last_int(r"^--- CL-I: us (\d+)", s),
+                    fsize(t + ".l"), t + ".cl.lisp", o, log))
+        return
     pre = ("(setf sb-ext:*evaluator-mode* :interpret) "
            if name == "sbcl-i" else "")
     prog = ('(progn %s(handler-bind ((warning (function muffle-warning)))'
@@ -1517,8 +1559,12 @@ def cl_interp(name, t, res):
     cmd = (["sbcl", "--non-interactive", "--no-userinit", "--no-sysinit",
             "--eval", prog] if name == "sbcl-i" else
            ["ecl", "--norc", "--eval", prog])
-    s = run(cmd, "%s.%s.log" % (t, name), r"^--- RUN", running())
+    log = "%s.%s.log" % (t, name)
+    s = run(cmd, log, r"^--- RUN", 86400 if name in force else running())
     o = between(s, r"^--- RUN", r"^--- CL-I: us")
+    precompute(t, name, log, subprocess.run(
+        [cmd[0], "--version"], capture_output=True,
+        text=True).stdout.split("\n")[0])
     res.append((name, last_int(r"^--- CL-I: us (\d+)", s), fsize(t + ".l"),
                 t + ".cl.lisp", o, "%s.%s.log" % (t, name)))
 
@@ -1795,6 +1841,8 @@ def results(t, res, have_ivm):
                     (name == "mclisp" and not ARM) else
                     "us" if name in NATIVE or name == "mclisp" else "cyc")
             num = "-" if cyc is None else "{:,}".format(cyc)
+            if (t, name) in PRECOMP:
+                bbc += "  PRECOMPUTED"
             row(num, unit, size, name, bbc + ("  " + st if st else ""))
             if st and st != "TODO":
                 say("= %s %s" % (" " * w, repro(name, t)))
@@ -1923,6 +1971,10 @@ def main():
         m = re.match(r"^-T(?:=(\d+))?$", a)
         if m: exact_s = int(m.group(1) or EXACT_S)
     args = [a for a in args if not re.match(r"^-T(=\d+)?$", a)]
+    for a in args:
+        m = re.match(r"^--force=([\w.,-]+)$", a)
+        if m: force.update(m.group(1).split(","))
+    args = [a for a in args if not a.startswith("--force=")]
     verbose = sum(a.count("v") for a in args if re.match(r"^-v+$", a))
     rel_m = [re.match(r"^-rel=(\w+)$", a) for a in args]
     rel_base = next((m.group(1) for m in rel_m if m), "cc65")
@@ -2041,8 +2093,10 @@ def main():
             if cyc_base and cyc_names:
                 rel_table(allres, cyc_names, cyc_base, 1, "CYCLES")
             if us_names:
-                ub = "sbcl" if "sbcl" in us_names else (
-                    "arm" if "arm" in us_names else us_names[0])
+                # ours the baseline: arm-Or runs every language (sbcl
+                # only .l: every other test was all '-')
+                ub = next((n for n in ("arm-Or", "arm") if n in us_names),
+                          us_names[0])
                 rel_table(allres, us_names, ub, 1, "US")
             size_table(allres, names)
 
