@@ -2020,7 +2020,7 @@ Each of these compiles and runs, and gives another value than SBCL
 | `(- 0 1)`                 |   65535 |    -1 | unsigned 16 bit                                                                |
 | `(- 7)`                   |   65529 |    -7 |                                                                                |
 | `(* 300 300)`             |   24464 | 90000 | wraps                                                                          |
-| `(< (- 0 1) 1)`           |       0 |     T | unsigned compare                                                               |
+| `(< (- 0 1) 1)`           |       0 |     T | unsigned compare (6502; arm: T); `(s< (- 0 1) 1)` is 1                         |
 | `(print t)` `(print nil)` |     1 0 | T NIL |                                                                                |
 | `(print (list 1 2))`      | address | (1 2) | no types at run time                                                           |
 | `(let ((:char c 300)) c)` |     300 |       | a `:char` let or parameter is not cut ([`test-lisp-char.l`](test-lisp-char.l)) |
@@ -2059,9 +2059,14 @@ xxx11   a cons
   at run time.
 - `print` `prin1` `princ` print any value: `(a 1 (b . c))`, `t`. The
   typed ones, no dispatch, as C's: `putz` (a string) `puts` (and a
-  newline) `putn` (a number and a space) `putnl` (and a newline) `nl`.
+  newline) `putn` (a number and a space) `putnl` (and a newline) `nl`,
+  `putd` (a number, signed: the others are unsigned on the 6502).
   These are in every Lisp here, SAFE or not, and on SBCL / ECL
   (cl-prelude.lisp).
+- `<` `>` `<=` `>=` are unsigned on the 16 bit VMs (the 6502: a
+  negative is bigger than any positive) and signed on arm (64 bits,
+  free there). `s<` `s<=` `s>` `s>=` are signed everywhere:
+  `(s< (- 0 1) 1)` is 1 on the 6502 too.
 - `(readline buf n)`: a line into `buf`, its length; the end: -1.
 - Not in SAFE: `:char` variables (words), shifts by a variable.
 
@@ -2086,7 +2091,8 @@ apply, McCarthy's LISP 1.5 page as its header).
 - Primitives: car cdr cons atom eq null not + - * / mod < > <= >= =
   /= 1+ 1- zerop numberp symbolp consp cadr cddr caar rplaca rplacd
   length assoc member equal aref print princ prin1 terpri nl putchar
-  putz puts putn putnl getchar exit. `(oblist)`: all the symbols.
+  putz puts putn putnl putd s< s> s<= s>= getchar exit. `(oblist)`:
+  all the symbols.
 - A list goes on over lines; `'c'` is a char's code; `"text"` reads as
   its address, a number (no strings yet): print princ show it as text,
   putz puts any number.
@@ -2415,7 +2421,7 @@ loads in a row. A local sits in a register:
 | `/`                            | yes | two operands, unsigned, truncates                      |
 | `/=`                           | yes | two operands                                           |
 | `1+` `1-`                      | yes |                                                        |
-| `<` `>` `<=` `>=` `=`          | yes | two operands, unsigned                                 |
+| `<` `>` `<=` `>=` `=`          | yes | two operands, unsigned (arm: signed); `s<` .. signed   |
 | `<<` `>>`                      | yes | not CL (`ash`): a shift                                |
 | `abs`                          | no  | unsigned: nothing to do                                |
 | `and`                          | yes |                                                        |
@@ -2947,7 +2953,18 @@ putStr (show e ++ " ")         a number, a space (C's putn)
 putStrLn (show e)              a number, a newline
 print e                        a number, a newline
 forM_ [a .. b] $ \i -> body    a loop, i from a to b (both in)
+forM_ [a, b .. c] $ \k -> body a loop, k from a by b - a, to c
+foldM (f x) z [a .. b]         z, then f x acc i for each i
+runST $ do ..                  the block (ST: one state thread)
+newArray (0, n) True / False   a Bool array, n + 1 bytes
+readArray a i                  a[i], a Bool
+writeArray a i v               a[i] = v
 ```
+
+An STUArray (a Bool array in the ST monad) is a byte array,
+updated in place. `forM_ [0 .. n] $ \i -> writeArray a i True` is
+a memset. The byte-sieve in Haskell:
+[`test-byte-sieve-prime.hs`](test-byte-sieve-prime.hs).
 
 ### How it is compiled
 
@@ -2981,6 +2998,9 @@ len xs n = case xs of            <04> S07 zj11 >L1
 - the compiler runs on the host only (`#arity`, as Lisp's
   `-DSAFE`, is read from the grammar's text)
 - Int is 15 bits (-16384..16383); no Integer, no Double
+- compares as Lisp's: unsigned on the 16 bit VMs (the 6502): a
+  negative is bigger than any positive, `-1 < 0` is False; a sum
+  past 16383 still compares right. On arm (64 bits) signed
 - `div` `mod` truncate (C's): negative operands give another
   result than Haskell's floor. A warning at each use; `quot` `rem`
   are exact
@@ -3012,6 +3032,9 @@ Tests:
 - `test-fun-recurse.hs`: the same output as its `.c` and `.l`
 - `test-hs-ops.hs`
 - `test-hs-list.hs`
+- `test-hs-st-bind.hs`, `test-hs-st-bind-shadow.hs`: `x <- e`
+- `test-hs-st-array.hs`: newArray, readArray, writeArray, foldM
+- `test-byte-sieve-prime.hs`: the byte-sieve, as its `.c`
 - `test-hs-sieve-strict.hs` (to 255), `test-big-hs-sieve-strict.hs`:
   the classical list sieve (each prime filters the rest), strict;
   the big one at the byte-sieve's size, 10 rounds, arm only (the
@@ -3031,7 +3054,8 @@ Done:
 | `if` `let..in` `case` (lists), `_`         | yes    |
 | operators at Haskell's levels, `&&` `\|\|` | yes    |
 | lists: `[]` `:` `[a, b]`, the GC           | yes    |
-| do blocks, `let` in do                     | yes    |
+| do blocks, `let` in do, `x <- e`           | yes    |
+| ST: `runST` STUArray of Bool, `foldM`      | yes    |
 | IO: literals, numbers, `forM_` ranges      | yes    |
 | layout (indentation)                       | yes    |
 

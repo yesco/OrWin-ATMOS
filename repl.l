@@ -103,7 +103,8 @@
  (consp)" 30100))
     (setcodes "(>>) (<<) (print) (princ prin1) (terpri nl) (putchar) (putz) (puts)
  (putn) (putnl) (1+) (1-) (zerop) (cadr) (cddr) (caar) (rplaca) (rplacd)
- (length) (assoc) (member) (equal) (getchar) (exit)" k)))
+ (length) (assoc) (member) (equal) (getchar) (exit) (s<) (s>) (s<=)
+ (s>=) (putd)" k)))
 
 ; print x: a string read (strs) as its chars
 (defun pr (x)
@@ -166,6 +167,11 @@
         ((zerop (decf j)) (equal x y))
         ((zerop (decf j)) (getchar))
         ((zerop (decf j)) (exit x))
+        ((zerop (decf j)) (s< x y))
+        ((zerop (decf j)) (s> x y))
+        ((zerop (decf j)) (s<= x y))
+        ((zerop (decf j)) (s>= x y))
+        ((zerop (decf j)) (putd x) x)
         (t nil)))
 
 ; x := v, x a variable (in a, else its global) or a place (aref ..)

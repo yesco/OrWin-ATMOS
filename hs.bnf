@@ -98,20 +98,22 @@ o=\|\| [G\x]$N[\y]\<|
 N=$C$n
 n=&& [?G\x]$C[_\x\w\y0\y]\<|
 
-# compares (signed: the \ ops): not chained. A right in ACC: swapped
+# compares, as l.bnf's (the plain < >): unsigned on the 16 bit VMs
+# (0..32767: a sum past 16383 still compares right, a negative is
+# big), signed on arm (64 bits). Not chained. A right in ACC: swapped
 C=$L$c
 c=== $q \;+\;-\;*\;:\;`\;!\;.[=\1]
 |== [S\j]$L[=\a1]
 |/= $q \;+\;-\;*\;:\;`\;!\;.[=\1?]
 |/= [S\j]$L[=\a1?]
-|<= $q \;+\;-\;*\;:\;`\;!\;.[\\>\1?]
-|<= [S\j]$L[\\<\a1?]
-|>= $q \;+\;-\;*\;:\;`\;!\;.[\\<\1?]
-|>= [S\j]$L[\\>\a1?]
-|< $q \;+\;-\;*\;:\;`\;!\;.[\\<\1]
-|< [S\j]$L[\\>\a1]
-|> $q \;+\;-\;*\;:\;`\;!\;.[\\>\1]
-|> [S\j]$L[\\<\a1]
+|<= $q \;+\;-\;*\;:\;`\;!\;.[>\1?]
+|<= [S\j]$L[<\a1?]
+|>= $q \;+\;-\;*\;:\;`\;!\;.[<\1?]
+|>= [S\j]$L[>\a1?]
+|< $q \;+\;-\;*\;:\;`\;!\;.[<\1]
+|< [S\j]$L[>\a1]
+|> $q \;+\;-\;*\;:\;`\;!\;.[>\1]
+|> [S\j]$L[<\a1]
 |
 
 # : (right): cons, the left the car. ++: HASKELL.md TODO
@@ -165,13 +167,13 @@ F=putStrLn ""[N]
 |writeArray \a\i $X[:\#21S\j] $X[\]\1\3]
 |forM_ \[0 .. $E[:\#21:\#11S\t]\] \x24 \\\{\'w\+ -> writeArray \a\i \3 True\#0001\}[L\2m\4\5 0]
 |forM_ \[0 .. $E[:\#21:\#11S\t]\] \x24 \\\{\'w\+ -> writeArray \a\i \3 False\#0000\}[L\2m\4\5 0]
-|forM_ \[$E[S\t], $E[S\t] .. $E[S\t]\] \x24 \\\{\'w\+ -> [L\4-\2S\tL\2S\7\(\mL\7\\>\6G\x]$E[\-U\7\8B\z\y\)0]\}
-|foldM $X[S\t] \[$E[S\t] .. $E[S\t]\] \x24 \\\{\'w\+ \'w\+ -> [L\2S\7L\4S\8\(\mL\8\\>\6G\x]$E[S\7\-L\8:\#12S\8B\z\y\)L\7]\}
+|forM_ \[$E[S\t], $E[S\t] .. $E[S\t]\] \x24 \\\{\'w\+ -> [L\4-\2S\tL\2S\7\(\mL\7>\6G\x]$E[\-U\7\8B\z\y\)0]\}
+|foldM $X[S\t] \[$E[S\t] .. $E[S\t]\] \x24 \\\{\'w\+ \'w\+ -> [L\2S\7L\4S\8\(\mL\8>\6G\x]$E[S\7\-L\8:\#12S\8B\z\y\)L\7]\}
 |return \x24 $E
 |return $X
 |pure \x24 $E
 |pure $X
-|forM_ \[$E[S\t] .. $E[S\t]\] \x24 \\\{\'w\+ -> [L\2S\5\(\mL\5\\>\4G\x]$E[\-L\5:\#12S\5B\z\y\)0]\}
+|forM_ \[$E[S\t] .. $E[S\t]\] \x24 \\\{\'w\+ -> [L\2S\5\(\mL\5>\4G\x]$E[\-L\5:\#12S\5B\z\y\)0]\}
 |\h\i$Z[\v]
 |$X
 

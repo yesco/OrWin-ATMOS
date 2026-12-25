@@ -9,6 +9,7 @@
 ;;; - (f x) with f a variable calls it (as funcall): defun walks its body
 ;;; - / is integer, << >>, strlen putchar getchar exit, defarray
 ;;; - putz puts putn putnl nl (as C's); a string's \n \t: the chars
+;;; - s< s<= s> s>= putd: signed (ours; CL's < and print are already)
 ;;; - :char :word on a param or let binding: declared (ub8, ub16)
 ;;;   :char* :word*: none. defarray: its type declaimed, a global (SBCL)
 ;;;
@@ -21,7 +22,8 @@
   (:export #:if #:when #:unless #:cond #:and #:or #:not #:null #:zerop
            #:eq #:/ #:print #:prin1 #:princ #:defun
            #:while #:<< #:>> #:defarray #:putchar #:getchar #:strlen #:exit
-           #:putz #:puts #:putn #:putnl #:nl))
+           #:putz #:puts #:putn #:putnl #:nl
+           #:s< #:s<= #:s> #:s>= #:putd))
 (in-package :ml-sys)
 
 (declaim (optimize (speed 3) (safety 0) (debug 0)))
@@ -120,6 +122,13 @@
 (cl:defun puts (x) (out x) (terpri) x)
 (cl:defun putn (x) (out x) (write-char #\Space) x)
 (cl:defun putnl (x) (out x) (terpri) x)
+
+;; signed compares, a signed number: CL's numbers are signed already
+(cl:defun s< (a b) (< a b))
+(cl:defun s<= (a b) (<= a b))
+(cl:defun s> (a b) (> a b))
+(cl:defun s>= (a b) (>= a b))
+(cl:defun putd (x) (out x) x)
 (cl:defun nl () (terpri) 0)
 (cl:defun putchar (c) (write-char (code-char c)) c)
 (cl:defun getchar () (let ((c (read-char *standard-input* nil))) (cl:if c (char-code c) 65535)))

@@ -23,7 +23,7 @@
 #         nth nthcdr (a constant index 0..15: op :, else x 32 x 33)
 #         length member assoc equal (eql: the same word)
 # Memory: aref (setf (aref ..)) peek poke deek doke strlen
-# I/O:    print prin1 princ terpri putchar getchar
+# I/O:    print prin1 princ terpri putchar getchar putd (signed)
 #         putz puts putn putnl nl (as C: a string, a string and a
 #         newline, a number and a space, a number and a newline)
 # Exit:   (exit n) (exit): the program ends, n (0) its exit code
@@ -55,7 +55,7 @@
 #   B body (tail)  R tail expr  U tail forms  r tail else  C tail cond
 #   E expr (ACC)  S simple (slot, no code)  b body  e else  c cond
 #   L M O Q: list forms   Z call args   l list
-#   V let bindings   v let* bindings
+#   V let bindings   v let* bindings   H s< s<= s> s>= (signed)
 #   F flet labels functions
 #   a + , m u -, x *, d /, p mod, k logand, o logior, w logxor,
 #   h <<, j >>, f <, g >, i <=, s >=, z =, n and, q or
@@ -302,6 +302,7 @@ O=+$E$a
 |logxor $E$w
 |<<$E$h
 |>>$E$j
+|s$H
 |<=$E$i
 |>=$E$s
 |<$E$f
@@ -453,6 +454,7 @@ W=princ "["]\u)
 # - puts: a string and a newline
 # - putn: a number and a space
 # - putnl: a number and a newline
+# - putd: a number, signed (the others: unsigned on the 16 bit VMs)
 # - nl: a newline
 # A string: a literal, an array, else a value as its address (SAFE: as
 # is, not a number)
@@ -466,6 +468,7 @@ W=princ "["]\u)
 #if SAFE
 |putnl $E)[:\#21.N]
 |putn $E)[:\#21.O ]
+|putd $E)[\\.]
 # any value (the lisp lib, x 39): a number, a symbol, a list
 |princ $E)[x\#27\#00]
 |prin1 $E)[x\#27\#00]
@@ -474,6 +477,7 @@ W=princ "["]\u)
 #else
 |putnl $E)[.N]
 |putn $E)[.O ]
+|putd $E)[:\#31\\.]
 |princ $E)[.]
 |prin1 $E)[.]
 |print "["]\u)[N]
@@ -516,7 +520,18 @@ j=1)\#0001[\\\]\1]|2)\#0002[\\\]\1]|3)\#0003[\\\]\1]|4)\#0004[\\\]\1]|5)\#0005[\
 j=1)[:\#21]|2)[:\#22]|3)[:\#23]|4)[:\#24]|5)[:\#25]|6)[:\#26]|7)[:\#27]|8)[:\#28]|9)[:\#29]|10)[:\#2a]|11)[:\#2b]|12)[:\#2c]|13)[:\#2d]|14)[:\#2e]|15)[:\#2f]
 |$S)[\}\1]|[S\t]$E)[S\tL\1\}\3]
 #endif
-# compares (unsigned). An expression on the right: compared swapped
+# compares (unsigned on the 16 bit VMs, arm: signed). An expression
+# on the right: compared swapped
+# s< s<= s> s>= (O's s, then H): signed everywhere (the \ ops).
+# captures: 1 the left, 2 the right (simple) or the temp
+H=<=$E$S)[\\>\2?]
+|<=$E[S\j]$E)[\\<\2?]
+|>=$E$S)[\\<\2?]
+|>=$E[S\j]$E)[\\>\2?]
+|<$E$S)[\\<\2]
+|<$E[S\j]$E)[\\>\2]
+|>$E$S)[\\>\2]
+|>$E[S\j]$E)[\\<\2]
 f=$S)[<\1]|[S\j]$E)[>\1]
 g=$S)[>\1]|[S\j]$E)[<\1]
 i=$S)[>\1?]|[S\j]$E)[<\1?]
