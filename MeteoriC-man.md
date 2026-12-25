@@ -497,7 +497,8 @@ The precedence levels are strictly adhered to, but restricted to what
 is only very efficient in a `train of operators` manipulating the
 transformed value.  An expression is read **left to right**, and after
 an operator only an operator of the **same or a lower** level may
-follow. A tighter one after a looser one is an error; it never allows
+follow. A tighter one after a looser one is an error (`precedence
+higher: use ( )`, the caret after it); it never allows
 to express a semanticially errorious calculation. So result is always
 correct. This optimizes efficiency, and exceptions can be made using
 parenthesized expressions, or using an explicitly defined temp
@@ -998,9 +999,10 @@ Examples: [`man-io.c`](Tests/Compiler/man-io.c). The silent cases of this manual
 - `for (...): not a form this C has (...), or its body does not parse`:
   the `for`'s header is none of the forms in [Statements](#statements)
   (a comma in the init, a step as `i /= 2`). A body that does not parse
-  is also `cannot parse`, its caret in the body: often a tighter
-  operator after a looser one, `s + i * 10` (see
-  [Precedence](#precedence-left-to-right-never-up)).
+  is also `cannot parse`, its caret in the body.
+- `precedence higher: use ( )`: a tighter operator after a looser one,
+  `s + i * 10` (the caret after the `*`): write `i * 10 + s` or
+  `s + (i * 10)`, see [Precedence](#precedence-left-to-right-never-up).
 - `const modified`: a write to a `#define`, `const`, an array's or
   static struct's name (4).
 - `global / static initializer: a constant only` (4).

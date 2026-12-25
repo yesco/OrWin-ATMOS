@@ -899,6 +899,22 @@ O=
 |^ $S[^\a1]\<
 |\>\|[S\j] $R[|\a1]\<
 |\|$S[|\a1]\<
+# an operator here: tighter than the last one (its level was skipped by
+#   \<: precedence never up). The error at it, the rest parsed (no errors
+#   after it)
+|*\"E:precedence higher: use ( )"$n
+|/\"E:precedence higher: use ( )"$n
+|%\"E:precedence higher: use ( )"$n
+|+\"E:precedence higher: use ( )"$n
+|-\"E:precedence higher: use ( )"$n
+|<<\"E:precedence higher: use ( )"$n
+|>>\"E:precedence higher: use ( )"$n
+|<\"E:precedence higher: use ( )"$n
+|>\"E:precedence higher: use ( )"$n
+|==\"E:precedence higher: use ( )"$n
+|!=\"E:precedence higher: use ( )"$n
+|&\;&\"E:precedence higher: use ( )"$n
+|^\;^\"E:precedence higher: use ( )"$n
 |
 
 # - The right side of a compare / == != (O): an arithmetic chain into ACC.
