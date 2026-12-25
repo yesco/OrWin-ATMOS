@@ -2,6 +2,21 @@
 
 --- 
 
+## NEXT: parse.sim doesn't fit, 228 B over (2026-12-25)
+
+The 6502's compiler (make parse.sim, cl65 -t sim6502) fails: "Segment
+'BSS' overflows memory area 'MAIN' by 228 bytes". make mc stops there
+(ptest-host still passes: it uses the host's parse.x).
+- 140 B at 94eed99 (\`- \`=: let, let*), built at 17225aa; the
+  commits between: 94eed99 045ada5 454e563 78aa325
+- +24 B 401c942 (gen_pool_rewind: a call, not inline)
+- +64 B e4ca03f (CK_MUT's plumbing: ia_char; the dedup itself is
+  host only, BIN_BYTES)
+
+To do: win the bytes back, then keep it built (ptest-host could build
+parse.sim, a size line: a regression seen at once). Measure per
+function: cl65 -l parse.lst, the .proc .. .endproc offsets
+
 ## NEXT: ivm-asm's heap scan out, its roots by name (2026-12-25)
 
 ivm-asm's gcroots scans cc65's whole heap (__heaporg .. __heapptr), a
