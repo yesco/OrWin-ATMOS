@@ -91,8 +91,11 @@ Tests (the same .out as their .c / .l, or their own):
 test-fun-recurse.hs          fac fib (R), as the .c .l
 test-hs-ops.hs               precedence, quot rem, compares, && ||
 test-hs-list.hs              [], :, case, R / T over lists, guards
-test-hs-sieve-strict.hs      the list sieve, strict, to 255 (53)
+test-hs-sieve-strict.hs      the list sieve, strict, to 255 (53):
+                             drops is filter (6502 JIT: too deep)
 test-big-hs-sieve-strict.hs  the same, 3..16383 x 10 (arm, GHC)
+test-*-limitedrecur.hs       drops tail calls only, the list
+                             reversed (twice the conses): the 6502
 test-hs-sieve.hs             the lazy one-liner, to 255: fails
 test-big-hs-sieve.hs         the same, 2..16383 x 10: fails
 test-hs-st-bind.hs           x <- e in a do
@@ -100,6 +103,8 @@ test-hs-st-bind-shadow.hs    x <- f x: the earlier x
 test-hs-st-array.hs          newArray readArray writeArray foldM
 test-hs-signed.hs            slt sle sgt sge putd (MeteoriC.hs)
 test-byte-sieve-prime.hs     the byte-sieve, as the .c: 1899
+test-big-byte-sieve.hs       the same, 10000 rounds (arm, GHC)
+test-*-inlined.hs            step inlined by hand: the reference
 ```
 
 ### The sieves
@@ -152,19 +157,32 @@ N =   255       53      1,511      1,437     840 B
 Measured: "Costs" below.
 
 
-Measured (2026-12-24, ./ptest 'hs-sieve*' 'big-hs-sieve*'):
+Measured (2026-12-25, ./ptest 'hs-sieve*' 'big-hs-sieve*'):
 
 ```
-test                     zsim cyc   arm-Or us     ghc us
-hs-sieve-strict.hs      1,688,042         758     11,476
-big-hs-sieve-strict.hs          -     526,806     71,822
-big-hs-sieve.hs (lazy)          -           -     95,662
+test                       zsim cyc  arm-Or us     B   ghc us
+hs-sieve-strict.hs           fails       626  3,114   10,130
+  -limitedrecur          1,686,033       641  3,258   10,355
+big-hs-sieve-strict.hs           -   351,682  3,410   83,173
+  -limitedrecur                  -   515,309  3,586   68,592
+big-hs-sieve.hs (lazy)           -         -      -   97,346
 ```
 
 GHC's startup is about 12 ms (an empty main). On the big one,
-10 rounds, GHC is 7.3 x arm-Or: 3.6 M conses a round (ours: the
-cons op and the GC, 16 byte cells on arm), and `rem` (a tagged
-\m). GHC's lazy one-liner costs only 1.3 x its strict one.
+10 rounds, GHC is 4.2 x arm-Or (the reversing one: 7.5 x).
+
+jit-arm -G (the GC's summary at exit), the big one:
+
+```
+                    collections  GC ms  run ms    GC %   conses
+big-hs-sieve-strict          29   16.5   309.3    5.33   18.3 M
+  -limitedrecur             204   43.4   470.7    9.22   36.5 M
+```
+
+GHC (+RTS -s): 131 MB allocated, 328 KB live at most, 25
+collections, 4 ms GC, 68 ms computing. A bigger start heap doesn't
+help us (GC_START 1 / 4096 / 65535 pages: 0.33 s user each): the
+cost is computing, the cons op (a lib call), `rem`, the calls.
 
 
 ## Implementation in detail
@@ -697,20 +715,46 @@ before the body: a call needs all its arguments.
 ### Performance (10 rounds, 2026-12-25)
 
 ```
-test                  zsim cyc     arm-Or us   vs .c (zsim)
-byte-sieve-array.c    11,582,423   1,180
-byte-sieve-prime.c    13,336,869   1,118        1.00 x
-byte-sieve-array.l    14,500,609   1,522        1.09 x
-byte-sieve-prime.hs   29,967,148   1,925        2.25 x
+test (10 rounds)        zsim cyc     B   arm-Or us      B
+byte-sieve-array.c    11,582,423   540       1,180    953
+byte-sieve-prime.c    13,336,869   621       1,118  1,065
+byte-sieve-array.l    14,500,609   616       1,522  1,113
+byte-sieve-prime.hs   29,967,133   966       1,539  1,738
+  -inlined            25,625,847   935       1,391  1,682
 ```
 
-GHC: 16,026 us a run, nearly all its startup.
+B: the image (zsim: the 6502's .sim; arm-Or: the executable).
+zsim .hs: 2.25 x the .c's malloc variant. A 10 round arm-Or run is
+too short to time well (1,925 / 1,539 us on two runs). GHC:
+14,093 us a run (992,656 B), nearly all its startup. 10000
+rounds (test-big-byte-sieve, native only):
 
-The difference: `foldM (step flags n)` calls step for each
-element, 81,910 calls: three arguments stored into step's frame,
-the call, step's entry. The .c and the .l run the same work
-inline in their loop. Next: inline a function called from one
-place (foldM's body), then compare the bytecode with the .l's.
+```
+test-big-byte-sieve          ms         B   vs .c
+.c  arm-Or                 518.7       937  1.00 x
+.c  clang -O               678.0     5,552  1.31 x
+.l  arm-Or                 523.2     1,081  1.01 x
+.l  sbcl                   889.0    29,504  1.71 x
+.hs arm-Or                 844.2     1,706  1.63 x
+.hs arm-Or, -inlined       743.8     1,650  1.43 x
+.hs GHC -O2              3,048.8   992,376  5.88 x
+```
+
+B: the executable (clang: its ELF; sbcl: its .fasl,
+prelude + test; GHC: stripped).
+
+GHC is slower here (its foldM over a list and the stride forM_
+not fused into loops? a Bool STUArray bit-packed? not checked);
+on the list sieve, allocation and closures, it is 4.2 x faster
+than us.
+
+`foldM (step flags n)` calls step for each element, 81,910 calls
+(three arguments into step's frame, the call, its entry). Inlined
+by hand (test-byte-sieve-prime-inlined.hs, test-big-byte-sieve-
+inlined.hs: the references for an inliner): zsim -14% (25.6 M),
+arm-Or -12%. Most of the gap to the .l is elsewhere: its inner
+loop is 10 ops to the .l's 11. Next: the JIT's code for the two
+inner loops side by side (6502, arm), cycles per iteration.
 
 ### Open
 

@@ -3056,7 +3056,9 @@ Tests:
 - `test-hs-sieve-strict.hs` (to 255), `test-big-hs-sieve-strict.hs`:
   the classical list sieve (each prime filters the rest), strict;
   the big one at the byte-sieve's size, 10 rounds, arm only (the
-  list is 54.6 KB live: too big for the 16 bit IVM)
+  list is 54.6 KB live: too big for the 16 bit IVM). Its filter
+  recurses an element a level: too deep for the 6502 JIT; the
+  `-limitedrecur` ones (tail calls, the list reversed) run there
 - `test-hs-sieve.hs`, `test-big-hs-sieve.hs`: the same as the lazy
   one-liner (``[x | x <- xs, x `mod` p /= 0]``): they fail until
   list comprehensions and lazy tails are in (GHC runs them)

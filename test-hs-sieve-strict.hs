@@ -1,8 +1,11 @@
 -- test-hs-sieve-strict.hs - the classical Haskell sieve (each prime
 -- drops its multiples from the rest of the list: trial division by
 -- filtering, Turner's), written strict and first order: what hs.bnf
--- compiles today. Every step a tail call (T, no stack), the list
--- dropped from built reversed, then reversed back.
+-- compiles today. drops is filter: x : drops p ys, a recursion level
+-- an element kept (to 127 here): the 6502 JIT hangs past 62 (its
+-- hardware stack, test-lisp-recurse-deep.l), the VMs and arm run
+-- it. The 6502's: test-hs-sieve-strict-limitedrecur.hs (tail calls
+-- only, the list reversed).
 --
 -- Not the byte-sieve's algorithm: it tests each number by `rem`
 -- against every prime below its smallest factor (1,511 tests here,
@@ -17,22 +20,17 @@
 odds :: Int -> Int -> [Int] -> [Int]
 odds a b acc = if b < a then acc else odds a (b - 2) (b : acc)
 
--- xs without p's multiples, reversed
-drops :: Int -> [Int] -> [Int] -> [Int]
-drops p xs acc = case xs of
-  [] -> acc
-  (x:ys) -> if x `rem` p == 0 then drops p ys acc else drops p ys (x : acc)
-
-rev :: [Int] -> [Int] -> [Int]
-rev xs acc = case xs of
-  [] -> acc
-  (y:ys) -> rev ys (y : acc)
+-- xs without p's multiples (non-tail: a level an element kept)
+drops :: Int -> [Int] -> [Int]
+drops p xs = case xs of
+  [] -> []
+  (x:ys) -> if x `rem` p == 0 then drops p ys else x : drops p ys
 
 -- the head is a prime: counted, its multiples dropped from the rest
 sieve :: [Int] -> Int -> Int
 sieve xs n = case xs of
   [] -> n
-  (p:ys) -> sieve (rev (drops p ys []) []) (n + 1)
+  (p:ys) -> sieve (drops p ys) (n + 1)
 
 main :: IO ()
 main = do

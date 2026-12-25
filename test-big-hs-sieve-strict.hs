@@ -7,20 +7,17 @@
 odds :: Int -> Int -> [Int] -> [Int]
 odds a b acc = if b < a then acc else odds a (b - 2) (b : acc)
 
-drops :: Int -> [Int] -> [Int] -> [Int]
-drops p xs acc = case xs of
-  [] -> acc
-  (x:ys) -> if x `rem` p == 0 then drops p ys acc else drops p ys (x : acc)
+-- xs without p's multiples (non-tail: a level an element kept)
+drops :: Int -> [Int] -> [Int]
+drops p xs = case xs of
+  [] -> []
+  (x:ys) -> if x `rem` p == 0 then drops p ys else x : drops p ys
 
-rev :: [Int] -> [Int] -> [Int]
-rev xs acc = case xs of
-  [] -> acc
-  (y:ys) -> rev ys (y : acc)
-
+-- the head is a prime: counted, its multiples dropped from the rest
 sieve :: [Int] -> Int -> Int
 sieve xs n = case xs of
   [] -> n
-  (p:ys) -> sieve (rev (drops p ys []) []) (n + 1)
+  (p:ys) -> sieve (drops p ys) (n + 1)
 
 -- k rounds, the last one's count. The n < 0 guard reads each round's
 -- count: GHC is lazy, without it only the last round would run

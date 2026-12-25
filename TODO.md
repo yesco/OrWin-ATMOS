@@ -2,6 +2,30 @@
 
 --- 
 
+## TODO: profiling per bytecode offset, source lines (2026-12-25)
+
+Where a program's ops go, for any language (they all compile to
+IVM): the host VM counts, a listing shows them.
+
+1. ivm-count per offset: COUNT() (ivm.c) sees each op, count its
+   offset too. The report: the .ivm listing (ivm-print) with a count
+   on each op, the total per function (the vectors, .sym names), per
+   source line (2.)
+2. source lines in the .sym: each op gets the line being parsed
+   when it was emitted (parse.x writes them). The optimizer's moves
+   carry them: gen_pack and the peephole remap offsets already (the
+   jumps), a line table rides along; merged ops (L + S into U) take
+   the first's line; moved code (code marks, a for's step after its
+   body) keeps the line it was parsed at
+3. (later) real cost: the 6502 cycles per address (cpu6502.c,
+   drv.c) summed per bytecode op (the JIT's map); arm: a sampling
+   profiler (jit-arm -P, setitimer + SIGPROF in the lib, the pc
+   mapped back)
+
+Why: the byte-sieve .hs is 1.6 x the .l on arm and only 14% of it
+was the call per element (HASKELL.md STUArray); the list sieve's
+GC is 5% (jit-arm -G), the rest is not located.
+
 ## NEXT: parse.sim doesn't fit, 228 B over (2026-12-25)
 
 The 6502's compiler (make parse.sim, cl65 -t sim6502) fails: "Segment
