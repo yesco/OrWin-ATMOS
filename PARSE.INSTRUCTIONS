@@ -212,7 +212,9 @@ GRAMMAR ENCODING (parse.c, current)
   c.bnf's own header comment tracks which $a..$z helper letters are
   taken / free (this went stale once already - keep it current
   whenever a letter is claimed or freed, not just "TODO: UPDATE!").
-  Ask Jonas before claiming a letter (op or rule): they're scarce.
+  A new letter (op or rule): name the one you suggest and why (the
+  free ones listed), Jonas OKs it. Don't ask "which letter?": they're
+  scarce, the suggestion is the work.
 
 OPTIMIZATIONS (ivm-gen.c; impact: MeteoriC-man.md "Optimizations", test-opts.c)
   - IVM_OPT (-O: layout, gen_pack, gen_optimize = peephole + squeeze):

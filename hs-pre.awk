@@ -15,6 +15,29 @@
 #   - the top level is a block at column 1: each declaration ends with ;
 # _ (a wildcard) is a name of its own: _1 _2 ...
 # Dropped (a blank line): type signatures (name :: ..), import, module
+#
+# foldM, its function first (one line): the bounds before the body,
+# the accumulator and the index named (hs.bnf's loop, a call needs
+# all its arguments)
+#   foldM (f x) z [a .. b]       foldM z [a .. b] $ \fold'c fold'i
+#                                  -> f x fold'c fold'i
+#   foldM (\c i -> e) z [a .. b] foldM z [a .. b] $ \c i -> e
+
+# foldM (f ..) z [a .. b]: the function after the bounds (above)
+function foldm(s,   i, j, d, f, rest) {
+  i = index(s, "foldM (")
+  if (!i) return s
+  j = i + 7
+  for (d = 1; j <= length(s) && d; j++) {
+    if (substr(s, j, 1) == "(") d++
+    if (substr(s, j, 1) == ")") d--
+  }
+  f = substr(s, i + 7, j - i - 8)
+  rest = substr(s, j)
+  sub(/^[ \t]+/, "", rest)
+  if (f !~ /^\\/) f = "\\fold'c fold'i -> " f " fold'c fold'i"
+  return substr(s, 1, i - 1) "foldM " rest " $ " f
+}
 
 # the column of a line's first token (a tab: to the next 8)
 function indent(s,   i, c, n) {
@@ -115,7 +138,7 @@ function colof(s, i,   k, col) {
 BEGIN { ncol = 1; col_at[1] = 1; kind_at[1] = "top"; last = 0; n = 0 }
 
 {
-  line = $0
+  line = foldm($0)
   n++
   out[n] = ""
 
