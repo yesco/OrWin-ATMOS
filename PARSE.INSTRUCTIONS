@@ -29,6 +29,13 @@ MY RULES (always)
     A file's own main() goes under #ifndef MAIN.
   - cc65 compiles all code it sees, used or not: anything not needed
     on the 6502 goes under an #ifdef (measure: cc65 -S + ca65 -l).
+  - The compiler's own code (parse.c, ivm-gen.c ..): small code before
+    speed, it may run on the 6502 (cc65). One shared function called,
+    not a loop copied at each user (data_append, not data_putc loops);
+    reuse what exists before writing new code.
+  - parse.c doesn't reach into ivm-gen.c's insides (data_pool,
+    const_pool, nconst ..): a function in ivm-gen.c for it
+    (gen_pool_rewind).
   - Lists and anything with structure: one item per line, never a
     dense run of text (a | b | c ..., "x: y, z: w ..."). Sections like
     lib tiers: the -- cut N -- lines and each routine on its own line.

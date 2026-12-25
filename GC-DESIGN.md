@@ -127,6 +127,13 @@ program that never interns: offsets for the whole run, the chain never
 walked. Their cars are set only through intern'd symbols (test-lisp-
 safe-atoms.l), so the chain covers them when it matters.
 
+TODO (Jonas, 2026-12-25): t as the chain's head, nil its end (as
+before). Then intern's argument is 't, (oblist) t's cdr: no \`@, no
+lisp_anchor's dummy "" symbol (a \`'t hack, as \fmain: "t" not
+followed by a name char). Not now: t is a special value by its bit
+pattern (parse.c: 1, no print name, recognized as nil is), and a car /
+cdr on it would muddle nil's on the 6502.
+
 ## This session's own (committed with this write-up)
 
 - the data split: word \: arrays after the rest, the header's dataw;

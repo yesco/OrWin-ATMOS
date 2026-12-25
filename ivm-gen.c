@@ -715,21 +715,23 @@ void data_putc(char c) {
   data_pool[data_len++] = c;
 }
 
-#if 0
-// Append bytes; return offset of first byte (or FAIL if full).
+// Append n bytes; returns the offset of the first (or FAIL if full).
+// One call, not a data_putc loop at each user: the compiler's code
+// small (it runs on the 6502 too). Not for \s: match_str writes each
+// char as it's read, no buffer (c38131a: its 128 B static buffer and
+// the copy here gone; no length limit). Host only: its user, l.bnf's
+// atoms (parse.c BNF_TEXT)
+#if !defined(__CC65__) && !defined(OSCAR64)
 word data_append(const uchar *bytes, word n) {
   word off = data_len;
-  word i;
 
   if (data_len + n > MAX_DATA)
     IVM_GEN_FAIL("data pool full");
-
-  // TODO: this used to be memcopy, someone changed :-(
-  for (i = 0; i < n; i++)
-    data_pool[data_len++] = bytes[i];
+  memcpy(data_pool + data_len, bytes, n);
+  data_len = (word)(data_len + n);
   return off;
 }
-#endif // NOT USED (yet, maybe by array)
+#endif // !__CC65__ !OSCAR64
 
 // Start a string in the data pool.
 // Returns offset where the string will begin.
@@ -826,6 +828,28 @@ slot_t add_bss_array(word n, uchar bytes) {
 
 #define isconst(a) ((slot_t)(a) >= constidx && (slot_t)(a) <= CONST_TOP)
 #define const_val(a) (const_pool[CONST_TOP - (slot_t)(a)])
+
+// gen_pool_rewind: the data and the consts added since a mark (data_len,
+// nconst then) given back: a failed alt's strings, consts (parse.c
+// pool_rewind). ACC's mirror dropped if it held one of them.
+// Returns 0, nothing given back, if the bss's end marker is one of them
+// (the arrays' sizes stay counted)
+uchar gen_pool_rewind(word data, uchar nc) {
+  uchar i;
+
+  if (bss_end_slot && bss_end_slot <= (slot_t)(CONST_TOP - nc))
+    return 0;
+  if (nconst > nc) {
+    if (acc_valid && isconst(acc_slot) && acc_slot <= (slot_t)(CONST_TOP - nc))
+      acc_invalidate();
+    for (i = nc; i < nconst; i++)
+      if (const_is_reloc[i]) nreloc_const--;
+    nconst = nc;
+    constidx = nconst ? (slot_t)(CONST_TOP + 1 - nconst) : CONST_NONE;
+  }
+  if (data_len > data) data_len = data;
+  return 1;
+}
 
 // 0 and 1 are special as '0' '1' byte code can generate
 #define IMM0 ((slot_t)(CONST_TOP + 1))     // (CONST_NONE: IMM1, no const)

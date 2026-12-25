@@ -3741,14 +3741,16 @@ static uchar match_atom(void) {
       break;
     if (!last) {
 
-      // new: at 1 mod 4, linked after the last one
+      // new: at 1 mod 4
       while ((data_len & 3) != 1) data_putc(0);
       last = off;
       off = data_len;
       for (i = 0; i < 4; i++) data_putc(0);
       data_putc((char)n);
-      for (i = 0; i < n; i++) data_putc(name[i]);
+      data_append((uchar *)name, n);
       data_putc(0);
+
+      // linked after the last one
       data_pool[last + 2] = (uchar)off;
       data_pool[last + 3] = (uchar)(off >> 8);
       break;
@@ -3873,42 +3875,28 @@ static void restore_scope(void) {
 // pool_rewind: the data and consts the alt added, given back (a string
 // parsed in a dropped where pass: test-sql-expr's 'b' once, not 4
 // times). Nothing else holds them: the code, the captures, the names
-// (restore_scope) go too. Kept:
-// - all, if the bss's end marker is one of the consts (the arrays'
-//   sizes stay counted)
-// - the atoms (l.bnf SAFE): the chain is cut at the first one dropped
-static void pool_rewind(void) {
-  uchar i;
-
-  if (bss_end_slot && bss_end_slot <= (slot_t)(CONST_TOP - cur.const_save))
-    return;
-  if (nconst > cur.const_save) {
-    if (acc_valid && isconst(acc_slot) &&
-        acc_slot <= (slot_t)(CONST_TOP - cur.const_save))
-      acc_invalidate();                  // ACC held a const now gone
-    for (i = cur.const_save; i < nconst; i++)
-      if (const_is_reloc[i]) nreloc_const--;
-    nconst = cur.const_save;
-    constidx = nconst ? (slot_t)(CONST_TOP + 1 - nconst) : CONST_NONE;
-  }
-
-  if (data_len > cur.data_save) {
+// (restore_scope) go too (ivm-gen.c gen_pool_rewind). The atoms (l.bnf
+// SAFE, host only): the chain cut at the first one dropped
 #ifdef BNF_TEXT
-    if (bnf_tagged) {
-      word off = SYM_ANCHOR, next;
+static void pool_rewind(void) {
+  uchar cut = data_len > cur.data_save;
 
-      while ((next = data_word(off + 2)) != 0) {
-        if (next >= cur.data_save) {
-          data_pool[off + 2] = data_pool[off + 3] = 0;
-          break;
-        }
-        off = next;
+  if (!gen_pool_rewind(cur.data_save, cur.const_save) || !cut) return;
+  if (bnf_tagged) {
+    word off = SYM_ANCHOR, next;
+
+    while ((next = data_word(off + 2)) != 0) {
+      if (next >= cur.data_save) {
+        data_pool[off + 2] = data_pool[off + 3] = 0;
+        break;
       }
+      off = next;
     }
-#endif
-    data_len = cur.data_save;
   }
 }
+#else
+#define pool_rewind() gen_pool_rewind(cur.data_save, cur.const_save)
+#endif
 
 // state_rewind: what goes back to the alt's start
 #define REWIND_ALL   0   // a failed alt: the codegen, then the input
