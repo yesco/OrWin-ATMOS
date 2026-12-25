@@ -2998,9 +2998,13 @@ len xs n = case xs of            <04> S07 zj11 >L1
 - the compiler runs on the host only (`#arity`, as Lisp's
   `-DSAFE`, is read from the grammar's text)
 - Int is 15 bits (-16384..16383); no Integer, no Double
-- compares as Lisp's: unsigned on the 16 bit VMs (the 6502): a
-  negative is bigger than any positive, `-1 < 0` is False; a sum
-  past 16383 still compares right. On arm (64 bits) signed
+- compares and `show` / `print` as Lisp's: unsigned on the 16 bit
+  VMs (the 6502): a negative is bigger than any positive, `-1 < 0`
+  is False, `print (-1)` is 32767; a sum past 16383 still compares
+  right. On arm (64 bits) signed. Signed everywhere: ``a `slt` b``
+  `sle` `sgt` `sge` and `putd n`, from
+  [`MeteoriC.hs`](MeteoriC.hs) (`import MeteoriC (slt, putd)`: a
+  real module, so GHC runs the same file)
 - `div` `mod` truncate (C's): negative operands give another
   result than Haskell's floor. A warning at each use; `quot` `rem`
   are exact
@@ -3034,6 +3038,7 @@ Tests:
 - `test-hs-list.hs`
 - `test-hs-st-bind.hs`, `test-hs-st-bind-shadow.hs`: `x <- e`
 - `test-hs-st-array.hs`: newArray, readArray, writeArray, foldM
+- `test-hs-signed.hs`: `slt` `sle` `sgt` `sge` `putd`
 - `test-byte-sieve-prime.hs`: the byte-sieve, as its `.c`
 - `test-hs-sieve-strict.hs` (to 255), `test-big-hs-sieve-strict.hs`:
   the classical list sieve (each prime filters the rest), strict;

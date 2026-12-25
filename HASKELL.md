@@ -75,9 +75,11 @@ GC                         ivm-gc.c mark-sweep cons pages
 - IO: `putStr "lit"`, `putStrLn "lit"`, `print n`,
   `putStr (show n ++ " ")`, `putStrLn (show n)`,
   `forM_ [a .. b] $ \i -> body` (a loop)
-- Ints: 15 bit (tagged: -16384..16383). Compares as l.bnf's (the
-  plain < >): unsigned on the 16 bit VMs (6502), signed on arm (64
-  bits, free there)
+- Ints: 15 bit (tagged: -16384..16383). Compares and show / print
+  as l.bnf's: unsigned on the 16 bit VMs (6502), signed on arm (64
+  bits, free there). Signed everywhere: ``a `slt` b`` `sle` `sgt`
+  `sge`, `putd n` (MeteoriC.hs: `import MeteoriC (slt, putd)`, for
+  GHC; the pre-pass drops the import)
 - ST arrays: `runST $ do`, `newArray (0, n) True / False`,
   `readArray`, `writeArray` (Bool: a byte), `forM_ [a, b .. c]`,
   `foldM (f x) z [a .. b]` (STUArray, below)
@@ -96,6 +98,7 @@ test-big-hs-sieve.hs         the same, 2..16383 x 10: fails
 test-hs-st-bind.hs           x <- e in a do
 test-hs-st-bind-shadow.hs    x <- f x: the earlier x
 test-hs-st-array.hs          newArray readArray writeArray foldM
+test-hs-signed.hs            slt sle sgt sge putd (MeteoriC.hs)
 test-byte-sieve-prime.hs     the byte-sieve, as the .c: 1899
 ```
 
@@ -610,8 +613,9 @@ Wrong without an error (to fix):
   exception)
 - Int wraps at 15 bits (GHC: 64)
 - A negative compares as big on the 16 bit VMs (6502): `-1 < 0`
-  is False (unsigned, as l.bnf: a sum past 16383, the byte-sieve's
-  `i + p`, still compares right). arm: signed, right
+  is False, `print (-1)` prints 32767 (unsigned, as l.bnf: a sum
+  past 16383, the byte-sieve's `i + p`, still compares right).
+  arm: signed, right. Signed: `slt` .. `putd` (MeteoriC.hs)
 
 Limits of the machine:
 

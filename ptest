@@ -1087,7 +1087,7 @@ def ref_cached(t, name, x, key, res, log):
 
 
 # ghc: a .hs's reference (native, as clang for a .c): -O2, stripped
-GHC = ["ghc", "-O2", "-optl-s", "-v0"]
+GHC = ["ghc", "-O2", "-optl-s", "-v0", "-i" + os.path.dirname(os.path.abspath(__file__))]  # MeteoriC.hs
 
 
 # the same program in another language: its runner, its file's ext

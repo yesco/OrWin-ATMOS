@@ -2,9 +2,14 @@
 -- +, : looser, compares, && over ||), negative numbers, quot rem,
 -- let .. in, if. Each line: the expected values, then ours
 import Control.Monad (forM_)
+import MeteoriC (putd)
 
+-- a number, signed (some are negative: show is unsigned on the 6502)
+-- and a space
 putn :: Int -> IO ()
-putn x = putStr (show x ++ " ")
+putn x = do
+  putd x
+  putStr " "
 
 b2i :: Bool -> Int
 b2i c = if c then 1 else 0

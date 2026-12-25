@@ -100,12 +100,21 @@ n=&& [?G\x]$C[_\x\w\y0\y]\<|
 
 # compares, as l.bnf's (the plain < >): unsigned on the 16 bit VMs
 # (0..32767: a sum past 16383 still compares right, a negative is
-# big), signed on arm (64 bits). Not chained. A right in ACC: swapped
+# big), signed on arm (64 bits). Not chained. A right in ACC: swapped.
+# `slt` `sle` `sgt` `sge`: signed everywhere (the \ ops; MeteoriC.hs)
 C=$L$c
 c=== $q \;+\;-\;*\;:\;`\;!\;.[=\1]
 |== [S\j]$L[=\a1]
 |/= $q \;+\;-\;*\;:\;`\;!\;.[=\1?]
 |/= [S\j]$L[=\a1?]
+|`sle` $q \;+\;-\;*\;:\;`\;!\;.[\\>\1?]
+|`sle` [S\j]$L[\\<\a1?]
+|`sge` $q \;+\;-\;*\;:\;`\;!\;.[\\<\1?]
+|`sge` [S\j]$L[\\>\a1?]
+|`slt` $q \;+\;-\;*\;:\;`\;!\;.[\\<\1]
+|`slt` [S\j]$L[\\>\a1]
+|`sgt` $q \;+\;-\;*\;:\;`\;!\;.[\\>\1]
+|`sgt` [S\j]$L[\\<\a1]
 |<= $q \;+\;-\;*\;:\;`\;!\;.[>\1?]
 |<= [S\j]$L[<\a1?]
 |>= $q \;+\;-\;*\;:\;`\;!\;.[<\1?]
@@ -144,6 +153,8 @@ m=* $q \;!\;.[\\x\1]\<
 
 # - Application, the builtins (IO: done as they are reached)
 #   putStr (show x ++ " "): a number and a space (as C's putn)
+#   show, print: unsigned on the 16 bit VMs (as Lisp's), putd signed
+#   (MeteoriC.hs)
 #   forM_ [a .. b] $ \i -> body: a loop, i from a to b
 #   return e, pure e: e (for x <- return e)
 #   runST $ do ..: the block (ST: one array, never escapes)
@@ -155,11 +166,12 @@ m=* $q \;!\;.[\\x\1]\<
 #   pre-pass's, from foldM (f x) z [a .. b])
 F=putStrLn ""[N]
 |putStrLn "["]\u[N]
-|putStrLn (show $E)[\\.N]
+|putStrLn (show $E)[:\#21.N]
 |putStr "["]\u
-|putStr (show $E ++ " ")[\\.O ]
-|putStr (show $E)[\\.]
-|print $X[\\.N]
+|putStr (show $E ++ " ")[:\#21.O ]
+|putStr (show $E)[:\#21.]
+|putd $X[\\.]
+|print $X[:\#21.N]
 |runST \x24 $E
 |newArray (0, $E[:\#21:\#11S\t]) False[M\t]
 |newArray (0, $E[:\#21:\#11S\t]) True\#0001[M\tL\2m\4\3L\4]
