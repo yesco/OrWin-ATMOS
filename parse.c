@@ -3398,9 +3398,9 @@ static slot_t soa_base(Symbol *a, uchar k) {
 //   rec, its symbol, links (ret_slot) the struct's name. Searched as if
 //   in its scope: the params right after it. Result = const k (the word
 //   index for the ( ) ops); rec = f (a pointer field: the next ->). A
-//   char field (type 'c'): 2k, the byte index of its cell's lo byte, for
-//   the [ ] ops (a[i].f: the plane's first N bytes, the same address
-//   striped or not: [ f i)
+//   char field (type 'c'): its cell too, ( ), a store & 255 (a byte
+//   index 2k: wrong where a word is 8 bytes, arm). a[i].f: [ ] bytes,
+//   the plane's first N (the same address striped or not: [ f i)
 // \& — a[i].f, a an array of structs (SoA: f of all the N elements in a
 //   row): the const a + 2 * k * N, f's array. Striped (vtype 'z', __striped
 //   or -S: their N lo bytes, then their N hi bytes): its next slot is that
@@ -3420,9 +3420,9 @@ static uchar match_member(uchar soa) {
   for (i = t + 1, s = syms + i; i < nsym && s->pidx; i++, s++)
     if (!strcmp(s->name, id_buf)) {
       cur.rec = i;
-      t = s->vtype == 'c' && !s->is_ptr;     // a char field: [ ] bytes
+      t = s->vtype == 'c' && !s->is_ptr;     // a char field
       i = s->pidx - 1;
-      record_capture(MAKE_CAP(soa ? soa_base(a, i) : const_slot(t ? 2 * i : i),
+      record_capture(MAKE_CAP(soa ? soa_base(a, i) : const_slot(i),
                               t ? TY_CHAR : TY_WORD));
       return 1;
     }

@@ -648,11 +648,11 @@ h=\i\[$S\]\&\?c=$E;[\]\3\2]
 |\i\[$E[S\j]\]\&=$E;[)\4\3]
 
 # p.f p->f   captures: 1=p 2=k 3=E / const 1 (4: E in a temp, only read)
-#   a char field (\?c): k is its byte index: [ ]
-|\i\m\?c=$E;[\]\1\2]
-|\i\m\?c+=$E;[S\j\[\1\2+\4\]\1\2]
-|\i\m\?c++;\#0001[\[\1\2+\3\]\1\2]
-|\i\m\?c--;\#0001[\[\1\2-\3\]\1\2]
+#   a char field (\?c): its cell too, a store & 255 (\#00ff: the last)
+|\i\m\?c=$E;\#00ff[&\4)\1\2]
+|\i\m\?c+=$E;[S\j]\#00ff[(\1\2+\4&\5)\1\2]
+|\i\m\?c++;\#0001\#00ff[(\1\2+\3&\4)\1\2]
+|\i\m\?c--;\#0001\#00ff[(\1\2-\3&\4)\1\2]
 |\i\m=$E;[)\1\2]
 |\i\m+=$E;[S\j(\1\2+\4)\1\2]
 |\i\m++;\#0001[(\1\2+\3)\1\2]
@@ -672,9 +672,9 @@ J="%u\\\\n"|"%d\\\\n"|"%s\\\\n"|"%s"|"%u "|"%d "|"%u"|"%d"|"["]\u|$E[.]
 #   x: loads   captures: 1=k 2=temp: ( t k. Else [] (ACC, its result)
 #   c: a store: the last ->f = E (tried first), else one more load
 #      captures: 1=k 2=temp 3=E
-#   a char field (\?c): [ ] (k: its byte index), the end of the chain
-x=\m\?c[S\t\[\2\1]|\m[S\t(\2\1]\<|[]
-c=\m\?c=[S\t]$E;[\]\2\1]|\m=[S\t]$E;[)\2\1]|\m[S\t(\2\1]\<
+#   a char field (\?c): its cell, a store & 255, the end of the chain
+x=\m\?c[S\t(\2\1]|\m[S\t(\2\1]\<|[]
+c=\m\?c=[S\t]$E;\#00ff[&\4)\2\1]|\m=[S\t]$E;[)\2\1]|\m[S\t(\2\1]\<
 
 # - Expressions
 # x = E as an expression (C: right to left, the loosest): its value in
@@ -811,8 +811,8 @@ R=getchar()[K]
 |\i\?\C\[$E\][S\j\[\1\3]
 |\i\?\W\[$E\][S\j(\1\3]$x
 |\i\?w\[$E\][S\j\[\1\3]
-# p.f p->f: word k   captures: 1=p 2=k (a char field: byte 2k, [)
-|\i\m\?c[\[\1\2]
+# p.f p->f: word k   captures: 1=p 2=k (a char field too: its cell)
+|\i\m\?c[(\1\2]
 |\i\m[(\1\2]$x
 
 # - Parens
