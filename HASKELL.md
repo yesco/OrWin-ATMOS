@@ -201,12 +201,16 @@ date        commit   change                  arm-Or us     B  ins
                      L x S x peephole          310,070 3,378   41
 2026-12-26 (-T, the machine ~10% slower this day):
             f203b47  before                    344,217 3,378   41
-            (next)   known non-nil, = 0 cbnz   339,405 3,354   38
+            dcf281a  known non-nil, = 0 cbnz   339,405 3,354   38
                      ldp: car and cdr in one   336,635 3,338   33
+2026-12-26 (-T, a quiet machine: 2 pairs, new / old alternating):
+            dcf281a  before                    318,653 3,338   33
+            (next)   R save: live slots only   301,920 3,322   29
 ```
 
-ins: drops' arm instructions a step. All of them: -12.1% then
--2.2% on the day's machine, -136 B, 50 -> 33 instructions.
+ins: drops' arm instructions a step. All of them: -12.1%, then
+-2.2% and -5.3% on the day's machine, -152 B, 50 -> 29
+instructions.
 
 - #typed (hs.bnf, BLOB_TYPED): a car / cdr only ever sees a cons
   or nil (the types), so arm_lisp_steps drops the number / t
@@ -225,11 +229,12 @@ ins: drops' arm instructions a step. All of them: -12.1% then
 - `= 0` then a zero jump: cbz / cbnz, no cmp (x `rem` p == 0)
 - `@w S a D w S b`, w known non-nil, all in registers: one
   ldp xa, xb, [xw] for the six (a case's (x:ys))
+- R save (a self call's): only the slots read after the call,
+  the 6502's r_live / r_call_end reused on arm. drops saved 6
+  registers (3 stp + 3 ldp), now only x (one str + one ldr)
 
-Left: the R saving 6 registers (only x is read after: a slot
-liveness after the call, later, with thunks: their env is the
-same question, which slots are read), cons inlined (a lib call
-an element).
+Left: cons inlined (a lib call an element). Thunks' env asks
+r_live's question too: which slots are read.
 
 ## Implementation in detail
 

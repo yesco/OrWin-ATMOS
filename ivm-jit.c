@@ -6214,6 +6214,7 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
   lc_code = aj_code; lc_len = aj_len; lc_main_bc = aj_main;
   lc_vec_bc = aj_vec; lc_ncall = (uchar)aj_ncall;
   lc_constidx = 255; lc_lbl = aj_lbl;
+  lc_fbase = aj_blob + aj_bh->fp;         // r_live: e f's frames
   lc_arm_rules = arm_rules;
   acc_ax();
 
@@ -6261,6 +6262,7 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
       aj_lab[i] = arm_at;
       for (v = 0; v < aj_ncall; v++)
         if (aj_vec[v] == i) aj_fp = aj_blob[aj_bh->fp + v];
+      lc_cur_frame = aj_fp;                 // r_live: its 1..8 ;
       if (i == aj_main) acc_ax(); else acc_ax_slot((uchar)(aj_fp + FR_ACC));
     }
     if (aj_tgt[i]) dead = 0;
@@ -6808,6 +6810,7 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
     case 'T': case 'R': {
       uchar f = op == 'R' ? aj_code[i + 1] & 0x3f : aj_code[i + 2];
       uchar nn = (uchar)w, fsz = 0, nfp, pfp, sfp, at = 0, nk = 0, rl[256];
+      word from;
       if (f >= aj_ncall) { aj_bad = 1; break; }
       nfp = aj_blob[aj_bh->fp + f];
       pfp = aj_blob[aj_bh->fp + aj_bh->pvec];
@@ -6827,8 +6830,15 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
           fsz = aj_rs[--aj_nrs][0]; nn = aj_rs[aj_nrs][1]; sfp = aj_rs[aj_nrs][2];
           at = aj_rs[aj_nrs][3];
         }
+        // self (f's frame ours): only the slots read after the call
+        // (r_live, as the 6502's emit_rsave): the save and its call
+        // make the same list, from just past the call
+        from = aj_code[i + 1] & 0x80 ? (word)(i + 2)
+                                     : r_call_end(aj_code + i + 1);
         for (v = 0; v < fsz + (nn > 1 ? nn - 1 : 0); v++)
-          if (v >= fsz || RKEEP(v)) rl[nk++] = RSLOT(v);
+          if (v >= fsz || (RKEEP(v) && (sfp != aj_fp ||
+                                        r_live(from, RSLOT(v), pfp))))
+            rl[nk++] = RSLOT(v);
       }
       #undef RSLOT
       if (op == 'R' && !(aj_code[i + 1] & 0x80)) {
