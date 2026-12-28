@@ -121,7 +121,13 @@ decimal(15,2): cents), so 17.00 is 1700, + - compares as ints.
 - print: the . put back y digits from the right
 - avg: sum // count on the scaled value, truncated to y digits
   (25.53, not 25); ptest's DuckDB avg the same, then Q1's .out
-- the 6502: 16 bit is 163.83 at 2 digits: arm only, or 32 bit
+- the limits, sign included (DuckDB stores width <= 4 in int16, <= 9
+  int32, <= 18 int64, <= 38 int128):
+    arm, 64 bit      18 digits: 10^18 < 2^62 (also with a tag bit);
+                     TPC-H's (15,2) is 50 bits
+    6502, 16 bit     4 digits, "small" decimals: (4,2) 99.99, (4,1)
+                     999.9; signed 15 bits (+-16383 if doubled)
+    more             an error at the csv's read (or a 32 bit later)
 Now: decimal is a type name only (sql.bnf ignores it, ptest gives
 DuckDB DECIMAL(15,2)); test-big-sql-TPC-h-lineitem-q1 DIFFERS on
 DuckDB's avg columns till then.

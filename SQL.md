@@ -113,7 +113,9 @@ TODO: a query's rows to something else than a print (2026-12-16)
   inner loop wrote it (exists: wrong rows, in: no end).
   test-sql-shadow.sql. Costs: a csv file name twice in the data (a
   prepare's: +20 B), a temp of pass 1's select stays (+1 slot)
-- Next: the where's tests in passes, the same \`> \`< (TODO.md NEXT)
+- Done (2026-12-23): the where's tests in passes, the same \`> \`<:
+  = first, then the strings' =, > <, <>, the rest (TODO.md NEXT).
+  test-sql-where-order; test-big-sql-heavy worst order 238 -> 145 ms
 - hoisting: a subquery that reads no outer name is independent (all
   its names declared after its \f): run it once, before the loop
 - subqueries: a scalar (select ..). Not dependent (no outer name): hoisted, once
@@ -291,6 +293,86 @@ hash join's build, aggregates, order by.
   max (zone map) skips all its 122,880 rows. The filter's columns
   read first, the others only for the rows that passed (late
   materialization in the scan)
+
+## Predicates over a chunk: one at a time, narrowing (2026-12-28)
+
+Control: a pipeline task pulls one chunk (<= 2048 rows, all the
+projected columns) from the source and pushes it through the
+operators; each returns to the executor loop. The filter doesn't loop
+to fill its output: it evaluates the chunk, slices it, hands it on.
+
+    AND(p1, p2, p3) on a chunk:
+      sel = all 2048 rows
+      p1 over sel  -> sel1   (300 rows left)
+      p2 over sel1 -> sel2   (only those 300 tested)
+      p3 over sel2 -> sel3
+      a count 0    -> stop, the rest skipped for the whole chunk
+
+- one predicate at a time over the vector, the same column or not; no
+  per row break (the selection vector does it: p2 never sees a row
+  p1 dropped). Not parallel inside a chunk: a thread a pipeline,
+  parallel across morsels
+- a compare is a tight templated loop (flat / constant, nulls or not,
+  a sel or not), branchless:
+      true_sel[count] = idx;  count += (a[idx] > c);
+  no mispredicts at a 50% yield, the compiler can vectorize it
+- the same column pushed into a scan (own tables): at plan time a
+  filter combiner merges ranges (x > 5 and x > 7: x > 7; x = 3 and
+  x > 5: false); zone maps skip row groups; the range per vector on
+  the decoded column, the other columns only for the rows left
+
+    the cost   theirs: rows alive x a test's cost, a store a row (sel)
+               ours:   the same work, a branch a row (mispredicts),
+                       no loop a predicate, the first false ends it
+
+## Low yield: cached by count, time only for order
+
+- the filter is a caching operator: an output below ~64 rows goes
+  into a cache chunk, NEED_MORE_INPUT, nothing passed on; flushed as
+  one chunk when nearly full (~2048). Off where the next operator
+  doesn't gain
+- time: a task runs ~50 chunks, then yields to the scheduler (threads
+  and queries share). The adaptive filter times an AND's runs, now
+  and then swaps terms, keeps the faster: time picks the order, never
+  how much flows
+
+## A csv: parse a chunk, then filter it
+
+Not a row's predicates as it's parsed: the reader's tokenizer is a
+state machine a byte, but it writes column vectors (2048 rows, the
+strings converted a column at a time), and the filter runs after,
+vectorized as above: all the predicates, narrowing. As far as known
+no filter is pushed into the csv reader. Ours: a row's tests right
+after its fields are read, the first false skips to the next line.
+
+## Strings: FSST, dictionaries, ordering
+
+- FSST (CWI's, also in FastLanes, a separate format): a symbol table
+  (<= 255 symbols of 1..8 bytes) a segment, greedy longest match:
+  deterministic, so = can be done compressed (the constant encoded
+  once with the segment's table, memcmp the codes). DuckDB keeps an
+  FSST vector (decompression delayed) but, as far as known,
+  decompresses to compare
+- < is the hard one: the codes don't keep the order (a symbol "ab"
+  and a byte "a" then "c"). Sorting the symbols mixed with the
+  letters isn't enough: greedy matching breaks it at prefixes.
+  Order-preserving ones exist: HOPE (SIGMOD 2020), ALM: codes for
+  intervals of strings, a concatenation keeps the order; they
+  compress less
+- a dictionary (or FSST) table must stay loaded with the chunk: the
+  vector holds a reference to it (its buffer). A dictionary vector:
+  a predicate on the dictionary's entries once, mapped to the rows'
+  indices (newer DuckDB)
+
+## DECIMAL widths
+
+    width     stored as   ours
+    1..4      int16       the 6502's word: (4,2) 99.99
+    5..9      int32
+    10..18    int64       arm: 18 digits with the sign; TPC-H (15,2)
+    19..38    int128      -
+
+See TODO.md "DECIMAL(x,y) as a scaled int".
 
 ## Wide tables (500+ columns)
 
