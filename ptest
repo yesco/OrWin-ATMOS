@@ -74,6 +74,10 @@
 # Done for sbcl-i ecl-i (cl_interp); another variant: precomputed() at
 # its run
 #
+# ";; ptest: no cl" in a .l: no sbcl ecl sbcl-i ecl-i (SAFE's model,
+# not CL's: (car 7) nil, 15 bit numbers, a symbol's value its car).
+# ";; ptest: no mclisp": not in our REPL (a test with its own names)
+#
 # Variants:
 #   ivm    ./ivm       cc65 C VM            size: .ivm
 #   asm    ./ivm-asm   asm VM               size: .ivm
@@ -1239,12 +1243,15 @@ def native(t, res, io, have_ivm):
                         built(x, "%s.%s.log" % (t, name),
                               "%s.%s-build.log" % (t, name))))
 
-    # sbcl ecl: a .l as Common Lisp (cl-prelude.lisp), when installed
+    # sbcl ecl: a .l as Common Lisp (cl-prelude.lisp), when installed.
+    # ";; ptest: no cl" in the test: none of the four (SAFE's own model)
     if lang(t) != "l" or host:
         return
-    cl_lisp(t)
+    nocl = ptest_no(t, "cl")
+    if not nocl:
+        cl_lisp(t)
     for name, x in (("sbcl", t + ".sbcl.x"), ("ecl", t + ".ecl")):
-        if not shutil.which(name):
+        if nocl or not shutil.which(name):
             continue
         step(t, name)
         size = t + ".fasl" if name == "sbcl" else x
@@ -1278,7 +1285,7 @@ def native(t, res, io, have_ivm):
         return
     mclisp(t, res)
     for name in ("sbcl-i", "ecl-i"):
-        if shutil.which(name[:-2]):
+        if not nocl and shutil.which(name[:-2]):
             cl_interp(name, t, res)
 
 
@@ -1589,10 +1596,14 @@ def cl_interp(name, t, res):
         return
     pre = ("(setf sb-ext:*evaluator-mode* :interpret) "
            if name == "sbcl-i" else "")
-    prog = ('(progn %s(handler-bind ((warning (function muffle-warning)))'
+    # (exit n): a throw to :ml-exit, not the process's end (the prelude's
+    # exit): the time line still said
+    prog = ('(progn %s(setf (get :ml-exit :catch) t)'
+            ' (handler-bind ((warning (function muffle-warning)))'
             ' (load "%s.cl.lisp"))'
             ' (let ((t0 (get-internal-real-time)))'
-            ' (format t "--- RUN~%%") (funcall (intern "MAIN" "ML"))'
+            ' (format t "--- RUN~%%")'
+            ' (catch :ml-exit (funcall (intern "MAIN" "ML")))'
             ' (finish-output)'
             ' (format t "~%%--- CL-I: us ~D~%%" (round (* 1000000'
             ' (- (get-internal-real-time) t0))'
@@ -1638,6 +1649,8 @@ def mclisp(t, res):
     input's), as sbcl-i ecl-i (not the start, not the load). Not on
     arm: the host VM (./mclisp -v), ops"""
     global mclisp_x, mclisp_0
+    if ptest_no(t, "mclisp"):
+        return
     step(t, "mclisp")
     with open(t + ".mclisp.in", "w", encoding="latin-1") as f:
         f.write("(setq *echo* nil)\n" +
@@ -1669,6 +1682,17 @@ def mclisp(t, res):
         o[0] = o[0][2:]
     res.append(("mclisp", us, fsize(t + ".l"), t + ".mclisp.in", o,
                 t + ".mclisp.log"))
+
+
+def ptest_no(t, what):
+    """t's source has a line ";; ptest: no WHAT": not run there.
+    cl: no sbcl ecl sbcl-i ecl-i (SAFE's tests: (car 7) is nil, numbers
+    wrap at 15 bits, a symbol's value is its car; CL has none of them).
+    mclisp: not in our REPL (a test that is a copy of read.l repl.l: its
+    names are the REPL's own)"""
+    with open(SRC.get(t, t + ".l"), encoding="latin-1") as f:
+        return re.search(r"^;; ptest: no %s\b" % what, f.read(),
+                         re.M) is not None
 
 
 # cl-prelude.lisp's own names (ML-SYS): a test's defun can't take them

@@ -1,5 +1,6 @@
 ; test-lisp-safe-atoms.l - SAFE: symbols, 'foo intern symbol-name
 ;; parse.x -DSAFE
+;; ptest: no cl (a symbol's value its car, intern case sensitive)
 ;
 ; 'foo is a static symbol (one per name, its name as written: case
 ; sensitive, |a b| and a\ b quote), intern finds it by name (or makes a

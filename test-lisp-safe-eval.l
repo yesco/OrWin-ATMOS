@@ -1,6 +1,8 @@
 ; test-lisp-safe-eval.l - the interpreter (read.l + repl.l, a copy: no
 ; load yet) on forms from strings: eval apply, closures, recursion
 ;; parse.x -DSAFE
+;; ptest: no cl (SAFE's model: car of a symbol, of nil)
+;; ptest: no mclisp (a copy of read.l repl.l: its pos line tok are the REPL's own)
 ;
 ; Fails (TODO.md): -O (pc) "constants collided with frames": -O lays
 ; out every frame end to end before gen_pack, 13 functions + 47 consts

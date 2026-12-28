@@ -56,7 +56,8 @@
 ;   number is one, 128 at most, frames and constants 254)
 ; - a primitive's args: in x y, not a list: a loop of them conses
 ;   nothing (no GC yet). + - * .. on more than two: folded
-; - arrays (defarray): bytes in mem, the value its index there
+; - arrays (defarray): in mem, the value its index there; a word one's
+;   + 16384, 2 bytes an element (mref mset)
 ; - no label (define is global: a function sees itself)
 ;
 ; ./mclisp: read.l + repl.l, -DSAFE. A line is read, each form in it
@@ -72,6 +73,28 @@
 
 (defarray :char mem 8400)               ; defarray's bytes
 (defvar memtop 0)
+
+; an array's value: its index in mem, a word one's + 16384 (2 bytes an
+; element, lo hi). Its element i, read / set
+(defun mref (x i)
+  (if (< x 16384)
+      (aref mem (+ x i))
+      (let ((k (+ (- x 16384) i i)))
+        (+ (aref mem k) (* 256 (aref mem (1+ k)))))))
+(defun mset (x i v)
+  (if (< x 16384)
+      (setf (aref mem (+ x i)) v)
+      (let ((k (+ (- x 16384) i i)))
+        (setf (aref mem k) (logand v 255))
+        (setf (aref mem (1+ k)) (logand (/ v 256) 255))))
+  v)
+
+; putz of a char array: its chars in mem, to the 0
+(defun mputz (x)
+  (while (/= (aref mem x) 0)
+    (putchar (aref mem x))
+    (incf x))
+  x)
 
 ; the groups in the string s (< 256 chars: line), read (rd): each its
 ; symbols' value k, k + 1 ..
@@ -97,22 +120,30 @@
   (let ((k 0))
     (setcodes "(quote) (if) (lambda) (defun) (define defvar defconstant)
  (defarray) (cond) (progn) (let let*) (setq setf) (incf) (decf) (while)
- (dotimes) (dolist) (when) (unless) (and) (or) (list) (oblist)" 30000)
+ (dotimes) (dolist) (when) (unless) (and) (or) (list) (oblist) (push)" 30000)
     (setq k (setcodes "(car) (cdr) (aref) (cons) (atom) (eq eql) (null not)
  (+) (-) (*) (/) (mod) (<) (>) (<=) (>=) (=) (/=) (numberp) (symbolp)
  (consp)" 30100))
-    (setcodes "(>>) (<<) (print) (princ prin1) (terpri nl) (putchar) (putz) (puts)
+    (setq k (setcodes "(>>) (<<) (print) (princ prin1) (terpri nl) (putchar) (putz) (puts)
  (putn) (putnl) (1+) (1-) (zerop) (cadr) (cddr) (caar) (rplaca) (rplacd)
  (length) (assoc) (member) (equal) (getchar) (exit) (s<) (s>) (s<=)
- (s>=) (putd)" k)))
+ (s>=) (putd)" k))
+    ; (a group: < 256 chars, setcodes copies it into line)
+    (setcodes "(logand) (logior) (logxor) (nth) (intern) (symbol-name) (gc)" k)))
+
+; a type in a binding, (:char* n v): a symbol whose name starts with :
+(defun typep (x)
+  (and (symbolp x) (let ((:char* n (symbol-name x))) (= (aref n 0) 58))))
 
 ; print x: a string read (strs) as its chars
 (defun pr (x)
   (if (and (numberp x) (member x strs)) (putz x) (prin1 x)))
 
-; putz x: a symbol its name, a number as a string's address
+; putz x: a symbol its name, a string read (strs) its address, a char
+; array (its index, below memtop) its chars in mem, else an address
 (defun pz (x)
   (cond ((symbolp x) (putz (symbol-name x)))
+        ((and (numberp x) (not (member x strs)) (< x memtop)) (mputz x))
         ((numberp x) (putz x))
         (t (prin1 x))))
 
@@ -124,7 +155,7 @@
 (defun prim (j x y)
   (cond ((zerop j) (car x))
         ((zerop (decf j)) (cdr x))
-        ((zerop (decf j)) (aref mem (+ x y)))
+        ((zerop (decf j)) (mref x y))
         ((zerop (decf j)) (cons x y))
         ((zerop (decf j)) (atom x))
         ((zerop (decf j)) (eq x y))
@@ -172,6 +203,15 @@
         ((zerop (decf j)) (s<= x y))
         ((zerop (decf j)) (s>= x y))
         ((zerop (decf j)) (putd x) x)
+        ((zerop (decf j)) (logand x y))
+        ((zerop (decf j)) (logior x y))
+        ((zerop (decf j)) (logxor x y))
+        ((zerop (decf j)) (nth x y))
+        ((zerop (decf j)) (if x (intern x) nil))        ; nil: rdstr's 64+
+        ((zerop (decf j)) (setq y (symbol-name x))      ; prints as chars
+         (unless (member y strs) (setq strs (cons y strs)))
+         y)
+        ((zerop (decf j)) (gc x))                       ; 0 minor, else major
         (t nil)))
 
 ; x := v, x a variable (in a, else its global) or a place (aref ..)
@@ -180,7 +220,7 @@
   (cond ((symbolp x)
          (setq c (assoc x a))
          (if c (setf (cdr c) v) (setf (car x) v)))
-        ((= f 30102) (setf (aref mem (+ y c)) v))
+        ((= f 30102) (mset y c v))
         ((= f 30100) (setf (car y) v))
         ((= f 30101) (setf (cdr y) v)))
   v)
@@ -261,15 +301,18 @@
        (setf (car (cadr e)) (ev (caddr e) a))
        (cadr e))
 
-      ; (defarray [:char] name n): n bytes of mem, 0
+      ; (defarray [:char] name n): n bytes of mem (:char), else n words
+      ; (2 bytes each, its value + 16384: mref), 0
       ((zerop (decf j))
        (setq l (cdr e))
-       (when (cddr l) (setq l (cdr l)))
+       (setq c (cddr l))
+       (when c (setq l (cdr l)))
        (setq x (ev (cadr l) a))
+       (unless c (setq x (+ x x)))
        (if (> (+ memtop x) 8400)
            (progn (putz "no room: ") nil)
            (progn
-             (setf (car (car l)) memtop)
+             (setf (car (car l)) (if c memtop (+ memtop 16384)))
              (dotimes (i x) (setf (aref mem (+ memtop i)) 0))
              (setq memtop (+ memtop x))
              (car l))))
@@ -297,6 +340,7 @@
                   (setq x a)
                   (setq f (eq (car e) 'let))
                   (dolist (p (cadr e))
+                    (when (and (consp p) (typep (car p))) (setq p (cdr p)))
                     (setq y (if (consp p) (ev (cadr p) (if f x a)) nil))
                     (setq a (cons (cons (if (consp p) (car p) p) y) a)))
                   (setq v t)))
@@ -367,6 +411,11 @@
          (setf (cdr y) (cons v nil))
          (setq y (cdr y)))
        (cdr x))
+
+      ; (push v place): (setq place (cons v place)), a tail. The last
+      ; two by name: j is not 0 here (when unless take no decf)
+      ((eq (car e) 'push)
+       (ev (list 'setq (caddr e) (list 'cons (cadr e) (caddr e))) a))
 
       ; all the symbols (the oblist, a chain): a list of it
       (t

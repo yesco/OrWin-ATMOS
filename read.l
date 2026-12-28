@@ -9,7 +9,8 @@
 ; - 'c': the char c, its code (as ours, not CL)
 ; - digits: a number
 ; - "text": a string, its address (as a number, no strings yet). \n \t
-;   \x: newline tab x. Kept: the name of a symbol (intern), in strs
+;   \x: newline tab x. Kept: the name of a symbol (intern), in strs;
+;   64 chars or more: nil (a name's most is 63)
 ; - else: a symbol, its name as written (case sensitive, intern):
 ;   |a b| any chars to the next |, \x the char x. nil t: nil t
 ; - ; to the end: a comment
@@ -66,8 +67,12 @@
         (incf n)))
     (when (= (peekc) 34) (incf pos))
     (setf (aref tok n) 0)
-    (setq s (symbol-name (intern tok)))
-    (unless (member s strs) (setq strs (cons s strs)))
+    ; kept as a symbol's name: 63 bytes at most. Longer: nil, as intern
+    ; of it (no other room: SAFE has no address into an array)
+    (setq s (intern tok))
+    (when s
+      (setq s (symbol-name s))
+      (unless (member s strs) (setq strs (cons s strs))))
     s))
 
 ; an atom: a number if all digits, else its symbol

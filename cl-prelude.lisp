@@ -133,8 +133,11 @@
 (cl:defun putchar (c) (write-char (code-char c)) c)
 (cl:defun getchar () (let ((c (read-char *standard-input* nil))) (cl:if c (char-code c) 65535)))
 (cl:defun strlen (a) (cl:or (position 0 a) (length a)))
+;; exit: the process ends. Interpreted (ptest's sbcl-i ecl-i set :ml-exit's
+;; :catch): a throw to its catch around (main), its time line still said
 (cl:defun exit (&optional (n 0))
   (finish-output)
+  (cl:when (get :ml-exit :catch) (throw :ml-exit n))
   #+sbcl (sb-ext:exit :code n :abort t) #-sbcl (ext:quit n))
 
 ;; defun: (v args) with v a variable is a funcall. A :word :char on a

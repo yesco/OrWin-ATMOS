@@ -1,0 +1,7 @@
+; 2026-12-26 ECL 26.5.5: ./ptest --force=ecl-i test-big-lisp-cxr.l
+$ ecl --norc --eval (progn (handler-bind ((warning (function muffle-warning))) (load "TMP/test-big-lisp-cxr-l.cl.lisp")) (let ((t0 (get-internal-real-time))) (format t "--- RUN~%") (funcall (intern "MAIN" "ML")) (finish-output) (format t "~%--- CL-I: us ~D~%" (round (* 1000000 (- (get-internal-real-time) t0)) internal-time-units-per-second))) (ext:quit 0))
+;;; Loading #P"/data/data/com.termux/files/home/GIT/Orwin2/TMP/test-big-lisp-cxr-l.cl.lisp"
+--- RUN
+17510000
+
+--- CL-I: us 40829644

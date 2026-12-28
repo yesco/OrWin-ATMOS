@@ -1,5 +1,6 @@
 ; test-lisp-safe.l - SAFE (-DSAFE): tagged numbers n << 1, t = 1
 ;; parse.x -DSAFE
+;; ptest: no cl (15 bit numbers: CL's are bignums)
 ;
 ; The same results as unsafe: the tags are invisible to a program that
 ; only computes with numbers. And (car t) (cdr t) are nil.
