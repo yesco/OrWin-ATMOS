@@ -4453,6 +4453,8 @@ static const char usage[] =
   " -Or[N]  arm: the hottest slots in registers (N of them, default 16)\n"
   " -G      arm: the GC's summary at exit (a program that conses)\n"
   " -Cb     arm: cons by a bump, no GC (what cons costs; no closures)\n"
+  " -Ci[N]  arm: cons inline where a site's weight is N up (20; 0 all)\n"
+  " -Co     arm: cons by the lib's _opcons (no inline, x27 x28 slots)\n"
 #endif
 #ifdef HOST
   " -T      CPU us per stage, and the compile total (or env TIMING)\n"
@@ -4508,7 +4510,10 @@ int main(int argc, char** argv) {
                 break;
       case 'G': arm_gcsum = 1; break;             // -tarm: the GC's summary
       case 'C': if (s[2] == 'b') arm_consb = 1;   // -tarm: cons by a bump
-                else if (s[2] == 'i') arm_consi = 1;  // -tarm: cons inline
+                else if (s[2] == 'i') {               // -tarm: inline from
+                  arm_consi = 1;                      //   weight N (0: all)
+                  arm_consw = atof(s + 3);
+                } else if (s[2] == 'o') arm_consi = 0;  // -tarm: _opcons
                 else goto xusage;
                 break;
     #endif

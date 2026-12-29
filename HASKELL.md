@@ -208,7 +208,8 @@ date        commit   change                  arm-Or us     B  ins
             f0c8a40  R save: live slots only   301,920 3,322   29
 2026-12-29 (one binary, its run timed: user + sys, the best of 3):
             f0c8a40  before                    330,000 3,338   29
-            (next)   cons inline (-Ci, opt-in) 260,000 3,602   29
+            6274c9b  cons inline (-Ci, opt-in) 260,000 3,602   29
+            (next)   the default: hot inline   230,000 3,642   29
 ```
 
 ins: drops' arm instructions a step. All of them: -12.1%, then
@@ -236,12 +237,19 @@ instructions.
   the 6502's r_live / r_call_end reused on arm. drops saved 6
   registers (3 stp + 3 ldp), now only x (one str + one ldr)
 
-- cons inline (-Ci): x27 a mark word's free cells, x28 its cell
-  0: rbit / clz / stp, no call (98.4% of the conses); _opconsw
-  refills. The lisp twin -16%. GC-DESIGN.md "Speed log"
+- cons inline (-Ci, 6274c9b): no call, 98.4% of the conses
+  - x27: a mark word's free cells; x28: its cell 0
+  - _opconsw refills them
+  - the lisp twin -16%
+  - details: GC-DESIGN.md "Speed log"
+- the default (next):
+  - a site weighing 20 up (ARM_CONSW, -CiN): inline
+  - other sites: bl _opconsi
+  - -Co: the old lib call
+  - against -Co: -26% (user + sys, the best of 3)
 
-Left: -Ci the default, inline only where hot (a stub call else).
-Thunks' env asks r_live's question too: which slots are read.
+Left: thunks' env asks r_live's question too: which slots are
+read.
 
 ## Implementation in detail
 

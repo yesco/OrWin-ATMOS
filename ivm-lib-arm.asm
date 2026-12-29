@@ -65,7 +65,7 @@
 	.global _opmove, _opstrlen, _opstrcmp, _opstrncmp, _opmemcmp
 	.global _oplength, _opmember, _opassoc, _opequal
 	.global _opgcinit, _opcons, _opgc, _opgcsummary, _opconsbump
-	.global _opconsw
+	.global _opconsw, _opconsi
 	.global _opintern, _opprin1, _opreadline
 	.global _opclomake, _opcloin, _oprcin, _opcloout
 	.global _opstrchr, _opmemchr, _opstrcpy, _opstrncpy, _opwrite
@@ -1515,8 +1515,8 @@ _opcloout:
 	.equ	GS_NCONS, 200			//   conses, till the last one
 	.equ	GS_T0, 208			//   the clock at _opgcinit
 	.equ	GS_BUMP, 216			// -Cb: the next cell (0: none yet)
-	.equ	GS_INL, 224			// -Ci: the JIT's x27 x28 (_opconsw)
-	.equ	GS_NREFILL, 232			// -Ci: _opconsw's calls (-G)
+	.equ	GS_INL, 224			// the JIT's x27 x28 are the cons's
+	.equ	GS_NREFILL, 232			// _opconsw's calls (-G)
 
 	// Objects: ivm-gc.c's (gc_obj). A base 16 aligned, p = base + 13
 	// (ends in %01, as the reference's p = base + 5), the body at p:
@@ -1711,8 +1711,30 @@ _consmore:
 	ldp	x29, x30, [sp], #32
 	b	_consput
 
+// _opconsi: a new cell (car . cdr) -> X0: from x27 x28 (_opconsw's),
+// none: _opconsw. The JIT's cons where it isn't hot (jit-arm
+// ARM_CONSW: the inline one's same 8 instructions, a call). x0 x9 x10
+// x27 only, but _opconsw's.
+//   X1  car
+//   X0  cdr
+//
+// ivm-gc.c gc_cons's GC_TAKEB part (gc_fm: a mark byte, here a word)
+//   C: if (gc_fm) { k = the lowest; gc_fm &= gc_fm - 1;
+//   C:   cell = gc_fb + 4 * k; } else cell = gc_take();
+_opconsi:
+	cbz	x27, _opconsw
+	rbit	x9, x27
+	clz	x9, x9
+	add	x9, x28, x9, lsl #GC_CELLSH
+	sub	x10, x27, #1
+	and	x27, x27, x10
+	stp	x1, x0, [x9]
+	mov	x0, x9
+	ret
+
 // _opconsw: a new cell (car . cdr) -> X0, as _opcons, then x27 x28
-// the rest of its mark word: the JIT's inline cons (-Ci) takes them.
+// the rest of its mark word: the JIT's cons (inline, _opconsi) takes
+// them.
 //   X1  car
 //   X0  cdr
 //
@@ -1721,10 +1743,12 @@ _consmore:
 //   X27  the word's free cells past it (a 1 bit free; 0: none)
 //   X28  the word's cell 0 (k & ~63)
 //
-// The cursor (GS_K) past the word: _gctake and the inline cons never
-// meet. Its cells not taken: free again at the next collection
-// (unmarked), which zeroes x27 x28 (GS_INL). gc_nalloc: the word's
-// free cells, as if taken (the budget's guess, a little high).
+// ivm-gc.c gc_take's GC_TAKEB part (a mark byte there, a word here).
+// The cursor (GS_K) past the word: _gctake and x27 never meet. Its
+// cells counted taken (gc_nalloc) now; a collection takes back the
+// ones still in x27 (_gccollect: they're unmarked, free again) and
+// zeroes x27 x28 (GS_INL). GC_STRESS: x27 none, every cons _opcons's
+// (its stress count)
 _opconsw:
 	ldr	x9, [x20, #GS_NREFILL]		// the refills (-G)
 	add	x9, x9, #1
@@ -1732,8 +1756,14 @@ _opconsw:
 	stp	x29, x30, [sp, #-16]!
 	bl	_opcons
 	ldp	x29, x30, [sp], #16
+.ifdef GC_STRESS
+	mov	x27, #0
+	ret
+.endif
 
 	// the cell's word: its free bits past the cell (k = GS_K)
+	//   C: gc_fm = ~m & (0xFE << (j & 7)); gc_fb = GC_CELL(pg, j & ~7);
+	//   C: gc_ck = (j | 7) + 1;
 	//   free = ~marks[k / 64] & (-1 << k % 64)
 	ldr	x9, [x20, #GS_CUR]
 	ldr	x10, [x20, #GS_K]
@@ -1938,9 +1968,18 @@ _opgc:
 // x25 the cells marked, x26 the clock at the start, x27 the words
 // looked at.
 _gccollect:
-	// -Ci: the JIT's x27 x28 (_opconsw's free cells) none, not roots
+	// the JIT's x27 x28 (GS_INL: _opconsw's free cells): not roots,
+	// none after it; the cells they had not taken (gc_nalloc)
+	//   C: gc_fm = 0;
 	ldr	x9, [x20, #GS_INL]
 	cbz	x9, 1f
+	fmov	d31, x27
+	cnt	v31.8b, v31.8b
+	addv	b31, v31.8b
+	fmov	w10, s31
+	ldr	x9, [x20, #GS_NALLOC]
+	sub	x9, x9, x10
+	str	x9, [x20, #GS_NALLOC]
 	mov	x27, #0
 	mov	x28, #0
 1:

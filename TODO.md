@@ -2,6 +2,25 @@
 
 --- 
 
+## TODO: arm output buffered, a line at a time (2026-12-29)
+
+Every print on arm is a write syscall (ivm-lib-arm.asm _opputchar,
+_opputs ...). GOL (test-lisp-GOL-sparse-R-pm.l) prints 981,336
+chars, 12,462 lines: user 0.34 s, sys 1.46 s (to a file). mcprof:
+69 - 85% of its samples right after the write's svc. clang, sbcl
+buffer theirs: our print-heavy arm rows measure the kernel.
+
+- arm: a hardcoded line buffer, 256 chars, in the lib's RW (or
+  x20's state): flushed at a newline, when full, at fflush,
+  before a read (getchar, readline: a prompt shows), at exit
+  (_ivmlib_exit and the error exits: _gcoom's 255, a signal's?)
+- not configurable yet. Later: the x y z ops call one slot with
+  different counts of arguments (an "overloaded" function,
+  defaults): setvbuf / an fopen'd file's mode could ride on that
+- 6502: not the same question (a conio putchar, no syscall); its
+  own variant later
+- check: GOL's arm row sys ~0, the outputs as before (ptest-host)
+
 ## TODO: profiling per bytecode offset, source lines (2026-12-25)
 
 Where a program's ops go, for any language (they all compile to
@@ -20,7 +39,13 @@ IVM): the host VM counts, a listing shows them.
 3. (later) real cost: the 6502 cycles per address (cpu6502.c,
    drv.c) summed per bytecode op (the JIT's map); arm: a sampling
    profiler (jit-arm -P, setitimer + SIGPROF in the lib, the pc
-   mapped back)
+   mapped back). For now mcprof.x PROG: ptrace samples the pc
+   (simpleperf needs adb's perf_harden), llvm-objdump shows it
+   - its pcs are bare addresses: read by hand in llvm-objdump
+   - next: jit-arm writes PROG.x.sym (Jonas): each function's
+     address range, its name (the .sym's), the bytecode offset
+     an address came from; the lib's routines by name
+   - then mcprof names them: a function's share, a lib routine's
 
 Why: the byte-sieve .hs is 1.6 x the .l on arm and only 14% of it
 was the call per element (HASKELL.md STUArray); the list sieve's

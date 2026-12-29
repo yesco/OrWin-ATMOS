@@ -108,6 +108,10 @@ ivm-count.x: $(IVM_SRC) $(MK)
 ivm-trace.x: $(IVM_SRC) $(MK)
 	clang -DTRACE -g ivm.c -o $@
 
+# ./mcprof.x PROG: a pc sampling profiler (ptrace; no simpleperf)
+mcprof.x: mcprof.c
+	clang -O2 mcprof.c -o $@
+
 # the grammar as a binary, for the 6502 parse.sim (and oscar's)
 bnf2bin.x: bnf2bin.c $(MK)
 	clang -O2 bnf2bin.c -o $@

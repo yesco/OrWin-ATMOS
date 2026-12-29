@@ -164,6 +164,14 @@
 // default (Jonas, 2026-12-23), -DGC_NO_HEADROOM: GC_K's doubling. The
 // host: GC_K (a big heap) unless -DGC_HEADROOM=K
 //
+// GC_TAKEB: gc_take hands out a mark byte's free cells at once: the
+// cell, gc_fm the byte's other free ones past it (a 1 bit free), the
+// cursor past the byte. gc_cons takes from gc_fm first, no walk; a
+// collection empties it (its cells unmarked: free again). The arm
+// lib's x27 x28 (_opconsw, jit-arm's inline cons) the same with a
+// mark word (64 cells). The host: on (-DGC_NO_TAKEB off); cc65: off
+// (its size; its cursor's walk is short)
+//
 // GC_TRACE: a line a collection, the raw data for the gc-*.py scripts
 // (GCTRACE): "{R kind why c pg b ms mk old free cons grow on of ol}"
 // - kind M major, m minor, b a beat's; why c cons out, f after a dry
@@ -182,6 +190,9 @@
 #endif
 #if !defined(GC_NO_BUDGET)
   #define GC_BUDGET
+#endif
+#if !defined(GC_NO_TAKEB) && !defined(__CC65__)
+  #define GC_TAKEB
 #endif
 // the 6502 (cc65): sticky marks, H3, dead objects reused (Jonas,
 // 2026-12-23: memory first). The host keeps GC_K, no sticky for now
@@ -311,6 +322,10 @@ static void gsetw(word a, word v) {
 // page first instead of the oldest, so the old pages' holes refill later
 static word gc_first, gc_last, gc_cur;   // pages: addresses, 0 none
 static uchar gc_ck;              // cons's cursor: slot gc_ck of page gc_cur
+#ifdef GC_TAKEB
+static uchar gc_fm;              // the last taken's mark byte: its free cells
+static word gc_fb;               //   past it (a 1 bit free); its slot 0's cell
+#endif
 static word gc_obj_lo;           // objects start here
 static word gc_ohead, gc_ofree;  // newest object, a free one
 #ifdef SOFT_HEAP
@@ -444,6 +459,9 @@ static uchar gc_init(uchar safe) {
   // nothing yet: no pages, no objects, no roots
   gc_first = gc_last = gc_cur = 0;
   gc_ck = GC_SLOT0;
+  #ifdef GC_TAKEB
+  gc_fm = 0;
+  #endif
   gc_ohead = gc_ofree = 0;
   gc_nstatic = 0;
   gc_anchor = 0;
@@ -549,7 +567,8 @@ static word gc_new_page(void) {
 // gc_take: a free cell's address, 0: none. The cursor (gc_cur, gc_ck)
 // walks the mark bits: a 0 bit is a free cell (dead at the last
 // collection, or never handed out). Not marked when handed out: the
-// cursor only goes forward till the next collection.
+// cursor only goes forward till the next collection. GC_TAKEB: its
+// byte's other free cells to gc_fm, the cursor past the byte
 //
 // The cursor is a slot: the phantoms (63, the header's) are marked,
 // never free, so no cell range test. ivm-lib.asm keeps it as what a
@@ -577,7 +596,13 @@ static word gc_take(void) {
 
       // a 0 bit: this one, the cursor past it
       if (!(m & GC_KBIT(j))) {
+        #ifdef GC_TAKEB
+        gc_fm = (uchar)(~m & (0xFE << (j & 7)));
+        gc_fb = GC_CELL(pg, j & ~7);
+        gc_ck = (j | 7) + 1;
+        #else
         gc_ck = j + 1;
+        #endif
         return GC_CELL(pg, j);
       }
     }
@@ -988,6 +1013,9 @@ static void gc_collect(word a, word d) {
   #endif
   gc_cur = gc_first;
   gc_ck = GC_SLOT0;
+  #ifdef GC_TAKEB
+  gc_fm = 0;
+  #endif
   #ifdef GC_STATS
   gc_ncollect++;
   #endif
@@ -1053,6 +1081,9 @@ static void gc_report(word a, word d) {
   // (the cursor back to the first page). The objects' marks cleared
   gc_cur = gc_first;
   gc_ck = GC_SLOT0;
+  #ifdef GC_TAKEB
+  gc_fm = 0;
+  #endif
   for (p = gc_ohead; p; p = gw(p - GC_O_LINK))
     GB(p - GC_O_TYPE) &= ~GC_OMARK;
 }
@@ -1202,6 +1233,15 @@ static ivmvar gc_cons(ivmvar a, ivmvar d) {
   }
   #endif
 
+  // GC_TAKEB: the last byte's free cells first (the lowest), no walk
+  #ifdef GC_TAKEB
+  if (gc_fm) {
+    uchar k = 0;
+    while (!(gc_fm & 1 << k)) k++;
+    gc_fm &= gc_fm - 1;
+    cell = gc_fb + 4 * k;
+  } else
+  #endif
   cell = gc_take();
 
   if (!cell) {

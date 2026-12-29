@@ -5165,7 +5165,16 @@ static const uchar arm_regs[ARM_NREG] =
 int arm_nregs = 0;                     // -Or[N]: N of them (-Or: all)
 int arm_gcsum = 0;                     // -G: the GC's summary at exit
 int arm_consb = 0;                     // -Cb: cons by a bump, no GC
-int arm_consi = 0;                     // -Ci: cons inline (x27 x28)
+// The cons: a mark word's free cells in x27 (a 1 bit free), its cell 0
+// in x28 (the lib's _opconsw fills them). Where a site's weight (its
+// loop depth's, its function's: arm_curw) is ARM_CONSW up: inline (8
+// instructions, no call), else bl _opconsi (the same, a call). -CiN:
+// N the weight (-Ci: 0, every site), -Co: off (bl _opcons, x27 x28
+// slots'). Only a program with a c op: x27 x28 the cons's then
+#define ARM_CONSW 20
+int arm_consi = 1;                     // -Co: 0
+double arm_consw = ARM_CONSW;          // -CiN: inline from weight N
+static uchar aj_cop;                   // the program has a c op
 static uchar  arm_reg[256];            // slot -> x register, 0: memory
 static uchar  arm_noreg[256];          // its address is taken
 static double arm_score[256], arm_curw;
@@ -5454,8 +5463,9 @@ static void arm_pick(void) {
     double bs;
     printf("--- JIT arm: regs:");
     for (r = 0; r < arm_nregs && r < ARM_NREG; r++) {
-      // -Ci: x27 x28 the cons's (its mark word's free cells, base)
-      if (arm_consi && arm_regs[r] >= 27 && arm_regs[r] <= 28)
+      // x27 x28 the cons's (a mark word's free cells, its cell 0)
+      if (arm_consi && !arm_consb && aj_cop &&
+          arm_regs[r] >= 27 && arm_regs[r] <= 28)
         continue;
       for (v = 0, best = 0, bs = 0; v < aj_memsz; v++)
         if (!arm_reg[v] && !arm_noreg[v] &&
@@ -6142,11 +6152,11 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
   // does it cons (c)? Then x20 is the GC's (_opgcinit at the start)
   // lisp ops in it (c d D : g #)? Then @ is car too (the -O peephole):
   // nil 0 isn't mapped, so cbz first
-  aj_cons = aj_lisp = 0;
+  aj_cons = aj_lisp = aj_cop = 0;
   #ifdef IVM_LISP
   for (i = 0; i < aj_len; i += n) {
     if (!(n = ivm_oplen(aj_code + i))) n = 1;
-    if (aj_code[i] == 'c') aj_cons = 1;
+    if (aj_code[i] == 'c') aj_cons = aj_cop = 1;
     if (aj_code[i] && strchr("cdDg#", aj_code[i])) aj_lisp = 1;    // (strchr finds the 0)
     // : car / cdr (C..R, nth#, nthcdr#), not C's slot-get# / slot-set#
     if (aj_code[i] == ':' && (aj_code[i + 1] & 0x80 ||
@@ -6166,8 +6176,9 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
   if (aj_cons) {
     arm_movi(0, aj_rwsz);
     arm_br(AR_BL, LIB("_opgcinit"));
-    // -Ci: no free cells yet (x27 0), _gccollect zeroes x27 x28
-    if (arm_consi) {
+    // the cons's x27 x28: no free cells yet (x27 0); GS_INL:
+    // _gccollect zeroes them
+    if (arm_consi && !arm_consb && aj_cop) {
       arm_em(AR_MOVR | 31u << 16 | 27);   // mov x27, xzr
       arm_em(AR_MOVR | 31u << 16 | 28);
       arm_em(0xD2800029u);                // mov x9, #1
@@ -6687,14 +6698,20 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
     }
 
     #ifdef IVM_LISP
-    // c vv: ACC = cons(mem[vv], ACC): the lib's _opcons (x0 cdr, x1
-    // car; x20 the GC's state). -Cb: _opconsbump (a bump, no GC)
+    // c vv: ACC = cons(mem[vv], ACC): x1 car, x0 cdr; x20 the GC's
+    // state. Inline or _opconsi (ARM_CONSW, above), -Co: the lib's
+    // _opcons, -Cb: _opconsbump (a bump, no GC)
     case 'c':
       acc_need();
       LD(1, (uchar)w);
-      if (arm_consi) {
-        // x27: the free cells of a mark word (a 1 bit free), x28 its
-        // cell 0. None: _opconsw makes this one, refills them
+      if (arm_consi && !arm_consb && arm_curw < arm_consw) {
+        arm_br(AR_BL, LIB("_opconsi"));   // cold: the same, a call
+        acc_ax();
+        break;
+      }
+      if (arm_consi && !arm_consb) {
+        // hot: x27 the free cells of a mark word (a 1 bit free), x28
+        // its cell 0. None: _opconsw makes this one, refills them
         arm_em(AR_CBNZ | 27u | 3u << 5);  // cbnz x27, 1f
         arm_br(AR_BL, LIB("_opconsw"));
         arm_em(AR_B | 8u);                // b 2f

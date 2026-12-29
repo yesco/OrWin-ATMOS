@@ -273,18 +273,38 @@ runs a sample, exec in it). The details: the section named.
 date        commit    change                    test       speed
 2026-12-19  41a19ea+  arm: the GC (cells reused) gc-churn     -4%
 2026-12-23  (off)     6502: sticky marks        gc-window   -33%
-2026-12-29  (next)    arm: cons inline (-Ci)    hs-sieve    -21%
+2026-12-29  6274c9b   arm: cons inline (-Ci)    hs-sieve    -21%
+2026-12-29  (next)    the default: hot inline   hs-sieve    -26%
 ```
 
-- 2026-12-19: "CURRENT SITUATION", its STATUS table (the brk
-  bump before it)
-- 2026-12-23: GC-POLICY.md, -DGC_STICKY (off: gc-churn +2 - 12%)
-- 2026-12-29, -Ci (opt-in, a first cut): x27 a mark word's free
-  cells, x28 its cell 0; the cons rbit / clz / stp, no call;
-  _opconsw refills (98.4% inline: a refill ~63 cells). Others:
-  lisp-sieve -16%, gc-array -24%, gc-filter -21%, gc-churn -16%,
-  closure-churn -11%, gc-filter-beat -8%, GOL -1% (cons ~3% of
-  its time), man-or-boy 0 (its allocs closures)
+2026-12-19, the arm GC:
+- details: "CURRENT SITUATION", its STATUS table
+- before it: brk, a bump, nothing freed
+
+2026-12-23, sticky marks:
+- details: GC-POLICY.md, -DGC_STICKY
+- off: gc-churn +2 - 12%
+
+2026-12-29, 6274c9b, cons inline (-Ci, opt-in):
+- x27: a mark word's free cells (a 1 bit free)
+- x28: that word's cell 0
+- the cons: rbit / clz / stp, no call
+- _opconsw refills x27 x28: 98.4% of the conses inline
+- a refill: ~63 cells
+- lisp-sieve -16%, gc-array -24%, gc-filter -21%
+- gc-churn -16%, closure-churn -11%, gc-filter-beat -8%
+- GOL -1%: its time is the output's syscalls (TODO.md)
+- man-or-boy 0: its allocations are closures
+
+2026-12-29, (next), the default (against -Co, the lib's _opcons):
+- a site weighing 20 up (ARM_CONSW: a loop, recursion): inline
+- other sites: bl _opconsi (the same 8 instructions, a call)
+- x27 x28 the cons's only in a program with a c op
+- the reference: ivm-gc.c GC_TAKEB (a mark byte; the host only)
+- lisp-sieve -19%, gc-churn -20%, gc-array -13%
+- gc-filter -13%, gc-filter-beat -10%
+- man-or-boy, closure-churn: the same image (no c op)
+- bytes: the lib +164 a consing image, a hot site +28
 
 ## CURRENT SITUATION (2026-12-19)
 
@@ -376,6 +396,7 @@ forced by the machine; "DIFFERS": a real divergence (below).
 | "a cons page"             | range                                          | range (gcfirst .. pagealloc's next)      | range                                    | target  |
 | chain                     | linked last                                    | same                                     | same                                     | same    |
 | cons: gc_take             | a slot cursor on the mark bits, $FF skipped    | same, a rotating bit                     | same, a word at a time, phantoms 252-255 | same    |
+| cons: a unit's free cells | GC_TAKEB (host): its mark byte's, gc_fm        | none (the cursor's walk)                 | a mark word's: x27 x28, inline / _opconsi | profile |
 | no sweep of cells         | yes                                            | same                                     | same                                     | same    |
 | budget (GC_START GC_K)    | host only (cc65: none)                         | none (as cc65)                           | the host's                               | same    |
 | mark_word, a cons         | range, tag, slot not marked; one loop          | same                                     | same, + a cell's start (16 B cells)      | profile |
