@@ -58,7 +58,8 @@
 ;   nothing (no GC yet). + - * .. on more than two: folded
 ; - arrays (defarray): in mem, the value its index there; a word one's
 ;   + 16384, 2 bytes an element (mref mset)
-; - no label (define is global: a function sees itself)
+; - labels: its functions' cells onto a, each closure made in it (no
+;   label: define is global, a function sees itself)
 ;
 ; ./mclisp: read.l + repl.l, -DSAFE. A line is read, each form in it
 ; evaluated, its value printed; a list goes on over lines. ^D (the end)
@@ -120,7 +121,8 @@
   (let ((k 0))
     (setcodes "(quote) (if) (lambda) (defun) (define defvar defconstant)
  (defarray) (cond) (progn) (let let*) (setq setf) (incf) (decf) (while)
- (dotimes) (dolist) (when) (unless) (and) (or) (list) (oblist) (push)" 30000)
+ (dotimes) (dolist) (when) (unless) (and) (or) (list) (oblist) (push)
+ (funcall) (function) (labels)" 30000)
     (setq k (setcodes "(car) (cdr) (aref) (cons) (atom) (eq eql) (null not)
  (+) (-) (*) (/) (mod) (<) (>) (<=) (>=) (=) (/=) (numberp) (symbolp)
  (consp)" 30100))
@@ -129,7 +131,8 @@
  (length) (assoc) (member) (equal) (getchar) (exit) (s<) (s>) (s<=)
  (s>=) (putd)" k))
     ; (a group: < 256 chars, setcodes copies it into line)
-    (setcodes "(logand) (logior) (logxor) (nth) (intern) (symbol-name) (gc)" k)))
+    (setcodes "(logand) (logior) (logxor) (nth) (intern) (symbol-name) (gc)
+ (cdar) (caddr) (cdddr) (cadddr)" k)))
 
 ; a type in a binding, (:char* n v): a symbol whose name starts with :
 (defun typep (x)
@@ -212,6 +215,10 @@
          (unless (member y strs) (setq strs (cons y strs)))
          y)
         ((zerop (decf j)) (gc x))                       ; 0 minor, else major
+        ((zerop (decf j)) (cdar x))
+        ((zerop (decf j)) (caddr x))
+        ((zerop (decf j)) (cdddr x))
+        ((zerop (decf j)) (cadddr x))
         (t nil)))
 
 ; x := v, x a variable (in a, else its global) or a place (aref ..)
@@ -416,6 +423,25 @@
       ; two by name: j is not 0 here (when unless take no decf)
       ((eq (car e) 'push)
        (ev (list 'setq (caddr e) (list 'cons (cadr e) (caddr e))) a))
+
+      ; (funcall f x ..): as (f x ..), f's value applied (a tail).
+      ; (function f), #'f: f's value (a function is a value)
+      ((eq (car e) 'funcall) (ev (cdr e) a))
+      ((eq (car e) 'function) (ev (cadr e) a))
+
+      ; (labels ((f params body ..) ..) body ..): each f's cell onto a,
+      ; its closure made in that a (it sees itself, the others), then
+      ; the body (a tail)
+      ((eq (car e) 'labels)
+       (setq x a)
+       (dolist (d (cadr e)) (setq x (cons (cons (car d) nil) x)))
+       (dolist (d (cadr e))
+         (setf (cdr (assoc (car d) x)) (list 'closure (cadr d) (cddr d) x)))
+       (setq l (cddr e))
+       (while (cdr l)
+         (ev (car l) x)
+         (setq l (cdr l)))
+       (ev (car l) x))
 
       ; all the symbols (the oblist, a chain): a list of it
       (t

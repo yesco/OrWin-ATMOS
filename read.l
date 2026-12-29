@@ -5,7 +5,7 @@
 ;
 ; The line is in line (readline), pos the next char. A form:
 ; - ( ... ): a list, the forms in it (no dotted pairs)
-; - 'x: (quote x)
+; - 'x: (quote x), #'x: (function x)
 ; - 'c': the char c, its code (as ours, not CL)
 ; - digits: a number
 ; - "text": a string, its address (as a number, no strings yet). \n \t
@@ -125,6 +125,9 @@
           ((= c 39)
            (incf pos)
            (list 'quote (rd)))
+          ((and (= c 35) (= (aref line (+ pos 1)) 39))    ; #'x
+           (setq pos (+ pos 2))
+           (list 'function (rd)))
 
           ((= c 34) (rdstr))
 
