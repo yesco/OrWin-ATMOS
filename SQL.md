@@ -25,6 +25,50 @@
 #
 
 
+# PLAN: a query's action, chunks, a library (Jonas, 2026-12-28)
+
+A csv: parsed and its predicates applied as now (a row's tests right
+after its fields, the first false skips the line). No vectors in
+between: that's DuckDB's way (# DUCKDB EXECUTION), not ours.
+
+Each query gets an action parameter (extends "a query's rows to
+something else than a print" below):
+
+    0              print (as now)
+    small consts   built in ones: exists, in, .., one is aggregate
+    hibyte != 0    a pointer to a buffer, system dependent:
+                     6502   256 B (a page)
+                     arm    bigger, 16 KB suggested
+
+- the buffer is either:
+  - rows: a serialization of the select's output columns, or
+  - columns: a vector of column destinations, a vector-buffer each
+- encoding into it: most likely a function call (the library's)
+- the query returns the number of rows produced in the chunk:
+    n > 0   rows in the buffer, call again for more
+    0       done
+    -1      a group done
+- either form can be the input of another query: a virtual table
+
+A library: predicates (and encoders) for the right types and storage
+formats, each working on fixed size chunks, a page / buffer at a
+time. That covers:
+- a coarse group by (a buffer a group, -1 at its end)
+- internal / external storage of data (a buffer written out, read
+  back as a virtual table)
+
+Strings stored in full: compressing (FSST and such) costs more than
+it gains here; for now a host feature.
+
+Open:
+- the small consts vs a pointer: a buffer never in page 0 (hibyte 0
+  is a const), the 6502's zp is ours anyway
+- -1 on the 6502: $FFFF, the count's sign; a 256 B buffer holds at
+  most 128 words: no clash
+- the row format: a byte a column's type, or the select's types known
+  at compile time (both sides compiled: no header needed)
+
+
 TODO: optimizations
 - to several times retart targetting different parts! \`> \`<  ...
 - a mini optimizer: the order of a where's tests (each and-group; or's
@@ -353,9 +397,15 @@ after its fields are read, the first false skips to the next line.
   once with the segment's table, memcmp the codes). DuckDB keeps an
   FSST vector (decompression delayed) but, as far as known,
   decompresses to compare
-- < is the hard one: the codes don't keep the order (a symbol "ab"
-  and a byte "a" then "c"). Sorting the symbols mixed with the
-  letters isn't enough: greedy matching breaks it at prefixes.
+- < is the hard one: sorting the symbols mixed with the letters
+  (a < ab < b < c) isn't enough, greedy matching breaks it:
+
+      "ab"  [ab]
+      "ac"  [a][c]   [a] < [ab]: ac < ab, but "ab" < "ac"   wrong
+      "aa"  [a][a]   [a] < [ab]: aa < ab                    right
+
+  [a] stands for every "a.." not followed by b: some below "ab"
+  (aa), some above (ac): no place for its code is right for both.
   Order-preserving ones exist: HOPE (SIGMOD 2020), ALM: codes for
   intervals of strings, a concatenation keeps the order; they
   compress less

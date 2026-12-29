@@ -1099,6 +1099,128 @@ training in ms instead of seconds.
   contiguous (floating line), literals and pairs in the rest, no
   matter which chars are rare
 
+# ordering (can only use shared prefix)
+
+(2026-12-28.) Can < be done on the codes, without decoding? = can
+(a deterministic encoding of each value on its own: equal strings,
+equal codes; not if pairs span the values' separators). < is harder.
+
+## The counter example
+
+Codes ordered by what they expand to (a < ab < b < c), greedy
+longest match (FSST):
+
+```
+string   codes      codes compare          strings compare
+------   --------   --------------------   ---------------
+"ab"     [ab]
+"ac"     [a][c]     [a] < [ab]: ac < ab    "ab" < "ac"   wrong
+"aa"     [a][a]     [a] < [ab]: aa < ab    "aa" < "ab"   right
+```
+
+[a] stands for every "a.." not followed by b: some below "ab" (aa),
+some above (ac). No place for its code is right for both: what
+starts with [a] isn't an interval, "ab.." is cut out of its middle.
+
+## All prefixes in the dict: not enough alone, but one byte decides
+
+{a, b, c, ab} is prefix closed, and the counter example still
+holds: prefix closure doesn't make the codes' order the strings'.
+What it does give (with greedy longest match):
+
+- the shared prefix: equal codes, equal bytes; skip them
+- at the first differing codes c1, c2 (ranked by expansion):
+  - neither's expansion a prefix of the other's: rank(c1) vs
+    rank(c2) decides, no decoding
+  - exp(c1) a prefix of exp(c2) (the [a] vs [ab] case): the next
+    byte of string 1 (its next code's first byte; none: string 1 is
+    shorter, it's less) vs exp(c2)[len(c1)]. They differ for sure:
+    were they equal, exp(c2)'s first len(c1) + 1 bytes would be a
+    symbol too (prefix closed), longer than c1, and greedy would
+    have taken it. One byte look, never a decode loop
+- without prefix closure (FSST: "abx" in, "ab" not; "aby" is
+  [a][by]) that byte can be equal: decode on, byte by byte, till
+  they differ. Still right, only slower
+- not greedy (pagez's DP parse, pzbpe's merge order): the same
+  strings' shared prefix can get different codes (the parse looks
+  ahead); the first difference comes earlier, the bytes from there
+  decide (the general fallback)
+
+The prefix case is a range test: sorted by expansion, all the codes
+that start with exp(c1) come right after c1. A table end[c] (1 B a
+code): exp(c1) is a prefix of exp(c2) iff rank(c1) < rank(c2) <=
+end[c1].
+
+## Ours: the suffix dict is the mirror, pzbpe is neither
+
+- the suffix dict (a token reads from its offset to the end mark):
+  all suffixes of an entry are tokens, "closure for free" (see "FSST-
+  style training, but backwards"). That's suffix closed: the mirror,
+  good for compares from the right (ends with, LIKE '%ing'), not <
+- pzbpe's pairs: exp(X) is a prefix of pair (X, Y): a chain of some
+  prefixes ("abcd" = ab + cd: "a" "ab" in, "abc" not): not closed
+- not ordered: the dict codes are offsets in the dict string, the
+  pairs in merge order. rank[c] (1 B a code, a permutation) fixes it
+
+## Greedy isn't needed: the intervals are enough (Jonas)
+
+Greedy longest match exhausts the dict fast; we want an entry in it
+only while it's not very common. So no greedy: the codes as
+intervals (rank[c], and end[c] for the prefix range) and decoding on
+in the prefix case is enough, with any parse. Greedy + prefix closed
+only buys "one byte decides".
+
+## The suffix dict: where the codes alone break
+
+The dict entry "sing|": tokens sing, ing, ng, g; letters literal.
+Codes ranked by expansion:
+
+```
+string   codes          rank compare               strings      result
+------   ------------   ------------------------   ----------   ------
+"sing"   [sing]
+"sit"    [s][i][t]      [s] < [sing]: sit < sing   sing < sit   wrong
+"sin"    [s][i][n]      [s] < [sing]: sin < sing   sin < sing   right
+```
+
+- a code's expansion a prefix of another's: all over a suffix dict:
+  a literal letter vs every token starting with it ([s] vs [sing]),
+  a pair (X, Y) vs its X
+- end[] sees it: [sing] is in [s]'s range. Decode on: "sit" i = i,
+  then t > n: sing < sit
+- more than one byte: si, sin aren't tokens (the parse couldn't take
+  them). At most len(exp(c2)) - len(exp(c1)) bytes, then on as a
+  byte compare till they differ
+
+So the suffix dict does < too: skip the equal codes, rank, decode a
+few bytes in a prefix range. Its compact 6502 layout (the tokens run
+into each other) stays. Cost: rank[] and end[] in the header, 2 B a
+code (the prefix trie below: a parent byte, 1 B).
+
+## A prefix dict: closed and ordered for free
+
+Read the dict the other way: a token is from its word's start mark
+up to its offset (not from it to the end mark):
+- "sting" gives s, st, sti, stin, sting: prefix closed for free; 1
+  dict byte = 1 code, as now
+- growing is appending: "ing" -> "ings" costs 1 B and "ing" stays
+  (the mirror of the suffix dict's prepend)
+- shared prefixes once: lay it out as a trie, one byte a node, in
+  preorder with sorted children. Preorder of a sorted trie IS the
+  strings' order: code = rank, no rank table; a node's subtree (all
+  that start with it) is the range code .. end[code]
+- the cost: decode walks up to the root, a parent byte a code (1 B
+  a code of header, as LZW's dictionary). The host flattens the 256
+  codes once (as pagez.x does); the 6502 copies backwards
+
+Then < on the codes: skip the equal ones, compare the first
+different pair: by number, or (in its range) by one byte. A where's
+name < 'm' or a sort by a string column without decoding.
+
+To do: measure what a prefix trie dict gives vs the suffix dict
+(pagez -xbi, SHERLOCK and the CMC columns): the ratio, the header
+(a parent byte a code).
+
 --------------------
 
 -- dictionary first 127 bytes + bigrams after (include dict entries)

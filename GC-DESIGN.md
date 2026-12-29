@@ -747,6 +747,149 @@ Bit 7 of the byte at +4 picks the form, bit 7 at +5 the inline kind:
 - expanding a packed name: into the number buffer (NUMBUF, $0100),
   zeroed first; NUMBUFN 6 -> 7 (6 chars and the 0)
 
+
+### Hash (6 bit: 2x3 ordered, 8 bit pure hash)
+
+Frequency-Optimal Bucket Boundaries (0..7)
+
+Blending standard English initial-letter frequencies with
+proper-name/database identifier distributions gives ~20% probability
+mass per uppercase bucket (1–5) and ~50% per lowercase/high-byte
+bucket (6–7):
+
+```
+bucket   ASCII range   share of char 0          what lands here
+------   -----------   ----------------------   --------------------------------
+0 000    0x00 .. '@'   -                        \0 (the end), space, punct, digits
+1 001    'A' .. 'C'    20.5% of capitals        Alice, Bob, Charlie, AIR, CANADA
+2 010    'D' .. 'H'    18.5% of capitals        David, Emma, Frank, George, Hannah
+3 011    'I' .. 'N'    20.8% of capitals        Ian, John, Kate, Liam, Michael, Nick
+4 100    'O' .. 'S'    21.4% of capitals        Oliver, Paul, Peter, Rachel, SHIP
+5 101    'T' .. '`'    18.8% of capitals        Tom, William, Zoe, TRUCK, [ \ ] ^ _ `
+6 110    'a' .. 'l'    51.7% of lowercase       lowercase, first half
+7 111    'm' .. 0xFF   48.3% of lowercase       lowercase, second half, { | } ~
+```
+
+1. Frequency-Optimal Bucket Boundaries (0..7): the table above
+
+2. Simulation Results: Symmetric vs. Dual-Nibble LUT
+
+Testing your 5-capital / 2-lowercase layout on the 62-item dataset
+reveals an interesting behavior when "Peter", "Paul", "Oliver", and
+"Rachel" are compared:
+
+• Symmetric (Same 8 buckets for Char 0 and Char 1):
+
+	• Pairwise Filter Rate: 96.5% of unequal string pairs get
+          distinct 6-bit codes before even checking the 8-bit hash.
+
+	• Bucket Utilization: 27 / 64 distinct codes hit (max cluster
+          size: 6).
+
+	• The Bottleneck on Proper Names: Because Char 0 is uppercase
+          ('O'..'S' → 4) and Char 1 in Title Case is almost always
+          lowercase ('l', 'a', 'e', 'c' all sit in 'a'..'l' → 6),
+          "Oliver", "Paul", "Peter", and "Rachel" all collide on code
+          38 (4, 6).
+
+• Asymmetric Dual-Nibble LUT (Still 1 × 256-byte table, 0..7):
+
+If you keep your exact 1..5 capital split for Char 0, but shift Char 1
+to give lowercase 5 buckets (1..2 = 'A'..'Z', 3 = 'a'..'d', 4 =
+'e'..'h', 5 = 'i'..'n', 6 = 'o'..'t', 7 = 'u'..0xFF), both nibbles
+pack into a single 256-byte lookup table ([c0_bucket:3 |
+c1_bucket:3]):
+
+	• Pairwise Filter Rate: Jumps to 97.5% (33 / 64 distinct codes
+          used; max cluster drops to 5).
+
+	• Name Separation:
+		• "PETER" → 33 (4, 1)
+		• "Paul" / "Rachel" → 35 (4, 3)
+		• "Peter" → 36 (4, 4)
+		• "Oliver" → 37 (4, 5)
+		• "peter" → 60 (7, 4)
+
+3. Critical Filter Rule for Range Queries (< / >)
+
+One subtle math property of any multi-character bucket encoding (where
+c0 groups multiple letters like 'A'..'C' into one bucket):
+
+• Because "AIR" (1, 3 = 11) and "CANADA" (1, 1 = 9) share Bucket 1 on
+  c0, "AIR" < "CANADA" in ASCII even though code("AIR") >
+  code("CANADA").
+
+• What this means for SQL/UI filtering:
+
+	• Equality (col == 'Peter'): Safe to prune whenever key14(row)
+          != key14('Peter') (zero false negatives).
+
+	• Range (col >= 'Peter'): To guarantee zero false negatives,
+          mask out c1 (comparing only the top 3 bits c0 >= 4, or
+          setting c1 = 0 for the lower bound and c1 = 7 for the upper
+          bound: min_code = (c0 << 3) | 0, max_code = (c0 << 3) | 7).
+
+
+
+### The 6 bit key on the 6502: a threshold loop (2026-12-28)
+
+Made once, when a string is made (with its 8 bit hash): size counts,
+speed hardly. No 256 B LUT: two threshold tables and one loop.
+
+- a bucket = how many of its table's thresholds are <= the char.
+  The thresholds ascending: a bucket is an interval, c0's 3 bits are
+  monotone (the < guard), c1's masked for < (the rule above)
+- two tables, c0 and c1 (the asymmetric split stays), 8 B each: a 0
+  first (the sentinel: c >= 0 always stops), then the 7 bucket
+  starts. Data only: set from our data later, the code stays
+
+```
+; bucket: A = the char, X = 7 (c0's table) or 15 (c1's)
+; out: X = the bucket (c1's: 8 + it). C clear in the loop: bcc
+; always taken; thr+0 and thr+8 are 0, the sentinel stops it
+bucket: cmp thr,x
+        bcs @done               ; c >= thr[x]: this bucket
+        dex
+        bcc bucket
+@done:  rts                     ; 9 B
+
+; key6: A = c0, Y = c1 -> A = c0 bucket << 3 | c1 bucket
+key6:   ldx #7
+        jsr bucket
+        txa
+        asl
+        asl
+        asl
+        sta tmp                 ; a zp temp
+        tya
+        ldx #15
+        jsr bucket
+        txa
+        and #7
+        ora tmp
+        rts                     ; 23 B
+
+thr:    .byte 0, 'A', 'D', 'I', 'O', 'T', 'a', 'm'     ; c0: the table above
+        .byte 0, 'A', 'N', 'a', 'e', 'i', 'o', 'u'     ; c1: the dual nibble
+```
+
+- 48 B in all (9 + 23 + 16), vs 256 B for the LUT
+- at most 7 turns a char (~12 c a turn): ~100 c for both, under the
+  hash's own cost
+- c1's table: the dual nibble split above (1..2 = 'A'..'Z', 3 =
+  'a'..'d', .. 7 = 'u'..); its 2 capital buckets cut at 'N' here (a
+  guess, to set from data)
+
+Atoms don't need the order: they're interned, eq is a pointer
+compare, the hash only finds the intern bucket. An atom's 14 bits:
+a pure hash (the best spread). A database string's: 6 ordered + 8
+hash. Same word, same compare code; only the making differs.
+
+TODO: the thresholds from our data (the CMC columns, TPC-H's
+strings, a names list), not English initials: the buckets' spread on
+the distinct values, the = guard's false positives vs a pure 14 bit
+hash.
+
 ### String literals shared (2026-12-25)
 
 Done without the hash or a new format: the compiler compares a new
