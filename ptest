@@ -69,8 +69,10 @@
 # on a test-big: 27 min), its log as ptest saved it (the output, the
 # time line), a ; comment first (date, version). ptest reads it instead
 # of running VARIANT, the row says PRECOMPUTED, ptest-analyze skips it.
-# --force=VARIANT[,VARIANT]: run them anyway, no time limit, and write
-# the file (a new one: ./ptest --force=sbcl-i big-lisp-sieve-strict.l)
+# --force=VARIANT[,VARIANT]: run them anyway, FORCE_S at most (65 min,
+# --force-s=S), and write the file (a new one: ./ptest --force=sbcl-i
+# big-lisp-sieve-strict.l). Killed: its log, the %Error: TIMEOUT line
+# last, is the file: the row FAILED PRECOMPUTED, not run again
 # Done for sbcl-i ecl-i (cl_interp); another variant: precomputed() at
 # its run
 #
@@ -196,6 +198,7 @@ host = False     # -host: the sanity check (HOSTRUN)
 named = False    # tests named (./ptest NAME), not all: safe runs too
 exact_s = 0      # -T[=S]: native times to 3 digits, at most S s a binary
 force = set()    # --force=VARIANT,..: run them, write their PRECOMPUTED
+FORCE_S = 3900   # --force's limit (--force-s=S): a TIMEOUT is kept too
 EXACT_S = 120    # -T's default S
 EXACT_MIN = 5    # -T: at least that many runs (a std dev of 2 means little)
 NATIVE = ("arm", "arm-Or", "clang", "clang.s", "sbcl", "ecl", "sbcl-i",
@@ -1613,7 +1616,7 @@ def cl_interp(name, t, res):
             "--eval", prog] if name == "sbcl-i" else
            ["ecl", "--norc", "--eval", prog])
     log = "%s.%s.log" % (t, name)
-    s = run(cmd, log, r"^--- RUN", 86400 if name in force else running())
+    s = run(cmd, log, r"^--- RUN", FORCE_S if name in force else running())
     o = between(s, r"^--- RUN", r"^--- CL-I: us")
     precompute(t, name, log, subprocess.run(
         [cmd[0], "--version"], capture_output=True,
@@ -1873,8 +1876,9 @@ def results(t, res, have_ivm):
         say("= %s %-3s %s - %-7s - %s%s" %
             (num.rjust(w), unit, sz, name, n, tail))
 
-    def failed(name):
-        say("= %s %-13s - %-7s - %s" % ("-".rjust(w), "FAILED", name, n))
+    def failed(name):  # a PRECOMPUTED one: a --force run's TIMEOUT
+        say("= %s %-13s - %-7s - %s%s" % ("-".rjust(w), "FAILED", name, n,
+            "  PRECOMPUTED" if (t, name) in PRECOMP else ""))
         say("= %s %s" % (" " * w, repro(name, t)))
 
     if not have_ivm:
@@ -2029,7 +2033,7 @@ def size_table(allres, names):
 # ---- main ---------------------------------------------------------------------
 
 def main():
-    global out, res_out, verbose, step_n, host, exact_s
+    global out, res_out, verbose, step_n, host, exact_s, FORCE_S
     args = sys.argv[1:]
     host = "-host" in args
     args = [a for a in args if a != "-host"]
@@ -2040,7 +2044,9 @@ def main():
     for a in args:
         m = re.match(r"^--force=([\w.,-]+)$", a)
         if m: force.update(m.group(1).split(","))
-    args = [a for a in args if not a.startswith("--force=")]
+        m = re.match(r"^--force-s=(\d+)$", a)
+        if m: FORCE_S = int(m.group(1))
+    args = [a for a in args if not a.startswith(("--force=", "--force-s="))]
     verbose = sum(a.count("v") for a in args if re.match(r"^-v+$", a))
     rel_m = [re.match(r"^-rel=(\w+)$", a) for a in args]
     rel_base = next((m.group(1) for m in rel_m if m), "cc65")

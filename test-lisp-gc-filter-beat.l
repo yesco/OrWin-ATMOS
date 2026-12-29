@@ -1,5 +1,4 @@
 ; test-lisp-gc-filter-beat.l - gc-filter with a beat: (gc 0) a round
-;; ptest: no cl ((gc 0) and the counts it prints: ours, CL has no gc)
 ;
 ; A list of 1500 numbers lives all the run: the old data. Each round:
 ;

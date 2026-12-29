@@ -1,0 +1,7 @@
+; 2026-12-28 ECL 26.5.5: ./ptest --force=ecl-i test-big-byte-sieve.l
+$ ecl --norc --eval (progn (setf (get :ml-exit :catch) t) (handler-bind ((warning (function muffle-warning))) (load "TMP/test-big-byte-sieve-l.cl.lisp")) (let ((t0 (get-internal-real-time))) (format t "--- RUN~%") (catch :ml-exit (funcall (intern "MAIN" "ML"))) (finish-output) (format t "~%--- CL-I: us ~D~%" (round (* 1000000 (- (get-internal-real-time) t0)) internal-time-units-per-second))) (ext:quit 0))
+;;; Loading #P"/data/data/com.termux/files/home/GIT/Orwin2/TMP/test-big-byte-sieve-l.cl.lisp"
+--- RUN
+primes: 1899
+
+--- CL-I: us 207423652
