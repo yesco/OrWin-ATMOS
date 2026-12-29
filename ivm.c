@@ -4508,6 +4508,7 @@ int main(int argc, char** argv) {
                 break;
       case 'G': arm_gcsum = 1; break;             // -tarm: the GC's summary
       case 'C': if (s[2] == 'b') arm_consb = 1;   // -tarm: cons by a bump
+                else if (s[2] == 'i') arm_consi = 1;  // -tarm: cons inline
                 else goto xusage;
                 break;
     #endif

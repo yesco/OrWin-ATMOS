@@ -263,6 +263,29 @@ OPEN, next:
 - GOL on the 6502 JIT: its R recursion overflows the CPU stack; the
   spill design (copy the last call out past 200 bytes, TODO.md)
 
+## Speed log (a line a change)
+
+The GC's and cons's speed, a change a row: its test, against the
+run before it (arm-Or: user + sys, the best of 3; small tests 50
+runs a sample, exec in it). The details: the section named.
+
+```
+date        commit    change                    test       speed
+2026-12-19  41a19ea+  arm: the GC (cells reused) gc-churn     -4%
+2026-12-23  (off)     6502: sticky marks        gc-window   -33%
+2026-12-29  (next)    arm: cons inline (-Ci)    hs-sieve    -21%
+```
+
+- 2026-12-19: "CURRENT SITUATION", its STATUS table (the brk
+  bump before it)
+- 2026-12-23: GC-POLICY.md, -DGC_STICKY (off: gc-churn +2 - 12%)
+- 2026-12-29, -Ci (opt-in, a first cut): x27 a mark word's free
+  cells, x28 its cell 0; the cons rbit / clz / stp, no call;
+  _opconsw refills (98.4% inline: a refill ~63 cells). Others:
+  lisp-sieve -16%, gc-array -24%, gc-filter -21%, gc-churn -16%,
+  closure-churn -11%, gc-filter-beat -8%, GOL -1% (cons ~3% of
+  its time), man-or-boy 0 (its allocs closures)
+
 ## CURRENT SITUATION (2026-12-19)
 
 What the code does now. Only facts, checked in the code.

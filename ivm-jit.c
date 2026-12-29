@@ -5165,6 +5165,7 @@ static const uchar arm_regs[ARM_NREG] =
 int arm_nregs = 0;                     // -Or[N]: N of them (-Or: all)
 int arm_gcsum = 0;                     // -G: the GC's summary at exit
 int arm_consb = 0;                     // -Cb: cons by a bump, no GC
+int arm_consi = 0;                     // -Ci: cons inline (x27 x28)
 static uchar  arm_reg[256];            // slot -> x register, 0: memory
 static uchar  arm_noreg[256];          // its address is taken
 static double arm_score[256], arm_curw;
@@ -5453,6 +5454,9 @@ static void arm_pick(void) {
     double bs;
     printf("--- JIT arm: regs:");
     for (r = 0; r < arm_nregs && r < ARM_NREG; r++) {
+      // -Ci: x27 x28 the cons's (its mark word's free cells, base)
+      if (arm_consi && arm_regs[r] >= 27 && arm_regs[r] <= 28)
+        continue;
       for (v = 0, best = 0, bs = 0; v < aj_memsz; v++)
         if (!arm_reg[v] && !arm_noreg[v] &&
             !(v >= aj_cidx && !aj_rel[v] && arm_score[v] < 20) &&
@@ -6162,6 +6166,13 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
   if (aj_cons) {
     arm_movi(0, aj_rwsz);
     arm_br(AR_BL, LIB("_opgcinit"));
+    // -Ci: no free cells yet (x27 0), _gccollect zeroes x27 x28
+    if (arm_consi) {
+      arm_em(AR_MOVR | 31u << 16 | 27);   // mov x27, xzr
+      arm_em(AR_MOVR | 31u << 16 | 28);
+      arm_em(0xD2800029u);                // mov x9, #1
+      arm_em(0xF9007289u);                // str x9, [x20, #GS_INL]
+    }
   }
   for (v = 0; v < aj_memsz; v++)
     if (arm_reg[v] && aj_img[v])
@@ -6681,6 +6692,22 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
     case 'c':
       acc_need();
       LD(1, (uchar)w);
+      if (arm_consi) {
+        // x27: the free cells of a mark word (a 1 bit free), x28 its
+        // cell 0. None: _opconsw makes this one, refills them
+        arm_em(AR_CBNZ | 27u | 3u << 5);  // cbnz x27, 1f
+        arm_br(AR_BL, LIB("_opconsw"));
+        arm_em(AR_B | 8u);                // b 2f
+        arm_em(0xDAC00369u);              // 1: rbit x9, x27
+        arm_em(0xDAC01129u);              // clz x9, x9
+        arm_em(0x8B091389u);              // add x9, x28, x9, lsl #4
+        arm_em(0xD100076Au);              // sub x10, x27, #1
+        arm_em(0x8A0A037Bu);              // and x27, x27, x10
+        arm_em(0xA9000121u);              // stp x1, x0, [x9]
+        arm_em(AR_MOVR | 9u << 16);       // mov x0, x9
+        acc_ax();                         // 2:
+        break;
+      }
       arm_br(AR_BL, arm_consb ? LIB("_opconsbump") : LIB("_opcons"));
       acc_ax();
       break;

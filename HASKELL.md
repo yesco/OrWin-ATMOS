@@ -205,7 +205,10 @@ date        commit   change                  arm-Or us     B  ins
                      ldp: car and cdr in one   336,635 3,338   33
 2026-12-26 (-T, a quiet machine: 2 pairs, new / old alternating):
             dcf281a  before                    318,653 3,338   33
-            (next)   R save: live slots only   301,920 3,322   29
+            f0c8a40  R save: live slots only   301,920 3,322   29
+2026-12-29 (one binary, its run timed: user + sys, the best of 3):
+            f0c8a40  before                    330,000 3,338   29
+            (next)   cons inline (-Ci, opt-in) 260,000 3,602   29
 ```
 
 ins: drops' arm instructions a step. All of them: -12.1%, then
@@ -233,8 +236,12 @@ instructions.
   the 6502's r_live / r_call_end reused on arm. drops saved 6
   registers (3 stp + 3 ldp), now only x (one str + one ldr)
 
-Left: cons inlined (a lib call an element). Thunks' env asks
-r_live's question too: which slots are read.
+- cons inline (-Ci): x27 a mark word's free cells, x28 its cell
+  0: rbit / clz / stp, no call (98.4% of the conses); _opconsw
+  refills. The lisp twin -16%. GC-DESIGN.md "Speed log"
+
+Left: -Ci the default, inline only where hot (a stub call else).
+Thunks' env asks r_live's question too: which slots are read.
 
 ## Implementation in detail
 
