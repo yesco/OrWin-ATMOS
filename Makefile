@@ -66,7 +66,15 @@ sim: ivm.sim ivm-noivm.sim ivm-asm.sim ivm-fixed.sim ivm-jit.sim \
 # ivm-lib as binaries, for the host compiler (ivm-jit.x -o)
 libs: ivm-lib-sim6502.bin ivm-lib-atmos.bin
 
-.PHONY: mc host sim libs
+# the compiled programs' images, all rebuilt by the scripts: parse.x's
+# .ivm .sym (both names: foo.c.ivm, the old foo.ivm), the 6502 JIT's
+# .ivm.sim, their .ivm.log. Only what git ignores (none is in git);
+# the tools (*.x *.sim) stay: make clean is safe at any time
+clean:
+	git ls-files -z --others --ignored --exclude-standard -- \
+	  '*.ivm' '*.sym' '*.ivm.sim' '*.ivm.log' | xargs -0 rm -f --
+
+.PHONY: mc host sim libs clean
 
 
 # ---- the host's ----

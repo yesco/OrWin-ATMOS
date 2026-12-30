@@ -48,9 +48,10 @@ sizes / cycles vs the baseline run before step 1.
    end; main: while q(1) is not 0. Rows still printed in q. Verify
    the resume: a cap of 1 (every row a return, a call): all the tests
    the same. Then a real cap
-4. The buffer action: the rows into a buffer (a word a column), main
-   prints them. Strings: copied in (the csv's line buffer is reused by
-   the next read)
+4. The buffer action: the rows into a column chunk (a pointer table,
+   a fixed width column each: SQL.md "Storage"), main prints them.
+   Strings: copied in (the csv's line buffer is reused by the next
+   read). OAQ rows (oaq.c) later: the first sort or stored table
 5. Instances: a closure each (x 41 / y 42 / y 43, CALLS-DESIGN.md case
    8): first a Lisp test, two instances of one query apart
 6. from (select ..): a virtual table, its leaf another instance

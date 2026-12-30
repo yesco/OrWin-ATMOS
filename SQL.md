@@ -151,6 +151,44 @@ region kept in the block after the return, two instances of the same
 query. The first step: q's mode arg and the return word with the
 print action as now; the sql tests' outputs the same.
 
+## Storage: column chunks in memory, OAQ rows to order and keep (Jonas, 2026-12-31)
+
+Two layouts, each where it's strong:
+
+    use                       layout                       why
+    operator -> operator,     a chunk: an array of column  a tight loop over one
+    in memory (step 4 on)     pointers, each column fixed  column (filter, sum); a
+                              width (ivmvar) to start      column can be const /
+                                                           dict / packed later, the
+                                                           operators the same; row
+                                                           i: col[k][i]
+    sort, group by, order     OAQ rows (oaq.c): all the    memcmp orders any types
+    by, storage, spill,       columns one key, the group   (signed: its sign byte,
+    files                     by / order by columns its    NULLs placed, DESC); a
+                              prefix                       group ends where the
+                                                           key's prefix changes
+
+- the 6502: a column's pointer in zp, lda (col),y with Y = 2 i: row i,
+  no multiply, 128 words a page. A row array is as cheap (Y = 2 k, the
+  row pointer steps by its stride): the 6502 doesn't decide it, the
+  per column implementations do
+- a plain row array (all values ivmvar size): the simplest, best when
+  the consumer takes every column of a row (print, encoding to OAQ).
+  A column chunk gives that too: a load a column a row
+- a csv converted to an OAQ row file: a stored table, read as a leaf
+  by any query. No parse: a factor faster than csv; compressing it is
+  easy to add later (not for speed)
+- memory: in RAM while it fits, else spill. The 6502: pages to the
+  disk. arm: mmap first (the OS pages it out under pressure); a buffer
+  manager (DuckDB's) only when a working set outgrows RAM
+- strings: whole (compressing them: a host feature for now). In a
+  column chunk: a pointer, the bytes in the chunk's string area; in
+  OAQ: StrOAQ, inline, orderable
+
+For the steps (TODO.md NEXT): step 4 is the select writing into a
+column chunk (the pointer table, fixed width columns), print its
+consumer. OAQ comes with the first sort or stored table, after 5..7.
+
 
 TODO: optimizations
 - to several times retart targetting different parts! \`> \`<  ...
