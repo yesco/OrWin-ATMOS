@@ -4,6 +4,7 @@
 
 
 name="$1"
+. ./ivm-name; ivm_name "$name"   # PROG, PROG.c, PROG.c.ivm all ok
 
 cp $name.ivm oscar.ivm
 

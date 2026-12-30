@@ -5,7 +5,7 @@ case "${name##*/}" in ?*.*) name="${name%.*}";; esac  # PROG, PROG.c, PROG.ivm a
 echo "NAME: $name"
 
 . ./deps   # mk: its tools (the Makefile), SIM65
-rm -f $name.ivm
+rm -f $name.c.ivm
 
 #cl65 -DVERBOSE -t sim6502 -Oirs -o parse.sim parse.c | exit 1
 
@@ -18,7 +18,7 @@ $SIM65 -c parse.sim -v c.bnf.bin $name.c
 
 echo
 
-ls -ugGlf parse.sim parse.lst parse-run.sim $name.ivm 2>/dev/null
+ls -ugGlf parse.sim parse.lst parse-run.sim $name.c.ivm 2>/dev/null
 echo
 echo "=== parse.c: `./wcode parse.c` LOC ==="
 echo

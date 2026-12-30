@@ -369,22 +369,16 @@ static void anim_report(void) {
 
 
 
-// Change .ext
-// "dir/foo.c" -> "dir/foo" + ext (".ivm", ".sym") into out[128]
-static void change_ext(char *out, const char *path, const char *ext) {
+// An output's name: the source's path, its extension kept, ext added
+// "dir/foo.c" -> "dir/foo.c" + ext (".ivm", ".sym") into out[128]: foo.c
+// and foo.l make foo.c.ivm and foo.l.ivm, no clash
+static void add_ext(char *out, const char *path, const char *ext) {
   word n = 0;
-  const char *s;
-  char *dot = 0;
 
-  // the path as it is (its dir too: TMP/x.c -> TMP/x.ivm), the last
-  // name's extension replaced
-  for (s = path; *s && n < 128 - 5; s++) {
-    out[n++] = *s;
-    if (*s == '.') dot = out + n - 1;
-    else if (*s == '/' || *s == '\\') dot = 0;
+  while (path[n] && n < 128 - 5) {
+    out[n] = path[n];
+    n++;
   }
-
-  if (dot) n = (word)(dot - out);
   strcpy(out + n, ext);
 }
 
@@ -5298,18 +5292,13 @@ again:
 
     if (blob) {
 
-      // SAVE .ivm next to source (foo.c → foo.ivm)
+      // SAVE .ivm next to source (foo.c → foo.c.ivm)
       {
         char out[128];
         FILE *of;
 
-        // find base and last '.' position
-        // TODO: strrchr ???
-        // A: strrchr needs two calls ('/' and '\\') plus one for '.', and the
-        //   copy is still needed: the loop in out_name() is as small. Shared
-        //   with sym_open() now.
-        // change name test.p => test.ivm
-        change_ext(out, src_name ? src_name : "out", ".ivm");
+        // test.p => test.p.ivm (add_ext, shared with sym_open)
+        add_ext(out, src_name ? src_name : "out", ".ivm");
         
         of = fopen(out, "wb");
         if (!of) { eprintf("--- SAVE file fail: %s ---\n", out); exit(1); }

@@ -155,6 +155,10 @@ def compile_progs(src, progs):
         b = os.path.basename(p)[:-2]
         for opt in ("-O ", ""):      # older ones: no -O
             sh("./parse.x %s-v c.bnf %s.c" % (opt, b), src, 300)
+            # newer parse.x: NAME.c.ivm (the ext kept), older NAME.ivm
+            new = os.path.join(src, b + ".c.ivm")
+            if os.path.exists(new):
+                os.replace(new, os.path.join(src, b + ".ivm"))
             if os.path.exists(os.path.join(src, b + ".ivm")):
                 break
 

@@ -9,7 +9,8 @@
 # - any .x with an x.bnf
 #
 # EXT-pre.awk, if there is one, rewrites the source first: into PROG.pp,
-# line for line (errors say PROG.pp:LINE). parse.x still writes PROG.ivm.
+# line for line (errors say PROG.pp:LINE). The image: PROG.EXT.ivm (parse.x
+# writes PROG.pp.ivm: renamed).
 #
 # PROG alone: the one PROG.EXT there is with an EXT.bnf (more: say which).
 # -c: don't run it, -O0: no optimizations (else -O)
@@ -50,7 +51,7 @@ if [ "$bnf" = tpi.bnf ]; then echo "mc: no p.bnf yet: $bnf"; fi
 src="$name.$ext"
 [ -f "$src" ] || { echo "mc: no $src"; exit 1; }
 
-rm $name.ivm 2>/dev/null
+rm $name.$ext.ivm 2>/dev/null
 
 # the pre-pass: PROG.pp (no .EXT: not taken for a source itself)
 if [ -f "$ext-pre.awk" ]; then
@@ -82,10 +83,15 @@ done
 flags=`sed -n 's/^;; parse\.x //p' $src | head -1`
 time ./$px $opt -T $flags -v "$@" $bnf $src
 
+# a pre-pass's image: PROG.pp.ivm -> PROG.EXT.ivm
+if [ "$src" != "$name.$ext" ]; then
+  for e in ivm sym; do [ -f "$src.$e" ] && mv "$src.$e" "$name.$ext.$e"; done
+fi
+
 echo
 echo "=== parse.c: `./wcode parse.c` LOC ==="
 echo "=== $bnf: `./wcode $bnf` LOC ==="
 echo "=== $src: `./wcode $src` LOC ==="
 echo
-ls -ugGlf $src $name.ivm 2>/dev/null
+ls -ugGlf $src $name.$ext.ivm 2>/dev/null
 echo

@@ -6,7 +6,7 @@
 #
 #   ./sql                test-sql.sql
 #   ./sql foo            foo.sql (foo.gen first)
-#   ./sql foo -c         only compile (foo.ivm)
+#   ./sql foo -c         only compile (foo.sql.ivm)
 #   ./sql 'select ..'    a query (a space in it): its rows (arm here)
 
 # TODO: optimizations
@@ -38,12 +38,12 @@ case "$name" in
   *' '*)
     mkdir -p TMP
     printf '%s\n' "$name" > TMP/q.sql
-    rm -f TMP/q.ivm
+    rm -f TMP/q.sql.ivm
     if [ "$(uname -m)" = aarch64 ]; then
       mk jit-arm.x ivm-lib-arm.bin
       ./parse-sql.x -O -c "$@" sql.bnf TMP/q.sql < /dev/null > TMP/q.log 2>&1
-      if [ -f TMP/q.ivm ]; then
-        ./jit-arm.x -tarm -Or -oTMP/q.x TMP/q.ivm > TMP/q.jit.log 2>&1 &&
+      if [ -f TMP/q.sql.ivm ]; then
+        ./jit-arm.x -tarm -Or -oTMP/q.x TMP/q.sql.ivm > TMP/q.jit.log 2>&1 &&
           exec TMP/q.x
         cat TMP/q.jit.log; exit 1
       fi
@@ -69,7 +69,7 @@ for a in "$@"; do
   if [ "$a" = -O0 ]; then opt=; else set -- "$@" "$a"; fi
 done
 
-rm $name.ivm 2>/dev/null
+rm $name.sql.ivm 2>/dev/null
 
 # its data: NAME.gen makes it (a big file: not in git)
 [ -f "$name.gen" ] && { sh "$name.gen" || exit 1; }
@@ -82,7 +82,7 @@ echo "=== parse.c: `./wcode parse.c` LOC ==="
 echo "=== sql.bnf: `./wcode sql.bnf` LOC ==="
 echo "=== $name.sql: `./wcode $name.sql` LOC ==="
 echo
-ls -ugGlf $name.sql $name.ivm 2>/dev/null
+ls -ugGlf $name.sql $name.sql.ivm 2>/dev/null
 echo
 
 

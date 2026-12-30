@@ -5,10 +5,10 @@ if [ -z "$1" ]; then
     name="test"
 else
     name="$1"
-    case "${name##*/}" in ?*.*) name="${name%.*}";; esac  # PROG, PROG.c, PROG.ivm all ok
+    case "${name##*/}" in ?*.*) name="${name%.*}";; esac  # PROG, PROG.l ok (its image PROG.l.ivm)
 fi
 
-rm $name.ivm 2>/dev/null
+rm $name.l.ivm 2>/dev/null
 
 . ./deps   # mk: its tools (the Makefile), SIM65
 mk parse.x
@@ -32,9 +32,9 @@ time ./parse.x $opt $flags -v "$@" l.bnf $name.l
 
 echo
 echo "=== parse.c: `./wcode parse.c` LOC ==="
-echo "=== $name.ivm: `./wcode $name.ivm` LOC ==="
+echo "=== $name.l.ivm: `./wcode $name.l.ivm` LOC ==="
 echo "=== $name.l: `./wcode $name.l` LOC ==="
 echo
-ls -ugGlf $name.c $name.ivm $name.l $name.x a.x 2>/dev/null
+ls -ugGlf $name.l $name.l.ivm $name.x a.x 2>/dev/null
 echo
 

@@ -439,14 +439,17 @@ def build_tap(name, extra):
     src = [f for f in [name + ".c"] + sorted(glob.glob(name + ".*"))
            if os.path.exists(f) and
               os.path.exists(os.path.splitext(f)[1][1:] + ".bnf")][:1]
-    if src and (not os.path.exists(name + ".ivm") or
-                os.path.getmtime(src[0]) > os.path.getmtime(name + ".ivm")):
+    # its image: SRC.ivm (parse.x keeps the ext: NAME.c.ivm); no source:
+    # NAME.ivm
+    ivm = (src[0] if src else name) + ".ivm"
+    if src and (not os.path.exists(ivm) or
+                os.path.getmtime(src[0]) > os.path.getmtime(ivm)):
         build += "bash ./%s %s -c >/dev/null || exit 1; " % (
             "pc" if src[0].endswith(".c") else "mc", src[0])
     build += ("mk ivm-jit.x ivm-lib-atmos.bin; "
-              "./ivm-jit.x -tatmos -o%s.tap %s.ivm %s" % (name, name, extra))
-    print("$ ./ivm-jit.x -tatmos -o%s.tap %s.ivm %s > %s.oric-build.log"
-          % (name, name, extra, name), file=sys.stderr)
+              "./ivm-jit.x -tatmos -o%s.tap %s %s" % (name, ivm, extra))
+    print("$ ./ivm-jit.x -tatmos -o%s.tap %s %s > %s.oric-build.log"
+          % (name, ivm, extra, name), file=sys.stderr)
     if os.path.exists(name + ".tap"):
         os.remove(name + ".tap")
     if sh(build, name + ".oric-build.log") or not os.path.exists(name + ".tap"):

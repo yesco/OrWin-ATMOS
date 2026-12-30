@@ -13,7 +13,7 @@ for c in "$@"; do
   ( cd $d && "$OLDPWD/parse.x" "$OLDPWD/c.bnf" $n.c > out 2>&1 )
   want=$(grep -n '// ERR' $c | cut -d: -f1 | tr '\n' ' ')
   got=$(grep -o "^$n.c:[0-9]*: error" $d/out | cut -d: -f2 | tr '\n' ' ')
-  if [ "$want" = "$got" ] && [ ! -f $d/$n.ivm ]; then r=ok; else r=DIFF; fails=$((fails+1)); fi
+  if [ "$want" = "$got" ] && [ ! -f $d/$n.c.ivm ]; then r=ok; else r=DIFF; fails=$((fails+1)); fi
   printf "%-24s %s\n  want: %s\n  got:  %s\n" $n $r "$want" "$got"
   [ $r = ok ] || sed 's/^/  | /' $d/out
   rm -rf $d

@@ -1,6 +1,6 @@
 // parse-syms.c - the .sym file of parse.c (-DSYMS): variables, functions,
 // call graph, jump patches. #included by parse.c (needs its statics:
-// sym_r/sym_w, change_ext, last_func_vec).
+// sym_r/sym_w, add_ext, last_func_vec).
 
 // frame_sz[]: in ivm-gen.c (gen_vec_compact renumbers it)
 
@@ -115,8 +115,8 @@ static void sym_open(const char *path) {
   char out[128];
 
   // TODO: these rewrites happen in several places
-  // A: done: change_ext() is now shared with the .ivm name in main()
-  change_ext(out, path, ".sym");
+  // A: done: add_ext() is now shared with the .ivm name in main()
+  add_ext(out, path, ".sym");
 
   memset(sym_r, 0, sizeof(sym_r));
   memset(sym_w, 0, sizeof(sym_w));

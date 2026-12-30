@@ -5,10 +5,10 @@ if [ -z "$1" ]; then
     name="test"
 else
     name="$1"
-    case "${name##*/}" in ?*.*) name="${name%.*}";; esac  # PROG, PROG.c, PROG.ivm all ok
+    case "${name##*/}" in ?*.*) name="${name%.*}";; esac  # PROG, PROG.p ok (its image PROG.p.ivm)
 fi
 
-rm $name.ivm 2>/dev/null
+rm $name.p.ivm 2>/dev/null
 
 
 . ./deps   # mk: its tools (the Makefile), SIM65
@@ -26,5 +26,5 @@ done
 time ./parse.x $opt -v "$@" p.bnf $name.p
 
 echo
-ls -ugGlf $name.p $name.ivm 2>/dev/null
+ls -ugGlf $name.p $name.p.ivm 2>/dev/null
 echo

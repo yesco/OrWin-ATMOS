@@ -5,10 +5,10 @@ if [ -z "$1" ]; then
     name="test"
 else
     name="$1"
-    case "${name##*/}" in ?*.*) name="${name%.*}";; esac  # PROG, PROG.c, PROG.ivm all ok
+    case "${name##*/}" in ?*.*) name="${name%.*}";; esac  # PROG, PROG.c ok (its image PROG.c.ivm)
 fi
 
-rm $name.ivm 2>/dev/null
+rm $name.c.ivm 2>/dev/null
 
 
 . ./deps   # mk: its tools (the Makefile), SIM65
@@ -30,5 +30,5 @@ echo "=== $name.c: `./wcode $name.c` LOC ==="
 echo "=== parse.c: `./wcode parse.c` LOC ==="
 echo "=== $name.c: `./wcode $name.c` LOC ==="
 echo
-ls -ugGlf $name.c $name.ivm 2>/dev/null
+ls -ugGlf $name.c $name.c.ivm 2>/dev/null
 echo

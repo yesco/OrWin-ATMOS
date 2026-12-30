@@ -388,6 +388,11 @@ TESTS
                          one per clone (asked the first time). Each test
                          runs on a copy there (.ivm .sim .log .got .expect),
                          and the run's log TMP/ptest.log
+    NAME.EXT.ivm         parse.x's image: the source's ext kept (foo.c ->
+                         foo.c.ivm, foo.sym too): foo.c foo.l don't clash.
+                         The run scripts (ivm jit jit-arm ..) take PROG,
+                         PROG.c or PROG.c.ivm (ivm-name: PROG alone, the
+                         one PROG.*.ivm)
   The workflow (ptest-host, analyze, the .result files, the hooks):
   HACKING.md. Before checking in: ./ptest-analyze (ptest.out vs
   ptest.result)

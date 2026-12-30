@@ -119,7 +119,7 @@ grep -A2 "^TMP/mclisp.l:[0-9]*: warning" TMP/mclisp.log >&2  # as the host's
 
 if [ $target = arm ]; then
   mk jit-arm.x ivm-lib-arm.bin
-  ./jit-arm.x -tarm -Or -oTMP/mclisp.arm.x TMP/mclisp.ivm > TMP/mclisp-jit.log 2>&1 ||
+  ./jit-arm.x -tarm -Or -oTMP/mclisp.arm.x TMP/mclisp.l.ivm > TMP/mclisp-jit.log 2>&1 ||
     { tail -20 TMP/mclisp-jit.log; exit 1; }
   if [ -n "$1" ]; then
     exec TMP/mclisp.arm.x < "$1"
@@ -128,11 +128,11 @@ if [ $target = arm ]; then
 fi
 
 if [ $target = atmos ]; then
-  ./ivm-jit.x -tatmos -oTMP/mclisp.tap TMP/mclisp.ivm | tail -1
+  ./ivm-jit.x -tatmos -oTMP/mclisp.tap TMP/mclisp.l.ivm | tail -1
   exit
 fi
 
-./ivm-jit.x -tsim6502 -oTMP/mclisp.sim TMP/mclisp.ivm > TMP/mclisp-jit.log 2>&1 ||
+./ivm-jit.x -tsim6502 -oTMP/mclisp.sim TMP/mclisp.l.ivm > TMP/mclisp-jit.log 2>&1 ||
   { tail -20 TMP/mclisp-jit.log; exit 1; }
 if [ -n "$1" ]; then
   exec sim65 TMP/mclisp.sim < "$1"

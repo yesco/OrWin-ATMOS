@@ -12,7 +12,7 @@ RUN=1
 IVM=""
 HOSTX="$DIR/jit-arm.x"
 
-usage() { echo "usage: $0 [-o out.x] [-c|-r] [file.ivm]" >&2; exit 1; }
+usage() { echo "usage: $0 [-o out.x] [-c|-r] [PROG | PROG.c | PROG.c.ivm]" >&2; exit 1; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -24,6 +24,9 @@ while [ $# -gt 0 ]; do
     *)  IVM="$1"; shift ;;
   esac
 done
+
+# its image: PROG, PROG.sql, PROG.sql.ivm all ok (ivm-name)
+if [ -n "$IVM" ]; then . "$DIR/ivm-name"; ivm_name "$IVM"; IVM="$name.ivm"; fi
 
 echo "jit-arm: OUT=$OUT IVM=${IVM:-"(none)"} RUN=$RUN"
 

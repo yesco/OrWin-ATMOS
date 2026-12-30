@@ -1,0 +1,17 @@
+# ivm-name - sourced by the scripts that run an image: ivm_name ARG sets
+# $name so that $name.ivm is ARG's image (parse.x writes SRC.EXT.ivm,
+# the source's extension kept: foo.c and foo.l don't clash)
+#   foo.c.ivm, foo.ivm   -> foo.c, foo     the image named
+#   foo.c                -> foo.c          its image foo.c.ivm
+#   foo                  -> foo.EXT        the one foo.*.ivm (more: say
+#                                          which), none: foo (foo.ivm)
+ivm_name() {
+  name="$1"
+  case "${name##*/}" in
+    *.ivm) name="${name%.ivm}";;
+    ?*.*) ;;
+    *) set -- "$name".*.ivm
+       if [ $# -gt 1 ]; then echo "more than one: $* (say which)" >&2; exit 1; fi
+       [ -f "$1" ] && name="${1%.ivm}";;
+  esac
+}

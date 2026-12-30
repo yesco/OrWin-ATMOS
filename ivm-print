@@ -1,6 +1,7 @@
 rm ivm-print.x 2>/dev/null
 
 name="$1"
+. ./ivm-name; ivm_name "$name"   # PROG, PROG.c, PROG.c.ivm all ok
 
 clang -g ivm-print.c -o ivm-print.x || exit 1
 echo

@@ -327,6 +327,14 @@ def compile_cmd(t, *opts):
             + ["%s.bnf" % ext, src])
 
 
+def adopt_ivm(src, t):
+    """parse.x writes SRC.ivm, SRC.sym (the source's ext kept: TMP/x-l.l
+    -> TMP/x-l.l.ivm); ptest's names are the TMP stem's: t.ivm, t.sym"""
+    for e in (".ivm", ".sym"):
+        if os.path.exists(src + e):
+            os.replace(src + e, t + e)
+
+
 def csrc(t):
     """the source of test t: TMP/test-NAME.c, -l.l, -p.p"""
     return "%s.%s" % (t, lang(t))
@@ -750,8 +758,9 @@ def test(t):
     if not big:
         step(t, "pc-O0")
         rm(t + ".ivm")
-        s = run(compile_cmd(t, "-O0", "-t"),
-                t + ".pc-O0.log", r"^--- RUN ---", running())
+        cmd = compile_cmd(t, "-O0", "-t")
+        s = run(cmd, t + ".pc-O0.log", r"^--- RUN ---", running())
+        adopt_ivm(cmd[-1], t)
         took["pc-O0"] = compile_cpu("pc-O0")
         o = None
         if os.path.exists(t + ".ivm"):
@@ -766,7 +775,9 @@ def test(t):
 
     step(t, "pc")
     rm(t + ".ivm")
-    s = run(compile_cmd(t, *(["-c"] if big else []), "-t"), t + ".pc.log", r"^--- RUN ---", running())
+    cmd = compile_cmd(t, *(["-c"] if big else []), "-t")
+    s = run(cmd, t + ".pc.log", r"^--- RUN ---", running())
+    adopt_ivm(cmd[-1], t)
     took["ivm"] = compile_cpu("ivm")         # pc's: the .ivm ivm runs
     have_ivm = os.path.exists(t + ".ivm")
     if not have_ivm:
@@ -1558,6 +1569,7 @@ def safe(t, res):
     rm(t + "-safe.ivm")
     s = run(["./parse.x", "-t", "-DSAFE", "l.bnf", t + "-safe.l"],
             t + ".safe.log", r"^--- RUN ---", running())
+    adopt_ivm(t + "-safe.l", t + "-safe")
     took["safe"] = compile_cpu("safe")
     o = between(re.sub(r"(?<=[^\n])--- END acc=", "\n--- END acc=", s),
                 r"--- RUN ---", r"--- END acc=")
