@@ -68,6 +68,89 @@ Open:
 - the row format: a byte a column's type, or the select's types known
   at compile time (both sides compiled: no header needed)
 
+## Chunks only where they cut the bookkeeping (Jonas, 2026-12-29)
+
+A query stays compiled to a program / function. Chunks only where
+the processing gets cheaper: an operator (or a set of them) as a
+tight loop over a chunk, less per row bookkeeping. Today's tests
+pass: change it slowly, a step at a time, the outputs the same.
+
+- the future: no fetch in the loops, except the read leaves (a csv,
+  int(), a stored table): they give chunks. Everything else's input
+  is bounded
+- a controller runs the chunks: a merge join (two inputs, the
+  smaller key advances), the time to the first row printed (small
+  chunks first), and such
+- an interactive SQL: later; on arm, libify the compiler and the JIT
+  (parse a query, JIT it, run it, in one process)
+
+## The loops resume: no saved PC
+
+Prototype: test-sql-prototype-block.c (by hand, in C: q1 a cross
+product in chunks of 3, q2 a group by with $80nn). Numbers: unsigned
+on the 6502 (its % / compares: no sign work, 2.5x oscar's signed
+ints), signed on arm (Jonas, 2026-12-30).
+
+The return word, lo byte the count:
+
+    $0000         DONE (hibyte 0, no rows)
+    $01nn         n rows (n may be 0), call again
+    $80nn (hibit) n rows, a group done (-1: $FFFF, a group, 255 rows?
+                  or the count's byte alone: to decide)
+
+A query instance is a closure (x 41: (vector . block)): its env is
+its function's frame (and the nested ones), the region y 42 swaps in
+from the heap block and back on the return. So the state persists
+between calls, and the same query can be open many times (a block
+each), by many callers; not threads.
+
+    env slot        holds
+    params          the args of the open
+    cursors         i, j, the leaves' chunk positions
+    row vars        the current rows' columns (the from's names)
+    aggregates      sums, counts, the group's key
+    buf cap count   where the chunk goes
+
+One function, a mode arg: q(0, params): the inits, return; q(1,
+buf): run. Each from is init / test / step; an inner from's init
+also right after the outer's step:
+
+    q(1, buf):  count = 0
+      L1: while test_1:
+            the outer where tests (pure: rerun on a call, harmless)
+            L2: while test_2:
+                  the where tests: a false one -> s2
+                  the row into buf; ++count
+            s2:   step_2
+                  if count == cap: return $0100 | count
+            step_1; init_2
+      return count ? $0100 | count : 0     (the last rows, then DONE)
+
+Where does it resume: always at the top. The step ran before the
+return, the cursors are in the env: the tests fall through to where
+it left off (L1's test true, its where again, L2's test with j
+already advanced). No resume point, no PC, nothing on a stack: the
+return is at a statement's end, every value in a named slot.
+
+- a group by (sorted input): at a key change, the totals out, return
+  $80nn; the new group's first row is already in the row vars: a
+  "pending" flag in the env, the next call starts from it
+- a long scan with few matches: a budget (rows looked at) checked at
+  the step too, returns $0100 | count (0 rows, call again): only if
+  the controller needs it (the time to the first row), else not
+- a virtual table (from (select ..)): its leaf is another instance:
+  init = open + the first call, test = rows left in the buffer or
+  more to come, step = the next row of the buffer, or call again
+- true generators (a saved PC and registers, yield anywhere in an
+  expression): not needed, the yield is always at a loop's step.
+  That's cooperative multitasking: maybe later (IO, a REPL)
+
+To check: x 41 / y 42 / y 43 (CALLS-DESIGN.md case 8) give exactly
+this: a fresh region per open (y 43 "adder's region fresh"), the
+region kept in the block after the return, two instances of the same
+query. The first step: q's mode arg and the return word with the
+print action as now; the sql tests' outputs the same.
+
 
 TODO: optimizations
 - to several times retart targetting different parts! \`> \`<  ...

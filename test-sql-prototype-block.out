@@ -1,0 +1,18 @@
+M 3 : 1 4 4 2 2 4 2 4 8
+M 3 : 2 6 12 4 4 16 4 5 20
+M 1 : 4 6 24
+done
+G 1 : 1 divisors 1 sum 1
+G 2 : 2 divisors 2 sum 3
+G 2 : 3 divisors 2 sum 4
+G 3 : 4 divisors 3 sum 7
+G 2 : 5 divisors 2 sum 6
+M 3 : 6 so far 3
+G 1 : 6 divisors 4 sum 12
+G 2 : 7 divisors 2 sum 8
+M 3 : 8 so far 3
+G 1 : 8 divisors 4 sum 15
+G 3 : 9 divisors 3 sum 13
+M 3 : 10 so far 3
+G 1 : 10 divisors 4 sum 18
+done
