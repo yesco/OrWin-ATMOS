@@ -2,6 +2,191 @@
 
 --- 
 
+## TODO: the write barrier's cheap fixes (6502, 2026-12-30)
+
+_opwb costs 132 cycles a number stored (the cycle table: below,
+"the open GC items", B); ~44 of them its tests. Cheap first:
+
+1. skip the call for a non-pointer, inline (the JIT's emit_wb)
+   - after the store A is the value's lo byte (both store paths)
+   - bit one; beq over (one: a zp byte holding 1): Z = a number
+     or nil (bit 0 clear); BIT keeps A X Y
+   - 6 cycles, no call, for every number or nil stored
+   - then the jsr enters past _opwb's own pointer test
+2. keep only A X (ACC: the JIT's acc_keep after the store)
+   - Y: the JIT's Y tracking (lc_yah) expires at any code
+     emitted, so a jsr already ends it
+   - P: the JIT keeps no flags across an op
+   - -15 cycles (sty / ldy, php / plp)
+   - not telling the future: the lib's promise follows what the
+     callers need, known at compile time
+3. the zp byte inline (.byte zp after the jsr): ~31 cycles to
+   fetch through the return address
+   - an entry per zp: only for fixed ones (tmp1: slot-set#'s
+     third path); a slot's zp is any byte
+   - or the JIT copies the pointer to tmp1 first (+6 a store)
+4. the ptr clear: _opwb zeroes ptr1 ptr2 (the lib's scratch
+   pointers) at its end, 14 cycles
+   - why: the GC scans them as roots; a stale cell address left
+     there by other lib code kept a dead list alive (gc-window
+     102 -> 92 pages)
+   - fix the cause: find the code that leaves them; or don't
+     scan the lib's scratch where no routine keeps a value
+     across a cons. Then no clear
+
+Measure (zsim cycles, ./gc-bench), and the two barriers' worst
+cases (Jonas: eager marking spreads the tracing out in time,
+but may mark what dies before the minor):
+- eager's worst: an old long list; each element's car set again
+  and again to a fresh list that dies before the next minor:
+  each store marks the whole fresh list, kept till a major
+- the logged one's worst: stores into many distinct old cells
+  between minors: the log fills, a major (or a trace) then
+- the logged one: a C prototype in ivm-gc.c first (gc_store's
+  GC_STICKY path), then compare on both tests
+
+## TODO: ivm-asm's closure blocks, never freed (2026-12-30)
+
+ivm-asm (the asm VM) has no GC objects: a closure block is
+calloc'd (ivm.c clo_block, no GC_ON), never freed.
+
+- reused only within one activation: a region keeps its current
+  block (region_owner) for the closures it makes
+- a new activation: a new block; XY_CLOCOPY: a new one always
+- so a program making closures in a loop grows without end:
+  test-lisp-closure-churn.l runs out of memory (HEAD too)
+- the plan: "NEXT: ivm-asm's closure blocks as GC objects"
+  (below): the lib's objects (gcobj, kind CLO) in the VM too
+
+## NEXTGC: the open GC items, A - E (2026-12-30)
+
+All the GC's open work in one place (was "NEXTGC: sticky marks
+beyond the C GC", Jonas 2026-12-23, and its "Smaller" list).
+
+Done: the asm GC's sticky marks, an opt-in (2026-12-24):
+- MKLIB_DEFINES="GC_HEADROOM=3 GC_STICKY=1" ./mklib
+- the JIT's barrier (_opwb) only with such a lib
+- details: GC-POLICY.md "The asm GC"
+- zsim: gc-array -51%, gc-strings -46%, gc-window -26%
+- zsim: gc-filter -5%, gc-churn +12%, closure-churn +3%
+
+Done: arm's cons inline (34e0e4b): GC-DESIGN.md "Speed log".
+
+The GC's share on arm now (-G, wall time, the best of 3), and
+the competition (ptest.result; ghc for .hs, sbcl for .l):
+
+```
+test                    run ms  GC ms  share  ghc ms  sbcl ms
+big-hs-sieve-strict      242.7  22.54   9.3%    83.2       -
+big-lisp-sieve-strict    261.0  26.21  10.0%       -   503.1
+big-man-or-boy            51.5   6.39  12.4%       -    46.5
+lisp-gc-filter-beat        6.6   3.23  48.9%       -    20.3
+lisp-gc-window             2.1   0.40  19.4%       -    20.5
+lisp-gc-churn              3.3   0.25   7.6%       -    27.8
+```
+
+- ghc: 2.9x faster than us on the sieve
+- sbcl's small tests: its ~20 ms start in them
+
+Closure blocks, reused or not (GC-DESIGN.md's targets table):
+- ./ivm (cc65): GC objects, swept, dead ones reused (OREUSE)
+- host, zsim, arm: GC objects, swept, a free list (by len)
+- ivm-asm: calloc'd, never freed ("ivm-asm's closure blocks as
+  GC objects", below)
+- ivm-fix: calloc'd, no GC; jit / zit (the sim): no GC
+
+### A. closures in a minor collection (C GC, 6502 lib)
+
+- today a minor scans every old closure block's words
+- closure-churn (6502): minors 398 ms, majors 281: minors cost
+  more than majors
+- the plan (Jonas): closures get their own spaghetti stack,
+  enumerable (frames, region_owner, R records, the blocks)
+- it's retraced every minor
+- a block pinned only when a cell holds it (not its own closure)
+- needs: a written design, reviewed before building
+
+### B. sticky marks on arm (NEXTGC's step 3)
+
+- arm has majors only; the 6502's numbers above are the hope
+- needs a barrier in the arm JIT (setcar, setcdr, slot-set#)
+- the barrier's cost is the open question (the 6502's, below)
+
+The 6502's _opwb, a number stored (the most common):
+
+```
+cycles  what                                  step
+     6  jsr _opwb (the JIT's), .byte zp
+    15  php; sta wbsa; stx wbsx; sty wbsy     save A X Y P
+    12  tsx; inc $0102,x; bne                 skip the zp byte
+    19  ldy/lda the return addr; lda (zp04),y read the zp byte
+    20  (Y & ~1) + the zp pointer: lo, page   the word's addr
+    24  cmp gcfirst, heap; lda (zp04),y; lsr  a cons page? ptr?
+    14  sta ptr1 ptr1+1 ptr2 ptr2+1 (0)       clear lib roots
+    22  lda wbsa; ldx; ldy; plp; rts          restore, return
+   132  a number stored
+  +43   a pointer into a young cell (its mark bit read): ~175
+```
+
+- the barrier's own tests: ~44 of the 132
+- overhead: registers ~37, the inline byte ~31, the ptr clear 14,
+  jsr / rts 12
+- cheaper: "TODO: the write barrier's cheap fixes" (the top)
+- Jonas: a store into an old cell only logs the cell (a small
+  buffer, no tracing); the next minor takes the logged cells' car
+  and cdr as roots; the buffer full: a major (or trace then)
+- with the log: a value dead before the minor is never marked;
+  the store costs a test and an index
+
+### C. man-or-boy's GC on arm (12.4%)
+
+- its allocations are closures: GC objects
+- the object path: gc_obj, the sweep, the free list
+- the free list: one list, a linear walk for the same len (no
+  buckets): ivm-gc.c gc_obj, ivm-lib.asm gcobj, arm _gcobj
+- first: mcprof on it (the mark? the sweep? the allocation?)
+- cheap to look at; its data feeds A's design
+
+### D. gc-filter-beat's GC on arm (48.9%)
+
+- 104 collections in 6.6 ms
+- first: are they the program's own (gc x) beats? Then that's
+  the test's point, not a cost to cut
+
+### E. the 6502 sticky marks' leftovers
+
+- gc-churn +12%: the GC 25% cheaper, the run +28 M cycles
+- of those: half the barrier (~130 cycles a store, 105k stores)
+- the other half not pinned down (cons over more marked cells?)
+- _opwb clears ptr1 ptr2 (lib scratch, scanned as roots): stale
+  cell addresses there kept dead lists (gc-window 102 -> 92
+  pages). Find what leaves them; or don't scan the lib's scratch
+  where no routine keeps a value across a cons
+- the JIT on the 6502 (ivm-jit.sim, cc65): no barrier yet (only
+  the host's image writer emits it): a sticky lib only for host
+  images
+- the asm VMs (ivm-asm): still ivm.c's old block cons, no GC
+- the roots: push a run of words (16), one call pops and marks
+  them, not a call a word
+- REGRESSION closure-churn: region_hi (region_owner scanned only
+  up to its highest slot) takes ~44 ms off every collection, but
+  the run grows: base H3 232,636,489 -> 234,471,777 cycles (+1.8
+  M, +0.8%) while its GC 5,731 -> 4,948 ms
+- likely region_set's call (a function since region_hi), now on
+  every region switch of the closure path (clo_call, slice_back:
+  6 sites)
+- try: region_set as a macro (an inline compare), or bump
+  region_hi only where a region is entered first
+- reproduce: ./gc-bench rh "-DGC_OREUSE" 3 -- closure-churn, then
+  grep cycles TMP/gc/closure-churn.rh.3.log, against the same at
+  40d2de0 (before region_hi; a worktree in TMP/)
+- (gc 0) by itself at a beat: readline (a line typed: a major can
+  wait), a key wait (a minor: a major takes seconds)
+- an object's type could say "no words to scan" beyond GC_K_RAW
+  (buffers, byte arrays by type)
+- GC_STICKY on by default for the cc65 VMs (Jonas): after the
+  barrier and roots fixes are measured
+
 ## TODO: arm output buffered, a line at a time (2026-12-29)
 
 Every print on arm is a write syscall (ivm-lib-arm.asm _opputchar,
@@ -195,65 +380,6 @@ gcroots calls them (or reads gc_static's table), the heap scan goes.
 GC-DESIGN.md "Where everything lives" (the CAPS in ivm-asm's column),
 "NEXT: ivm-asm's roots outside the process" below. With the closure
 blocks as GC objects ("closure blocks as GC objects" below).
-
-## NEXTGC: sticky marks beyond the C GC (Jonas, 2026-12-23)
-
-GC-POLICY.md: the C GC (ivm-gc.c: the host, cc65 ./ivm) has minor
-collections (GC_STICKY, the credit policy). In this order:
-
-1. the asm GC (ivm-lib.asm: the JIT's images): DONE as an opt-in,
-   2026-12-24: MKLIB_DEFINES="GC_HEADROOM=3 GC_STICKY=1" ./mklib, the
-   JIT's barrier (_opwb) only with such a lib (GC-POLICY.md "The asm
-   GC"). Its numbers on zsim: gc-array -51%, gc-strings -46%,
-   gc-window -26%, gc-filter -5%, gc-churn +12%, closure-churn +3%.
-   Open:
-   - gc-churn +12%: the GC 25% cheaper, the rest of the run +28 M
-     cycles: half the barrier (~130 cycles a store, 105k stores), half
-     not pinned down (cons over more marked cells?)
-   - the barrier's cost (Jonas): a cheaper way to handle setcar /
-     setcdr's marking. E.g. a store into an old cell only logs the
-     cell (a small buffer, no tracing); the next minor takes the
-     logged cells' car and cdr as roots; full: a major (or trace then).
-     A value dead before the minor is never marked; the store's cost a
-     test and an index. Or: the JIT tests the value inline (a number:
-     no jsr), or a jsr per zp (no inline byte to skip)
-   - _opwb clears ptr1 ptr2 (lib scratch, scanned as roots): stale cell
-     addresses there kept dead lists (gc-window 102 -> 92 pages). Find
-     what leaves them; or no root scan of the lib's scratch where no
-     lib routine keeps a value there across a cons
-   - the JIT on the 6502 (ivm-jit.sim, cc65): no barrier yet (only the
-     host's image writer emits it): a sticky lib only for host images
-   - the asm VMs (ivm-asm): still ivm.c's old block cons, no GC
-   - its roots: push a run of words (16) and one call pops and marks
-     them, not a call a word
-2. closures: their own spaghetti stack, enumerable (frames,
-   region_owner, R records, the blocks): retraced every minor, a block
-   pinned only when a cell (not its own closure's) holds it. Today a
-   minor scans every old block's words (closure-churn: minors 398 ms
-   against majors 281)
-3. arm (ivm-lib-arm.asm): the same as 1
-
-Smaller:
-- REGRESSION closure-churn: region_hi (region_owner scanned only up to
-  its highest slot in use, region_set) takes ~44 ms off every
-  collection, but closure-churn's run grows: base H3 232,636,489 ->
-  234,471,777 cycles (+1.8 M, +0.8%) while its GC 5,731 -> 4,948 ms.
-  Likely region_set's call (a function since region_hi), now on every
-  region switch of the closure path (clo_call, slice_back: 6 sites).
-  Try: region_set as a macro (an inline compare), or bump region_hi
-  only where a region is entered first. Reproduce (sim65 cycles):
-    ./gc-bench rh "-DGC_OREUSE" 3 -- closure-churn
-    grep cycles TMP/gc/closure-churn.rh.3.log
-  against the same at 40d2de0 (before region_hi): a worktree in TMP/,
-  ./gc-bench there. The test: test-lisp-closure-churn.l (4,000
-  closures, 2 kept); its output 4000 6 11 either way
-- (gc 0) by itself at a beat: readline (a line typed: a major can wait
-  for it), a key wait (a minor: a major takes seconds, too long to
-  wait for a key). Today only a program's own (gc 0)
-- an object's type could say "no words to scan" beyond GC_K_RAW
-  (buffers, byte arrays by type)
-- GC_STICKY on by default for the cc65 VMs (Jonas): after the barrier
-  and roots fixes are measured
 
 ## NEXT: sql.bnf, the where's tests in passes (2026-12-23)
 
