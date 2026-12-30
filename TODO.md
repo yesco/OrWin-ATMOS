@@ -2,6 +2,52 @@
 
 --- 
 
+## TODO: ptest's interpreted rows, cached and cheaper (Jonas, 2026-12-30)
+
+A full ptest runs mclisp sbcl-i ecl-i now: 1,266 -> 1,905 s (+50%).
+mclisp 527 s of it (8 tests >= 30 s), sbcl-i 55, ecl-i 55.
+- PRECOMPUTED keyed by its inputs: the comment line holds the test's
+  hash (git hash-object; mclisp: repl.l read.l too). Changed: not
+  read, the test runs as any other (its limit), "stale" said
+- sbcl-i ecl-i cached in TMP while NAME.cl.lisp is the same (as sbcl
+  ecl's TMP/*.ref, ref_key): not run again
+- mclisp: the least of 3 more runs (cpu_us) only for a short one; a
+  run of seconds: its own CPU time. Measured (5 runs, a ptest
+  beside): big-lisp-cxr 21 s +1.8%, big-lisp-sieve-strict 14 s
+  +13.6%, gc-filter 0.19 s +24%, closure-churn 6 ms +109%. Again on
+  an idle machine before choosing the bound
+- then PRECOMPUTED mclisp: big-byte-sieve(-typed), GOL-sparse-R-pm
+  (TIMEOUT), big-lisp-cxr, big-lisp-sieve-strict (slow, right)
+- a nightly full run (5 am): no cron here (pkg cronie
+  termux-services: crond; termux-job-scheduler: periodic, no set
+  time). Its ptest.out + ./ptest-analyze into TMP/nightly/DATE; the
+  next session reports it, the .result updated at an LGTM commit
+  (never committed by itself)
+
+## TODO: mclisp's missing forms (2026-12-30)
+
+From the full run with mclisp (2026-12-30): each a "not a function"
+- pop (test-lisp.l, test-lisp-cons-many.l: (pop l) never empties l, a
+  loop to the TIMEOUT)
+- defarray with a list, (defarray primes '(2 3 5 7 11)): "no room"
+  (test-lisp.l)
+- nthcdr (test-lisp-colon.l: nth# nthcdr#, l.bnf's constant index)
+- the other c*r (test-lisp-cxr.l: caaar cdaar ..., l.bnf has 30):
+  one clause for any c[ad]+r name, its letters right to left, not a
+  clause each (a setcodes group is 255 chars)
+- flet (test-lisp-labels.l, test-lisp-nested-defun.l): labels without
+  itself in scope
+- a defun in a defun (test-lisp-nested-defun.l): the inner closure
+  made with nil (global): its free variables unbound. Made with a
+  (the outer's bindings): sees and sets them, as the compiler's
+  static frames (l.bnf: the outer's slots)
+- sbcl-i: test-lisp-nested-defun.l prints "WARNING: redefining
+  ML::INNER1 in DEFUN": muffle it around (main) too (cl_interp)
+- not mclisp's: test-lisp-char.l (a :char let / param keeps the word:
+  the compiler's KNOWN BUG, every backend; only ecl right);
+  test-lisp-safe-print.l test-lisp-safe-types.l on sbcl-i ecl-i: SAFE's
+  model (sbcl ecl too): ";; ptest: no cl" in them, as test-lisp-safe*.l
+
 ## TODO: the write barrier's cheap fixes (6502, 2026-12-30)
 
 _opwb costs 132 cycles a number stored (the cycle table: below,

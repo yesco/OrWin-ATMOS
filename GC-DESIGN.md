@@ -414,7 +414,7 @@ forced by the machine; "DIFFERS": a real divergence (below).
 | roots: call records       | recurse_stack (a linked list)                  | the 2 KB CLO_RSTACK block                | on the stack                             | DIFFERS |
 | roots: region owners      | region_owner[]                                 | in the descriptors (the data)            | the owners table (RW)                    | same    |
 | roots: atoms              | the anchor chain                               | same                                     | same                                     | same    |
-| the line                  | [GCms27o3/120c+1/3@42]                         | same                                     | same                                     | same    |
+| the line                  | [GCms27o3/120c+1/3@42]                         | same                                     | [GCus..]: us (under 1 ms: ms0 said none) | target  |
 | out of memory             | gc_report, exit 255                            | sim65: exit 255; the Atmos: a dummy cell | exit 255                                 | DIFFERS |
 | GC_STRESS                 | none                                           | yes                                      | yes                                      | DIFFERS |
 

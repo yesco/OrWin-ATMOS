@@ -1449,7 +1449,8 @@ _opcloout:
 // then it grows GC_GROW times when the program made fewer than GC_K
 // conses for each word the mark looked at.
 //
-// A collection prints "[GCms27o3/120c+1/3@42]": its ms, the objects live /
+// A collection prints "[GCus27o3/120c+1/3@42]": its us (the 6502's ms:
+// an arm one is well under 1 ms), the objects live /
 // all, the cons cells live against the last
 // collection's (+1 more, -3 fewer) / live, the pages (252 cells each),
 // as ivm-gc.c's and the 6502's (ptest cuts it out).
@@ -2081,10 +2082,10 @@ _gccollect:
 	add	x27, x27, x25, lsl #1
 	str	x27, [x20, #GS_NWORK]
 
-	// its line, "[GCms27o3/120c+1/3@42]": its ms (before the printing),
+	// its line, "[GCus27o3/120c+1/3@42]": its us (before the printing),
 	// the objects live / all, the cons cells live against the last
 	// collection's / live, the pages. No newlines: in the output's
-	//   C: printf("[GCms%uo%u/%uc%c%u/%u@%u]", ms, gc_olive, gc_onum,
+	//   C: printf("[GCus%uo%u/%uc%c%u/%u@%u]", us, gc_olive, gc_onum,
 	//   C:   sign, diff, gc_nlive, npg); gc_plive = gc_nlive;
 	mrs	x0, cntvct_el0
 	sub	x0, x0, x26
@@ -2103,13 +2104,14 @@ _gccollect:
 	csel	x9, x0, x9, hi
 	str	x9, [x20, #GS_TMAX]
 
-	// the line's ms
-	mov	x9, #1000
+	// the line's us
+	mov	x9, #16960			// 1000000
+	movk	x9, #15, lsl #16
 	mul	x0, x0, x9
 	mrs	x9, cntfrq_el0
 	udiv	x0, x0, x9
 	bl	_opprintstr
-	.asciz	"[GCms"
+	.asciz	"[GCus"
 	.align	2
 	bl	_opputnum
 	mov	w0, #'o'

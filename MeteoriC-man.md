@@ -2217,7 +2217,8 @@ not counted. Without `GC_VERBOSE` (cc65's `./ivm`, the 6502 JIT's
 images) a collection is one line, inline: `[GCms27o3/120c+1/3@42]`:
 its time in ms, the objects live / all, the cons cells live against
 the last collection's (+1 more, -3 fewer) / live, the pages (60 cells
-each; arm: 252, no objects yet: o0/0). The
+each; arm: 252, no objects yet: o0/0). arm's is `[GCus..]`: its time
+in us (a collection there is well under 1 ms). The
 ms: `x 1` (`clock()`, `(clock)`), sim65's cycle counter / 1000
 (`../cc65`'s sim65; the pkg's 2.18 has none: 0ms), the Atmos's 10 ms
 ticks. The run's end: `[GC] total: 299 collections, GC ... :

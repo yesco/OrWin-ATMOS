@@ -11,7 +11,8 @@
 # to 4 args). FOO.l's main is FOO-main: (FOO-main) calls it, (main) too
 # when it's the only FOO.l (a file can't call main itself).
 #
-#   ./mclisp test-repl.in | diff - test-repl.out     the test
+#   ./mclisp test-repl.in | sed 's/\[GC[^]]*\]//g' | diff - test-repl.out
+#                                     the test (no [GC..]: arm's us vary)
 #   (cat test-byte-sieve-array.l; echo '(main)') | ./mclisp
 #   echo '(main)' | ./mclisp test-byte-sieve-array.l   compiled
 #
