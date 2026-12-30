@@ -1,5 +1,6 @@
 ; test-lisp-safe-types.l - SAFE: the type tests numberp consp atom symbolp
 ;; parse.x -DSAFE
+;; ptest: no cl ((numberp nil) t, (symbolp nil) nil: SAFE's, not CL's)
 ;
 ; t is 1 (a symbol), nil 0 (also the number 0): (numberp nil) is t,
 ; (symbolp nil) nil, unlike Common Lisp.

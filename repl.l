@@ -122,7 +122,7 @@
     (setcodes "(quote) (if) (lambda) (defun) (define defvar defconstant)
  (defarray) (cond) (progn) (let let*) (setq setf) (incf) (decf) (while)
  (dotimes) (dolist) (when) (unless) (and) (or) (list) (oblist) (push)
- (funcall) (function) (labels)" 30000)
+ (funcall) (function) (labels flet) (pop)" 30000)
     (setq k (setcodes "(car) (cdr) (aref) (cons) (atom) (eq eql) (null not)
  (+) (-) (*) (/) (mod) (<) (>) (<=) (>=) (=) (/=) (numberp) (symbolp)
  (consp)" 30100))
@@ -131,8 +131,21 @@
  (length) (assoc) (member) (equal) (getchar) (exit) (s<) (s>) (s<=)
  (s>=) (putd)" k))
     ; (a group: < 256 chars, setcodes copies it into line)
-    (setcodes "(logand) (logior) (logxor) (nth) (intern) (symbol-name) (gc)
- (cdar) (caddr) (cdddr) (cadddr)" k)))
+    (setq k (setcodes "(logand) (logior) (logxor) (nth) (intern) (symbol-name) (gc)
+ (cdar) (nthcdr) (strlen)" k))
+    ; the c*r of 3 and 4 letters (cxr): a = 0, d = 1, the first letter
+    ; the high bit
+    (setq k (setcodes "(caaar) (caadr) (cadar) (caddr) (cdaar) (cdadr) (cddar) (cdddr)" k))
+    (setcodes "(caaaar) (caaadr) (caadar) (caaddr) (cadaar) (cadadr) (caddar) (cadddr)
+ (cdaaar) (cdaadr) (cdadar) (cdaddr) (cddaar) (cddadr) (cdddar) (cddddr)" k)))
+
+; (cxr k n x): x's c*r of n letters, k's bits the letters (1: d), its
+; last letter the low bit (applied first)
+(defun cxr (k n x)
+  (dotimes (i n)
+    (setq x (if (zerop (logand k 1)) (car x) (cdr x)))
+    (setq k (/ k 2)))
+  x)
 
 ; a type in a binding, (:char* n v): a symbol whose name starts with :
 (defun typep (x)
@@ -216,9 +229,13 @@
          y)
         ((zerop (decf j)) (gc x))                       ; 0 minor, else major
         ((zerop (decf j)) (cdar x))
-        ((zerop (decf j)) (caddr x))
-        ((zerop (decf j)) (cdddr x))
-        ((zerop (decf j)) (cadddr x))
+        ((zerop (decf j)) (nthcdr x y))
+        ((zerop (decf j))                               ; strlen: a :char
+         (setq y 0)                                     ; array's, to its 0
+         (while (/= (aref mem (+ x y)) 0) (incf y))
+         y)
+        ((< (decf j) 8) (cxr j 3 x))                    ; caaar .. cdddr
+        ((< (setq j (- j 8)) 16) (cxr j 4 x))           ; caaaar .. cddddr
         (t nil)))
 
 ; x := v, x a variable (in a, else its global) or a place (aref ..)
@@ -302,19 +319,21 @@
        (ev (if (ev (cadr e) a) (caddr e) (cadddr e)) a))
       ((zerop (decf j)) (list 'closure (cadr e) (cddr e) a))    ; lambda
       ((zerop (decf j))                                         ; defun
-       (setf (car (cadr e)) (list 'closure (caddr e) (cdddr e) nil))
+       (setf (car (cadr e)) (list 'closure (caddr e) (cdddr e) a))
        (cadr e))
       ((zerop (decf j))                                         ; define ..
        (setf (car (cadr e)) (ev (caddr e) a))
        (cadr e))
 
       ; (defarray [:char] name n): n bytes of mem (:char), else n words
-      ; (2 bytes each, its value + 16384: mref), 0
+      ; (2 bytes each, its value + 16384: mref), 0. n a list, '(2 3 5):
+      ; its length, its values
       ((zerop (decf j))
        (setq l (cdr e))
        (setq c (cddr l))
        (when c (setq l (cdr l)))
        (setq x (ev (cadr l) a))
+       (when (consp x) (setq v x) (setq x (length v)))
        (unless c (setq x (+ x x)))
        (if (> (+ memtop x) 8400)
            (progn (putz "no room: ") nil)
@@ -322,6 +341,8 @@
              (setf (car (car l)) (if c memtop (+ memtop 16384)))
              (dotimes (i x) (setf (aref mem (+ memtop i)) 0))
              (setq memtop (+ memtop x))
+             (setq x 0)
+             (dolist (z v) (mset (car (car l)) x z) (incf x))
              (car l))))
 
       ; evcon: the first clause whose test is true, its body (a tail)
@@ -424,6 +445,12 @@
       ((eq (car e) 'push)
        (ev (list 'setq (caddr e) (list 'cons (cadr e) (caddr e))) a))
 
+      ; (pop place): its car, place set to its cdr
+      ((eq (car e) 'pop)
+       (setq v (ev (cadr e) a))
+       (ev (list 'setq (cadr e) (list 'quote (cdr v))) a)
+       (car v))
+
       ; (funcall f x ..): as (f x ..), f's value applied (a tail).
       ; (function f), #'f: f's value (a function is a value)
       ((eq (car e) 'funcall) (ev (cdr e) a))
@@ -431,12 +458,13 @@
 
       ; (labels ((f params body ..) ..) body ..): each f's cell onto a,
       ; its closure made in that a (it sees itself, the others), then
-      ; the body (a tail)
-      ((eq (car e) 'labels)
+      ; the body (a tail). flet: made in the a around it (not itself)
+      ((or (eq (car e) 'labels) (eq (car e) 'flet))
        (setq x a)
        (dolist (d (cadr e)) (setq x (cons (cons (car d) nil) x)))
+       (setq f (if (eq (car e) 'flet) a x))
        (dolist (d (cadr e))
-         (setf (cdr (assoc (car d) x)) (list 'closure (cadr d) (cddr d) x)))
+         (setf (cdr (assoc (car d) x)) (list 'closure (cadr d) (cddr d) f)))
        (setq l (cddr e))
        (while (cdr l)
          (ev (car l) x)

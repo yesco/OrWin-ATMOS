@@ -1621,7 +1621,8 @@ def cl_interp(name, t, res):
             ' (load "%s.cl.lisp"))'
             ' (let ((t0 (get-internal-real-time)))'
             ' (format t "--- RUN~%%")'
-            ' (catch :ml-exit (funcall (intern "MAIN" "ML")))'
+            ' (handler-bind ((warning (function muffle-warning)))'
+            ' (catch :ml-exit (funcall (intern "MAIN" "ML"))))'
             ' (finish-output)'
             ' (format t "~%%--- CL-I: us ~D~%%" (round (* 1000000'
             ' (- (get-internal-real-time) t0))'
@@ -1689,15 +1690,24 @@ def mclisp(t, res):
         us = last_int(r"^--- MCLISP: us (\d+)", s)
     elif ARM:
         f = "mclisp" in force
+        b = resource.getrusage(resource.RUSAGE_CHILDREN)
         s = run(["bash", "-c", '"$0" < "$1"; echo; echo "--- MCLISP: exit $?"',
                  mclisp_x, t + ".mclisp.in"], t + ".mclisp.log", None,
                 FORCE_S if f else running())
+        a = resource.getrusage(resource.RUSAGE_CHILDREN)
         took["mclisp"] = None
         o = between("--- RUN\n" + s, r"--- RUN", r"--- MCLISP: exit")
-        # --force: one run's CPU (a slow one), else the least of 3
-        us = (max(0, cpu_us(mclisp_x, t + ".mclisp.in", 1 if f else 3,
-                            FORCE_S if f else None) - mclisp_0)
-              if o is not None and "TIMEOUT" not in s else None)
+        # us: the least of this run's CPU and more runs': 3 more under
+        # 2 s, 1 under 20 s, none above (a long run varies little:
+        # big-lisp-cxr 21 s +1.8% in 5, closure-churn 6 ms +109%)
+        us = None
+        if o is not None and "TIMEOUT" not in s:
+            us = round((a.ru_utime - b.ru_utime + a.ru_stime - b.ru_stime)
+                       * 1e6)
+            n = 3 if us < 2e6 else 1 if us < 20e6 else 0
+            if n and not f:
+                us = min(us, cpu_us(mclisp_x, t + ".mclisp.in", n))
+            us = max(0, us - mclisp_0)
         if f:
             with open(t + ".mclisp.pre", "w", encoding="latin-1") as w:
                 w.write("--- RUN\n" + s +

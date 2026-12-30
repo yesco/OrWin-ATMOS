@@ -1,6 +1,7 @@
 ; test-lisp-safe-print.l - SAFE: print prin1 princ of any value (x 39),
 ; the typed printers putn putz nl
 ;; parse.x -DSAFE
+;; ptest: no cl (symbols print as read, case kept; nil is 0, t is t)
 ;
 ; nil is 0, the number: it prints as 0, in a list too.
 

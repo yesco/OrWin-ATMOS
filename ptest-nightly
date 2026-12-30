@@ -1,0 +1,32 @@
+#!/bin/bash
+# ptest-nightly - the full ./ptest, unattended (cron: 0 5 * * *)
+#
+#   ./ptest-nightly          now
+#   ./ptest-nightly -at 5    sleeps till 05:00 first (no cron: nohup it)
+#
+# The tree as it is (no pull: a session's edits stay; its git status
+# and stamp are in the report). Into TMP/nightly/DATE:
+#   full.log     ./ptest's output     ptest.out  the run
+#   analyze.txt  ./ptest-analyze ptest.out (vs ptest.result)
+#   status.txt   git log -1, git status --short, ./ptest-stamp
+#   UNREAD       till a session reads it (TODO.md: "the nightly run")
+cd "$(dirname "$0")" || exit 1
+
+if [ "$1" = -at ]; then
+  now=$(date +%s)
+  at=$(date -d "today $2:00" +%s)
+  [ "$at" -le "$now" ] && at=$(date -d "tomorrow $2:00" +%s)
+  sleep $((at - now))
+fi
+
+d=TMP/nightly/$(date +%F)
+mkdir -p "$d"
+{ git log -1 --format='%h %ad %s' --date=iso; git status --short | grep -v '^??'
+  echo "stamp $(./ptest-stamp)"; echo "start $(date '+%F %T')"; } > "$d/status.txt"
+start=$(date +%s)
+./ptest > "$d/full.log" 2>&1 < /dev/null
+echo "end $(date '+%F %T'): $(( $(date +%s) - start )) s" >> "$d/status.txt"
+cp ptest.out "$d/ptest.out"
+./ptest-analyze ptest.out < /dev/null > "$d/analyze.txt" 2>&1
+echo "analyze rc=$?" >> "$d/status.txt"
+touch "$d/UNREAD"

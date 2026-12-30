@@ -2,6 +2,20 @@
 
 --- 
 
+## STANDING: the nightly run's report, read at a session's start
+
+./ptest-nightly runs the full ptest at 5 am (cron: 0 5 * * *, or
+nohup ./ptest-nightly -at 5), into TMP/nightly/DATE (this clone's
+TMP). A TMP/nightly/*/UNREAD there: before anything else
+- read its status.txt (the code it ran, its time), analyze.txt
+  (./ptest-analyze vs ptest.result)
+- report it: the regressions first (breaks, diffs, bigger, slower),
+  each with its cause (which commit), what got better
+- ptest.out -> ptest.result at the next LGTM commit (its stamp must
+  match the code: the run's tree had no edits, status.txt), never
+  committed by itself
+- rm the UNREAD
+
 ## NEXT: sql.bnf, the resumable query for real (2026-12-30)
 
 SQL.md PLAN "The loops resume", prototyped by hand in
@@ -50,42 +64,43 @@ mclisp 527 s of it (8 tests >= 30 s), sbcl-i 55, ecl-i 55.
   read, the test runs as any other (its limit), "stale" said
 - sbcl-i ecl-i cached in TMP while NAME.cl.lisp is the same (as sbcl
   ecl's TMP/*.ref, ref_key): not run again
-- mclisp: the least of 3 more runs (cpu_us) only for a short one; a
-  run of seconds: its own CPU time. Measured (5 runs, a ptest
-  beside): big-lisp-cxr 21 s +1.8%, big-lisp-sieve-strict 14 s
-  +13.6%, gc-filter 0.19 s +24%, closure-churn 6 ms +109%. Again on
-  an idle machine before choosing the bound
 - then PRECOMPUTED mclisp: big-byte-sieve(-typed), GOL-sparse-R-pm
   (TIMEOUT), big-lisp-cxr, big-lisp-sieve-strict (slow, right)
-- a nightly full run (5 am): no cron here (pkg cronie
-  termux-services: crond; termux-job-scheduler: periodic, no set
-  time). Its ptest.out + ./ptest-analyze into TMP/nightly/DATE; the
-  next session reports it, the .result updated at an LGTM commit
-  (never committed by itself)
+- DONE (2026-12-30): cron (cronie, termux-services: sv-enable crond;
+  crond by hand till Termux restarts its runsvdir): crontab -l,
+  0 5 * * * ptest-nightly (PATH set: $PREFIX/bin). Android may sleep
+  the phone: termux-wake-lock keeps it running
+- DONE (2026-12-30): mclisp's CPU, the least of its output run's and
+  more runs': 3 more under 2 s, 1 under 20 s, none above (527 s ->
+  ~229 s in the full run's data). Measured (5 runs, a ptest beside):
+  big-lisp-cxr 21 s +1.8%, big-lisp-sieve-strict 14 s +13.6%,
+  gc-filter 0.19 s +24%, closure-churn 6 ms +109%
 
 ## TODO: mclisp's missing forms (2026-12-30)
 
-From the full run with mclisp (2026-12-30): each a "not a function"
-- pop (test-lisp.l, test-lisp-cons-many.l: (pop l) never empties l, a
-  loop to the TIMEOUT)
-- defarray with a list, (defarray primes '(2 3 5 7 11)): "no room"
-  (test-lisp.l)
-- nthcdr (test-lisp-colon.l: nth# nthcdr#, l.bnf's constant index)
-- the other c*r (test-lisp-cxr.l: caaar cdaar ..., l.bnf has 30):
-  one clause for any c[ad]+r name, its letters right to left, not a
-  clause each (a setcodes group is 255 chars)
-- flet (test-lisp-labels.l, test-lisp-nested-defun.l): labels without
-  itself in scope
-- a defun in a defun (test-lisp-nested-defun.l): the inner closure
-  made with nil (global): its free variables unbound. Made with a
-  (the outer's bindings): sees and sets them, as the compiler's
-  static frames (l.bnf: the outer's slots)
-- sbcl-i: test-lisp-nested-defun.l prints "WARNING: redefining
-  ML::INNER1 in DEFUN": muffle it around (main) too (cl_interp)
-- not mclisp's: test-lisp-char.l (a :char let / param keeps the word:
-  the compiler's KNOWN BUG, every backend; only ecl right);
-  test-lisp-safe-print.l test-lisp-safe-types.l on sbcl-i ecl-i: SAFE's
-  model (sbcl ecl too): ";; ptest: no cl" in them, as test-lisp-safe*.l
+Left:
+- princ of a :char array (test-lisp.l: (princ buf) prints its index,
+  20, not hi): its value is a number, as any. putz prints it (a
+  string expected). A list of the char arrays (as strs) would print
+  a number equal to one's index as text: small numbers, often
+- test-lisp.l's (- (- 7) 1): -8 on arm (64 bits; arm arm-Or too)
+- test-lisp-char.l: not mclisp's. A :char let or parameter keeps the
+  word, every backend (l.bnf: a let's binding stores S, setq on a
+  :char s; C's char declaration s, parse.c is_char): only ecl right
+  (safety 0, its ub8 slot); sbcl: a type error
+
+DONE (2026-12-30), test-lisp-colon -cons-many -cxr -labels
+-nested-defun pass on mclisp (test-lisp.l: the two above left):
+- pop; defarray with a list ('(2 3 5 7 11): its length, its values);
+  nthcdr; strlen (a :char array's); flet (labels without itself in
+  scope)
+- the c*r of 3 and 4 letters: two setcodes groups, a = 0 d = 1, one
+  prim clause each (cxr: the bits right to left), not 24
+- a defun in a defun: its closure made in the a around it (sees and
+  sets the outer's variables), not nil
+- sbcl-i ecl-i: warnings at run time muffled (test-lisp-nested-defun:
+  "WARNING: redefining ML::INNER1")
+- test-lisp-safe-print.l test-lisp-safe-types.l: ";; ptest: no cl"
 
 ## TODO: the write barrier's cheap fixes (6502, 2026-12-30)
 
