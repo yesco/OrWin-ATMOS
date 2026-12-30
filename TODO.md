@@ -20,6 +20,9 @@ _opwb costs 132 cycles a number stored (the cycle table: below,
    - -15 cycles (sty / ldy, php / plp)
    - not telling the future: the lib's promise follows what the
      callers need, known at compile time
+   - later (Jonas): A X not even kept when ACC is dead after the
+     store: a look ahead (the next op sets ACC without reading
+     it: a load, a const), as r_live asks for slots
 3. the zp byte inline (.byte zp after the jsr): ~31 cycles to
    fetch through the return address
    - an entry per zp: only for fixed ones (tmp1: slot-set#'s
@@ -50,9 +53,18 @@ but may mark what dies before the minor):
 ivm-asm (the asm VM) has no GC objects: a closure block is
 calloc'd (ivm.c clo_block, no GC_ON), never freed.
 
-- reused only within one activation: a region keeps its current
-  block (region_owner) for the closures it makes
-- a new activation: a new block; XY_CLOCOPY: a new one always
+- reused only within one activation (one call of the function):
+  the closures it makes share one block (region_owner), a copy
+  of its frame
+- the next call: a new block; XY_CLOCOPY: a new one always
+- it leaks: a block a call that makes closures, never reused
+- reuse needs to know a block is dead (a closure may hold it):
+  that's the GC's job, so reuse = free here
+- Jonas: the shared block is an ordinary GC object, special only
+  in being shared: each closure is (vector . block), so marking
+  the closures marks their block; none reaches it: dead, reused
+- the next call can't know the old block is free: only the
+  mark can (./ivm, zsim, arm do this already)
 - so a program making closures in a loop grows without end:
   test-lisp-closure-churn.l runs out of memory (HEAD too)
 - the plan: "NEXT: ivm-asm's closure blocks as GC objects"
@@ -144,6 +156,15 @@ cycles  what                                  step
 - the object path: gc_obj, the sweep, the free list
 - the free list: one list, a linear walk for the same len (no
   buckets): ivm-gc.c gc_obj, ivm-lib.asm gcobj, arm _gcobj
+- ideas for later (Jonas, 2026-12-30), not now:
+  - two links a free block: the next of its size, the next size
+    (only the same size searched; taking from a chain's middle
+    then relinks the other link)
+  - simpler: sizes rounded up to classes (16 B multiples): more
+    blocks fit a request, more reuse
+  - arm: objects are 16 aligned already (a start bit per 16 B):
+    classes nearly free
+  - Jonas: 16 B blocks are fine for closures, the 6502's too
 - first: mcprof on it (the mark? the sweep? the allocation?)
 - cheap to look at; its data feeds A's design
 
