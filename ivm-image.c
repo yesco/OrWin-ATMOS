@@ -695,6 +695,7 @@ int host_image(uchar *blob, const char *target, uchar zp, uchar zp_at,
 #include <sys/stat.h>                   // chmod
 
 // ELF64: header + a PT_LOAD of the text (R+X): header, code, lib.
+// The lib's output buffer (R+W, bss only): ARM_OUTSZ at ARM_OUTBUF.
 // Then one (R+W): mem[], data, bss at file offset D, at ARM_DATA + D
 // (congruent mod the page). x19 = its start: adrp + add. ARM_VADDR
 // ARM_DATA: in ivm-jit.c (the codegen's _start needs them)
@@ -702,6 +703,8 @@ int host_image(uchar *blob, const char *target, uchar zp, uchar zp_at,
 static void arm_le(uchar *p, unsigned long v, int n) {
   while (n--) { *p++ = (uchar)v; v >>= 8; }
 }
+
+#define ARM_NPH 3                       // text, the output buffer, RW
 
 static void arm_ph(uchar *ph, unsigned flags, unsigned off, unsigned long va,
                    unsigned fsz, unsigned msz) {
@@ -728,11 +731,12 @@ static void arm_elf(uchar *f, unsigned text, unsigned entry,
   arm_le(f + 32, 64, 8);              // phoff
   arm_le(f + 52, 64, 2);              // ehsize
   arm_le(f + 54, 56, 2);              // phentsize
-  arm_le(f + 56, 2, 2);               // phnum
+  arm_le(f + 56, ARM_NPH, 2);         // phnum
 
   // program headers
   arm_ph(f + 64, 5, 0, ARM_VADDR, text, text);                // R + X
-  arm_ph(f + 120, 6, d, ARM_DATA + d, dsz, dmem);             // R + W
+  arm_ph(f + 120, 6, 0, ARM_OUTBUF, 0, ARM_OUTSZ);            // R + W
+  arm_ph(f + 176, 6, d, ARM_DATA + d, dsz, dmem);             // R + W
 }
 
 // NAME.sym next to the .ivm: the arrays' types. "  ss  A  name  scope
@@ -957,7 +961,7 @@ int arm_host_image(uchar *blob, const char *outfile) {
     }
   }
   dmem = (bss + 15) & ~15u;
-  hdr = 64 + 2 * 56;
+  hdr = 64 + ARM_NPH * 56;
 
   // the codegen's view of the program, its prescan (ivm-jit.c)
   aj_bh = bh; aj_blob = blob; aj_code = code; aj_len = code_len;

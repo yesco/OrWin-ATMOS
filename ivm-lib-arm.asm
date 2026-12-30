@@ -83,7 +83,42 @@
 // - they sit before exit, below cut 0 (a cut is "top >= cutN")
 //
 // Lib alone: entry is exit, X0 is 0 from the kernel, so exit 0.
+//
+// Exit flushes the output buffer first (below). Lib alone has no
+// buffer segment: its _start is past the flush.
 // =====================================================================
+
+// The output buffer: OUT_N bytes at ARM_OUTBUF, its count and mode
+// after them. Its own bss segment (the text is R+X): ivm-image.c's
+// arm_elf maps ARM_OUTSZ bytes there, so ARM_OUTBUF must match
+// ivm-jit.c's.
+//
+// Flushed:
+// - when full
+// - at exit
+// - before getchar and before _opwrite
+// - on a newline, when line buffered
+//
+// The mode (as stdio's: setlinebuf), set at the first newline:
+// - OUT_ASK    not known yet (bss: 0)
+// - OUT_LINES  stdout is a terminal (ioctl TCGETS ok): each line out
+// - OUT_FULL   a pipe, a file: only when full, maximal speed
+// A later "line buffer this fd" stores OUT_LINES there itself.
+//
+// OUT_N: MKLIB_DEFINES="OUT_N=N" ./mklib arm (N + 16 <= ARM_OUTSZ)
+	.equ	ARM_OUTBUF, 0x0FF00000
+	.equ	ARM_OUTSZ, 0x1000
+.ifndef OUT_N
+	.equ	OUT_N, 256
+.endif
+	.equ	OUT_CNT, (OUT_N + 7) & ~7
+	.equ	OUT_MODE, OUT_CNT + 8
+	.equ	OUT_ASK, 0
+	.equ	OUT_LINES, 1
+	.equ	OUT_FULL, 2
+	.equ	SYS_IOCTL, 29
+	.equ	TCGETS, 0x5401
+
 _ivmlib_init:
 _ivmlib_bssp:
 _ivmlib_bssr:
@@ -95,10 +130,32 @@ _ivmlib_zpinit:
 _ivmlib_zplen:
 _ivmlib_start:
 _ivmlib_entry:
-_start:
 _ivmlib_exit:
+	bl	_outflush
+_start:
 	mov	x8, #93			// SYS_exit
 	svc	#0
+
+// _outflush: the buffer to stdout, one write, then empty. All kept.
+// In the startup (unit 0): exit needs it in every image
+_outflush:
+	stp	x0, x1, [sp, #-32]!
+	stp	x2, x8, [sp, #16]
+
+	// the count; none: no write
+	mov	x1, #ARM_OUTBUF
+	ldr	x2, [x1, #OUT_CNT]
+	cbz	x2, 1f
+
+	// write(1, buf, count), empty
+	str	xzr, [x1, #OUT_CNT]
+	mov	x0, #1			// fd = stdout
+	mov	x8, #64			// SYS_write
+	svc	#0
+
+1:	ldp	x2, x8, [sp, #16]
+	ldp	x0, x1, [sp], #32
+	ret
 
 // ---- cut 0: an -o image ends here if it calls nothing ----
 _ivmlib_cut0:
@@ -112,34 +169,61 @@ _ivmlib_cut1:
 // _opputchar: character in W0 (low byte of ACC / X0).
 // _opputc:    character in W9 (a literal: O N), ACC untouched.
 //
-// Both: X0 preserved (and we restore the other temps we use).
-// Linux write(1, &byte, 1).
+// Both: all registers kept (the flags not).
+// Into the output buffer (_outflush: full, a terminal's newline).
 // =====================================================================
 
-// TODO: This routine should call our _puts_loop (when buffered)
-
 _opputc:
-	stp	x0, x1, [sp, #-32]!
-	stp	x2, x8, [sp, #16]
-
-	strb	w9, [sp, #15]		// the literal char
-	b	1f
+	stp	x0, x30, [sp, #-16]!
+	mov	w0, w9			// the literal char
+	bl	_opputchar
+	ldp	x0, x30, [sp], #16
+	ret
 
 _opputchar:
-	stp	x0, x1, [sp, #-32]!
-	stp	x2, x8, [sp, #16]
+	stp	x9, x10, [sp, #-16]!
 
-	strb	w0, [sp, #15]		// char from ACC
+	// the byte at the count, one more
+	mov	x9, #ARM_OUTBUF
+	ldr	x10, [x9, #OUT_CNT]
+	strb	w0, [x9, x10]
+	add	x10, x10, #1
+	str	x10, [x9, #OUT_CNT]
 
-1:	mov	x0, #1			// fd = stdout
-	add	x1, sp, #15		// buf
-	mov	x2, #1			// count
-	mov	x8, #64			// SYS_write
-	svc	#0
+	// full: out
+	cmp	x10, #OUT_N
+	b.hs	2f
 
-	ldp	x2, x8, [sp, #16]
-	ldp	x0, x1, [sp], #32	// X0 = ACC restored
+	// a newline: its mode says
+	cmp	w0, #'\n'
+	b.eq	3f
+1:	ldp	x9, x10, [sp], #16
 	ret
+2:	ldp	x9, x10, [sp], #16
+	b	_outflush
+
+	// the mode; not known: stdout a terminal? ioctl(1, TCGETS, a
+	// termios on the stack: 36 B), 0: OUT_LINES, else OUT_FULL
+3:	ldr	x10, [x9, #OUT_MODE]
+	cbnz	x10, 4f
+	stp	x0, x1, [sp, #-80]!
+	stp	x2, x8, [sp, #16]
+	mov	x0, #1			// fd = stdout
+	mov	x1, #TCGETS
+	add	x2, sp, #32
+	mov	x8, #SYS_IOCTL
+	svc	#0
+	cmp	x0, #0
+	cset	x10, ne
+	add	x10, x10, #OUT_LINES
+	str	x10, [x9, #OUT_MODE]
+	ldp	x2, x8, [sp, #16]
+	ldp	x0, x1, [sp], #80
+
+	// line buffered: out
+4:	cmp	x10, #OUT_LINES
+	b.eq	2b
+	b	1b
 
 // ---- cut 2 ----
 _ivmlib_cut2:
@@ -155,26 +239,15 @@ _ivmlib_cut2:
 // Both use a shared print loop; temps are x1/x2/x3/x8 only.
 // =====================================================================
 
-// Shared: print the C string at X1, one write. Returns with X1 past
-// its NUL, X0 X2 X8 kept (X3 not used).
-//
-// TODO: still a syscall per string (and per putchar). A 4KB bss buffer,
-//       flushed on exit, getchar, newline and full, would save more.
+// Shared: print the C string at X1, into the buffer. Returns with X1
+// past its NUL, the others kept
 _puts_loop:
-	stp	x0, x2, [sp, #-16]!
-	str	x8, [sp, #-16]!
-	mov	x2, x1
-1:	ldrb	w0, [x2], #1		// to past its NUL
-	cbnz	w0, 1b
-	sub	x2, x2, x1
-	sub	x2, x2, #1		// len
-	mov	x0, #1			// fd = stdout
-	mov	x8, #64			// SYS_write
-	svc	#0
-	add	x1, x1, x2
-	add	x1, x1, #1		// past the NUL
-	ldr	x8, [sp], #16
-	ldp	x0, x2, [sp], #16
+	stp	x0, x30, [sp, #-16]!
+1:	ldrb	w0, [x1], #1
+	cbz	w0, 2f
+	bl	_opputchar
+	b	1b
+2:	ldp	x0, x30, [sp], #16
 	ret
 
 _opputs:
@@ -205,7 +278,7 @@ _ivmlib_cut3:
 //            X0 preserved. No leading zeros (except for zero itself).
 //
 // Digits are generated least-significant first onto the stack, then
-// reversed and written in one go. Temps: x1-x4, x8.
+// put from the last one back. Temps: x1-x4, x8.
 // =====================================================================
 // _opputsnum: X0 signed (a BLOB_SIGNED image's .): < 0, a - and its
 // negative, then _opputnum. X0 preserved
@@ -243,22 +316,11 @@ _opputnum:
 	mov	x1, x8
 	cbnz	x1, 2b
 
-	// reverse [sp, x3)
-	mov	x1, sp
-	sub	x2, x3, #1
-4:	cmp	x1, x2
-	b.hs	3f
-	ldrb	w4, [x1]
-	ldrb	w8, [x2]
-	strb	w8, [x1], #1
-	strb	w4, [x2], #-1
-	b	4b
-
-3:	mov	x0, #1			// fd = stdout
-	mov	x1, sp
-	sub	x2, x3, x1		// len
-	mov	x8, #64			// SYS_write
-	svc	#0
+	// the digits, from the last one down to sp
+3:	ldrb	w0, [x3, #-1]!
+	bl	_opputchar
+	cmp	sp, x3
+	b.lo	3b
 
 	add	sp, sp, #32
 	ldp	x30, xzr, [sp], #16
@@ -352,8 +414,12 @@ _opfree:
 // ---- cut 5: ... no getchar ----
 _ivmlib_cut5:
 
-// _opgetchar: X0 = a byte from stdin, -1 at EOF (or an error)
+// _opgetchar: X0 = a byte from stdin, -1 at EOF (or an error).
+// The output first (a prompt)
 _opgetchar:
+	str	x30, [sp, #-16]!
+	bl	_outflush
+	ldr	x30, [sp], #16
 	sub	sp, sp, #16
 	mov	x0, #0			// stdin
 	mov	x1, sp
@@ -579,8 +645,11 @@ _opstrncpy:
 2:	ret
 
 // _opwrite: write(stdout, buf, n) (x 23: the fd faked): X0 = buf,
-// X1 = n (ACC). X0 = the count written, as write
+// X1 = n (ACC). X0 = the count written, as write. The buffer first
 _opwrite:
+	str	x30, [sp, #-16]!
+	bl	_outflush
+	ldr	x30, [sp], #16
 	mov	x2, x1			// count
 	mov	x1, x0			// buf
 	mov	x0, #1			// fd = stdout
@@ -936,8 +1005,11 @@ _opcsvread:
 	mov	x8, #93				// SYS_exit
 	svc	#0
 
-	// can't open: a message (stderr), then EOF
+	// can't open: a message (stderr, after our output), then EOF
 .Lcsv_fail:
+	str	x30, [sp, #-16]!
+	bl	_outflush
+	ldr	x30, [sp], #16
 	mov	x0, #2
 	adr	x1, .Lcsv_msg
 	mov	x2, #21
@@ -1841,8 +1913,7 @@ _opconsbump:
 	// out of memory: exit 255 (GC-DESIGN.md "Out of memory")
 _gcoom:
 	mov	x0, #255
-	mov	x8, #SYS_EXIT
-	svc	#0
+	b	_ivmlib_exit
 
 
 // _gctake: a free cell -> X12 its address; 0: none (the pages used

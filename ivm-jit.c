@@ -5248,6 +5248,11 @@ static void arm_bc(unsigned op, unsigned to) {
 #define ARM_VADDR 0x200000u
 #define ARM_DATA  0x10000000u
 
+// the output buffer's bss segment (ivm-lib-arm.asm's ARM_OUTBUF
+// ARM_OUTSZ: the same values). Its size there: OUT_N
+#define ARM_OUTBUF 0x0FF00000u
+#define ARM_OUTSZ  0x1000u
+
 // K V $ x y: their lib routine (x y: by id, as ivm_libv[]: the same
 // order, IVM_NLIB of them)
 static const char *arm_lib(uchar op, uchar id) {

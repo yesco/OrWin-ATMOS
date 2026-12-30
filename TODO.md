@@ -16,6 +16,35 @@ TMP). A TMP/nightly/*/UNREAD there: before anything else
   committed by itself
 - rm the UNREAD
 
+## NEXT: arm images small again (2026-12-30)
+
+The output buffer (_opputchar, _outflush) cost every image bytes,
+printing or not. ptest-host, arm-Or:
+
+    test         before  buffer  cc65  oscar  clang.s
+    test-empty      220     328   191    137      272
+    test-hello      449     617   433    216      396
+
+Where the bytes go:
+- the ELF header 64 B + a program header 56 B each: 3 now (text,
+  the buffer, RW). test-empty's 220 was 176 B of headers already
+- exit's bl + _outflush in the startup: 52 B, every image
+- _opputchar +84 B (buffer 7, full / newline 6, ioctl 17 ins)
+
+Ideas:
+- the buffer only when it pays: putchar in a loop, much output.
+  Else the old unbuffered putchar (a unit each; the JIT picks), and
+  no _outflush in the image
+- exit's flush: not in the startup. hl_more follows unit 0's deps
+  (now from unit 1 only), or exit goes through the buffer's unit
+- no 3rd segment: the RW's bss grown to a fixed address, the
+  buffer there (untouched pages cost nothing; ivm-image.c checks
+  mem / data / bss stay below it)
+- the ioctl path: the termios scratch in the buffer's page (no
+  frame), or in _outflush's unit
+- the headers: one RWX PT_LOAD (text + RW: -56 B), the tiny-ELF
+  overlaps (the phdr inside the ehdr's tail)
+
 ## NEXT: sql.bnf, the resumable query for real (2026-12-30)
 
 SQL.md PLAN "The loops resume", prototyped by hand in
