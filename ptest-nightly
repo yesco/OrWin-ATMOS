@@ -19,6 +19,9 @@ if [ "$1" = -at ]; then
   sleep $((at - now))
 fi
 
+# Android stops a sleeping phone's processes (a 30 s limit took 427 s):
+# a wake lock for the run, its own (released at the end)
+command -v termux-wake-lock > /dev/null && termux-wake-lock
 d=TMP/nightly/$(date +%F)
 mkdir -p "$d"
 { git log -1 --format='%h %ad %s' --date=iso; git status --short | grep -v '^??'
@@ -30,3 +33,4 @@ cp ptest.out "$d/ptest.out"
 ./ptest-analyze ptest.out < /dev/null > "$d/analyze.txt" 2>&1
 echo "analyze rc=$?" >> "$d/status.txt"
 touch "$d/UNREAD"
+command -v termux-wake-unlock > /dev/null && termux-wake-unlock

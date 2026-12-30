@@ -1,0 +1,6 @@
+; 2026-12-30 repl.l 77b2b6f: ./ptest --force=mclisp test-big-byte-sieve.l key eefe34e2f1e8
+--- RUN
+> [GCus32o0/0c+6/6@1][GCus39o0/0c+122/128@2][GCus47o0/0c+0/128@4][GCus45o0/0c+0/128@8][GCus45o0/0c+0/128@16][GCus46o0/0c+0/128@32][GCus46o0/0c+0/128@64]primes: 1899
+
+--- MCLISP: exit 0
+--- MCLISP: us 175802741

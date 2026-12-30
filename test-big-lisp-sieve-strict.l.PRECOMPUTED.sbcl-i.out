@@ -1,4 +1,4 @@
-; 2026-12-26 SBCL 2.6.11.termux: by hand, ptest's command, no time limit
+; 2026-12-26 SBCL 2.6.11.termux: by hand, ptest's command, no time limit key d170c626ca78
 --- RUN
 10 iterations
 primes: 1899

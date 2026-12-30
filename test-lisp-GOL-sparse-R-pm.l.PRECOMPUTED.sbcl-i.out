@@ -1,4 +1,4 @@
-; 2026-12-28 SBCL 2.6.11.termux: ./ptest --force=sbcl-i test-lisp-GOL-sparse-R-pm.l
+; 2026-12-28 SBCL 2.6.11.termux: ./ptest --force=sbcl-i test-lisp-GOL-sparse-R-pm.l key b15e050425f2
 $ sbcl --non-interactive --no-userinit --no-sysinit --eval (progn (setf sb-ext:*evaluator-mode* :interpret) (setf (get :ml-exit :catch) t) (handler-bind ((warning (function muffle-warning))) (load "TMP/test-lisp-GOL-sparse-R-pm-l.cl.lisp")) (let ((t0 (get-internal-real-time))) (format t "--- RUN~%") (catch :ml-exit (funcall (intern "MAIN" "ML"))) (finish-output) (format t "~%--- CL-I: us ~D~%" (round (* 1000000 (- (get-internal-real-time) t0)) internal-time-units-per-second))) )
 This is SBCL 2.6.11.termux, an implementation of ANSI Common Lisp.
 More information about SBCL is available at <http://www.sbcl.org/>.

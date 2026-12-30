@@ -60,13 +60,15 @@ sizes / cycles vs the baseline run before step 1.
 
 A full ptest runs mclisp sbcl-i ecl-i now: 1,266 -> 1,905 s (+50%).
 mclisp 527 s of it (8 tests >= 30 s), sbcl-i 55, ecl-i 55.
-- PRECOMPUTED keyed by its inputs: the comment line holds the test's
-  hash (git hash-object; mclisp: repl.l read.l too). Changed: not
-  read, the test runs as any other (its limit), "stale" said
+- DONE (2026-12-30): PRECOMPUTED keyed by its inputs: its first line's
+  "key", a sha1 of the test and cl-prelude.lisp (sbcl-i ecl-i) / repl.l
+  read.l (mclisp). Another key: "stale" said, the test runs as any
+  other (its limit) till --force again
 - sbcl-i ecl-i cached in TMP while NAME.cl.lisp is the same (as sbcl
   ecl's TMP/*.ref, ref_key): not run again
-- then PRECOMPUTED mclisp: big-byte-sieve(-typed), GOL-sparse-R-pm
-  (TIMEOUT), big-lisp-cxr, big-lisp-sieve-strict (slow, right)
+- DONE (2026-12-30): PRECOMPUTED mclisp, all right: big-byte-sieve
+  176 s, -typed 195 s, GOL-sparse-R-pm 44 s, big-lisp-cxr 18.6 s,
+  big-lisp-sieve-strict 12.4 s (a full run: their 30 s limits gone)
 - DONE (2026-12-30): cron (cronie, termux-services: sv-enable crond;
   crond by hand till Termux restarts its runsvdir): crontab -l,
   0 5 * * * ptest-nightly (PATH set: $PREFIX/bin). Android may sleep

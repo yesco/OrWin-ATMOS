@@ -67,7 +67,9 @@
 #
 # test-NAME.EXT.PRECOMPUTED.VARIANT.out: a run too slow to repeat (sbcl-i
 # on a test-big: 27 min), its log as ptest saved it (the output, the
-# time line), a ; comment first (date, version). ptest reads it instead
+# time line), a ; comment first (date, version, key: a hash of its
+# inputs, the test and cl-prelude.lisp / repl.l read.l; another key:
+# stale, run as any other till --force again). ptest reads it instead
 # of running VARIANT, the row says PRECOMPUTED, ptest-analyze skips it.
 # --force=VARIANT[,VARIANT]: run them anyway, FORCE_S at most (65 min,
 # --force-s=S), and write the file (a new one: ./ptest --force=sbcl-i
@@ -1578,11 +1580,29 @@ def safe(t, res):
                 t + "-safe.ivm", o, t + ".safe.log"))
 
 
+def pre_key(t, name):
+    """what a PRECOMPUTED run of name on t depends on: its source, the
+    prelude (sbcl-i ecl-i) or the REPL (mclisp), a hash of them"""
+    h = hashlib.sha1()
+    for f in [SRC.get(t, t)] + (["repl.l", "read.l"] if name == "mclisp"
+                                else ["cl-prelude.lisp"]):
+        with open(f, "rb") as i:
+            h.update(i.read())
+    return h.hexdigest()[:12]
+
+
 def precomputed(t, name):
     """the log of name's run on t: its PRECOMPUTED file (read, PRECOMP
-    has it), or None: run it (none, or --force)"""
+    has it), or None: run it (none, --force, or stale: its first
+    line's key not its inputs' now)"""
     f = "%s.PRECOMPUTED.%s.out" % (SRC.get(t, t), name)
     if name in force or not os.path.exists(f):
+        return None
+    with open(f, encoding="latin-1") as i:
+        m = re.search(r" key (\w+)$", i.readline().rstrip("\n"))
+    if not m or m.group(1) != pre_key(t, name):
+        say("%% %s: %s stale (its inputs changed): run, then"
+            " ./ptest --force=%s %s" % (name, f, name, SRC.get(t, t)))
         return None
     PRECOMP.add((t, name))
     return f
@@ -1594,8 +1614,9 @@ def precompute(t, name, log, version):
         return
     f = "%s.PRECOMPUTED.%s.out" % (SRC.get(t, t), name)
     with open(f, "w", encoding="latin-1") as o:
-        o.write("; %s %s: ./ptest --force=%s %s\n" %
-                (time.strftime("%F"), version, name, SRC.get(t, t)))
+        o.write("; %s %s: ./ptest --force=%s %s key %s\n" %
+                (time.strftime("%F"), version, name, SRC.get(t, t),
+                 pre_key(t, name)))
         o.write(open(log, encoding="latin-1").read())
     say("%% %s: %s" % (name, f))
 
