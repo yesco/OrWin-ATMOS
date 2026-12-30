@@ -277,10 +277,13 @@ def base(t):
 # the languages of a test-NAME.EXT: ext -> (compile script, name suffix of
 # its TMP copy). C keeps the plain test-NAME; the others get test-NAME-l
 # (-p) so each has its own .ivm and sections (the scripts strip the ext).
-# A new language: its line here (the globs and names follow).
+# A new language: its line here (the globs and names follow); or none:
+# any EXT with an EXT.bnf here is ./mc's (bug-pt.bnf: test-*.bug-pt)
 LANGS = {"c": ("pc", ""), "l": ("lc", "-l"), "p": ("tc", "-p"),
          "b": ("mc", "-b"), "panda": ("mc", "-panda"),
          "sql": ("sql", "-sql"), "hs": ("mc", "-hs")}
+for _g in sorted(glob.glob("*.bnf")):
+    LANGS.setdefault(_g[:-4], ("mc", "-" + _g[:-4]))
 LANG = {}                      # TMP stem -> its language ext (default c)
 MAXTIME = {}                   # TMP stem -> its test-NAME.maxtime (s)
 OUTSRC = {}                    # TMP stem -> the .out it has (test-NAME.EXT.out, .out)

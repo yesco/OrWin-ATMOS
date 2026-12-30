@@ -1,0 +1,24 @@
+# -- bug-pt.bnf: a grammar to test parse.c's directives (./mc test-parse-*.bug-pt)
+#
+# Each statement shows one directive's case; test-parse-*.bug-pt run them.
+#
+#   call N;     a nested function (\`( \f:) that prints N, called at
+#               once. The \`( \f: come BEFORE its text: a print, or the
+#               end of the input, fails the alt after them
+#   print N;    prints N, in main
+#
+# The case (test-parse-nest.bug-pt): an alt that fails after \`( \f: must
+# close the nesting again, else main's Q goes into the dangling
+# function (-O drops it: main runs into the entry stub, endless)
+
+# - comments: // to the line's end
+#= //
+
+P=\f:main\`m\o\{\r$M\}\z[Q]\`i
+M=$V\o\<
+|
+V=\`(\`m\f:\{\rcall $p\}\z[X]\`c\`)[\v]
+|print $p
+p=$n[\l1.N]$o
+n=\d
+o=;|

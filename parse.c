@@ -612,6 +612,7 @@ typedef struct {
   uchar pend_out;     //   function's \`m \`c around a select's: sql.bnf in)
   uchar loop_save;    // nloop, nbrk at alt entry (break / continue)
   uchar brk_save;
+  uchar nest_save;    // nest_n at alt entry: \`( a failed alt opened
 } State;
 
 // break / continue: not per frame like \x \y, the break is in the body,
@@ -3180,17 +3181,11 @@ static void vec_rewind(uchar k) {
 static uchar nest_enter(void) {
   Nest *n;
   word at = abs_pos();
-  uchar i;
 
   if (last_func_vec == 0xff) return 0;           // not in a function
 
-  // a retry of one that failed inside: its state back
-  for (i = 0; i < nest_n; i++)
-    if (nest[i].at == at) {
-      vec_rewind(nest[i].inner);
-      nest_restore(i);
-      break;
-    }
+  // (a retry of one that failed inside: its alt's state_rewind closed
+  // it already, nest_save)
   if (nest_n >= MAX_NEST) FAIL("nested too deep");
 
   n = nest + nest_n++;
@@ -3844,6 +3839,7 @@ static void alt_mark(void) {
   cur.rec_save = cur.rec;
   cur.loop_save = nloop;
   cur.brk_save = nbrk;
+  cur.nest_save = nest_n;
   cur.prod_n = 0;
 }
 
@@ -3988,6 +3984,14 @@ static int state_rewind(uchar what) {
   nbrk = cur.brk_save;
   if (cur.rule == 'V' - 'A') static_decl = 0;   // (a static V failed)
   pool_rewind();
+
+  // a \`( the alt opened (its \f's vector too): closed, the outer
+  // function's state back. Else a later \z, a Q, went to the dangling
+  // inner function (test-parse-nest.bug-pt)
+  if (nest_n > cur.nest_save) {
+    vec_rewind(nest[cur.nest_save].inner);
+    nest_restore(cur.nest_save);
+  }
 
   // Function entry code (and main's global inits) is emitted lazily,
   // by the first emit after \f (pending_func_entry). If this rewind

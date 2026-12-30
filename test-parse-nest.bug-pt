@@ -1,0 +1,6 @@
+// test-parse-nest.bug-pt - parse.c: an alt that fails after \`( \f: (bug-pt.bnf's
+// call, tried on a print and at the end) closes the nesting again.
+// Expected 1 2 3; the bug: -O dropped main's Q, an endless loop
+call 1;
+print 2;
+call 3;

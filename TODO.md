@@ -2,6 +2,45 @@
 
 --- 
 
+## NEXT: sql.bnf, the resumable query for real (2026-12-30)
+
+SQL.md PLAN "The loops resume", prototyped by hand in
+test-sql-prototype-block.c. One step at a time; each: ./ptest 'sql*'
+'big-sql*' (25 tests, all backends + DuckDB), the outputs the same,
+sizes / cycles vs the baseline run before step 1.
+
+1. Every select its own function, called once from main: the exists'
+   pattern (\`( \`m \f: \{ \r .. \} \z \`c \`) [\v]). The cost: a
+   call and a frame. DONE (2026-12-30): the outputs the same (25
+   tests, all backends); ivm +2..+53 B, arm-Or -24..+392 B; the
+   JITs +20..+210 c (in, exists, timer, heavy-small: fewer: a
+   prepare / a select returns 0 now, Q: ACC dead at the loop's exit,
+   ? G -> zj, X had kept it). Found:
+   - parse.c: an alt that failed after \`( \f: left the nesting
+     open (nest_enter undid only a retry at the same place): main's
+     Q went into the dangling function, -O dropped it, main fell into
+     the entry stub: an endless loop. Fixed: state_rewind closes it
+     (nest_save, per alt; nest_enter's retry loop gone).
+     test-parse-nest.bug-pt (bug-pt.bnf; ptest: any EXT with an
+     EXT.bnf runs as ./mc's)
+   - the asm / fix VMs: +5..+35k c a test: not the calls (the VM's
+     dispatch: +233 c for a call and its X), the startup: cc65's
+     printf of the banner's counts (a digit more: ~1.1k, _ultoa),
+     _blob_ready, _relocate a vector more
+2. A mode arg: q(0) the inits (int's i = from, the csv's open), q(1)
+   the loops; main calls q(0), then q(1). A loop's header only its
+   test; the inner from's init after the outer step
+3. The return word and a cap: return $01nn after cap rows, 0 at the
+   end; main: while q(1) is not 0. Rows still printed in q. Verify
+   the resume: a cap of 1 (every row a return, a call): all the tests
+   the same. Then a real cap
+4. The buffer action: the rows into a buffer (a word a column), main
+   prints them. Strings: copied in (the csv's line buffer is reused by
+   the next read)
+5. Instances: a closure each (x 41 / y 42 / y 43, CALLS-DESIGN.md case
+   8): first a Lisp test, two instances of one query apart
+6. from (select ..): a virtual table, its leaf another instance
+7. group by on sorted input: $80nn at a key change
 ## TODO: ptest's interpreted rows, cached and cheaper (Jonas, 2026-12-30)
 
 A full ptest runs mclisp sbcl-i ecl-i now: 1,266 -> 1,905 s (+50%).

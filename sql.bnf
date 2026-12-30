@@ -108,10 +108,17 @@ M=.timer on$o\o$U
 |
 
 # - A statement (M, U loop over them)
-V=prepare \`(\`m\f\{($R)\r as $q\}\z[X]\`c\`)
+# - select ..: its own function (nested, no name: \f:, as exists'),
+#   called once, right here ([\v]). The step to a query that resumes
+#   (SQL.md PLAN): later q(0) its inits, q(1) a chunk of rows.
+#   "select" before the \`(: a \`( \f: whose alt fails after them
+#   left the nesting open (parse.c, fixed: test-parse-nest.bug-pt).
+#   It returns 0 (Q, as main; a prepare too): its value isn't used, ACC dead at the
+#   loop's exit (? G -> zj; X: ACC live, test-sql-int +28 ops)
+V=prepare \`(\`m\f\{($R)\r as $q\}\z[Q]\`c\`)
 |execute \i($Z)[\v]$o
 |\i($Z)[\v]$o
-|$Q
+|select \`(\`m\f:\{\r$Q\}\z[Q]\`c\`)[\v]
 
 # - Timed statements, after .timer on (DuckDB's): each one's time, a
 #   line after its rows: "Run Time (us): N". The clock (x 1 1: us,
@@ -124,9 +131,9 @@ U=.timer off$o\o$M
 R=\p, $R|\p|
 Z=$E,[S\k]\<|$E|
 
-# - A query: select, from (rule F)
+# - A query, after its "select": the select, from (rule F)
 #   select's code is cut (\`m \`c) and put in after the where (rule n)
-Q=select \`m$S\`c$f$o
+Q=\`m$S\`c$f$o
 
 # - A prepare's query: two passes (\`> \`<). Pass 1 declares its from's
 #   names (rule D, in its own scope), its code dropped (the second \`m
@@ -134,7 +141,7 @@ Q=select \`m$S\`c$f$o
 #   from's, not main's (an i in both: test-sql-timer's odd). No from:
 #   one pass (Q)
 q=select \`>\`m$S from $D\`c\`<\`m$S\`c$f$o
-|$Q
+|select $Q
 
 # - A from's names only (pass 1 of q X N): \+ declares each in this
 #   scope (one the select made first: the same). Rule c: its cols.
