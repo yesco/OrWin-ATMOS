@@ -429,7 +429,7 @@ extern void   ivm_free(ivmvar p);
     SIM_oplength, SIM_opmember, SIM_opassoc, SIM_opequal,
     SIM_opintern, SIM_opprin1, SIM_opreadline,
     SIM_opclomake, SIM_opcloin, SIM_oprcin, SIM_opcloout,
-    SIM_opclock, SIM_opgc, SIM_opclocku, SIM_opwb,
+    SIM_opclock, SIM_opgc, SIM_opclocku, SIM_opwb, SIM_opwbone,
     SIM_end
   };
   #define SIM_ivmlib_args  0xFDF0        // their arguments (a0 a1 a2)
@@ -2294,9 +2294,15 @@ again:
   return 1;
 }
 // emit_wb: the GC's write barrier after a word store through zero page
-// pointer zp (Y at the word): "jsr _opwb, .byte zp" (ivm-lib.asm,
-// GC_STICKY). Only when the image's lib has it (a sticky lib); the host
+// pointer zp (Y at the word, A its lo byte: every store path leaves it):
+// "bit _opwbone; beq; jsr _opwb, .byte zp" (ivm-lib.asm, GC_STICKY).
+// Only when the image's lib has it (a sticky lib); the host
 // simulator's (no lib): none
+//
+// - a number or nil stored (bit 0 clear): the beq skips the call, 7
+//   cycles
+// - a pending const one: no barrier at all
+// - _opwb keeps A X (ACC), not Y P: the JIT keeps neither across an op
 static void emit_wb(uchar zp) {
   #ifdef HOSTSIM
   static uchar has = 2;                  // 2: not asked yet
@@ -2304,6 +2310,13 @@ static void emit_wb(uchar zp) {
   if (!hl_lib) return;
   if (has == 2) has = hl_has("_opwb");
   if (!has) return;
+
+  // a const number or nil: never a pointer
+  if (acc_at == ACC_PEND && acc_hk && !(acc_k & 1)) return;
+
+  // a pointer only: the call
+  ema(BIT, REF(opwbone));
+  em2(BEQ, 4);                           // over the jsr and its byte
   ema(JSR, REF(opwb));
   em(zp);
   #else

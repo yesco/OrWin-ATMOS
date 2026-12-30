@@ -352,7 +352,7 @@
 .ifndef IVM_VM
 .export _opgc
 .ifdef GC_STICKY
-.export _opwb                           ;; the write barrier (the JIT's stores)
+.export _opwb, _opwbone                 ;; the write barrier (the JIT's stores)
 .endif
 .export _ivmlib_gcpages, _ivmlib_gcr1, _ivmlib_gcr1n, _ivmlib_gcr2, _ivmlib_gcr2n
 .export _ivmlib_gctop, _ivmlib_gcr3
@@ -2683,32 +2683,51 @@ gcounmark:
         rts
 
 
+;;; _opwbone: a 1, for the JIT's inline test before the call (BIT: Z
+;;; = bit 0 clear, A X Y kept). No zero page byte holds a 1: absolute
+_opwbone:
+        .byte   1
+
+
 ;;; _opwb: the write barrier, after a word store through a zero page
-;;; pointer: the JIT emits "jsr _opwb, .byte zp" after its stores (its
-;;; ")" "!" rules, slot-set#). The word at (zp) + (Y & ~1) stored into a
-;;; marked (old) cons cell, a pointer: its value marked now, all it
-;;; reaches. Else a minor stops at the old cell and frees what only it
-;;; holds. A X Y P kept.
+;;; pointer, of a pointer.
+;;; The word at (zp) + (Y & ~1) stored into a marked (old) cons cell:
+;;; its value marked now, all it reaches. Else a minor stops at the
+;;; old cell and frees what only it holds.
 ;;;
-;;; After the store: nothing collects between. Through zp04 (cons's
-;;; page pointer: its lo always 0, no root; cons sets its page again),
-;;; Y a low byte: no scratch pointer left holding a stale cell (the
-;;; lib's ptr1 ptr2 are roots). ivm-gc.c gc_wb, gc_store
+;;;   zp  the inline byte after the jsr
+;;;   Y   at the word (its lo or hi byte)
+;;;
+;;; Returns: A X kept; Y P not (the JIT keeps neither across an op).
+;;;
+;;; The JIT's stores (its ")" "!" rules, slot-set#) leave A = the
+;;; value's lo byte, then test it inline, 7 cycles a number or nil:
+;;;
+;;;     bit _opwbone           ;; Z: bit 0 clear, a number or nil
+;;;     beq :+
+;;;     jsr _opwb
+;;;     .byte zp
+;;;   :
+;;;
+;;; So no pointer test here. After the store: nothing collects between.
+;;; Through zp04 (cons's page pointer: its lo always 0, no root; cons
+;;; sets its page again), Y a low byte: no scratch pointer left holding
+;;; a stale cell (the lib's ptr1 ptr2 are roots). ivm-gc.c gc_wb,
+;;; gc_store
 _opwb:
-        php
         sta     wbsa
         stx     wbsx
         sty     wbsy
 
         ;; the inline byte, skipped on return: the return address (the
-        ;; stack: P, then its lo, hi) + 1 is its address
+        ;; stack: its lo, hi) + 1 is its address
         tsx
-        inc     $0102,x
+        inc     $0101,x
         bne     :+
-        inc     $0103,x
+        inc     $0102,x
 :
-        ldy     $0102,x
-        lda     $0103,x
+        ldy     $0101,x
+        lda     $0102,x
         sta     zp04+1
         lda     (zp04),y
         tax
@@ -2723,16 +2742,12 @@ _opwb:
         lda     1,x
         adc     #0
 
-        ;; on a cons page (gcfirst .. the heap's next page), a pointer
-        ;; (..x1) stored: else nothing
+        ;; on a cons page (gcfirst .. the heap's next page): else nothing
         cmp     gcfirst
         bcc     @out
         cmp     _ivmlib_heap+1
         bcs     @out
         sta     zp04+1
-        lda     (zp04),y
-        lsr
-        bcc     @out
 
         ;; its cell's mark: slot j = (lo - 3) / 4, byte j / 8 of the page,
         ;; bit j & 7; not marked (young): nothing
@@ -2766,17 +2781,16 @@ _opwb:
         ;; the lib's ptr1 ptr2 cleared: they're roots (gcroots: GC_ZP1),
         ;; a stale cell address left there by other lib code kept a dead
         ;; list (gc-window: 102 -> 92 pages). TODO: which code leaves them
-        ;; A X Y P back
 @out:
         lda     #0
         sta     ptr1
         sta     ptr1+1
         sta     ptr2
         sta     ptr2+1
+
+        ;; A X back
         lda     wbsa
         ldx     wbsx
-        ldy     wbsy
-        plp
         rts
 
 
@@ -4410,7 +4424,7 @@ gcfail:  .byte  0                       ;;   1: the last minor failed
 gcnmin:  .byte  0                       ;;   minors since the last major
 gcnobj0: .word  0                       ;;   old objects after the last major
 gclive0: .word  0                       ;;   old cells after it (gccap)
-wbsa:    .byte  0                       ;; _opwb: A X Y kept
+wbsa:    .byte  0                       ;; _opwb: A X kept, Y (the word)
 wbsx:    .byte  0
 wbsy:    .byte  0
 wbv:     .word  0                       ;; gccap, gcpolicy: a word

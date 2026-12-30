@@ -53,22 +53,42 @@ From the full run with mclisp (2026-12-30): each a "not a function"
 _opwb costs 132 cycles a number stored (the cycle table: below,
 "the open GC items", B); ~44 of them its tests. Cheap first:
 
-1. skip the call for a non-pointer, inline (the JIT's emit_wb)
-   - after the store A is the value's lo byte (both store paths)
-   - bit one; beq over (one: a zp byte holding 1): Z = a number
-     or nil (bit 0 clear); BIT keeps A X Y
-   - 6 cycles, no call, for every number or nil stored
-   - then the jsr enters past _opwb's own pointer test
-2. keep only A X (ACC: the JIT's acc_keep after the store)
-   - Y: the JIT's Y tracking (lc_yah) expires at any code
-     emitted, so a jsr already ends it
-   - P: the JIT keeps no flags across an op
-   - -15 cycles (sty / ldy, php / plp)
-   - not telling the future: the lib's promise follows what the
-     callers need, known at compile time
-   - later (Jonas): A X not even kept when ACC is dead after the
-     store: a look ahead (the next op sets ACC without reading
-     it: a load, a const), as r_live asks for slots
+Done (2026-12-30): 1 and 2. zsim, the sticky lib, H3, against
+HEAD's:
+
+```
+test               HEAD M   now M    run
+gc-churn          128.21   126.61  -1.2%
+gc-array          109.64   109.36  -0.3%
+gc-strings         75.19    75.12  -0.1%
+gc-filter         211.48   211.48     0
+closure-churn      32.07    32.07     0
+gc-window          78.33    79.77  +1.8%  (noise, below)
+```
+
+- the GC's trace (each collection's cells) the same as HEAD's on
+  all but gc-window: the saving is the barrier's alone
+- a number or nil: 132 -> 7 cycles (bit _opwbone; beq). A pending
+  const number: no barrier at all
+- a pointer: -14 cycles (php plp, ldy, _opwb's own pointer test
+  gone; + the inline test's 6)
+- the GC tests store pointers mostly: gc-churn's 105k stores, -1.6 M
+  cycles: 14 a store
+- no zero page byte holds a 1: _opwbone is absolute (4 cycles, 3
+  bytes). 9 bytes a store site now (was 4): gc-churn +17 B
+- gc-window: its schedule (minors / majors) moves with any layout
+  change, the conservative roots (the stack's words, the code's
+  addresses there) mark a cell or two more or less. Fix 2 alone
+  (no inline test) gave 74.36 M (-5.1%), with it 79.77 M: the same
+  barrier work, a different schedule. A test only for big changes
+- later (Jonas): A X not even kept when ACC is dead after the
+  store: a look ahead (the next op sets ACC without reading it: a
+  load, a const), as r_live asks for slots
+- found on the way (4. below): not scanning ptr1 .. tmp4 as roots
+  (an experiment, not kept) gave gc-strings 75.12 -> 66.26 M (-12%),
+  the same output; gc-window unchanged. Stale words there keep
+  lists alive
+
 3. the zp byte inline (.byte zp after the jsr): ~31 cycles to
    fetch through the return address
    - an entry per zp: only for fixed ones (tmp1: slot-set#'s
@@ -83,16 +103,36 @@ _opwb costs 132 cycles a number stored (the cycle table: below,
      scan the lib's scratch where no routine keeps a value
      across a cons. Then no clear
 
-Measure (zsim cycles, ./gc-bench), and the two barriers' worst
-cases (Jonas: eager marking spreads the tracing out in time,
-but may mark what dies before the minor):
-- eager's worst: an old long list; each element's car set again
-  and again to a fresh list that dies before the next minor:
-  each store marks the whole fresh list, kept till a major
-- the logged one's worst: stores into many distinct old cells
-  between minors: the log fills, a major (or a trace) then
-- the logged one: a C prototype in ivm-gc.c first (gc_store's
-  GC_STICKY path), then compare on both tests
+The two barriers' worst cases (Jonas: eager marking spreads the
+tracing out in time, but may mark what dies before the minor):
+- eager's worst: test-lisp-gc-barrier-fresh.l. An old list of 300
+  cells; each car set 4 times over to a fresh list of 6 that dies
+  at the next store
+- the logged one's worst: test-lisp-gc-barrier-spread.l. One fresh
+  list stored into 1,000 distinct old cells a round, then garbage
+- both: sbcl's output the same as the .out
+
+Measured (2026-12-30), cc65 ./ivm (./gc-bench, H3, GC_OREUSE):
+
+```
+test     GC         maj  min  GC s  run s
+fresh    plain      479    0  1240   1651
+fresh    sticky     239  114   639   1162
+spread   plain       79    0   118    284
+spread   sticky      15   79    35    266
+```
+
+- fresh, sticky: a minor finds every cell old (GC_TRACE: 2,460 of
+  2,460 marked, each fresh list promoted at its store), frees
+  nothing, a major follows. Still -30% against the plain GC: the
+  majors are as costly, half as many
+- spread, sticky: cheap, as expected (the first store marks the
+  list, the rest find it marked)
+- zsim (the JIT, the sticky lib, HEAD): fresh 126.4 M cycles,
+  spread 36.5 M
+- next: the logged barrier, a C prototype in ivm-gc.c first
+  (gc_store's GC_STICKY path), then compare on both tests. Its log
+  size, overflow rule: Jonas's design
 
 ## TODO: ivm-asm's closure blocks, never freed (2026-12-30)
 
@@ -170,7 +210,8 @@ Closure blocks, reused or not (GC-DESIGN.md's targets table):
 - needs a barrier in the arm JIT (setcar, setcdr, slot-set#)
 - the barrier's cost is the open question (the 6502's, below)
 
-The 6502's _opwb, a number stored (the most common):
+The 6502's _opwb before the cheap fixes (now: 7 a number, a
+pointer -14), a number stored:
 
 ```
 cycles  what                                  step
@@ -211,8 +252,48 @@ cycles  what                                  step
   - arm: objects are 16 aligned already (a start bit per 16 B):
     classes nearly free
   - Jonas: 16 B blocks are fine for closures, the 6502's too
-- first: mcprof on it (the mark? the sweep? the allocation?)
-- cheap to look at; its data feeds A's design
+- mcprof (2026-12-30): the allocation, not the mark. 10 runs,
+  -u 50, 7,691 samples, the pcs mapped to the lib's labels:
+
+```
+share  where
+29.5%  the program's code
+23.1%  _gcobj (the objects' allocation)
+15.0%  _opcloout (closures, no GC)
+10.1%  _oprcin (closures, no GC)
+ 7.2%  _gcsweep
+ 4.3%  _gctake (cons's)
+ 3.0%  _opcloin
+ 2.5%  _opclomake
+ 2.2%  _gcscan
+ 1.3%  _consput _gcmark _gcmarko _gcowords
+```
+
+- _gcobj's 23%: 12% one store, the bump path's first write into
+  fresh memory: page faults (3,650 minor faults a run, 14.6 MB;
+  print 42: 9)
+- 6%: the free list's first block's header read (a cache miss).
+  One closure size only (b's): the walk stops at the first block,
+  so buckets wouldn't help here
+- why fresh memory: the objects aren't in the budget. It doubles
+  each collection (pages 1 .. 512), the objects with it: -G's
+  o585/77870, 585 live of 77,870 (the free list reused, then the
+  bump goes on)
+- the sweep: all 77,870 objects for 585 live
+- for A's design: the objects grow with the cons budget, nothing
+  else bounds them; the sweep walks every object, dead or not
+- Jonas: the cons budget's growth probably shouldn't grow the
+  objects. The objects' own count (or bytes) as a trigger: the
+  dead reused before a bump (no fresh pages, a warm free list), a
+  smaller sweep. A minor matters little here (the mark ~3%, 585
+  live: a major is cheap too); it does where the live set is big
+  (A, closure-churn)
+- the 12% page faults: bound the bump (Jonas: 8 - 16x, or 1 MB
+  then 100 K steps; a suggestion). Claude's numbers: a collection
+  when the bytes bumped since the last one pass max(8 x the live
+  objects' bytes, 256 K: ~a phone's L2, the free list stays warm).
+  man-or-boy: ~585 live, a few thousand objects a sweep, not 77k.
+  ivm-gc.c first, then arm
 
 ### D. gc-filter-beat's GC on arm (48.9%)
 

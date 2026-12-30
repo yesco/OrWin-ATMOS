@@ -306,11 +306,14 @@ when the image's lib has `_opwb`.
   page more under the cap (gccap), else a major; gcpolicy the credit
   counter (as gc_pol_cnt), the objects rule; gcmajend
 - gcsweep keeps the marks; the line "[gcms..]" a minor; (gc 0) a minor
-- the barrier: the JIT emits `jsr _opwb, .byte zp` after a word store
-  through (zp),Y: its ")" "!" rules (a static array's, absolute: none,
-  a root) and slot-set# (rplaca rplacd). After the store: the word at
-  (zp) + (Y & ~1); a pointer into a marked cell: gcwbmark marks it.
-  A X Y P kept, 4 bytes a store
+- the barrier: the JIT emits `bit _opwbone; beq; jsr _opwb, .byte
+  zp` after a word store through (zp),Y: its ")" "!" rules (a static
+  array's, absolute: none, a root) and slot-set# (rplaca rplacd)
+- the inline test: A is the value's lo byte after the store, a
+  number or nil (bit 0 clear) skips the call (7 cycles); a pending
+  const number: no barrier at all
+- _opwb: the word at (zp) + (Y & ~1); a pointer into a marked cell:
+  gcwbmark marks it. A X kept (not Y P), 9 bytes a store
 
 zsim (sim65), H3, the run against the asm GC without it:
 
