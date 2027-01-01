@@ -11,7 +11,7 @@
 // Decoding, typically, involves range and mere simple byte copying.
 //
 // It preservs fast-path for small values 0-127, as well as
-// -1 (0xff) as it may be often occuring (1-10% in some cases!).
+// -1 (0xfe) as it may be often occuring (1-10% in some cases!).
 //
 // It uses only 2 bytes in the range range 128-28671:
 // (hibyte <= 0b01...11 = 0x6fff).
@@ -47,10 +47,13 @@
 // We don't presume that NULLs are smaller/bigger than-it's
 // flexible.
 //
+// +NULL (0xff) is also a value's first byte: a NULL in any
+// field, tagged or not, one byte.
+//
 // This encoding also can be used for type-tagging values
 // similarly to FoundationDB allowing purely, self-decoding values.
 //
-// StrOAQ: adds another efficient encoding, allowing for
+// soaq: adds another efficient encoding, allowing for
 // efficient, string, UTF-8, allowing for embedded 0 bytes.
 // Curiously, the quoting scheme is also efficient for BLOB
 // values, even with many embedded $00 bytes. They are collpased
@@ -59,53 +62,98 @@
 // (FoundationDB, 
 //
 // 
-// Value ranges
-// ------------
+// Value ranges, a word
+// ---------------------
 //     0       127 : 1 BYTE  as is
 //   128 ... 28671 : 2 bytes, 15 lower bits as is *
 // 28672 ... 65279 : 3 bytes *
 // 65280 ... 65534 : 2 bytes, second byte = lowest byte *
-// 65535 == 0xffff : 1 BYTE  as is! (sign extend) ***
-//     
-// U32:  ... 16 M  : 4 bytes
-// U40:  ...  4 G  : 5 bytes
-//       ...       : 6-7
-// U64:  .... 1 E  : 8 bytes
+// 65535 == 0xffff : 1 BYTE  0xfe, all bits set **
+//     NULL        : 1 BYTE  0xff
 //
 // *:   The high-bit in the first byte is set on multi-byte seqs.
 //      All multip-byte sequences are use BIG-ENDIAN.
-// **:  -1 or 0xff and 0xffff often have a probabitiliy of 1-10% !
+// **:  -1 or 0xffff often have a probabitiliy of 1-10% !
 //      With this exception, hibit is set so technically:
 //      hi-bit doesn't mean multi-byte.
 //
 //
-// Signed/Typed Values
-// -------------------
-// (0x00 : -NULL)
+// Tags
+// ----
+// A tag is a byte of its own, before the value. Signed values
+// have one, it orders the negatives first (as bits they sort
+// after the positives).
 //
-// (0xf5 : -NaN )
-// (0xf6 : -INF )
-//  0xf7 : negative prefix
-//  0xf8 : positive prefix
-// (0xf9 : +INF )
-// (0xfa : +NaN )
+//   0x00 : -NULL, sorts first (in a tag byte only)
 //
-// (0xFF : +NULL)
+//   0xf5 : -NaN
+//   0xf6 : -INF
+//   0xf7 : NEG, a negative value follows
+//   0xf8 : POS, a positive value follows
+//   0xf9 : +INF
+//   0xfa : +NaN
+//
+//   0xff : +NULL, sorts last (in any field)
+//
+// f7..f9 never start a value, so an untyped stream reads them
+// where a value could start: there f9 is the code change (to
+// UTF-8), f5 f6 fa are values. A typed field knows its type: a
+// tag byte holds the tags above, a value's first byte never f7 f8
+// f9.
 //
 //
 // Prefix Byte Encoding
 // --------------------
 // 0x00-0x7f : the value as is: 0-0x7f
-// 0xf0-0xf6 : BIG-ENDIAN 2-8 bytes value (good for small nearer 0)
+// 0x80-0xef : 2 bytes, 15 lower bits: 0x80-0x6fff
+// 0xf0-0xf6 : BIG-ENDIAN 2-8 bytes, 00s above them
+// 0xf7-0xf9 : tags (f5 f6 fa too, in a tag byte)
+// 0xfa-0xfd : BIG-ENDIAN 4-1 bytes, ffs above them
+// 0xfe      : all bits set: the domain's max, -1
+// 0xff      : NULL
 //
-// 0xf7      : NEGATIVE SIGNED value prefix
-// 0xf8      : POSITIVE SIGNED value prefix
 //
-// 0xf9      : --- RESERVED ---
-// 0xfa-0xff : BIG_ENDIAN 5-0 more bytes
+// Leading Bytes by Domain
+// -----------------------
+// The domain (the column's width) picks the encoding, not the
+// value. A cell: the bytes, where that range starts. T is the
+// domain's max (all bits set), "top 2^n" its top 2^n values.
+// Untyped: no domain, the ffs above are negatives. Tagged: a
+// tag byte.
 //
-// 0xfe      : second byte XX gives value: 0xffXX
-// 0xff      : the value as is:  -1 == 0xf...f == all bits set
+//   byte    w         q          o          untyped  tagged
+//   00..7f  1 0       1 0        1 0        1 0      00 -NULL
+//   80..ef  2 128     2 128      2 128      2 128    -
+//   f0      3 28672   3 28672    3 28672    3 28672  -
+//   f1      -         4 2^16     4 2^16     4 2^16   -
+//   f2      -         5 2^24     5 2^24     5 2^24   -
+//   f3      -         -          6 2^32     6 2^32   -
+//   f4      -         -          7 2^40     7 2^40   -
+//   f5      -         -          8 2^48     8 2^48   -NaN
+//   f6      -         -          9 2^56     9 2^56   -INF
+//   f7      -         -          -          NEG      NEG
+//   f8      -         -          -          POS      POS
+//   f9      -         -          -          code     +INF
+//   fa      -         -          5 top2^32  5 -2^32  +NaN
+//   fb      -         4 top2^24  4 top2^24  4 -2^24  -
+//   fc      -         3 top2^16  3 top2^16  3 -2^16  -
+//   fd      2 top256  2 top256   2 top256   2 -256   -
+//   fe      1 T       1 T        1 T        1 -1     -
+//   ff      NULL      NULL       NULL       NULL     +NULL
+//
+// Untyped, f5 f6 fa are values and f9 the code change: no room
+// for +-INF, +-NaN. A value never starts with f7 f8, so a tag
+// pair could hold them, ordered as the tagged column:
+// - f7 f7 (neg,neg): -NaN
+// - f7 f8 (neg,pos): -INF
+// - f8 f7 (pos,neg): +INF
+// - f8 f8 (pos,pos): +NaN
+//
+// - a byte domain: the byte itself, no routine
+// - woaq qoaq ooaq: the word, quad, oct; ioaq joaq koaq: signed
+// - o: from 2^56 to the top 2^32 it takes 9 bytes, the ffs above
+//   stop at 4 bytes (the tags took their slots)
+// - main's tests check each domain against this table
 
 
 
@@ -766,25 +814,42 @@ union oaq_type {
   } b;
 } oaq_val;
 
-// Used as prefix for signed values
-// basically providing an extended signbit
+// The tags, and the special first bytes
 
-#define OAQ_NEG 0xf7
-#define OAQ_POS 0xf8
+#define OAQ_NEG_NULL 0x00  // -NULL (a tag byte only)
+#define OAQ_NEG_NAN  0xf5  // -NaN
+#define OAQ_NEG_INF  0xf6  // -INF
+#define OAQ_NEG      0xf7  // a negative value follows
+#define OAQ_POS      0xf8  // a positive value follows
+#define OAQ_INF      0xf9  // +INF
+#define OAQ_CODE     0xf9  // untyped streams: code change, to UTF-8
+#define OAQ_NAN      0xfa  // +NaN
+#define OAQ_T        0xfe  // all bits set: the domain's max, -1
+#define OAQ_NULL     0xff  // +NULL (a tag byte, or a value's first)
 
 
-
-// Unsigned OAQ encoding:
+// Unsigned OAQ encoding, a word:
 //
 // 1 byte  =>  7   bits precision
 // 2 bytes => 14.9 bits precision
 // 3 bytes => 16   bits precision
 //
-uchar* OAQ(uchar* s, word w) {
+// woaq and qaow are the 6502's, and likely the most common
+// encoding anywhere: straight byte tests, no loops, no shifts
+// (cc65 makes >>8 a byte load). They stay apart from the generic
+// oaqn / qaon (q, o) on purpose: on the 6502 those loops and
+// indexing cost more, in bytes and in cycles.
+//
+// Sizes, cc65 -O (bytes, 2027-01-01):
+// - woaq  245
+// - qaow  303
+// - oaqn  499 (generic, not in a words only build)
+// - qaon  330 (generic, not in a words only build)
+uchar* woaq(uchar* s, word w) {
   // -1 and 0x7f shifted up (wraparound 16bit)!
-  if ((word)(w+1) <= 0x80 ) { *s= w;   return s+1; }
-  // multi-byte enoding
-  if ((w>>8) == 0xff) { *s= 0xfe; *++s= w; return s+1; }
+  if ((word)(w+1) <= 0x80 ) { *s= w < 0x80? w: OAQ_T; return s+1; }
+  // multi-byte enoding: the top 256
+  if ((w>>8) == 0xff) { *s= OAQ_T-1; *++s= w; return s+1; }
   oaq_val.w= w;
   if (oaq_val.b.second+1 < 0b01110001) {
     s[0]= oaq_val.b.second | 0x80;
@@ -798,13 +863,16 @@ uchar* OAQ(uchar* s, word w) {
   }
 }
 
-uchar* QAO(uchar* s, word *w) {
+// qaow: decode a word (the caller tested for NULL and tags).
+uchar* qaow(uchar* s, word *w) {
   uchar c= *s++;
-  if ((uchar)(c+1) <= 0x80) { *w= (signed char)c; return s; }
+  if (c < 0x80) { *w= c; return s; }
+  // -1, the top 256
+  if (c == OAQ_T) { *w= 0xffff; return s; }
+  if (c == OAQ_T-1) { *w= 0xff00 | *s; return s+1; }
   // multi-byte decoding
-  if (c == 0xfe) { *w= 0xff00 | *s; return s+1; }
   if (c+1 < 0b11110001) {
-    *w= ((~c? c ^ 0x80: c) << 8) | *s++;
+    *w= ((c ^ 0x80) << 8) | *s++;
     return s;
   } else {
     uchar n= c - 0b11110000; // 0 ==> 2, we need 2,
@@ -816,121 +884,156 @@ uchar* QAO(uchar* s, word *w) {
 }
 
 
+// The generic ones: any width, for q and o (ARM, hosts)
+#if defined(OAQ_U32) || defined(OAQ_U64)
 
-#ifdef OAQ_SIGNED
+// oaqn: encode an n byte value.
+//   s  where the bytes go
+//   v  the value's bytes, little endian
+//   n  how many: the domain, 2 4 8
+//
+// Returns: s after the bytes.
+//
+// The forms, by the value's top bytes:
+// - all ff: OAQ_T
+// - ffs above 1..4 bytes: fd..fa, then the bytes
+// - 0..127: the byte
+// - 128..28671: 80..ef, the 2 byte form
+// - 00s above 2..8 bytes: f0..f6, then the bytes
+uchar* oaqn(uchar* s, const uchar* v, uchar n) {
+  uchar i= n;
 
-// TODO: test
-uchar* SOAQ(uchar* s, int16_t i) {
-  // Add a prefix byte with the sign to get correct sort order!
-  *s++= i<0? OAQ_NEG: OAQ_POS;
-  return OAQ(s, (word)i);
-}
+  // all ff, or ffs above 1..4 bytes
+  while(i && v[i-1] == 0xff) --i;
+  if (!i) { *s= OAQ_T; return s+1; }
+  if (i < n && i <= 4) { *s++= OAQ_T - i; goto copy; }
 
-
-// TODO: test
-uchar* QAOS(uchar* s, int16_t *i) {
-  ++s; // skip sign!
-  return QAO(s, (word*)i);
-}
-
-#endif // OAQ_SIGNED
-
-
-// TODO: "long"
-#ifdef OAQ_U32
-
-// TODO: generalize to N bytes parameter, make wrappers
-
-// TODO: not use word "L" but u32 maybe
-// TODO: make encoder for u64! (or just use sizeof(long)-1 ???
-
-uchar* LOAQ(uchar* s, uint32_t l) {
-  if (l <= 0xffff) return OAQ(s, l);
-  // TODO: verify < 0, lol
-  if ((int32_t)l < 0 && -(int32_t)l <= (int32_t)0x100) return OAQ(s, l);
-
-  // Prefix $00 or $ff compaction (small abs numbers)
-  { char i, n= 1;
-
-    oaq_val.l= l;
-
-    //if (oaq_val.l < 0) { // TODO: doesn't work?
-    if (oaq_val.b.fourth == 0xff) {
-
-      // 253 ffffff02  #2 fe02 000000000000
-      // 254 ffffff01  #2 fe01 000000000000
-      // 255 ffffff00  #3 fdff00 0000000000 <<< could be shorter!!!
-      // 256 fffffeff  #3 fdfeff 0000000000
-      // 257 fffffefe  #3 fdfefe 0000000000
-  
-      // small neg: start encoding at first non-0xff higher byte
-      i= 3;
-      while(oaq_val.arr[i]==0xff && i) --i;
-
-      printf("[%d]", i);
-      
-      do {
-        s[n++]= oaq_val.arr[i];
-      } while(i--);
-
-      s[0]= 0b11111000 + 8 - n;
-
-    } else {
-
-      // small pos: start encoding at first non-0x00 higher byte
-      for(i=4; i--; )
-        if ((s[n]= oaq_val.arr[i]) || n > 1) ++n;
-
-      s[0]= 0b11110000 + n - 3; // -3 I think... lol
-
-    }
-
-    return s + n;
-  }
-}
-
-uchar* QAOL(uchar* s, uint32_t *l) {
-  uchar c= *s++;
-  //  if (c < 0x80) { *w= c; return s; }
-  // hi-bit set
-  l= 0;
-  if ((uchar)(c+1) < 0b11110001) return QAO(s, (word*)l);
-  // generic loop, place higher bytes at destination
-  { char n= 0;
-    oaq_val.l= 0;
-    c-= 0b1110000 - 2;
-    if (c < 7) 
-      while(c--)
-        oaq_val.arr[3 - n++]= *s++;
-    else {
-
-//  TODO: test - wrong????
-
-      oaq_val.l= -1;
-      while(c++ < 15)
-        oaq_val.arr[15-c]= *s++;
-    }
+  // 00s above: 1 byte, 2 bytes, or f0..f6
+  i= n;
+  while(i > 1 && !v[i-1]) --i;
+  if (i == 1) {
+    if (v[0] < 0x80) { *s= v[0]; return s+1; }
+    *s++= 0x80;
+    *s++= v[0];
     return s;
   }
+  if (i == 2 && v[1] < 0x70) {
+    *s++= v[1] | 0x80;
+    *s++= v[0];
+    return s;
+  }
+  *s++= 0xf0 + i - 2;
+
+ copy:
+  // big endian
+  while(i--) *s++= v[i];
+  return s;
 }
+
+// qaon: decode an n byte value.
+//   s  the bytes
+//   v  gets the value's bytes, little endian
+//   n  how many: the domain, 2 4 8
+//
+// Returns: s after the bytes.
+//   0 on a tag or NULL: not a value
+uchar* qaon(uchar* s, uchar* v, uchar n) {
+  uchar c= *s++, i= 0, fill= 0;
+
+  // 1 and 2 byte forms
+  if (c < 0x80) v[i++]= c;
+  else if (c < 0xf0) {
+    v[1]= c ^ 0x80;
+    v[0]= *s++;
+    i= 2;
+
+  // i bytes, 00s or ffs above
+  } else {
+    if (c <= 0xf6) i= c - 0xee;
+    else if (c >= 0xfa && c <= OAQ_T) { i= OAQ_T - c; fill= 0xff; }
+    else return 0;
+
+    c= i;
+    while(c--) v[c]= *s++;
+  }
+
+  while(i < n) v[i++]= fill;
+  return s;
+}
+
+#endif // OAQ_U32 || OAQ_U64
+
 
 #ifdef OAQ_SIGNED
 
-// TODO: test
-uchar* SLOAQ(uchar* s, int32_t l) {
-  *s++= l<0? OAQ_NEG: OAQ_POS;
-  return LOAQ(s, (uint32_t)l);
+// ioaq: encode a signed word: its tag, then the bits.
+// The tag orders the negatives first.
+uchar* ioaq(uchar* s, int16_t i) {
+  *s++= i<0? OAQ_NEG: OAQ_POS;
+  return woaq(s, (word)i);
 }
 
-uchar* QAOLS(uchar* s, int16_t *i) {
-  ++s; // skip sign!
-  return QAOL(s, (uint32_t*)i);
+// qaoi: decode a signed word (the caller tested for NULL).
+uchar* qaoi(uchar* s, int16_t* i) {
+  return qaow(s+1, (word*)i);
 }
 
 #endif // OAQ_SIGNED
 
 
-#endif // OQA_U32
+#ifdef OAQ_U32
+
+// qoaq: encode a quad (32 bits).
+uchar* qoaq(uchar* s, uint32_t q) {
+  return oaqn(s, (uchar*)&q, 4);
+}
+
+// qaoq: decode a quad. Returns: as qaon.
+uchar* qaoq(uchar* s, uint32_t* q) {
+  return qaon(s, (uchar*)q, 4);
+}
+
+#ifdef OAQ_SIGNED
+
+uchar* joaq(uchar* s, int32_t j) {
+  *s++= j<0? OAQ_NEG: OAQ_POS;
+  return qoaq(s, (uint32_t)j);
+}
+
+uchar* qaoj(uchar* s, int32_t* j) {
+  return qaoq(s+1, (uint32_t*)j);
+}
+
+#endif // OAQ_SIGNED
+#endif // OAQ_U32
+
+
+// The 64 bit ones: host only, cc65 has no 64 bit ints
+#ifdef OAQ_U64
+
+// ooaq: encode an oct (64 bits).
+uchar* ooaq(uchar* s, uint64_t o) {
+  return oaqn(s, (uchar*)&o, 8);
+}
+
+// qaoo: decode an oct. Returns: as qaon.
+uchar* qaoo(uchar* s, uint64_t* o) {
+  return qaon(s, (uchar*)o, 8);
+}
+
+#ifdef OAQ_SIGNED
+
+uchar* koaq(uchar* s, int64_t k) {
+  *s++= k<0? OAQ_NEG: OAQ_POS;
+  return ooaq(s, (uint64_t)k);
+}
+
+uchar* qaok(uchar* s, int64_t* k) {
+  return qaoo(s+1, (uint64_t*)k);
+}
+
+#endif // OAQ_SIGNED
+#endif // OAQ_U64
 
 //////////////////////////////////////////////////
 // ASCIIZZ
@@ -939,42 +1042,80 @@ uchar* QAOLS(uchar* s, int16_t *i) {
 // using a minimal escaping sequence. ASCIIZZ are
 // terminated by a double 0: 00 00. Instead of choking
 // and doubling storage on plain sequences of zeroes,
-// we employ a simplistic RLE encoding, just for zeroes.
+// we employ a simplistic RLE encoding, just for zeroes:
+// a run of k zeroes is 00 256-k (k 1..255).
+//
+// A first byte fe or ff gets an fe before it: ff alone is
+// NULL (UTF-8 never has fe ff, so text never pays).
+//
+// memcmp orders them, but a zero run sorts "funny": "a\0"
+// 61 00 ff 00 00 after "a\0\0" 61 00 fe 00 00. Accepted: still
+// distinct, still prefix free.
 
 #ifdef OAQ_STR
 
 #include <string.h>
 
-uchar* StrOAQ(uchar* p, const uchar* s, int len) {
+// soaq: encode a string or blob.
+//   p    where the bytes go
+//   s    the string
+//   len  its length, -1: strlen
+//
+// Returns: p after the bytes.
+uchar* soaq(uchar* p, const uchar* s, int len) {
   uchar zeroes;
 
   if (len==-1) len= (int)strlen((const char*)s);
-  
+
+  // fe ff first: not NULL
+  if (len && *s >= OAQ_T) *p++= OAQ_T;
+
   while (len--) {
     if ((*p++= *s++)) continue;
+
+    // a zero run: 00 256-k
     zeroes= 1;
-    while(len && *s==0 && ++zeroes<255) {
+    while(len && !*s && zeroes < 255) {
+      ++zeroes;
       ++s;
       --len;
     }
-    *p++ = zeroes;
+    *p++= -zeroes;
   }
   *p++ = 0; *p++ = 0;
   return p;
 }
 
-uchar* QAOStr(uchar* p, uchar** ps) {
-  uchar c, count= 1, * s = *ps;
-  unsigned int len= 0;
+// qaos: decode a soaq string (the caller tested for NULL).
+//   p     the bytes
+//   ps    gets the string (realloc'ed, a 0 after it)
+//   plen  gets its length (or NULL)
+//
+// Returns: p after the bytes.
+uchar* qaos(uchar* p, uchar** ps, int* plen) {
+  uchar c, count, * s= *ps;
+  int len= 0;
 
-  do {
-    count= (c= *p++)?1: ~*p++;
-    s= realloc(s, ((len+count) | 15) + 17);
-    memset(s+len, c, count | 1);
+  // fe ff first
+  if (*p == OAQ_T) ++p;
+
+  for(;;) {
+    c= *p++;
+    count= 1;
+
+    // 00 00 the end, 00 m a run of 256-m
+    if (!c && !(count= -*p++)) break;
+
+    s= realloc(s, ((len + count) | 15) + 1);
+    memset(s + len, c, count);
     len+= count;
-  } while(count);
+  }
 
-  return *ps= s;
+  s= realloc(s, (len | 15) + 1);
+  s[len]= 0;
+  *ps= s;
+  if (plen) *plen= len;
+  return p;
 }
 
 #endif // OAQ_STR
@@ -984,6 +1125,160 @@ uchar* QAOStr(uchar* p, uchar** ps) {
 #ifndef MAIN
 
 #include "qputs.c"
+
+
+#ifdef OAQ_U32
+
+// A range of a domain's encoding: where it starts, its bytes, its
+// first byte (00: 00..7f, 80: 80..ef)
+struct oaq_row { uint64_t from; int bytes, first; };
+
+// The layouts, as the design table in the header
+static const struct oaq_row oaq_w[]= {
+  {0, 1, 0x00}, {0x80, 2, 0x80}, {0x7000, 3, 0xf0},
+  {0xff00, 2, 0xfd}, {0xffff, 1, 0xfe} };
+
+static const struct oaq_row oaq_q[]= {
+  {0, 1, 0x00}, {0x80, 2, 0x80}, {0x7000, 3, 0xf0},
+  {0x10000, 4, 0xf1}, {0x1000000, 5, 0xf2},
+  {0xff000000, 4, 0xfb}, {0xffff0000, 3, 0xfc},
+  {0xffffff00, 2, 0xfd}, {0xffffffff, 1, 0xfe} };
+
+#ifdef OAQ_U64
+static const struct oaq_row oaq_o[]= {
+  {0, 1, 0x00}, {0x80, 2, 0x80}, {0x7000, 3, 0xf0},
+  {0x10000ull, 4, 0xf1}, {0x1000000ull, 5, 0xf2},
+  {0x100000000ull, 6, 0xf3}, {0x10000000000ull, 7, 0xf4},
+  {0x1000000000000ull, 8, 0xf5}, {0x100000000000000ull, 9, 0xf6},
+  {0xffffffff00000000ull, 5, 0xfa}, {0xffffffffff000000ull, 4, 0xfb},
+  {0xffffffffffff0000ull, 3, 0xfc}, {0xffffffffffffff00ull, 2, 0xfd},
+  {0xffffffffffffffffull, 1, 0xfe} };
+#endif // OAQ_U64
+
+// How near an edge every value is tested
+#define OAQ_NEAR 300
+
+// oaq_code: encode v as a W byte domain, decode it back.
+//   s  where the bytes go
+//   v  the value
+//   W  the domain: 2 4 8
+//   d  gets the decoded value
+//
+// Returns: the encoded length, -1 if the decoder ended elsewhere.
+static int oaq_code(uchar* s, uint64_t v, int W, uint64_t* d) {
+  uchar* pe= s, * pd= s;
+  word w; uint32_t q;
+
+  *d= 0;
+  if (W == 2) { pe= woaq(s, v); pd= qaow(s, &w); *d= w; }
+  if (W == 4) { pe= qoaq(s, v); pd= qaoq(s, &q); *d= q; }
+  #ifdef OAQ_U64
+  if (W == 8) { pe= ooaq(s, v); pd= qaoo(s, d); }
+  #endif // OAQ_U64
+  return pd == pe? pe - s: -1;
+}
+
+// oaq_scode: as oaq_code, signed: the same bits with a tag.
+#ifdef OAQ_SIGNED
+static int oaq_scode(uchar* s, uint64_t v, int W, uint64_t* d) {
+  uchar* pe= s, * pd= s;
+  int16_t i; int32_t j;
+
+  *d= 0;
+  if (W == 2) { pe= ioaq(s, v); pd= qaoi(s, &i); *d= (word)i; }
+  if (W == 4) { pe= joaq(s, v); pd= qaoj(s, &j); *d= (uint32_t)j; }
+  #ifdef OAQ_U64
+  if (W == 8) { pe= koaq(s, v); pd= qaok(s, (int64_t*)d); }
+  #endif // OAQ_U64
+  return pd == pe? pe - s: -1;
+}
+#endif // OAQ_SIGNED
+
+// oaq_scan: test a domain's encoding against its layout.
+//   W      the domain: 2 4 8
+//   lay    its layout
+//   nlay   rows in lay
+//   sweep  the step between edges (1: every value)
+//
+// Returns: the FAILs.
+//
+// Every value within OAQ_NEAR of an edge (2^k, the top 2^k, 0x7000),
+// a sweep between. Each must decode back and sort after the one
+// before; signed too, the top bit flipped. The ranges it finds
+// must be lay's, printed.
+static long oaq_scan(int W, const struct oaq_row* lay, int nlay, uint64_t sweep) {
+  uint64_t T= W == 8? ~0ull: (1ull << 8*W) - 1;
+  uint64_t v= 0, d, lo[3*64+1];
+  uchar last[12]= {0};
+  long nval= 0, nbad= 0, nsbad= 0;
+  int row= 0, pl= -1, pc= -1, k, j, nlo= 0, at= 0;
+  #ifdef OAQ_SIGNED
+  uint64_t top= T ^ (T >> 1);
+  uchar slast[12]= {0};
+  #endif // OAQ_SIGNED
+
+  // the edges' near starts, sorted
+  for(k= 0; k < 8*W; ++k) {
+    uint64_t e[2]= { 1ull << k, T - (1ull << k) + 1 };
+    for(j= 0; j < 2; ++j) lo[nlo++]= e[j] < OAQ_NEAR? 0: e[j] - OAQ_NEAR;
+  }
+  lo[nlo++]= 0x7000 - OAQ_NEAR;
+  for(k= 1; k < nlo; ++k)
+    for(j= k; j && lo[j-1] > lo[j]; --j) { d= lo[j]; lo[j]= lo[j-1]; lo[j-1]= d; }
+
+  for(;;) {
+    uchar s[12];
+    int l, c;
+
+    // decodes, in order
+    memset(s, 0, sizeof(s));
+    l= oaq_code(s, v, W, &d);
+    nbad+= l < 0 || d != v || s[0] == OAQ_NULL;
+    nbad+= v && memcmp(last, s, sizeof(s)) >= 0;
+    memcpy(last, s, sizeof(s));
+
+    // a new range: lay's next
+    c= s[0] < 0x80? 0x00: s[0] < 0xf0? 0x80: s[0];
+    if (l != pl || c != pc) {
+      fprintf(stderr, "  %016llx  %d  %02x\n", (unsigned long long)v, l, c);
+      nbad+= row >= nlay || lay[row].from != v
+        || lay[row].bytes != l || lay[row].first != c;
+      ++row;
+      pl= l;
+      pc= c;
+    }
+
+    #ifdef OAQ_SIGNED
+    // signed: the same, the top bit flipped
+    memset(s, 0, sizeof(s));
+    l= oaq_scode(s, v ^ top, W, &d);
+    nsbad+= l < 0 || d != (v ^ top);
+    nsbad+= v && memcmp(slast, s, sizeof(s)) >= 0;
+    memcpy(slast, s, sizeof(s));
+    #endif // OAQ_SIGNED
+
+    ++nval;
+    if (v == T) break;
+
+    // next: 1 near an edge, else the sweep, to the next edge's near
+    { uint64_t next= T - v < sweep? T: v + sweep;
+      while(at < nlo && lo[at] + 2*OAQ_NEAR <= v) ++at;
+      for(k= at; k < nlo && lo[k] <= v + 1; ++k) next= v + 1;
+      if (k < nlo && lo[k] < next) next= lo[k];
+      v= next;
+    }
+  }
+  nbad+= row != nlay;
+
+  fprintf(stderr, "oaq %d byte: %ld values, %ld FAILs", W, nval, nbad);
+  #ifdef OAQ_SIGNED
+  fprintf(stderr, ", signed %ld FAILs", nsbad);
+  #endif // OAQ_SIGNED
+  fprintf(stderr, "\n");
+  return nbad + nsbad;
+}
+
+#endif // OAQ_U32
 
 int main(int argc, char** argv) {
   // test encoding
@@ -1018,15 +1313,15 @@ int main(int argc, char** argv) {
     memset(s, 0xff, sizeof(s));
     //uchar* pe= LEB128(s, i);
     //uchar* pe= BEL128(s, i);
-    uchar* pe= OAQ(s, i);
+    uchar* pe= woaq(s, i);
 
     word w;
     //uchar* pd= unLEB128(s, &w);
     //uchar* pd= unBEL128(s, &w);
-    uchar* pd= QAO(s, &w);
+    uchar* pd= qaow(s, &w);
 
     int ok= w == (word)i && pd == pe;
-    // order: -1 (0xffff) is the biggest word, so -1 -> 0 wraps
+    // order: 0xffff is the biggest word, so -1 -> 0 wraps
     int r= i == 0? -1: memcmp(last, s, sizeof(last));
 
     // TODO: signed
@@ -1044,7 +1339,96 @@ int main(int argc, char** argv) {
     memcpy(last, s, sizeof(last));
   }
   fprintf(stderr, "oaq: %ld values, %ld decode FAILs, %ld order ERRORs\n", nval, nfail, nord);
-  return nfail || nord;
+  nfail+= nord;
+
+  #ifdef OAQ_SIGNED
+  // signed 16: all decode, in order
+  { long nbad= 0;
+    memset(last, 0, sizeof(last));
+    for(long i=-32768; i<32768; ++i) {
+      uchar s[10];
+      int16_t v;
+
+      memset(s, 0, sizeof(s));
+      uchar* pe= ioaq(s, i);
+      uchar* pd= qaoi(s, &v);
+      nbad+= v != i || pd != pe;
+      nbad+= i > -32768 && memcmp(last, s, sizeof(s)) >= 0;
+      memcpy(last, s, sizeof(s));
+    }
+    fprintf(stderr, "oaq signed: 65536 values, %ld FAILs\n", nbad);
+    nfail+= nbad;
+  }
+  #endif // OAQ_SIGNED
+
+  #ifdef OAQ_U32
+  // the layouts: each domain's ranges, as the header's table
+  #define OAQ_ROWS(a) a, (int)(sizeof(a)/sizeof(*a))
+  nfail+= oaq_scan(2, OAQ_ROWS(oaq_w), 1);
+  nfail+= oaq_scan(4, OAQ_ROWS(oaq_q), 4099);
+  #ifdef OAQ_U64
+  nfail+= oaq_scan(8, OAQ_ROWS(oaq_o), 1ull << 44);
+  #endif // OAQ_U64
+  #endif // OAQ_U32
+
+  #ifdef OAQ_STR
+  // strings over 00 01 61 fe ff up to 5 long, long zero runs: all
+  // decode, none NULL, none equal, none a prefix of another, in
+  // order without zeroes
+  { static uchar str[4000][300], enc[4000][310];
+    static int slen[4000], elen[4000], zero[4000];
+    const uchar abc[5]= {0, 1, 'a', 0xfe, 0xff};
+    int n= 0, i, j, z;
+    long nbad= 0;
+
+    for(i= 0; i <= 5; ++i) {
+      int c, tot= 1;
+      for(j= 0; j < i; ++j) tot*= 5;
+      for(c= 0; c < tot; ++c, ++n) {
+        int x= c;
+        for(j= 0; j < i; ++j, x/= 5) str[n][j]= abc[x % 5];
+        slen[n]= i;
+      }
+    }
+    for(z= 254; z <= 257; ++z) {
+      memset(str[n], 0, z); slen[n++]= z;
+      memset(str[n], 0, z); str[n][z]= 'a'; slen[n++]= z+1;
+    }
+
+    // all decode, none NULL
+    for(i= 0; i < n; ++i) {
+      uchar* d= NULL;
+      int dlen;
+
+      uchar* pe= soaq(enc[i], str[i], slen[i]);
+      elen[i]= pe - enc[i];
+      uchar* pd= qaos(enc[i], &d, &dlen);
+      nbad+= pd != pe || dlen != slen[i] || memcmp(d, str[i], dlen);
+      nbad+= enc[i][0] == OAQ_NULL;
+      zero[i]= !!memchr(str[i], 0, slen[i]);
+      free(d);
+    }
+
+    // distinct, prefix free, in order without zeroes
+    for(i= 0; i < n; ++i)
+      for(j= 0; j < n; ++j) {
+        int m= elen[i] < elen[j]? elen[i]: elen[j];
+        int r= memcmp(enc[i], enc[j], m);
+        int l= slen[i] < slen[j]? slen[i]: slen[j];
+        int w= memcmp(str[i], str[j], l);
+
+        if (i == j) continue;
+        nbad+= !r;
+        if (!w) w= slen[i] - slen[j];
+        if (!zero[i] && !zero[j])
+          nbad+= (r < 0) != (w < 0);
+      }
+    fprintf(stderr, "oaq str: %d strings, %ld FAILs\n", n, nbad);
+    nfail+= nbad;
+  }
+  #endif // OAQ_STR
+
+  return nfail != 0;
 }
 
 #endif // MAIN

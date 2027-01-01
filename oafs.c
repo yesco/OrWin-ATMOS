@@ -308,7 +308,7 @@ char parseentry(char* page, char o) {
     klen-= entry.dataoff;
 
 // TODO: decoder borken?
-//      entry.data= QAOL(page + entry.dataoff, &entry.ts);
+//      entry.data= qaoq(page + entry.dataoff, &entry.ts);
       entry.data= page + entry.dataoff + 1; // ???? +1 for no TS?
       assert(entry.data-xx==1);
 
@@ -580,11 +580,11 @@ char packpage(char* page, word next) {
     if (buffer.ts[j] || buffer.dlen[j] || buffer.data[j]) {
       printf("DATA!!![ %u %u %p]", buffer.ts[j], buffer.dlen[j], buffer.data[j]);
       dataoff= z-1;
-      p= LOAQ(page + z, ~buffer.ts[j]); // REVERSE ORDER!
+      p= qoaq(page + z, ~buffer.ts[j]); // REVERSE ORDER!
 
       // - typedatalen 0 if deleted ??? TODO:
       //assert(buffer.dlen[j] < 42); // LOL, unless we have stream-multipages
-      //p= OAQ(page + z, buffer.dlen[j] + 1); // typedatalen TODO: buffer.type type
+      //p= woaq(page + z, buffer.dlen[j] + 1); // typedatalen TODO: buffer.type type
 
       // - actual data
       memcpy(p, buffer.data[j], buffer.dlen[j]);

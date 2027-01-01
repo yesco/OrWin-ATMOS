@@ -190,6 +190,9 @@ column chunk (the pointer table, fixed width columns), print its
 consumer. OAQ comes with the first sort or stored table, after 5..7.
 
 
+The OAQ row file (.soaq, csv2soaq): see SOAQ.md.
+
+
 TODO: optimizations
 - to several times retart targetting different parts! \`> \`<  ...
 - a mini optimizer: the order of a where's tests (each and-group; or's
