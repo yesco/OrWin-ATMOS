@@ -14,8 +14,12 @@
 #   ./ptest sieve.l      only the .l of test-sieve (sieve: .c .l .p .b all)
 #   ./ptest empty        test-empty.c        (test-empty.c, test-empty ok too)
 #   ./ptest 'dispatch*'  test-dispatch*.c    (quote it, or the shell globs)
+#   ./ptest '*.hs'       all the Haskell tests (an ending: that language
+#                        only: '*.l' Lisp, '*.sql', 'lisp-*.l' ...)
 #   ./ptest sieve        no test-sieve.c: the literal sieve.c
-#   ./ptest 06-sieve     raxiss's sample 06-sieve ('1?-*': a glob of them)
+#   ./ptest rax          all raxiss's samples (../oricCompilerBenchmark)
+#   ./ptest 06-sieve     raxiss's sample 06-sieve ('1?-*': a glob of them;
+#                        rax-06, rax-06-sieve the same)
 #   ./ptest 'big-*'      test-big-*.c: long native benchmarks (pc -c, arm
 #                        arm-Or clang clang.s only: too big for the 6502)
 #   ./ptest -T NAME      exact native times (arm arm-Or clang ...): each
@@ -27,6 +31,7 @@
 #                        zsim (sim65), arm-Or (aarch64 host: one run's
 #                        us), Csyntax (a .c: clang -fsyntax-only). No
 #                        cc65 oscar asm fix ztap jit zit arm clang
+#   ./ptest -h           this (the rest: the comments at ptest's top)
 #
 # What it prints:
 #
@@ -685,8 +690,9 @@ def rax_io():
     for f in ("conio.h", "types.h", "_puts.c"):
         shutil.copyfile(os.path.join(lib, f), os.path.join(TMP, f))
     open(os.path.join(TMP, "rax-io.c"), "w").write(
-        "// their _putc (a store to the mos6502vm's port): putchar\n"
-        "#include <stdio.h>\n#include \"conio.h\"\n"
+        "// their _putc (a store to the mos6502vm's port): putchar. Not\n"
+        "// their conio.h: its types.h's int8_t .. clash with stdio's\n"
+        "#include <stdio.h>\n"
         "void _putc(const char c) { putchar(c); }\n")
 
 
@@ -2100,6 +2106,11 @@ def size_table(allres, names):
 def main():
     global out, res_out, verbose, step_n, host, exact_s, FORCE_S
     args = sys.argv[1:]
+    if "-h" in args or "--help" in args:     # the usage: the top comment
+        for l in open(__file__, encoding="latin-1").read().split("\n")[1:]:
+            if l.startswith("# On more than one test"): break
+            print(l[2:])
+        return
     host = "-host" in args
     args = [a for a in args if a != "-host"]
     for a in args:
@@ -2137,6 +2148,11 @@ def main():
         if m: exts = [m.group(2)]
         s = re.sub(r"([^/])\.[^./]*$", r"\1", s)   # foo.c foo.ivm -> foo
         s = re.sub(r"^test-", "", s)
+        if s == "rax":                                  # all of them
+            raxs += [d for d in rax_samples() if d not in raxs]
+            continue
+        s = re.sub(r"^rax-(?=[0-9?\[])", "", s)          # rax-06: 06
+        if re.match(r"^[0-9]+$", s): s += "-*"            # 06: 06-*
         if re.match(r"^([0-9]|\?\?-|\[)", s) and rax_samples(s):   # 06-sieve '1?-*'
             raxs += [d for d in rax_samples(s) if d not in raxs]
             continue
