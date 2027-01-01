@@ -701,9 +701,15 @@ int host_image(uchar *blob, const char *target, uchar zp, uchar zp_at,
 
 #include <sys/stat.h>                   // chmod
 
-// ELF64: header + a PT_LOAD of the text (R+X): header, code, lib.
-// Then one (R+W): mem[], data, bss at file offset D, at ARM_DATA + D
-// (congruent mod the page). x19 = its start: adrp + add.
+// ELF64: header + one PT_LOAD (R+W+X), the whole file:
+// - the text: header, code, lib
+// - the RW part: mem[], data at file offset D (ARM_DATA + D), its bss
+//   after the file's end
+// x19 = the RW part's start: adrp + add.
+//
+// One segment: a program header less (56 B) than text R+X, RW R+W.
+// No tiny-ELF overlaps: the phdr at offset 56 puts p_flags in
+// e_shnum, which must be 0 without a section table.
 //
 // The lib's output buffer: the bss's end, up to ARM_OUTBUF +
 // ARM_OUTSZ (when the image has _opflush).
@@ -715,7 +721,7 @@ static void arm_le(uchar *p, unsigned long v, int n) {
   while (n--) { *p++ = (uchar)v; v >>= 8; }
 }
 
-#define ARM_NPH 2                       // text, RW
+#define ARM_NPH 1                       // text + RW: RWX
 
 static void arm_ph(uchar *ph, unsigned flags, unsigned off, unsigned long va,
                    unsigned fsz, unsigned msz) {
@@ -729,7 +735,8 @@ static void arm_ph(uchar *ph, unsigned flags, unsigned off, unsigned long va,
   arm_le(ph + 48, 0x10000, 8);        // align (16K pages ok)
 }
 
-// text: header .. lib end. d, dsz, dmem: the RW segment
+// text: header .. lib end. d, dsz, dmem: the RW part (its file
+// bytes, its memory from d)
 static void arm_elf(uchar *f, unsigned text, unsigned entry,
                     unsigned d, unsigned dsz, unsigned dmem) {
 
@@ -744,9 +751,8 @@ static void arm_elf(uchar *f, unsigned text, unsigned entry,
   arm_le(f + 54, 56, 2);              // phentsize
   arm_le(f + 56, ARM_NPH, 2);         // phnum
 
-  // program headers
-  arm_ph(f + 64, 5, 0, ARM_VADDR, text, text);                // R + X
-  arm_ph(f + 120, 6, d, ARM_DATA + d, dsz, dmem);             // R + W
+  // the program header: no RW bytes in the file: the text
+  arm_ph(f + 64, 7, 0, ARM_VADDR, dsz ? d + dsz : text, d + dmem);
 }
 
 // NAME.sym next to the .ivm: the arrays' types. "  ss  A  name  scope

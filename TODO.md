@@ -21,9 +21,9 @@ TMP). A TMP/nightly/*/UNREAD there: before anything else
 The output buffer (_opputchar, _opflush) cost every image bytes,
 printing or not. ptest-host, arm-Or:
 
-    test        before  buffer  now  cc65  oscar  clang.s
-    test-empty     220     328  220   191    137      272
-    test-hello     449     617  545   433    216      396
+    test        before  buffer  2seg  now  cc65  oscar  clang.s
+    test-empty     220     328   220  164   191    137      272
+    test-hello     449     617   545  489   433    216      396
 
 Done (now):
 - exit's flush: _opexit (flush, exit), the JIT's exit only when the
@@ -32,8 +32,10 @@ Done (now):
   buffered), the buffer there
 - the ioctl: in _opflush (its saves), the termios past the buffer;
   the mode its result | 1
+- one RWX PT_LOAD (text + RW): -56 B every image
 
-Where a printing image's bytes go still (test-hello +96 B):
+Where test-hello's 489 B go: headers 120, code 76, lib 248, RW 45.
+The buffer's part of the lib (vs unbuffered):
 - _opflush 84 B, _opexit 8 B
 - _opputchar 72 B (was 44); _puts_loop, _opputnum: smaller
 
@@ -42,9 +44,8 @@ Ideas:
   Else the old unbuffered putchar (a unit each; the JIT picks), and
   no _opflush in the image
 - _gcoom exits through _opexit: a consing image always has _opflush
-- the headers: one RWX PT_LOAD (text + RW: -56 B), the tiny-ELF
-  overlaps (the phdr inside the ehdr's tail). test-empty's 220: 176
-  B are headers
+- the headers: 120 B now. The tiny-ELF overlaps aren't valid (the
+  phdr at 56: p_flags in e_shnum, 0 without sections)
 
 ## NEXT: sql.bnf, the resumable query for real (2026-12-30)
 

@@ -5244,10 +5244,10 @@ static void arm_bc(unsigned op, unsigned to) {
   arm_em(op | (((to - arm_at) >> 2) & 0x7FFFF) << 5);
 }
 
-// the text at ARM_VADDR (file offset 0), the RW segment at ARM_DATA +
-// its file offset (ivm-image.c's layout)
+// the image at ARM_VADDR (file offset 0): one RWX segment, the text
+// then the RW part at ARM_DATA + its file offset (ivm-image.c's layout)
 #define ARM_VADDR 0x200000u
-#define ARM_DATA  0x10000000u
+#define ARM_DATA  ARM_VADDR
 
 // the output buffer: the RW segment's bss reaches it, when the image
 // has _opflush (ivm-lib-arm.asm's ARM_OUTBUF ARM_OUTSZ: the same
