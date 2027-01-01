@@ -157,6 +157,10 @@ One type for strings and blobs: a string is a blob without zeros.
 - NULL is ff: a string starting with fe or ff gets an fe before
   it (fe fe, fe ff), still ordered. UTF-8 never has fe ff: text
   never pays
+- path keys (oafs.c: FF for a directory's /, 00 before the
+  name): the leading FF escaped fe ff, each 00 a zero run 00 ff.
+  00 ff still sorts below ff: a directory's files before its
+  subdirectories
 
 ## No terminator: the UTF-8 idea
 

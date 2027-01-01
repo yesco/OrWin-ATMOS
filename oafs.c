@@ -48,6 +48,11 @@
 //    <FF> foo <FF> bar <FF> fie <00> fum.txt FILE
 //    <FF> foo <FF> bar <FF> fie <00> ... 1 million files ...
 //
+// Path keys as a soaq string (oaq.c, SOAQ.md), still ordered:
+// the leading FF is escaped FE FF (FF alone is NULL), a 00 is a
+// zero run 00 FF. 00 FF still sorts below FF: a directory's files
+// before its subdirectories.
+//
 //
 // When it comes to keyvalues being multiattribute, maybe they
 // could be prefixed with its inherent encoding:
@@ -128,13 +133,13 @@ would allow ls to parse the blocks of the index:
 #define assertptr(p) assert(p!=NULL)
 
 
-#ifndef WORD
-
+// Bytes are unsigned everywhere (as oaq.c): plain char is signed
+// on x86 and Apple's arm64, gcc and clang alike
+#ifndef UCHAR
+  #define UCHAR
+  typedef unsigned char uchar;
   typedef uint16_t word;
-
-  #define WORD
-
-#endif // WORD
+#endif // UCHAR
 
 
 #ifdef OSCAR64
@@ -169,6 +174,13 @@ char* writesector(char* buff, word n) {
 
 #else
 
+// Simulate the filesystem in a file
+
+#ifdef __CC65__
+
+// cc65 has no fseek: a directory of sector files, OAFS/secNNNNN.
+// (The stub stays here: defined for the host too it replaced
+// libc's fseek, readsector never seeked.)
 #ifndef SEEK_SET
   #define SEEK_SET 1
 #endif
@@ -176,10 +188,6 @@ char* writesector(char* buff, word n) {
 int fseek(FILE* f, long pos, int whence) {
   return -1;
 }
-
-// Simulate the filesystem in a file
-
-#ifdef __CC65__
 
 char* readsector(char* buff, word n) {
   char* b= buff? buff: (char*)calloc(256, 1);
@@ -249,7 +257,8 @@ char* writesector(char* buff, word n) {
 //
 // prefix compression => 72% (saved 28)
 
-// reserve first 64KB lol (cc65 gives much code)
+// The sector allocator: the next free sector (FSnewsector).
+// Reserve first 64KB lol (cc65 gives much code)
 word next_sector= 256;
 
 
@@ -261,23 +270,27 @@ word FSnewsector(word cur) {
 
 
 // TODO: redundant, just do it!
-#define DELETED(p,a)   ((p)[a+1])&0x80)
+#define DELETED(p,a)   ((p)[(a)+1] & 0x80)
 
+// An entry, as parseentry found it (see ENTRY DOCUMENTATION).
+// The offsets are into the page: a page is 256 bytes, they're
+// bytes.
 struct OAFSentry {
-  char     skipoff;
-  char     prefix;
-  char     dataoff;
+  uchar    skipoff;  // the next entry's offset, 0: END
+  uchar    prefix;   // bytes shared with the previous key
+  uchar    dataoff;  // the timestamp's offset (the key ends), 0: no
+                     // data, no timestamp (it's there iff data is)
 
   // decoded
-  char     deleted;
+  uchar    deleted;
   
-  uint32_t ts;
+  uint32_t ts;       // the timestamp (stored reversed: ~ts)
 
-  char     klen;
-  char*    key;
+  uchar    klen;     // the whole key: prefix + the suffix here
+  char*    key;      // the suffix, in the page
 
-  word     dlen;
-  char*    data;
+  uchar    dlen;     // inline data: < 256 by design
+  char*    data;     // in the page, after the timestamp
 } entry;
 
 
@@ -287,49 +300,43 @@ struct OAFSentry {
 
 #endif
 
-// Returns: 0 if fail
-char parseentry(char* page, char o) { 
-  char klen, *p= page+o;
+// parseentry: decode the entry at page offset o into entry.
+//
+// Returns: the next entry's offset.
+//   0 at the END marker
+uchar parseentry(char* page, uchar o) { 
+  uchar *p= (uchar*)page + o, kend;
+  uint32_t ts;
 
   bzero(&entry, sizeof(entry));
 
-  //prhexdump(p, *p-o, 0);
-  
   // END ?
-  if (!(klen= entry.skipoff= *p++)) return 0;
+  if (!(entry.skipoff= *p++)) return 0;
 
   if ((entry.prefix= *p++) & 0x80) {
     entry.prefix&= 0x7f; entry.deleted= 1;
   }
-  
-  // get (optional) timestamp + data
-  if ((entry.dataoff= *p++)) {
-    char* xx= page+entry.dataoff;
-    klen-= entry.dataoff;
+  entry.dataoff= *p++;
 
-// TODO: decoder borken?
-//      entry.data= qaoq(page + entry.dataoff, &entry.ts);
-      entry.data= page + entry.dataoff + 1; // ???? +1 for no TS?
-      assert(entry.data-xx==1);
+  // the key: up to the timestamp, or the next entry
+  kend= entry.dataoff? entry.dataoff: entry.skipoff;
+  entry.key= (char*)p;
+  entry.klen= entry.prefix + kend - (o + 3);
 
-  } else 
-    klen-= o;
-  
-  // get key
-  entry.key= p;
-  entry.klen= klen - 3 + entry.prefix;
+  // the timestamp (reversed), the data
+  if (entry.dataoff) {
+    entry.data= (char*)qaoq((uchar*)page + entry.dataoff, &ts);
+    entry.ts= ~ts;
+    entry.dlen= page + entry.skipoff - entry.data;
+  }
 
-  if (entry.dataoff)
-    entry.dlen= entry.skipoff- entry.dataoff - 1;
-  
-  // next entry offset, 0 if last
   return entry.skipoff;
 }
 
 
 char parsepage(char* page) {
   // 4 byte header
-  char i= 4;
+  uchar i= 4;
   char key[128]= {0};
   
   printf("--- ParsePage\n");
@@ -340,10 +347,12 @@ char parsepage(char* page) {
   if (page[0] != '$'+128) return 0;
   if (page[1] != 'I'+128) return 0;
   
-  next_sector= page[2] + (page[3]<<8);
+  // page[2..3]: the next sector in the keys' order (not the
+  // allocator's next_sector)
+  printf("next sector: %u\n", (uchar)page[2] + ((uchar)page[3] << 8));
   
   while(i) {
-    char o= i;
+    uchar o= i;
     i= parseentry(page, i);
 
     // reconstitute key
@@ -445,23 +454,27 @@ char parsepage(char* page) {
 // simplest hack
 // TODO: make dynamic/growing?
 
-// TODO: this is more like a buffer...
+// The write buffer: entries kept sorted in memory, packed into
+// pages when full (several pages: packpage, until all are out).
 //   maybe used then to update many pages?
 typedef struct Buffer {
-  char     n;
-  char     maxklen;
-  char     totklen;
-  char     totdlen;
+  uchar    n;        // entries, <= MAX_KEYS
+  uchar    maxklen;  // the longest key
+
+  // the buffer's totals, over all its entries (several pages'
+  // worth): for printPage's estimate. Not stored
+  word     totklen;
+  word     totdlen;
 
   // ordered keys
   // terrible for resize and moving around
   // TODO: make array of struct? (bad access)
-  char     klen[MAX_KEYS];
+  uchar    klen[MAX_KEYS];
   char*    keys[MAX_KEYS];
 
   uint32_t ts  [MAX_KEYS];
 
-  char     dlen[MAX_KEYS];
+  uchar    dlen[MAX_KEYS]; // inline data: < 256 by design
   char*    data[MAX_KEYS];
 } Buffer;
 
@@ -474,8 +487,8 @@ Buffer* FSinsert
  size_t dlen, char* data)
 {
   int z;
-  char i= 0, l= klen;
-  char len;
+  uchar i= 0, l= klen;
+  uchar len;
   signed char r;
 
   // TODO: handle overflow
@@ -523,35 +536,43 @@ Buffer* FSinsert
   (void)type;
 }
 
-// Returns: index of next item to store (if it didn't fit)
-//   or 0 if all ok
-char packpage(char* page, word next) {
-  char towrite_skipoff = 0, towrite_dataoff= 0, dataoff= 0,
-    z= 0, n= 0, plen= 0, *pkey= 0, *firstKey= 0, flen= 0;
+// packpage: pack buffered entries into a page, from start.
+//   page   256 bytes
+//   start  the buffer index to begin at: the entries an earlier
+//          page had no room for
+//
+// Returns: the buffer index of the first entry that didn't fit
+//   (the next page's start), 0 if all are packed
+uchar packpage(char* page, uchar start) {
+  uchar towrite_skipoff = 0, towrite_dataoff= 0, dataoff= 0,
+    z= 0, n= 0, plen= 0, flen= 0, j, tslen;
+  char *pkey= 0, *firstKey= 0;
+  uchar ts[5];
   word saved= 0;
-  char *p, j;
   
   bzero(page, 256);
   
-  // header
+  // header: page[2..3] is the next sector in the keys' order,
+  // TODO: not known until the pages are written (0)
   page[z++]= '$'+128;
   page[z++]= 'I'+128;
-  page[z++]= next;
-  page[z++]= next>>8;
+  z+= 2;
 
   printf("--- Packer\n");
-  for(j=next; j<buffer.n; ++j) {
-    char prefix= 0; // This works, but TODO: compress
+  for(j=start; j<buffer.n; ++j) {
+    uchar prefix= 0; // This works, but TODO: compress
     char* key= buffer.keys[j];
-    char klen= buffer.klen[j];
-    char need;
+    uchar klen= buffer.klen[j];
+    // data: then a timestamp too, at least one byte (fe: ts 0)
+    uchar data= buffer.dlen[j] != 0;
+    int need;
 
     // TODO: LevelDB allows a (single) empty key! 
     if (!key || !klen) { printf("  %%NO KEY: %u %p %u\n", j, key, klen); continue; }
 
-    // TODO: typedatalen and timestamp serializes to how many bytes?
-    //  maybe move abort till later?
-    need= 3 + 1 + klen + buffer.dlen[j];
+    // the timestamp's bytes (reversed: the newest first)
+    tslen= data? (uchar*)qoaq(ts, ~buffer.ts[j]) - ts: 0;
+    need= 3 + klen + tslen + buffer.dlen[j];
     
     // max of prev and current key len
     if (klen <= plen) plen= klen;
@@ -559,7 +580,8 @@ char packpage(char* page, word next) {
     if (pkey) while(prefix < plen && pkey[prefix]==key[prefix]) ++prefix;
     need-= prefix;
 
-    if (256-z < need) { printf(" =NEED : %3u\n", need); break; }
+    // one byte kept for the END marker
+    if (255-z < need) { printf(" =NEED : %3u\n", need); break; }
 
     towrite_skipoff= z;
     page[z++]= 0; // <skipoff>
@@ -577,19 +599,19 @@ char packpage(char* page, word next) {
     // - timestamp
     dataoff= 0;
 
-    if (buffer.ts[j] || buffer.dlen[j] || buffer.data[j]) {
+    if (data) {
       printf("DATA!!![ %u %u %p]", buffer.ts[j], buffer.dlen[j], buffer.data[j]);
-      dataoff= z-1;
-      p= qoaq(page + z, ~buffer.ts[j]); // REVERSE ORDER!
+      dataoff= z;
+      memcpy(page + z, ts, tslen); // REVERSE ORDER!
+      z+= tslen;
 
       // - typedatalen 0 if deleted ??? TODO:
       //assert(buffer.dlen[j] < 42); // LOL, unless we have stream-multipages
       //p= woaq(page + z, buffer.dlen[j] + 1); // typedatalen TODO: buffer.type type
 
       // - actual data
-      memcpy(p, buffer.data[j], buffer.dlen[j]);
-      p+= buffer.dlen[j];
-      z= p - page;
+      memcpy(page + z, buffer.data[j], buffer.dlen[j]);
+      z+= buffer.dlen[j];
     }
 
     // Update forward pointers
@@ -607,7 +629,7 @@ char packpage(char* page, word next) {
     
     printf("  %3d: %02x-%02x %3d   p%2u %2d ", j,
 	   towrite_skipoff, z,z-towrite_skipoff, prefix, klen);
-    { char i= prefix; while(i--) putchar('.'); }
+    { uchar i= prefix; while(i--) putchar('.'); }
     fputqsn(key+prefix, klen-prefix, stdout);
     printf("\t  @%02x DATA[%u]: ", dataoff, buffer.dlen[j]);
     fputqsn(buffer.data[j], buffer.dlen[j], stdout);
@@ -621,7 +643,7 @@ char packpage(char* page, word next) {
   }
 
   // END marker (should already be 0!)
-  page[++z]= 0;
+  page[z]= 0;
 
   // TODO: 2 byte CRC of the page, add 2 bytes at end to make it 0x0000
 
@@ -645,7 +667,7 @@ char packpage(char* page, word next) {
 }
 
 void printPage() {
-  char i;
+  uchar i;
   // overestimate; gives some slack!
   int z= buffer.totdlen + buffer.totklen + buffer.n * (256 / MAX_KEYS) + 4;
   printf("==== OAFS PAGE: n: %2d maxklen: %2d totklen: %3d totdlen: %3d est: %3d\n",
@@ -746,6 +768,111 @@ unsigned int insertlines(char* name) {
   return npages;
 }
 
+#ifdef OAFS_TEST
+
+// oafs_check: pack the buffer into pages, parse them back.
+//
+// Returns: the FAILs.
+//
+// Each entry parsed must be the buffer's next one (the buffer is
+// sorted): the same key, the same data. The pages are counted in
+// oafs_npages.
+word oafs_npages= 0;
+
+long oafs_check(void) {
+  // the buffer's entries, copied: packpage frees them
+  static char* ekey[MAX_KEYS], * edata[MAX_KEYS];
+  static word eklen[MAX_KEYS], edlen[MAX_KEYS];
+  static uint32_t ets[MAX_KEYS];
+  char page[256], key[256];
+  word n= buffer.n, i, k= 0, inext= 0;
+  long nbad= 0;
+
+  for(i= 0; i < n; ++i) {
+    eklen[i]= buffer.klen[i];
+    ekey[i]= malloc(eklen[i] + 1);
+    memcpy(ekey[i], buffer.keys[i], eklen[i]);
+    ets[i]= buffer.ts[i];
+    edlen[i]= buffer.dlen[i];
+    edata[i]= malloc(edlen[i] + 1);
+    memcpy(edata[i], buffer.data[i]? buffer.data[i]: "", edlen[i]);
+  }
+
+  do {
+    uchar o, next;
+
+    inext= packpage(page, inext);
+    ++oafs_npages;
+
+    // each entry: the key reconstituted, the data
+    for(o= 4; (next= parseentry(page, o)); o= next, ++k) {
+      memcpy(key + entry.prefix, entry.key, entry.klen - entry.prefix);
+      if (k < n && entry.klen == eklen[k] && !memcmp(key, ekey[k], eklen[k])
+          && entry.ts == ets[k] && entry.dlen == edlen[k]
+          && !memcmp(entry.data, edata[k], edlen[k]))
+        continue;
+
+      if (++nbad <= 5) {
+        fprintf(stderr, "  FAIL page %u @%02x entry %u: key[%u] ", oafs_npages, o, k, entry.klen);
+        fputqsn(key, entry.klen, stderr);
+        fprintf(stderr, " ts %x data[%u] ", entry.ts, entry.dlen);
+        fputqsn(entry.data, entry.dlen, stderr);
+        if (k < n) {
+          fprintf(stderr, "\n    want key[%u] ", eklen[k]);
+          fputqsn(ekey[k], eklen[k], stderr);
+          fprintf(stderr, " ts %x data[%u] ", ets[k], edlen[k]);
+          fputqsn(edata[k], edlen[k], stderr);
+        }
+        fprintf(stderr, "\n");
+      }
+    }
+  } while(inext);
+
+  // every entry, once
+  if (k != n) {
+    fprintf(stderr, "  FAIL %u entries parsed, %u packed\n", k, n);
+    ++nbad;
+  }
+
+  for(i= 0; i < n; ++i) { free(ekey[i]); free(edata[i]); }
+  buffer.n= 0;
+  return nbad;
+}
+
+// The test: ./oafs-test (oafs-orders.txt: TPC-H orders, 300 rows,
+// "orderkey custkey|status|price|date", keys as text).
+//
+// No timestamps (0, one byte fe: a meaning may come later). Every
+// 7th has no data, so no timestamp: a key only.
+int main(int argc, char** argv) {
+  FILE* f= fopen(argc > 1? argv[1]: "oafs-orders.txt", "r");
+  char* s= 0, * data;
+  size_t z= 0;
+  long nbad= 0, nent= 0;
+  int len;
+
+  assertptr(f);
+  while((len= getline(&s, &z, f)) >= 0) {
+    if (len && s[len-1] == '\n') s[--len]= 0;
+    if ((data= strchr(s, ' '))) *data++= 0;
+    ++nent;
+    if (!(nent % 7)) data= 0;
+
+    // full: check it, empty it
+    while(!FSinsert(strlen(s), strdup(s), 0, 0,
+                    data? strlen(data): 0, data? strdup(data): 0))
+      nbad+= oafs_check();
+  }
+  nbad+= oafs_check();
+
+  fprintf(stderr, "oafs: %ld entries, %u pages, %ld FAILs\n", nent, oafs_npages, nbad);
+  free(s);
+  fclose(f);
+  return nbad != 0;
+}
+
+#else // OAFS_TEST
+
 #ifndef MAIN
 
 
@@ -809,4 +936,5 @@ int main(int argc, char** argv) {
   return 0;
 }
 
+#endif // OAFS_TEST
 #endif // !MAIN

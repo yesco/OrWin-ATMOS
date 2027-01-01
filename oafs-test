@@ -1,0 +1,1 @@
+clang -DOAFS_TEST -o oafs-test.x oafs.c && ./oafs-test.x oafs-orders.txt > /dev/null
