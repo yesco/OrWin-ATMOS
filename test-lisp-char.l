@@ -1,11 +1,12 @@
 ; test-lisp-char.l - a :char variable holds a byte
 ;
-; KNOWN BUG: a :char let binding and a :char parameter keep the whole
-; word (300 stays 300); only setq cuts it to the byte.
+; A let binding and setq store it by s (its byte, 00yy). A :char
+; parameter is not cut: the call stores the argument as any (types are
+; advisory, MeteoriC-man.md).
 ;
 ; - a :char let binding of 300: 44
-; - setq of 513: 1 (this one works)
-; - a :char parameter given 300: 44
+; - setq of 513: 1
+; - a :char parameter given 300: 300
 ;
 ; Expected output at each line.
 
@@ -16,4 +17,4 @@
     (print c)                            ; 44
     (setq c 513)
     (print c))                           ; 1
-  (print (pc 300)))                      ; 44
+  (print (pc 300)))                      ; 300

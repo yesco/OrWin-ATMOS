@@ -243,12 +243,21 @@ q=)[]|[S\t??G\x]$E$q[S\1\yL\1]
 
 # let*'s bindings: one at a time, each name hidden till its value is
 # stored (\`- \`=): (x (+ x 1)) reads the outer x, the next binding
-# the new one.  captures: 1=type 2=name 3=value
+# the new one.  captures: 1=type 2=name 3=value. A :char: stored by
+# s (its byte, as setq's); no $T there: the name is 1
+#if SAFE
 v=($T\`-$E)[S\2]\`=\<|
+#else
+v=(:char\'c\`-$E)[s\1]\`=\<|($T\`-$E)[S\2]\`=\<|
+#endif
 
 # let's bindings: all hidden till the last is stored (let's \`=):
 # every value reads the names around the let
+#if SAFE
 V=($T\`-$E)[S\2]\<|
+#else
+V=(:char\'c\`-$E)[s\1]\<|($T\`-$E)[S\2]\<|
+#endif
 
 # - Assignment
 M=setq \a\i\?c$E)[s\1l\1]

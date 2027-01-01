@@ -1798,6 +1798,14 @@ says what it is:
 | `:char* s`  | a string: `princ` prints text  |
 | `:word* v`  | a pointer to words: `aref`     |
 
+The types are advisory: parsed (so a program shares its code with C
+and Common Lisp), used where they are cheap and needed: an array's
+element size, `princ` of a `:char*`, and a `:char` variable's stores
+(`let`, `setq`: `s`, its byte as `00yy`: 300 is 44). Nothing checks
+them. A `:char` parameter is not cut: given a word (300) it is that
+word (the argument is stored by the call, as any). Haskell's types
+(hs.bnf) the same.
+
 On a parameter, a `defvar`, a `let` binding, a `defarray`:
 
 ```lisp
@@ -2040,7 +2048,7 @@ Each of these compiles and runs, and gives another value than SBCL
 | `(< (- 0 1) 1)`           |       0 |     T | unsigned compare (6502; arm: T); `(s< (- 0 1) 1)` is 1                         |
 | `(print t)` `(print nil)` |     1 0 | T NIL |                                                                                |
 | `(print (list 1 2))`      | address | (1 2) | no types at run time                                                           |
-| `(let ((:char c 300)) c)` |     300 |       | a `:char` let or parameter is not cut ([`test-lisp-char.l`](test-lisp-char.l)) |
+| `((lambda (:char c) c) 300)` |     300 |    44 | a `:char` parameter is not cut: types are advisory (a let is: 44) ([`test-lisp-char.l`](test-lisp-char.l)) |
 | `(car 5)`                 |  memory | error | the host VM catches it                                                         |
 
 

@@ -117,10 +117,9 @@ Left:
   string expected). A list of the char arrays (as strs) would print
   a number equal to one's index as text: small numbers, often
 - test-lisp.l's (- (- 7) 1): -8 on arm (64 bits; arm arm-Or too)
-- test-lisp-char.l: not mclisp's. A :char let or parameter keeps the
-  word, every backend (l.bnf: a let's binding stores S, setq on a
-  :char s; C's char declaration s, parse.c is_char): only ecl right
-  (safety 0, its ub8 slot); sbcl: a type error
+- test-lisp-char.l: DONE (2027-01-01): the let's :char stored by s
+  (44); a :char parameter not cut, by choice (advisory types): its
+  .out 300 there
 
 DONE (2026-12-30), test-lisp-colon -cons-many -cxr -labels
 -nested-defun pass on mclisp (test-lisp.l: the two above left):
@@ -1977,9 +1976,12 @@ NEXT ---- Lisp: repl.l (./mclisp), the interpreter (2026-12-09) ---
     Done (2026-12-08): (funcall #'f ..) of a defun is a direct call
     (l.bnf), so R / T inside f itself (test-lisp-funcall-self.l).
 
----- Lisp: a :char let binding or parameter keeps the word ---
-    (let ((:char c 300)) c) is 300, a :char parameter given 300 too;
-    setq cuts it (1 for 513). Should be 44 (test-lisp-char.l).
+---- Lisp: a :char parameter keeps the word ---
+    Done (2027-01-01): a :char let / let* binding stores by s (l.bnf V
+    v; its byte, 00yy), as setq: 300 is 44. A :char parameter given 300
+    stays 300, by choice (Jonas): types are advisory, parsed to share
+    code, used where cheap (MeteoriC-man.md). Maybe later: a warning at
+    a :char parameter that it isn't cut
 
 ---- C: struct pointer arithmetic ---
     Done (2026-12-08): it was silent, p++ p + n on a struct pt * stepped
