@@ -59,7 +59,7 @@
 	.global _ivmlib_bssp, _ivmlib_bssr
 	.global _ivmlib_args, _ivmlib_libv
 	.global _opputchar, _opputc, _opgetchar, _opputs, _opprintstr
-	.global _opputsnum
+	.global _opputsnum, _opflush, _opexit
 	.global _opmul, _opdiv, _opmod, _opputnum
 	.global _opmalloc, _opfree, _opmemset, _opmemset_adr
 	.global _opmove, _opstrlen, _opstrcmp, _opstrncmp, _opmemcmp
@@ -84,40 +84,43 @@
 //
 // Lib alone: entry is exit, X0 is 0 from the kernel, so exit 0.
 //
-// Exit flushes the output buffer first (below). Lib alone has no
-// buffer segment: its _start is past the flush.
+// Exit doesn't flush: an image that buffers its output exits through
+// _opexit (the JIT picks it), the rest don't carry the buffer.
 // =====================================================================
 
-// The output buffer: OUT_N bytes at ARM_OUTBUF, its count and mode
-// after them. Its own bss segment (the text is R+X): ivm-image.c's
-// arm_elf maps ARM_OUTSZ bytes there, so ARM_OUTBUF must match
-// ivm-jit.c's.
+// The output buffer: OUT_N bytes at ARM_OUTBUF, its count, mode and a
+// termios after them. The RW segment's bss reaches it (ivm-image.c's
+// arm_elf: up to ARM_OUTBUF + ARM_OUTSZ, untouched pages cost
+// nothing), so ARM_OUTBUF ARM_OUTSZ must match ivm-jit.c's.
 //
 // Flushed:
 // - when full
-// - at exit
+// - at exit (_opexit)
 // - before getchar and before _opwrite
 // - on a newline, when line buffered
 //
-// The mode (as stdio's: setlinebuf), set at the first newline:
+// The mode (as stdio's: setlinebuf), set at the first flush:
 // - OUT_ASK    not known yet (bss: 0)
 // - OUT_LINES  stdout is a terminal (ioctl TCGETS ok): each line out
-// - OUT_FULL   a pipe, a file: only when full, maximal speed
+// - else       a pipe, a file (the ioctl's -errno | 1: odd, < 0):
+//              only when full, maximal speed
 // A later "line buffer this fd" stores OUT_LINES there itself.
 //
-// OUT_N: MKLIB_DEFINES="OUT_N=N" ./mklib arm (N + 16 <= ARM_OUTSZ)
-	.equ	ARM_OUTBUF, 0x0FF00000
+// OUT_N: MKLIB_DEFINES="OUT_N=N" ./mklib arm
+// (N + 16 + TERMIOS <= ARM_OUTSZ)
+	.equ	ARM_OUTBUF, 0x18000000
 	.equ	ARM_OUTSZ, 0x1000
 .ifndef OUT_N
 	.equ	OUT_N, 256
 .endif
 	.equ	OUT_CNT, (OUT_N + 7) & ~7
 	.equ	OUT_MODE, OUT_CNT + 8
+	.equ	OUT_TIO, OUT_MODE + 8
 	.equ	OUT_ASK, 0
 	.equ	OUT_LINES, 1
-	.equ	OUT_FULL, 2
 	.equ	SYS_IOCTL, 29
 	.equ	TCGETS, 0x5401
+	.equ	TERMIOS, 36			// the kernel's struct termios
 
 _ivmlib_init:
 _ivmlib_bssp:
@@ -130,32 +133,10 @@ _ivmlib_zpinit:
 _ivmlib_zplen:
 _ivmlib_start:
 _ivmlib_entry:
-_ivmlib_exit:
-	bl	_outflush
 _start:
+_ivmlib_exit:
 	mov	x8, #93			// SYS_exit
 	svc	#0
-
-// _outflush: the buffer to stdout, one write, then empty. All kept.
-// In the startup (unit 0): exit needs it in every image
-_outflush:
-	stp	x0, x1, [sp, #-32]!
-	stp	x2, x8, [sp, #16]
-
-	// the count; none: no write
-	mov	x1, #ARM_OUTBUF
-	ldr	x2, [x1, #OUT_CNT]
-	cbz	x2, 1f
-
-	// write(1, buf, count), empty
-	str	xzr, [x1, #OUT_CNT]
-	mov	x0, #1			// fd = stdout
-	mov	x8, #64			// SYS_write
-	svc	#0
-
-1:	ldp	x2, x8, [sp, #16]
-	ldp	x0, x1, [sp], #32
-	ret
 
 // ---- cut 0: an -o image ends here if it calls nothing ----
 _ivmlib_cut0:
@@ -170,7 +151,7 @@ _ivmlib_cut1:
 // _opputc:    character in W9 (a literal: O N), ACC untouched.
 //
 // Both: all registers kept (the flags not).
-// Into the output buffer (_outflush: full, a terminal's newline).
+// Into the output buffer (_opflush: full, a terminal's newline).
 // =====================================================================
 
 _opputc:
@@ -194,36 +175,55 @@ _opputchar:
 	cmp	x10, #OUT_N
 	b.hs	2f
 
-	// a newline: its mode says
+	// a newline, the mode OUT_ASK or OUT_LINES (unsigned <= 1): out
 	cmp	w0, #'\n'
-	b.eq	3f
+	b.ne	1f
+	ldr	x10, [x9, #OUT_MODE]
+	cmp	x10, #OUT_LINES
+	b.ls	2f
 1:	ldp	x9, x10, [sp], #16
 	ret
 2:	ldp	x9, x10, [sp], #16
-	b	_outflush
+	b	_opflush
 
-	// the mode; not known: stdout a terminal? ioctl(1, TCGETS, a
-	// termios on the stack: 36 B), 0: OUT_LINES, else OUT_FULL
-3:	ldr	x10, [x9, #OUT_MODE]
-	cbnz	x10, 4f
-	stp	x0, x1, [sp, #-80]!
+// _opflush: the buffer to stdout, one write, then empty. All kept.
+_opflush:
+	stp	x0, x1, [sp, #-32]!
 	stp	x2, x8, [sp, #16]
+	mov	x1, #ARM_OUTBUF
+
+	// the mode, the first time: stdout a terminal? ioctl(1, TCGETS,
+	// the termios past the buffer), | 1: OUT_LINES, else full
+	ldr	x2, [x1, #OUT_MODE]
+	cbnz	x2, 1f
 	mov	x0, #1			// fd = stdout
+	add	x2, x1, #OUT_TIO
 	mov	x1, #TCGETS
-	add	x2, sp, #32
 	mov	x8, #SYS_IOCTL
 	svc	#0
-	cmp	x0, #0
-	cset	x10, ne
-	add	x10, x10, #OUT_LINES
-	str	x10, [x9, #OUT_MODE]
-	ldp	x2, x8, [sp, #16]
-	ldp	x0, x1, [sp], #80
+	orr	x0, x0, #OUT_LINES
+	mov	x1, #ARM_OUTBUF
+	str	x0, [x1, #OUT_MODE]
 
-	// line buffered: out
-4:	cmp	x10, #OUT_LINES
-	b.eq	2b
-	b	1b
+	// the count; none: no write
+1:	ldr	x2, [x1, #OUT_CNT]
+	cbz	x2, 2f
+
+	// write(1, buf, count), empty
+	str	xzr, [x1, #OUT_CNT]
+	mov	x0, #1			// fd = stdout
+	mov	x8, #64			// SYS_write
+	svc	#0
+
+2:	ldp	x2, x8, [sp, #16]
+	ldp	x0, x1, [sp], #32
+	ret
+
+// _opexit: exit X0, the buffer out first. The JIT's exit when the
+// image has _opflush (arm_exit)
+_opexit:
+	bl	_opflush
+	b	_ivmlib_exit
 
 // ---- cut 2 ----
 _ivmlib_cut2:
@@ -418,7 +418,7 @@ _ivmlib_cut5:
 // The output first (a prompt)
 _opgetchar:
 	str	x30, [sp, #-16]!
-	bl	_outflush
+	bl	_opflush
 	ldr	x30, [sp], #16
 	sub	sp, sp, #16
 	mov	x0, #0			// stdin
@@ -648,7 +648,7 @@ _opstrncpy:
 // X1 = n (ACC). X0 = the count written, as write. The buffer first
 _opwrite:
 	str	x30, [sp, #-16]!
-	bl	_outflush
+	bl	_opflush
 	ldr	x30, [sp], #16
 	mov	x2, x1			// count
 	mov	x1, x0			// buf
@@ -1008,7 +1008,7 @@ _opcsvread:
 	// can't open: a message (stderr, after our output), then EOF
 .Lcsv_fail:
 	str	x30, [sp, #-16]!
-	bl	_outflush
+	bl	_opflush
 	ldr	x30, [sp], #16
 	mov	x0, #2
 	adr	x1, .Lcsv_msg
@@ -1913,7 +1913,7 @@ _opconsbump:
 	// out of memory: exit 255 (GC-DESIGN.md "Out of memory")
 _gcoom:
 	mov	x0, #255
-	b	_ivmlib_exit
+	b	_opexit
 
 
 // _gctake: a free cell -> X12 its address; 0: none (the pages used

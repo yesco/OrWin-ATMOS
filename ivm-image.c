@@ -98,6 +98,13 @@ static word hl_at(word a) {
 // the code uses lib symbol name: its address in the image
 static word hl_ref(const char *name) { return hl_at(hl_sym(name)); }
 
+// lib symbol name: in the image (its unit laid out)? A cut: no
+static uchar hl_in(const char *name) {
+  uchar k = hl_unit(hl_sym(name));
+
+  return (uchar)(hl_nu && k != 0xff && hl_inc[k]);
+}
+
 // word i of the lib's table name (_ivmlib_libv: x / y's routines)
 static word hl_vec(const char *name, uchar i) {
   uchar *p = HL(hl_sym(name) + 2 * i);
@@ -695,16 +702,20 @@ int host_image(uchar *blob, const char *target, uchar zp, uchar zp_at,
 #include <sys/stat.h>                   // chmod
 
 // ELF64: header + a PT_LOAD of the text (R+X): header, code, lib.
-// The lib's output buffer (R+W, bss only): ARM_OUTSZ at ARM_OUTBUF.
 // Then one (R+W): mem[], data, bss at file offset D, at ARM_DATA + D
-// (congruent mod the page). x19 = its start: adrp + add. ARM_VADDR
-// ARM_DATA: in ivm-jit.c (the codegen's _start needs them)
+// (congruent mod the page). x19 = its start: adrp + add.
+//
+// The lib's output buffer: the bss's end, up to ARM_OUTBUF +
+// ARM_OUTSZ (when the image has _opflush).
+//
+// ARM_VADDR ARM_DATA ARM_OUTBUF: in ivm-jit.c (the codegen's _start
+// needs them)
 
 static void arm_le(uchar *p, unsigned long v, int n) {
   while (n--) { *p++ = (uchar)v; v >>= 8; }
 }
 
-#define ARM_NPH 3                       // text, the output buffer, RW
+#define ARM_NPH 2                       // text, RW
 
 static void arm_ph(uchar *ph, unsigned flags, unsigned off, unsigned long va,
                    unsigned fsz, unsigned msz) {
@@ -735,8 +746,7 @@ static void arm_elf(uchar *f, unsigned text, unsigned entry,
 
   // program headers
   arm_ph(f + 64, 5, 0, ARM_VADDR, text, text);                // R + X
-  arm_ph(f + 120, 6, 0, ARM_OUTBUF, 0, ARM_OUTSZ);            // R + W
-  arm_ph(f + 176, 6, d, ARM_DATA + d, dsz, dmem);             // R + W
+  arm_ph(f + 120, 6, d, ARM_DATA + d, dsz, dmem);             // R + W
 }
 
 // NAME.sym next to the .ivm: the arrays' types. "  ss  A  name  scope
@@ -854,7 +864,7 @@ int arm_host_image(uchar *blob, const char *outfile) {
   unsigned at[256], ms, dw, bss, wide, k;
   uchar rel[256], seen0 = 0;
   word libbeg, libend, floor, top;
-  unsigned lib = 0, size = 0, pass, hdr, text = 0, d = 0, dmem;
+  unsigned lib = 0, size = 0, pass, hdr, text = 0, d = 0, dmem, rwmem;
   uchar *file = NULL;
   FILE *f;
   int ok = 0;
@@ -1052,7 +1062,17 @@ int arm_host_image(uchar *blob, const char *outfile) {
   // its zeros at the end: not in the file (the loader zero fills, as bss)
   for (k = wide; k && !file[d + k - 1]; k--) ;
   size = k ? d + k : text;
-  arm_elf(file, text, hdr, d, k, dmem);
+
+  // the output buffer: the bss reaches its end (below it: all of ours)
+  rwmem = dmem;
+  if (hl_in("_opflush")) {
+    if (ARM_DATA + d + dmem > ARM_OUTBUF) {
+      printf("%%JIT arm: rw %u B: over the output buffer\n", dmem);
+      goto done;
+    }
+    rwmem = ARM_OUTBUF + ARM_OUTSZ - ARM_DATA - d;
+  }
+  arm_elf(file, text, hdr, d, k, rwmem);
   TIMING("image", tclk);
 
   f = fopen(outfile, "wb");

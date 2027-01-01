@@ -443,7 +443,8 @@ extern void   ivm_free(ivmvar p);
   static uchar *hl_lib;
   static word hl_sym(const char *name);
   static word hl_ref(const char *name);
-  static uchar hl_has(const char *name);
+  static uchar hl_has(const char *name);         // the lib has it
+  static uchar hl_in(const char *name);          // the image has it
   static word hl_at(word a);                      // lib address a: needed
   static word hl_vec(const char *name, uchar i);   // word i of a lib table
   #define REF(f) (hl_lib ? hl_ref("_" #f) : (word)SIM_##f)
@@ -5248,9 +5249,10 @@ static void arm_bc(unsigned op, unsigned to) {
 #define ARM_VADDR 0x200000u
 #define ARM_DATA  0x10000000u
 
-// the output buffer's bss segment (ivm-lib-arm.asm's ARM_OUTBUF
-// ARM_OUTSZ: the same values). Its size there: OUT_N
-#define ARM_OUTBUF 0x0FF00000u
+// the output buffer: the RW segment's bss reaches it, when the image
+// has _opflush (ivm-lib-arm.asm's ARM_OUTBUF ARM_OUTSZ: the same
+// values). Its size there: OUT_N
+#define ARM_OUTBUF 0x18000000u
 #define ARM_OUTSZ  0x1000u
 
 // K V $ x y: their lib routine (x y: by id, as ivm_libv[]: the same
@@ -5660,6 +5662,9 @@ static word aj_libbeg;
 
 // lib routine s: its file offset in the image (its unit: needed)
 #define ARM_LIB(s) (aj_lib + (unsigned)(hl_at(hl_sym(s)) - aj_libbeg))
+
+// the exit: the output buffer flushed first, if the image has one
+#define ARM_EXIT ARM_LIB(hl_in("_opflush") ? "_opexit" : "_ivmlib_exit")
 #define _CSLO  _AW "\xE0\x27\x9F\x9A"           // cset x0, lo
 #define _CSEQ  _AW "\xE0\x17\x9F\x9A"           // cset x0, eq
 #define _CSHI  _AW "\xE0\x97\x9F\x9A"           // cset x0, hi
@@ -6208,7 +6213,7 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
       arm_em(AR_LDR | (unsigned)v << 10 | arm_reg[v]);
   arm_br(AR_BL, aj_flab[aj_main]);
   if (aj_cons && arm_gcsum) arm_br(AR_BL, LIB("_opgcsummary"));
-  arm_br(AR_B, LIB("_ivmlib_exit"));
+  arm_br(AR_B, ARM_EXIT);
 
   // e f's table (never run): entries (from it), FR_ACC offsets
   aj_apply_tab = 0;
@@ -6668,7 +6673,7 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
     case 'q':
       acc_need();
       if (aj_cons && arm_gcsum) arm_br(AR_BL, LIB("_opgcsummary"));
-      arm_br(AR_B, LIB("_ivmlib_exit"));
+      arm_br(AR_B, ARM_EXIT);
       acc_ax(); dead = 1;
       break;
 
