@@ -4451,6 +4451,8 @@ static const char usage[] =
 #endif
 #ifdef HOSTSIM
   " -Or[N]  arm: the hottest slots in registers (N of them, default 16)\n"
+  " -Oz     arm: the smallest: no output buffer, no cons inline\n"
+  " -Ob     arm: the output buffer (the default; after -Oz: on again)\n"
   " -G      arm: the GC's summary at exit (a program that conses)\n"
   " -Cb     arm: cons by a bump, no GC (what cons costs; no closures)\n"
   " -Ci[N]  arm: cons inline where a site's weight is N up (20; 0 all)\n"
@@ -4506,6 +4508,8 @@ int main(int argc, char** argv) {
     #ifdef HOSTSIM
       case 'O': if (s[2] == 'r')                  // -tarm: slots in registers
                   arm_nregs = s[3] ? atoi(s + 3) : ARM_NREG;
+                else if (s[2] == 'z') arm_outbuf = arm_consi = 0;  // smallest
+                else if (s[2] == 'b') arm_outbuf = 1;   // the output buffer
                 else goto xusage;
                 break;
       case 'G': arm_gcsum = 1; break;             // -tarm: the GC's summary

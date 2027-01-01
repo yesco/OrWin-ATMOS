@@ -19,7 +19,7 @@ TMP). A TMP/nightly/*/UNREAD there: before anything else
 ## NEXT: arm images small again (2026-12-30)
 
 The output buffer (_opputchar, _opflush) cost every image bytes,
-printing or not. ptest-host, arm-Or:
+printing or not. ptest-host, arm-Or (hello -Oz: 345 B):
 
     test        before  buffer  2seg  now  cc65  oscar  clang.s
     test-empty     220     328   220  164   191    137      272
@@ -28,24 +28,21 @@ printing or not. ptest-host, arm-Or:
 Done (now):
 - exit's flush: _opexit (flush, exit), the JIT's exit only when the
   image has _opflush (ARM_EXIT); the startup's exit as before
-- no 3rd segment: the RW's bss reaches ARM_OUTBUF + ARM_OUTSZ (when
-  buffered), the buffer there
-- the ioctl: in _opflush (its saves), the termios past the buffer;
-  the mode its result | 1
-- one RWX PT_LOAD (text + RW): -56 B every image
-
-Where test-hello's 489 B go: headers 120, code 76, lib 248, RW 45.
-The buffer's part of the lib (vs unbuffered):
-- _opflush 84 B, _opexit 8 B
-- _opputchar 72 B (was 44); _puts_loop, _opputnum: smaller
+- the buffer at the RW bss's end; one RWX PT_LOAD (-56 B)
+- one write for all output (_opout), every print ends in _opputn
+  (x1, x2); the print routines lose x1-x4 x8-x11 as the lib's other
+  routines; putnum's digits backward on the stack
+- -Oz: ivm-lib-arm-z.bin (OUT_DIRECT: a write each, 220 B of
+  output code, was 356) and no cons inline; -Ob: the buffer (364 B,
+  was 408), the default
 
 Ideas:
-- the buffer only when it pays: putchar in a loop, much output.
-  Else the old unbuffered putchar (a unit each; the JIT picks), and
-  no _opflush in the image
+- a ptest row arm-Oz (the sizes), a 6502 "fit" (jit -Oz) some day
 - _gcoom exits through _opexit: a consing image always has _opflush
-- the headers: 120 B now. The tiny-ELF overlaps aren't valid (the
-  phdr at 56: p_flags in e_shnum, 0 without sections)
+- puts-only images +8..+32 B (the buffered _opputn + _opputc, was
+  _puts_loop + _opputchar)
+- the headers: 120 B. The tiny-ELF overlaps aren't valid (the phdr
+  at 56: p_flags in e_shnum, 0 without sections)
 
 ## NEXT: sql.bnf, the resumable query for real (2026-12-30)
 

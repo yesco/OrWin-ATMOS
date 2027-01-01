@@ -4,6 +4,7 @@
 #   ./mklib              all targets
 #   ./mklib atmos        just that one
 #   ./mklib arm          aarch64 Linux (clang), ivm-lib-arm.bin
+#   ./mklib arm-z        the same, OUT_DIRECT: no output buffer (-Oz)
 #
 # The .bin (little endian):
 #   "IVML" 1 target\0 org.w len.w nsym.w { addr.w name\0 }* bytes[len]
@@ -405,8 +406,9 @@ def arm_units(data, names):
     return [tuple(u) for u in units], rel, loops
 
 
-def mklib_arm():
-    """Assemble ivm-lib-arm.asm with clang, link at ARM_ORG, pack IVML."""
+def mklib_arm(name="arm", more=()):
+    """Assemble ivm-lib-arm.asm with clang, link at ARM_ORG, pack IVML
+    into ivm-lib-NAME.bin; more: its own defines (arm-z: OUT_DIRECT)"""
     if not os.path.isfile("ivm-lib-arm.asm"):
         sys.exit("%%Error: mklib: no ivm-lib-arm.asm")
     d = tempfile.mkdtemp(prefix="mklib-arm-")
@@ -425,7 +427,7 @@ def mklib_arm():
     # object. MKLIB_DEFINES="GC_STRESS=1 ..": --defsym each (a test
     # build, as the 6502's: .ifdef in ivm-lib-arm.asm)
     defs = ["-Wa,--defsym," + d
-            for d in os.environ.get("MKLIB_DEFINES", "").split()]
+            for d in os.environ.get("MKLIB_DEFINES", "").split() + list(more)]
     run(["clang", "-target", "aarch64-linux-gnu"] + defs +
         ["-c", "-o", obj, src])
     # link at fixed VMA (script)
@@ -499,20 +501,22 @@ SECTIONS {
     if "_ivmlib_init" not in out_syms:
         sys.exit("%%Error: mklib arm: no _ivmlib_init in symbols: %s"
                  % sorted(syms)[:20])
-    write_ivml("arm", ARM_ORG, data, out_syms)
+    write_ivml(name, ARM_ORG, data, out_syms)
 
     # units: every named label (not $x $d, the mapping symbols)
     names = {s: a - ARM_ORG for s, a in syms.items()
              if re.match(r"[A-Za-z_]\w*$", s) and s.startswith("_")}
     units, rel, loops = arm_units(data, names)
-    write_units("arm", units, loops, rel)
+    write_units(name, units, loops, rel)
 
 
-TARGETS = list(TARGETS_6502) + ["arm"]
+TARGETS = list(TARGETS_6502) + ["arm", "arm-z"]
 
 for n in sys.argv[1:] or TARGETS:
     if n == "arm":
         mklib_arm()
+    elif n == "arm-z":
+        mklib_arm("arm-z", ["OUT_DIRECT=1"])
     elif n in TARGETS_6502:
         mklib_6502(n)
     else:

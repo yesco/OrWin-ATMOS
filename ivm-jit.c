@@ -5187,6 +5187,9 @@ int arm_consb = 0;                     // -Cb: cons by a bump, no GC
 // slots'). Only a program with a c op: x27 x28 the cons's then
 #define ARM_CONSW 20
 int arm_consi = 1;                     // -Co: 0
+// -Oz: the smallest: no output buffer (ivm-lib-arm-z.bin: a write
+// each), no cons inline. -Ob: the buffer again (the default)
+int arm_outbuf = 1;
 double arm_consw = ARM_CONSW;          // -CiN: inline from weight N
 static uchar aj_cop;                   // the program has a c op
 static uchar  arm_reg[256];            // slot -> x register, 0: memory
@@ -5251,9 +5254,11 @@ static void arm_bc(unsigned op, unsigned to) {
 
 // the output buffer: the RW segment's bss reaches it, when the image
 // has _opflush (ivm-lib-arm.asm's ARM_OUTBUF ARM_OUTSZ: the same
-// values). Its size there: OUT_N
+// values). Its size there: OUT_N; its count and mode: ARM_OUTHDR
+// bytes below it
 #define ARM_OUTBUF 0x18000000u
 #define ARM_OUTSZ  0x1000u
+#define ARM_OUTHDR 16u
 
 // K V $ x y: their lib routine (x y: by id, as ivm_libv[]: the same
 // order, IVM_NLIB of them)

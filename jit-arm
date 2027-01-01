@@ -11,8 +11,10 @@ OUT="a.x"
 RUN=1
 IVM=""
 HOSTX="$DIR/jit-arm.x"
+JFLAGS=""
 
-usage() { echo "usage: $0 [-o out.x] [-c|-r] [PROG | PROG.c | PROG.c.ivm]" >&2; exit 1; }
+# the JIT's own options (-Oz -Ob -Or[N] -Ci[N] -Co -Cb -G): to jit-arm.x
+usage() { echo "usage: $0 [-o out.x] [-c|-r] [-Oz|-Ob|-Or|-C..|-G] [PROG | PROG.c | PROG.c.ivm]" >&2; exit 1; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -20,6 +22,7 @@ while [ $# -gt 0 ]; do
     -r) RUN=1; shift ;;
     -c) RUN=0; shift ;;
     -h|--help) usage ;;
+    -O*|-C*|-G) JFLAGS="$JFLAGS $1"; shift ;;
     -*) echo "unknown option: $1" >&2; usage ;;
     *)  IVM="$1"; shift ;;
   esac
@@ -52,21 +55,23 @@ if [ ! -x "$HOSTX" ]; then
 fi
 
 # ensure ivm-lib-arm.bin exists (cut template, like .tap/.sim)
-if [ ! -f "$DIR/ivm-lib-arm.bin" ] || [ "$DIR/ivm-lib-arm.asm" -nt "$DIR/ivm-lib-arm.bin" ]; then
-  echo "jit-arm: ./mklib arm"
-  ( CDPATH= cd -- "$DIR" && python3 ./mklib arm )
+if [ ! -f "$DIR/ivm-lib-arm.bin" ] || [ "$DIR/ivm-lib-arm.asm" -nt "$DIR/ivm-lib-arm.bin" ] ||
+   [ ! -f "$DIR/ivm-lib-arm-z.bin" ] || [ "$DIR/ivm-lib-arm.asm" -nt "$DIR/ivm-lib-arm-z.bin" ]; then
+  echo "jit-arm: ./mklib arm arm-z"
+  ( CDPATH= cd -- "$DIR" && python3 ./mklib arm arm-z )
 fi
 rm -f "$OUT" "$OUT.arm.s"
 
 if [ -n "$IVM" ]; then
   [ -f "$IVM" ] || { echo "jit-arm: no $IVM" >&2; exit 1; }
-  echo "jit-arm: $HOSTX -tarm -o$OUT $IVM"
-  if ! "$HOSTX" -tarm "-o$OUT" "$IVM"; then
+  echo "jit-arm: $HOSTX -tarm$JFLAGS -o$OUT $IVM"
+  if ! "$HOSTX" -tarm $JFLAGS "-o$OUT" "$IVM"; then
     echo "jit-arm: host compile failed" >&2
     # ensure ivm-lib-arm.bin exists (cut template, like .tap/.sim)
-if [ ! -f "$DIR/ivm-lib-arm.bin" ] || [ "$DIR/ivm-lib-arm.asm" -nt "$DIR/ivm-lib-arm.bin" ]; then
-  echo "jit-arm: ./mklib arm"
-  ( CDPATH= cd -- "$DIR" && python3 ./mklib arm )
+if [ ! -f "$DIR/ivm-lib-arm.bin" ] || [ "$DIR/ivm-lib-arm.asm" -nt "$DIR/ivm-lib-arm.bin" ] ||
+   [ ! -f "$DIR/ivm-lib-arm-z.bin" ] || [ "$DIR/ivm-lib-arm.asm" -nt "$DIR/ivm-lib-arm-z.bin" ]; then
+  echo "jit-arm: ./mklib arm arm-z"
+  ( CDPATH= cd -- "$DIR" && python3 ./mklib arm arm-z )
 fi
 rm -f "$OUT" "$OUT.arm.s"
     exit 1

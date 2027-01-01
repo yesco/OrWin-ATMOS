@@ -98,11 +98,14 @@ static word hl_at(word a) {
 // the code uses lib symbol name: its address in the image
 static word hl_ref(const char *name) { return hl_at(hl_sym(name)); }
 
-// lib symbol name: in the image (its unit laid out)? A cut: no
+// lib symbol name: in the image (its unit laid out)? A cut, or not
+// in this lib (ivm-lib-arm-z.bin: no _opflush): no
 static uchar hl_in(const char *name) {
-  uchar k = hl_unit(hl_sym(name));
+  uchar k;
 
-  return (uchar)(hl_nu && k != 0xff && hl_inc[k]);
+  if (!hl_nu || !hl_has(name)) return 0;
+  k = hl_unit(hl_sym(name));
+  return (uchar)(k != 0xff && hl_inc[k]);
 }
 
 // word i of the lib's table name (_ivmlib_libv: x / y's routines)
@@ -878,8 +881,8 @@ int arm_host_image(uchar *blob, const char *outfile) {
   if (!outfile) outfile = "a.x";
   remove(outfile);
 
-  if (!hl_load("arm")) {
-    printf("%%JIT arm: run ./mklib arm first (need ivm-lib-arm.bin)\n");
+  if (!hl_load(arm_outbuf ? "arm" : "arm-z")) {
+    printf("%%JIT arm: run ./mklib arm arm-z first\n");
     return 0;
   }
   TIMING_SKIP("lib", tclk);
@@ -1072,7 +1075,7 @@ int arm_host_image(uchar *blob, const char *outfile) {
   // the output buffer: the bss reaches its end (below it: all of ours)
   rwmem = dmem;
   if (hl_in("_opflush")) {
-    if (ARM_DATA + d + dmem > ARM_OUTBUF) {
+    if (ARM_DATA + d + dmem > ARM_OUTBUF - ARM_OUTHDR) {
       printf("%%JIT arm: rw %u B: over the output buffer\n", dmem);
       goto done;
     }

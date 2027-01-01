@@ -49,7 +49,7 @@ print-%:
 
 # arm: only on an aarch64 host (its JIT's images run here)
 ifeq ($(shell uname -m),aarch64)
-  ARM_TOOLS = jit-arm.x ivm-lib-arm.bin
+  ARM_TOOLS = jit-arm.x ivm-lib-arm.bin ivm-lib-arm-z.bin
 endif
 
 mc: host sim libs
@@ -170,3 +170,6 @@ ivm-lib-atmos.bin: $(LIB_SRC) mklib
 
 ivm-lib-arm.bin: ivm-lib-arm.asm mklib
 	./mklib arm
+
+ivm-lib-arm-z.bin: ivm-lib-arm.asm mklib
+	./mklib arm-z

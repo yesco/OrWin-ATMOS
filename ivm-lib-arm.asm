@@ -25,15 +25,15 @@
 //   X19 = MEM   recommended base pointer for the IVM memory image
 //               (callee-saved, survives svc and helper calls).
 //
-// Helpers:
-//   _opputchar   : char in W0 (low byte of ACC). X0 preserved.
-//   _opputc      : char in W9 (O N: a literal char). X0 preserved.
-//   _opputs      : C string address in X0. Prints it. X0 preserved.
+// Helpers (X0 preserved, x1-x4 x8-x12 the lib's temps):
+//   _opputchar   : char in W0 (low byte of ACC).
+//   _opputc      : char in W9 (O N: a literal char).
+//   _opputs      : C string address in X0. Prints it.
 //   _opprintstr  : inline string after the BL. Prints until NUL, then
 //                  resumes at the next 4-byte-aligned word after the
-//                  string. X0 preserved. (6502 used the JSR return
-//                  address the same way.)
-//   _opputnum    : unsigned 64-bit decimal of X0. X0 preserved.
+//                  string. (6502 used the JSR return address the same
+//                  way.)
+//   _opputnum    : unsigned 64-bit decimal of X0.
 //   _opputsnum   : signed: a - first when < 0 (a BLOB_SIGNED image's .)
 //
 // An -o image takes the startup (_ivmlib_init .. _ivmlib_cut0), then
@@ -59,7 +59,10 @@
 	.global _ivmlib_bssp, _ivmlib_bssr
 	.global _ivmlib_args, _ivmlib_libv
 	.global _opputchar, _opputc, _opgetchar, _opputs, _opprintstr
-	.global _opputsnum, _opflush, _opexit
+	.global _opputsnum, _opputn, _opout
+.ifndef OUT_DIRECT
+	.global _opflush, _opexit
+.endif
 	.global _opmul, _opdiv, _opmod, _opputnum
 	.global _opmalloc, _opfree, _opmemset, _opmemset_adr
 	.global _opmove, _opstrlen, _opstrcmp, _opstrncmp, _opmemcmp
@@ -88,10 +91,16 @@
 // _opexit (the JIT picks it), the rest don't carry the buffer.
 // =====================================================================
 
-// The output buffer: OUT_N bytes at ARM_OUTBUF, its count, mode and a
-// termios after them. The RW segment's bss reaches it (ivm-image.c's
-// arm_elf: up to ARM_OUTBUF + ARM_OUTSZ, untouched pages cost
-// nothing), so ARM_OUTBUF ARM_OUTSZ must match ivm-jit.c's.
+// The output: two builds of the lib (mklib):
+// - ivm-lib-arm.bin    buffered (the JIT's default, -Ob)
+// - ivm-lib-arm-z.bin  OUT_DIRECT: a write each (-Oz, the smallest)
+// Every print ends in _opputn (x1 the bytes, x2 how many): into the
+// buffer, or (direct) _opout itself: the one write(1, ..).
+//
+// The buffer: OUT_N bytes at ARM_OUTBUF, its count and mode the 16 B
+// below it (one ldp), a termios past it. The RW segment's bss reaches
+// it (ivm-image.c's arm_elf: up to ARM_OUTBUF + ARM_OUTSZ, untouched
+// pages cost nothing), so ARM_OUTBUF ARM_OUTSZ must match ivm-jit.c's.
 //
 // Flushed:
 // - when full
@@ -107,20 +116,31 @@
 // A later "line buffer this fd" stores OUT_LINES there itself.
 //
 // OUT_N: MKLIB_DEFINES="OUT_N=N" ./mklib arm
-// (N + 16 + TERMIOS <= ARM_OUTSZ)
+// (N + TERMIOS <= ARM_OUTSZ)
 	.equ	ARM_OUTBUF, 0x18000000
 	.equ	ARM_OUTSZ, 0x1000
 .ifndef OUT_N
 	.equ	OUT_N, 256
 .endif
-	.equ	OUT_CNT, (OUT_N + 7) & ~7
-	.equ	OUT_MODE, OUT_CNT + 8
-	.equ	OUT_TIO, OUT_MODE + 8
+	.equ	OUT_CNT, -16
+	.equ	OUT_MODE, -8
+	.equ	OUT_TIO, (OUT_N + 7) & ~7
 	.equ	OUT_ASK, 0
 	.equ	OUT_LINES, 1
 	.equ	SYS_IOCTL, 29
+	.equ	SYS_WRITE, 64
 	.equ	TCGETS, 0x5401
 	.equ	TERMIOS, 36			// the kernel's struct termios
+
+// FLUSH: the buffer out (before a read, a write of our own). LR, x1-x3
+// x8: lost. Direct: nothing
+.macro	FLUSH
+.ifndef OUT_DIRECT
+	mov	x4, x30
+	bl	_opflush
+	mov	x30, x4
+.endif
+.endm
 
 _ivmlib_init:
 _ivmlib_bssp:
@@ -145,57 +165,68 @@ _ivmlib_cut0:
 _ivmlib_cut1:
 
 // =====================================================================
-// Character I/O
+// Output. All: X0 (ACC) kept, x1-x4 x8-x11 lost (the lib's temps: the
+// JIT keeps nothing there across a call)
 //
 // _opputchar: character in W0 (low byte of ACC / X0).
-// _opputc:    character in W9 (a literal: O N), ACC untouched.
-//
-// Both: all registers kept (the flags not).
-// Into the output buffer (_opflush: full, a terminal's newline).
+// _opputc:    character in W9 (a literal: O N).
+// _opputs:    X0 = address of a NUL-terminated string.
+// _opprintstr: the string after the BL; continues at the next 4-byte
+//             aligned address after its NUL.
+// _opputn:    X1 the bytes, X2 how many.
 // =====================================================================
 
-_opputc:
-	stp	x0, x30, [sp, #-16]!
-	mov	w0, w9			// the literal char
-	bl	_opputchar
-	ldp	x0, x30, [sp], #16
-	ret
+.ifndef OUT_DIRECT
 
+// the byte into the buffer; full, or a newline: _opflushnl
 _opputchar:
-	stp	x9, x10, [sp, #-16]!
+	mov	w9, w0
+_opputc:
+	mov	x10, #ARM_OUTBUF
+	ldr	x11, [x10, #OUT_CNT]
+	strb	w9, [x10, x11]
+	add	x11, x11, #1
+	str	x11, [x10, #OUT_CNT]
 
-	// the byte at the count, one more
-	mov	x9, #ARM_OUTBUF
-	ldr	x10, [x9, #OUT_CNT]
-	strb	w0, [x9, x10]
-	add	x10, x10, #1
-	str	x10, [x9, #OUT_CNT]
-
-	// full: out
-	cmp	x10, #OUT_N
-	b.hs	2f
-
-	// a newline, the mode OUT_ASK or OUT_LINES (unsigned <= 1): out
-	cmp	w0, #'\n'
-	b.ne	1f
-	ldr	x10, [x9, #OUT_MODE]
-	cmp	x10, #OUT_LINES
-	b.ls	2f
-1:	ldp	x9, x10, [sp], #16
+	// full (Z set by the ccmp's #4), else the byte a newline
+	cmp	x11, #OUT_N
+	ccmp	w9, #'\n', #4, lo
+	b.eq	_opflushnl
 	ret
-2:	ldp	x9, x10, [sp], #16
-	b	_opflush
 
-// _opflush: the buffer to stdout, one write, then empty. All kept.
+// _opputn: X1's X2 bytes into the buffer, a byte at a time (x4 x12:
+// the cursor and the end, _opputc and _opflush leave them)
+_opputn:
+	str	x30, [sp, #-16]!
+	mov	x4, x1
+	add	x12, x1, x2
+1:	cmp	x4, x12
+	b.hs	2f
+	ldrb	w9, [x4], #1
+	bl	_opputc
+	b	1b
+2:	ldr	x30, [sp], #16
+	ret
+
+// _opflushnl: full, or a newline: out. A newline while the mode says
+// a pipe / a file (> OUT_LINES, unsigned): not yet. Full: out (Z set)
+_opflushnl:
+	mov	x1, #ARM_OUTBUF
+	ldp	x2, x8, [x1, #OUT_CNT]
+	cmp	x2, #OUT_N
+	ccmp	x8, #OUT_LINES, #4, lo
+	b.hi	9f
+
+// _opflush: the buffer to stdout, one write, then empty. X0 x4-x12
+// kept (csv's fail: x9 x11 x12), x1-x3 x8 lost
 _opflush:
-	stp	x0, x1, [sp, #-32]!
-	stp	x2, x8, [sp, #16]
 	mov	x1, #ARM_OUTBUF
 
 	// the mode, the first time: stdout a terminal? ioctl(1, TCGETS,
 	// the termios past the buffer), | 1: OUT_LINES, else full
-	ldr	x2, [x1, #OUT_MODE]
-	cbnz	x2, 1f
+	ldr	x8, [x1, #OUT_MODE]
+	cbnz	x8, 1f
+	mov	x3, x0
 	mov	x0, #1			// fd = stdout
 	add	x2, x1, #OUT_TIO
 	mov	x1, #TCGETS
@@ -204,129 +235,111 @@ _opflush:
 	orr	x0, x0, #OUT_LINES
 	mov	x1, #ARM_OUTBUF
 	str	x0, [x1, #OUT_MODE]
+	mov	x0, x3
 
-	// the count; none: no write
+	// the count (none: no write), empty; into _opout
 1:	ldr	x2, [x1, #OUT_CNT]
-	cbz	x2, 2f
-
-	// write(1, buf, count), empty
+	cbz	x2, 9f
 	str	xzr, [x1, #OUT_CNT]
-	mov	x0, #1			// fd = stdout
-	mov	x8, #64			// SYS_write
-	svc	#0
 
-2:	ldp	x2, x8, [sp, #16]
-	ldp	x0, x1, [sp], #32
+.else
+
+// direct: the byte from the stack, a write of 1
+_opputchar:
+	mov	w9, w0
+_opputc:
+	stp	x9, x30, [sp, #-16]!
+	mov	x1, sp
+	mov	x2, #1
+	bl	_opout
+	ldp	x9, x30, [sp], #16
 	ret
 
+_opputn:
+.endif
+
+// _opout: write(1, X1, X2): the one output syscall. X0 kept, x3 x8 lost
+_opout:
+	mov	x3, x0
+	mov	x0, #1			// fd = stdout
+	mov	x8, #SYS_WRITE
+	svc	#0
+	mov	x0, x3
+9:	ret
+
+.ifndef OUT_DIRECT
 // _opexit: exit X0, the buffer out first. The JIT's exit when the
-// image has _opflush (arm_exit)
+// image has _opflush (ARM_EXIT)
 _opexit:
 	bl	_opflush
 	b	_ivmlib_exit
+.endif
 
 // ---- cut 2 ----
 _ivmlib_cut2:
 
-// =====================================================================
-// String output
-//
-// _opputs:      X0 = address of NUL-terminated string. X0 preserved.
-// _opprintstr:  string bytes follow the BL that called us. Print until
-//               NUL, then continue at the next 4-byte-aligned address
-//               after the string. X0 (ACC) preserved.
-//
-// Both use a shared print loop; temps are x1/x2/x3/x8 only.
-// =====================================================================
-
-// Shared: print the C string at X1, into the buffer. Returns with X1
-// past its NUL, the others kept
-_puts_loop:
-	stp	x0, x30, [sp, #-16]!
-1:	ldrb	w0, [x1], #1
-	cbz	w0, 2f
-	bl	_opputchar
-	b	1b
-2:	ldp	x0, x30, [sp], #16
-	ret
-
+// _opputs: X0's string: its length, then _opputn
 _opputs:
-	stp	x30, xzr, [sp, #-16]!	// save LR
 	mov	x1, x0
-	bl	_puts_loop
-	ldp	x30, xzr, [sp], #16
-	ret				// X0 still the original pointer
+	mov	x2, x0
+1:	ldrb	w3, [x2], #1
+	cbnz	w3, 1b
+	sub	x2, x2, x1
+	sub	x2, x2, #1
+	b	_opputn
 
-// Inline string after the call site.
-// LR (x30) points at the first string byte on entry.
+// _opprintstr: the string at LR. Its continuation (past the NUL,
+// rounded up to 4) as the return address, on the stack over _opputn
 _opprintstr:
-	stp	x0, x30, [sp, #-16]!	// save ACC + return-into-string
-	mov	x1, x30			// string starts at call return addr
-	bl	_puts_loop
-	// x1 now past NUL — align up to 4-byte word
-	add	x1, x1, #3
-	and	x1, x1, #~3
-	ldp	x0, xzr, [sp], #16	// restore ACC; drop old LR
-	br	x1			// continue after the string
+	mov	x1, x30
+	mov	x2, x30
+1:	ldrb	w3, [x2], #1
+	cbnz	w3, 1b
+	add	x3, x2, #3
+	and	x3, x3, #~3
+	str	x3, [sp, #-16]!
+	sub	x2, x2, x1
+	sub	x2, x2, #1
+	bl	_opputn
+	ldr	x30, [sp], #16
+	ret
 
 // ---- cut 3 ----
 _ivmlib_cut3:
 
-
-// =====================================================================
-// _opputnum: print X0 (ACC) as an unsigned 64-bit decimal number.
-//            X0 preserved. No leading zeros (except for zero itself).
-//
-// Digits are generated least-significant first onto the stack, then
-// put from the last one back. Temps: x1-x4, x8.
-// =====================================================================
 // _opputsnum: X0 signed (a BLOB_SIGNED image's .): < 0, a - and its
-// negative, then _opputnum. X0 preserved
+// negative, then _opputnum
 _opputsnum:
 	tbz	x0, #63, _opputnum
 	stp	x0, x30, [sp, #-16]!
-	mov	x0, #'-'
-	bl	_opputchar
+	mov	w9, #'-'
+	bl	_opputc
 	ldr	x0, [sp]
 	neg	x0, x0
 	bl	_opputnum
 	ldp	x0, x30, [sp], #16
 	ret
 
+// _opputnum: X0 unsigned decimal. Its digits backward from the end of
+// 32 B on the stack (20 at most), then _opputn (0: "0", a do-while)
 _opputnum:
-	stp	x0, x1, [sp, #-32]!
-	stp	x2, x3, [sp, #16]
-	stp	x4, x8, [sp, #-16]!
-	stp	x30, xzr, [sp, #-16]!
+	stp	x0, x30, [sp, #-48]!
+	add	x1, sp, #48
+	mov	x3, #10
 
-	mov	x1, x0			// working copy
-	sub	sp, sp, #32		// digit buffer
-	mov	x3, sp			// write cursor (fills upward)
+	// a digit: n % 10, n / 10 on
+1:	udiv	x4, x0, x3
+	msub	x2, x4, x3, x0
+	add	w2, w2, #'0'
+	strb	w2, [x1, #-1]!
+	mov	x0, x4
+	cbnz	x0, 1b
 
-	cbnz	x1, 1f
-	mov	w4, #'0'
-	strb	w4, [x3], #1
-	b	3f
-
-1:	mov	x4, #10
-2:	udiv	x8, x1, x4		// quot = n / 10
-	msub	x1, x8, x4, x1		// rem  = n - quot*10
-	add	w1, w1, #'0'
-	strb	w1, [x3], #1
-	mov	x1, x8
-	cbnz	x1, 2b
-
-	// the digits, from the last one down to sp
-3:	ldrb	w0, [x3, #-1]!
-	bl	_opputchar
-	cmp	sp, x3
-	b.lo	3b
-
-	add	sp, sp, #32
-	ldp	x30, xzr, [sp], #16
-	ldp	x4, x8, [sp], #16
-	ldp	x2, x3, [sp, #16]
-	ldp	x0, x1, [sp], #32	// X0 = ACC restored
+	// from x1 to the end
+	add	x2, sp, #48
+	sub	x2, x2, x1
+	bl	_opputn
+	ldp	x0, x30, [sp], #48
 	ret
 
 
@@ -417,9 +430,7 @@ _ivmlib_cut5:
 // _opgetchar: X0 = a byte from stdin, -1 at EOF (or an error).
 // The output first (a prompt)
 _opgetchar:
-	str	x30, [sp, #-16]!
-	bl	_opflush
-	ldr	x30, [sp], #16
+	FLUSH
 	sub	sp, sp, #16
 	mov	x0, #0			// stdin
 	mov	x1, sp
@@ -646,11 +657,11 @@ _opstrncpy:
 
 // _opwrite: write(stdout, buf, n) (x 23: the fd faked): X0 = buf,
 // X1 = n (ACC). X0 = the count written, as write. The buffer first
+// (it keeps x0, x10)
 _opwrite:
-	str	x30, [sp, #-16]!
-	bl	_opflush
-	ldr	x30, [sp], #16
-	mov	x2, x1			// count
+	mov	x10, x1
+	FLUSH
+	mov	x2, x10			// count
 	mov	x1, x0			// buf
 	mov	x0, #1			// fd = stdout
 	mov	x8, #64			// SYS_write
@@ -1007,9 +1018,7 @@ _opcsvread:
 
 	// can't open: a message (stderr, after our output), then EOF
 .Lcsv_fail:
-	str	x30, [sp, #-16]!
-	bl	_opflush
-	ldr	x30, [sp], #16
+	FLUSH
 	mov	x0, #2
 	adr	x1, .Lcsv_msg
 	mov	x2, #21
@@ -1924,7 +1933,11 @@ _opconsbump:
 	// out of memory: exit 255 (GC-DESIGN.md "Out of memory")
 _gcoom:
 	mov	x0, #255
+.ifndef OUT_DIRECT
 	b	_opexit
+.else
+	b	_ivmlib_exit
+.endif
 
 
 // _gctake: a free cell -> X12 its address; 0: none (the pages used
