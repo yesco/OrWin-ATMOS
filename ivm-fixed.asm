@@ -34,6 +34,7 @@ TRACE=0
 .import         _opclock                ;; x 1: ACC = ms (ivm-lib.asm)
 .import         _opclocku               ;; x 1 1: ACC = us
 XY_CLOCK  = 1                           ;; ivm.c XY_CLOCK
+XY_PTR    = 3                           ;; ivm.c XY_PTR
 .import         _putchar, _getchar
 .import         _ivm_zalloc, _ivm_free
 
@@ -1304,6 +1305,28 @@ x_none:
         sta     _ivm_acc+1
         jmp     pnext
 
+;;; x 3 a: ACC += mem[a] words (XY_PTR: 2 bytes), added twice. pnext:
+;;; past a
+x_ptr:  iny
+        sty     savey
+        lda     (_ivm_ipc),y
+        tay
+        clc
+        lda     _ivm_acc
+        adc     MEM_LO_BASE,y
+        sta     _ivm_acc
+        lda     _ivm_acc+1
+        adc     MEM_HI_BASE,y
+        sta     _ivm_acc+1
+        clc
+        lda     _ivm_acc
+        adc     MEM_LO_BASE,y
+        sta     _ivm_acc
+        lda     _ivm_acc+1
+        adc     MEM_HI_BASE,y
+        sta     _ivm_acc+1
+        jmp     pnext
+
 ;;; x 1 a: ACC = the clock, a 0: ms, else us. pnext: past a
 x_clock:
         iny
@@ -1328,6 +1351,8 @@ op_x:
         beq     x_timed
         cmp     #XY_CLOCK
         beq     x_clock
+        cmp     #XY_PTR
+        beq     x_ptr
         cmp     #16                     ;; x 2 .. x 15: x_none
         bcc     x_none
         cmp     #XY_LISP

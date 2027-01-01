@@ -660,7 +660,7 @@ static char  last_undef[NAME_LEN]; // furthest undefined ident (for reject msg)
 static uchar undef_kind;           // sticky: 0 none, 1 undefined var, 2 function
 static word  nerr;                 // \! errors reported (no .ivm then)
 static word  err_at;               // the last one's position (+1): reported
-static word  err_num;              // a number > 65535: where reported (+1)
+static word  err_num;              // a number > 65535: where said (+1)
 static void  err_statement(word s0);
 static void  check_consts(word from);
 static void  err_here(const char *msg);
@@ -2720,13 +2720,17 @@ static uchar make_array(void) {
 // to the size, the name points to it (in the data: the file). A word
 // one in the data's words (-O: after the rest, from dataw: the GC's)
 static word ia_start, ia_n;
+static word ia_warned;   // its warning said (a function's: as static)
 static uchar ia_char;    // the next \s its own, M (a :char array's
                          // "text", a 0 inside): not shared
 
 static uchar init_start(void) {
-  // set once (data): in a function C would set it on every call
-  if (scope_depth && !static_decl)
-    FAIL("an initialized array in a function needs static (set once)");
+  // set once (data): in a function C would set it on every call, the
+  // same while the function doesn't write it (as static: a warning)
+  if (scope_depth && !static_decl && ia_warned != nsym) {
+    ia_warned = nsym;    // once an array: two alts may get here
+    say_here('W', (uchar *)"an initialized array in a function: set once, as static");
+  }
   ia_n = cap_count();
   ia_char = nsym && ESIZE() == 1;
   ia_start = nsym && !ia_char ? data_wstart() : data_string_start();
@@ -3666,7 +3670,7 @@ static uchar match_num(void) {
       n++;
       if ((v > lim || (word)(v * base + c) < c) && abs_pos() >= err_num) {
         err_num = (word)(abs_pos() + 1);       // backtracking reads it again
-        err_here("number > 65535");
+        say_here('W', (uchar *)"number > 65535: its low 16 bits");
       }
       v = v * base + c;
       skip();
@@ -4342,15 +4346,13 @@ int run() {
     word at = abs_pos();
     uchar *t = a + 1;
 
-    if (!vn_again && at > said_at) {
+    if (t[0] && t[1] == ':' && strchr("WEI", t[0]))
+      say_here(t[0], BNF_MSG(t + 2));
+    else if (!vn_again && at > said_at) {
       said_at = at;
-      if (t[0] && t[1] == ':' && strchr("WEI", t[0]))
-        say_here(t[0], BNF_MSG(t + 2));
-      else {
-        eputc('\n');
-        while (*t && *t != '"') eputc(*t++);
-        eputc('\n');
-      }
+      eputc('\n');
+      while (*t && *t != '"') eputc(*t++);
+      eputc('\n');
     }
     for (t = a + 1; *t && *t != '"'; t++) ;
     adv = (uchar)(t - a + (*t == '"'));
@@ -4663,9 +4665,12 @@ static void err_here(const char *msg) {
 // \"W:text": "file:line: warning: text", the line, a ^ at the place
 //   kind  W warning, E error (counted: no .ivm), I info
 //   t     the text, up to its "
+// Once per place (said_at): backtracking may get here again
 static void say_here(uchar kind, uchar *t) {
   word start, line, i, at = abs_pos();
 
+  if (vn_again || at <= said_at) return;
+  said_at = at;
   at = at > line_abs ? (word)(at - line_abs) : 0;
   if (kind == 'E') nerr++;
   line = err_line(at, &start);

@@ -42,6 +42,7 @@ ALTCODE=1
 .import         _opclock                ;; x 1: ACC = ms (ivm-lib.asm)
 .import         _opclocku               ;; x 1 1: ACC = us
 XY_CLOCK  = 1                           ;; ivm.c XY_CLOCK
+XY_PTR    = 3                           ;; ivm.c XY_PTR
 .import         _putchar, _getchar
 ;.import         _malloc, _free
 .import         _ivm_zalloc, _ivm_free
@@ -2051,8 +2052,31 @@ x_clk:  sta     _ivm_acc
         lda     #2
         jmp     anext
 
-        ;; x 2 .. x 15 a: ACC = 0 (x 2, (gc x): no GC here yet, its live
-        ;; cells 0; the rest: none). Not lib_v's: its ids from 16
+        ;; x 3 a: ACC += mem[a] words (XY_PTR: 2 bytes), added twice
+:       cmp     #XY_PTR
+        bne     :+
+        iny
+        lda     (_ivm_ipc),y
+        tay
+        clc
+        lda     _ivm_acc
+        adc     (_ivm_memlo),y
+        sta     _ivm_acc
+        lda     _ivm_acc+1
+        adc     (_ivm_memhi),y
+        sta     _ivm_acc+1
+        clc
+        lda     _ivm_acc
+        adc     (_ivm_memlo),y
+        sta     _ivm_acc
+        lda     _ivm_acc+1
+        adc     (_ivm_memhi),y
+        sta     _ivm_acc+1
+        lda     #2
+        jmp     anext
+
+        ;; x 2, x 4 .. x 15 a: ACC = 0 (x 2, (gc x): no GC here yet, its
+        ;; live cells 0; the rest: none). Not lib_v's: its ids from 16
 :       cmp     #16
         bcs     :+
         lda     #0

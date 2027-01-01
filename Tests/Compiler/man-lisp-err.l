@@ -7,12 +7,6 @@
 ;;; --- lambda
 (defun main () (print (funcall (lambda (x) (1+ x)) 1)))
 
-;;; --- nested-defun
-(defun main () (defun g (x) x) (print (g 1)))
-
-;;; --- flet
-(defun main () (flet ((g (x) x)) (print (g 1))))
-
 ;;; --- quoted-list
 (defun main () (print (car '(1 2))))
 
@@ -44,10 +38,6 @@
 (defvar g #'sq)
 (defun main () (print (g 3)))
 
-;;; --- dash-name
-(defun my-fn (x) x)
-(defun main () (print (my-fn 1)))
-
 ;;; --- compare-3
 (defun main () (print (< 1 2 3)))
 
@@ -59,9 +49,6 @@
 
 ;;; --- let-no-value
 (defun main () (let (x) (print x)))
-
-;;; --- big-number
-(defun main () (print 70000))
 
 ;;; --- optional
 (defun f (a &optional b) a)

@@ -216,7 +216,7 @@ input; both CTRL and FUNC input (using ALT) works directly.
 - NO: Full ANSI C, or compiling existing C programs unchanged.
 - NO: Dynamic call stack. Recursion works, but by copying a frame out to the
   heap ([Recursion](#recursion)): slow, not reentrant.
-- NO: `long`, floating point, signed arithmetic.
+- NO: `long` (accepted, a word: a warning), floating point, signed arithmetic.
 - NO: Full standard library.
 - NO: Classic optimizing compiler (AST, IR, register allocation).
 
@@ -410,8 +410,12 @@ Test the top bit when you need a sign against anything else: `if (x &
 `short` is an `int`, `signed` and `unsigned` alone are `int` too (all
 the same 16 bits, unsigned).
 
-**NOTE:** not supported: `long`, `float`/`double`, `typedef`, `enum`,
-`union`, 2D arrays (`int m[3][3]`).
+**NOTE:** not supported: `float`/`double`, `typedef struct`, `enum`,
+`union`, 2D arrays (`int m[3][3]`). `typedef T name;` works (a
+`char`, a word, a pointer to them: the name is a variable of an alias
+type, a slot each). `long` (and `unsigned long`, `long long`
+...) is a word, with a warning: 16 bits on the 6502 (arm: 64). `void*`
+is a `char*`. A number over 65535: its low 16 bits, a warning.
 
 Examples: [`man-types.c`](Tests/Compiler/man-types.c), errors: [`man-decl-err.c`](Tests/Compiler/man-decl-err.c).
 
@@ -536,6 +540,15 @@ levels 1 to 8, and `&&` binds before `||`:
 So C's precedence holds wherever the expression parses.
 
 
+#### The exception: a term right of `+ -`
+
+After `+` or `-` the right side may be a term: an operand and its
+`* / %` (level 1). `a + b * c` is `a + (b * c)`: the left side goes to
+a temp, the term is computed, then added (the one place a temp is
+made for precedence). `a + b` alone stays one op. `<< >> & ^ |` have no
+such exception.
+
+
 #### The exception: arithmetic right of a compare
 
 After a compare (`< <= > >=`) or `==` `!=`, the right side may be an
@@ -556,8 +569,9 @@ then applies to the whole compare:
 | `a == f(b) << 1`    | ok                                                         |
 | `a < b + 1 == c`    | ok: `(a < (b + 1)) == c`                                   |
 | `(a & b) == c`      | ok                                                         |
-| `a + b * c`         | **error**: `*` after `+`                                   |
-| `a < b + c * 2`     | **error**: `*` after `+` (on the right too)                |
+| `a + b * c`         | ok: `a + (b * c)`, a term right of `+` (a temp)            |
+| `a < b + c * 2`     | ok: `a < (b + (c * 2))`                                    |
+| `a * b << c + 1`    | **error**: `+` after `<<`                                  |
 | `a == b + 1 < c`    | **error**: `<` after `+` (the right side: arithmetic only) |
 | `a == b < c`        | **error**: `<` after `==`                                  |
 | `a & b + 1`         | **error**: `+` after `&` (no exception for `& ^ \|`)       |
@@ -591,8 +605,10 @@ to avoid using extra temps: `35 + (d * a)`, `(d * a) + 35` and `d * a
 | -------------------------------------------------------- | --------------- |
 | `x = E;`                                                 |                 |
 | `x++;` `x--;` `++x;` `--x;`                              | statements only |
-| `x += E;` `x -= E;`                                      |                 |
+| `x += E;` `x -= E;` `x *= E;` ... `x >>= E;`            |                 |
 | `a[i] = E;` `p[i] = E;` `*p = E;` `s.f = E;` `p->f = E;` |                 |
+| `a[i]++;` `--a[i];` `a[i] += E;` `a[i] -= E;`            | the index in a temp: read, add, write back |
+| `*p++ = E;`                                              | the store, then `p` steps |
 
 `x++` and `x--` are the cheapest: one op (`I x`, `J x`), 2 bytes. Use
 them rather than `x += 1`: half the cycles on every backend ([Increment, assign](#increment-assign)):
@@ -604,9 +620,8 @@ them rather than `x += 1`: half the cycles on every backend ([Increment, assign]
 | `x += 2;`                  |      2 B | 255 |      83 |  15 |
 | `x += d;`                  |      3 B | 479 |     112 |  22 |
 
-**NOTE:** no `*= /= %= &= |= ^= <<= >>=`: write `x = x * 2;`.
-**NOTE:** on array elements only `=`: `a[i]++` and `a[i] += 2` are
-errors, write `a[i] = a[i] + 2;` (struct fields: see [Structs](#structs)).
+**NOTE:** on array elements `= ++ -- += -=` (statements), not `*= /=
+...`: write `a[i] = a[i] * 2;` (struct fields: see [Structs](#structs)).
 
 Examples: [`man-expr.c`](Tests/Compiler/man-expr.c), errors: [`man-expr-err.c`](Tests/Compiler/man-expr-err.c).
 
@@ -621,7 +636,8 @@ Examples: [`man-expr.c`](Tests/Compiler/man-expr.c), errors: [`man-expr-err.c`](
 | `while (E) S`                                                            |                                 |
 | `for (i = A; i < B; i++) S`                                              | also `<=`, a var or const limit |
 | `for (i = N; i; i--)` `for (i = N; i > 0; i--)` `for (i = N; i-- > 0; )` | counting down                   |
-| `for (i = A; i < B; i += d)` `i -= d`                                    | a step: a variable or a number  |
+| `for (i = A; i < B; i += d)` `-=` `*=` `/=` `%=` `<<=` `>>=`              | a step: a variable or a number  |
+| `for (i = A; i < B; t /= 10)` `t++` `t += d` ...                         | a step on another variable      |
 | `for (i = A; i < B; ++i)` `--i`                                          | as `i++` `i--`                  |
 | `for (; E; )` `for (;;)` `for (; E; i++)`                                | parts left out                  |
 | `break;` `continue;`                                                     | the innermost loop              |
@@ -629,8 +645,8 @@ Examples: [`man-expr.c`](Tests/Compiler/man-expr.c), errors: [`man-expr-err.c`](
 | `return E;` `return;`                                                    |                                 |
 
 **NOTE:** not supported: `do ... while`, `switch`, `goto` and labels,
-a step that is not `i++` `++i` `i--` `--i` `i += n` `i -= n` (`i /= 2`,
-`i = i + 1`), a comma in the init (`for (i = 0, s = 0; ...)`: set `s`
+a step that is not `i++` `++i` `i--` `--i` `v op= n` (`i = i + 1`, `i
++= 2 * k`), a comma in the init (`for (i = 0, s = 0; ...)`: set `s`
 before the loop, the counted loop keeps its fused op). Such a `for` is
 the error `for (...): not a form this C has ...`, at the end of its
 header. `for (int i = 0; ...)` works.
@@ -999,11 +1015,12 @@ Examples: [`man-io.c`](Tests/Compiler/man-io.c). The silent cases of this manual
   rule; check it against the tables above.
 - `for (...): not a form this C has (...), or its body does not parse`:
   the `for`'s header is none of the forms in [Statements](#statements)
-  (a comma in the init, a step as `i /= 2`). A body that does not parse
+  (a comma in the init or the test). A body that does not parse
   is also `cannot parse`, its caret in the body.
 - `precedence higher: use ( )`: a tighter operator after a looser one,
-  `s + i * 10` (the caret after the `*`): write `i * 10 + s` or
-  `s + (i * 10)`, see [Precedence](#precedence-left-to-right-never-up).
+  `a << b + 1` (the caret after the `+`): write `a << (b + 1)`, see
+  [Precedence](#precedence-left-to-right-never-up) (`s + i * 10` is
+  fine: a term right of `+`).
 - `const modified`: a write to a `#define`, `const`, an array's or
   static struct's name (4).
 - `global / static initializer: a constant only` (4).
@@ -3435,7 +3452,7 @@ The language, the preprocessor:
 | ----------------------------------------------------------------- | ---------------------------- |
 | nested calls needing two frames saved: `foo(x, bar(y, g(z)))`     | `t = g(z);` first (error)    |
 | prototypes                                                        | define callee first          |
-| `long` `float` `typedef` `enum` `union`                           |                              |
+| `float` `typedef struct` `enum` `union` (`long`: a word, a warning) |                            |
 | unary `-` on variables, `~`                                       | `0 - x`, `x ^ 0xffff`        |
 | signed compares (but `x OP 0` is signed: a warning) / printing    | test `x & 0x8000`            |
 | `a + b * c` (tighter after looser; `a < b + 1` is fine)           | `a + (b * c)` or `b * c + a` |

@@ -778,6 +778,9 @@ static word  lc_tdest;
 #define RS_KA3  9                         // (abs,Y too: a striped hi)
 #define RK32    "\x0A"                    // that + slot 2, consts (the hi
 #define RS_K32  10                        // byte of a striped a[k])
+#define RKA     "\x0B"                    // abs address: slot 1's const
+#define RKAH    "\x1B"                    // (+ 1: its hi), poke(k, v)
+#define RS_KA   11
 
 // library routines (JSR n, rule_ref)
 #define LIB_PUTCHAR 0
@@ -1920,12 +1923,20 @@ static const JitRule jit_rules[] = {
   // s: mem[s] = lo(ACC), hi 0. Pending: from where it is (stays pending)
   RULE('s', G_ACC_PEND, R_WRITE, R_PEND0 _STA RLO1 _LDYN "\0" _STY RHI1),
   RULE('s', 0, R_WRITE | R_NEED, _STA RLO1 _LDYN "\0" _STY RHI1),
-  // r: ACC = *(uchar*)mem[s]
+  // r: ACC = *(uchar*)mem[s]. A const address (peek(k), MEMPTR(k)):
+  // absolute (no pointer: a const isn't in the image's mem[])
+#ifndef __CC65__             // ivm-jit.sim: no room (as RS_KA)
+  RULE('r', G_S1_K, R_DROP | R_AXBZ, _LDXN "\0" _LDA RKA),
+#endif
   RULE('r', 0, R_DROP | R_AXBZ, R_PTR _LDYN "\0" _LDXN "\0" _LDAIY),
   // ': ACC = *(uchar*)ptr; ptr++
   RULE('\'', 0, R_DROP | R_AXB, R_PTR _LDYN "\0" _LDAIY _LDXN "\0" R_INC1),
   // w ,: *(uchar*)ptr = ACC (, then ptr++). AX saved if the pointer is
   // copied (not in zp)
+#ifndef __CC65__
+  RULE('w', G_ACC_PEND | G_S1_K, 0, R_PEND0 _STA RKA),
+  RULE('w', G_S1_K,   R_NEED, _STA RKA),
+#endif
   RULE('w', G_ACC_PEND, 0,      R_PTR R_PEND0 _LDYN "\0" _STAIY),
   RULE('w', G_S1_ZP,  R_NEED, R_PTR _LDYN "\0" _STAIY),
   RULE('w', 0,      R_NEED, _PHA R_PTR _PLA _LDYN "\0" _STAIY),
@@ -2151,6 +2162,7 @@ static void arm_tpl(const uchar *t, uchar len, const uchar *p, uchar op);
 #define RULES jit_rules
 #endif
 
+static uchar lc_nofuse;     // 1: no G_NEXT_S (x 3's +: the S is after it)
 static int rule_guard(word g, const uchar *p) {
   uchar s = p[0];
   word nb = 0, t;                                // the next op's bc
@@ -2168,7 +2180,7 @@ static int rule_guard(word g, const uchar *p) {
   if ((g & G_ACC_IS1) && acc_s != s) return 0;
   if ((g & G_ACC_IS2) && acc_s != p[1]) return 0;
   if ((g & G_X_0) && !acc_x0) return 0;
-  if ((g & G_NEXT_S) && !(lc_code[nb] == 'S' && !is_label(nb))) return 0;
+  if ((g & G_NEXT_S) && (lc_nofuse || !(lc_code[nb] == 'S' && !is_label(nb)))) return 0;
   #ifdef JIT_R_SWAP
   if ((g & G_NEXT_S) && lc_rpush && r_isarg(lc_code[nb + 1])) return 0;
   #endif
@@ -2359,6 +2371,9 @@ static void emit_tpl(const uchar *t, uchar len, const uchar *p, uchar op) {
       else if (a == RS_KW)
         ema(b, (word)(const_val(p[0]) + (const_val(p[1]) << 1) + (c ? 1 : 0)));
       else if (a == RS_KA3) ema(b, const_val(p[0] + 1));
+    #ifndef __CC65__          // ivm-jit.sim: no room (its heap, 64 KB)
+      else if (a == RS_KA) ema(b, (word)(const_val(p[0]) + (c ? 1 : 0)));
+    #endif
       else if (a == RS_K32) ema(b, (word)(const_val(p[0] + 1) + const_val(p[1])));
 
       // a slot
@@ -3843,15 +3858,25 @@ static word ivm_jit1(const uchar *code, word code_len,
       // x 2 a: a collection (XY_GC), ACC its kind -> the live cells:
       // ivm-lib's _opgc (cut 4, with cons; the host sim: its trap, 0: no
       // GC there). ACC read (the kind)
-      if (op == 'x' && (p[0] == XY_CLOCK || p[0] == XY_GC)) {
-        if (p[0] == XY_CLOCK) {
-          r = p[1] == CLOCK_MS ? REF(opclock) : REF(opclocku);
-          acc_drop();
+      // x 3 a: ACC += mem[a] words (XY_PTR, 2 bytes): + a, twice (its
+      // rules: a const as #imm)
+      // (ids 1 2 3: one test)
+      if (op == 'x' && (uchar)(p[0] - XY_CLOCK) < 3) {
+        if (p[0] == XY_PTR) {
+          lc_nofuse = 1;
+          jit_rule('+', p + 1);
+          jit_rule('+', p + 1);
+          lc_nofuse = 0;
+        } else {
+          if (p[0] == XY_CLOCK) {
+            r = p[1] == CLOCK_MS ? REF(opclock) : REF(opclocku);
+            acc_drop();
+          }
+          else { r = REF(opgc); acc_need(); }
+          if (r > lc_libtop) lc_libtop = r;
+          ema(JSR, r);
+          acc_ax();
         }
-        else { r = REF(opgc); acc_need(); }
-        if (r > lc_libtop) lc_libtop = r;
-        ema(JSR, r);
-        acc_ax();
         p += 2;
         break;
       }
@@ -6465,6 +6490,40 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
     // kept, as / %), msub. No more than the unsigned ones cost
     // A BLOB_SIGNED image: . prints signed (_opputsnum: a - first, ACC
     // kept): one bl, as the unsigned one
+    // * 2 then m: a word array's memset, n * 2 bytes (c.bnf: the 6502's
+    // 2 byte words). arm's words are 8 bytes: n * 8 (else a quarter of
+    // it set: for (i = 0; i < n; i++) w[i] = 0; test-rax-18)
+    if (op == '*' && i + 2 < aj_len && aj_code[i + 2] == 'm' &&
+        arm_k(aj_code[i + 1]) && arm_kv(aj_code[i + 1]) == 2) {
+      acc_need();
+      arm_em(0xD37DF000u);                              // lsl x0, x0, #3
+      acc_ax();
+      continue;
+    }
+
+    // * 2 then m: a word array's memset, n * 2 bytes (c.bnf: the 6502's
+    // 2 byte words). arm's words are 8 bytes: n * 8 (else a quarter of
+    // it set: for (i = 0; i < n; i++) w[i] = 0; test-rax-18)
+    if (op == '*' && i + 2 < aj_len && aj_code[i + 2] == 'm' &&
+        arm_k(aj_code[i + 1]) && arm_kv(aj_code[i + 1]) == 2) {
+      acc_need();
+      arm_em(0xD37DF000u);                              // lsl x0, x0, #3
+      acc_ax();
+      continue;
+    }
+
+    // << 1 then + an array's address (&a[i] on an int array: i * 2,
+    // the 6502's words): arm's are 8 bytes, i * 8 (lsl #3). A pointer
+    // in a var (&p[i]): not seen here (TODO)
+    if (op == '{' && i + 3 < aj_len && aj_code[i + 2] == '+' &&
+        arm_k(aj_code[i + 1]) && arm_kv(aj_code[i + 1]) == 1 &&
+        aj_code[i + 3] >= aj_cidx && aj_rel[aj_code[i + 3]]) {
+      acc_need();
+      arm_em(0xD37DF000u);                              // lsl x0, x0, #3
+      acc_ax();
+      continue;
+    }
+
     if (op == '.' && aj_signed) {
       acc_need();
       arm_br(AR_BL, LIB("_opputsnum"));
@@ -6581,6 +6640,17 @@ static void arm_gen(unsigned lib, word libbeg, unsigned long data, unsigned pass
       arm_movi(11, 1000);                   // mov  x11, #1000
       arm_em(0x9ACB094Au);                  // udiv x10, x10, x11
       arm_em(0x9ACA0800u);                  // udiv x0, x0, x10
+      acc_ax();
+      continue;
+    }
+
+    // x 3 a: ACC += mem[a] words (XY_PTR): 8 bytes a word here
+    if (op == 'x' && w == XY_PTR) {
+      uchar s = aj_code[i + 2];
+      unsigned m;
+      acc_need();
+      m = SRC(9, s);
+      arm_em(0x8B000C00u | m << 16);                    // add x0, x0, m, lsl #3
       acc_ax();
       continue;
     }

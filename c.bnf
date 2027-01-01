@@ -10,8 +10,8 @@
 # Type Uvardecl Var WprintitemJ Z H
 #
 # $A..$Z: all 26 taken (see above).
-# $a..$z taken (minor helpers): a c d e f g h j k l n o p q v w x y
-# $a..$z free: b i m r s t u z
+# $a..$z taken (minor helpers): a b c d e f g h j k l m n o p q r u v w x y z
+# $a..$z free: i s t
 # (keep this current when a letter is claimed or freed - grep:
 #  grep -oE "^[a-z]=" c.bnf | sort -u)
 
@@ -41,6 +41,7 @@
 %s=using SIGNED compare
 %p=precedence higher: use ( )
 %a=struct pointer arithmetic (an index a[i].f, or an array of pointers)
+%l=long is a word here (16 bits on the 6502)
 
 # - Program starts with P
 P=$D
@@ -78,7 +79,10 @@ e=,\p\<|
 #   #ifdef / #ifndef NAME, #if 0 / #if N: a false one skips lines (\%) to
 #   its #else / #endif; an #else reached is the end of a true one: skips
 #   to #endif. #endif, any other # line: skipped
-Q=#define \+ \d\c[\g]\n
+# typedef T name;: name a var of an alias type (a slot; I reads it as
+#   the type): k char, x word, K char*, X word*. Not typedef struct yet
+Q=typedef $T\?c\'k \+;|typedef $T\?w\'x \+;|typedef $T\?C\'K \+;|typedef $T\?W\'X \+;
+|#define \+ \d\c[\g]\n
 |#define \+ ($y)\c[\g]\n
 |#define \+ \s\c[\g]\n
 |#ifdef \i\*\n
@@ -129,18 +133,29 @@ U=,$M|;
 
 # - TODO: why I^* - pascal artifact?
 # struct T *: type P, no arithmetic on it (rule b: an error)
-T=struct\'P \i *|$I *\'^|$I^*\'^|$I
+# const before a type: read, not kept (a param's const char* s)
+T=const$z $T|struct\'P \i *|$I *\'^|$I^*\'^|$I
 # (the stdint names first: "int" would match int8_t's start, and a rule
 #   that returned isn't tried again; the same for the longer unsigned ...
 #   and short int before unsigned, short)
-# short is an int (16 bits, as on cc65)
-I=uint8_t\'c|int8_t\'c|uint16_t\'w|int16_t\'w|int\'w|word\'w|void\'w|char\'c|unsigned int\'w|unsigned char\'c
-|unsigned short int\'w|unsigned short\'w|unsigned\'w
-|short int\'w|short\'w|signed char\'c|signed int\'w|signed\'w
+# short is an int (16 bits, as on cc65); long too, a warning (%l). void
+#   is a char: void* is char* (bytes, as C's memcpy sees them)
+I=uint8_t$z\'c|int8_t$z\'c|uint16_t$z\'w|int16_t$z\'w|int$z\'w|word$z\'w|void$z\'c|char$z\'c|unsigned int$z\'w|unsigned char$z\'c
+|unsigned long long int$z\"W:%l"\'w|unsigned long long$z\"W:%l"\'w
+|unsigned long int$z\"W:%l"\'w|unsigned long$z\"W:%l"\'w
+|long long int$z\"W:%l"\'w|long long$z\"W:%l"\'w|long int$z\"W:%l"\'w|long$z\"W:%l"\'w
+|unsigned short int$z\'w|unsigned short$z\'w|unsigned$z\'w
+|short int$z\'w|short$z\'w|signed char$z\'c|signed int$z\'w|signed$z\'w
+# a typedef's name (Q): its type
+|\i\?k\'c|\i\?x\'w|\i\?K\'C|\i\?X\'W
+
+# the end of a word: no letter, digit, _ next (\; each): a type's name
+#   is not the start of another (int: not interval's start)
+z=\;a\;b\;c\;d\;e\;f\;g\;h\;i\;j\;k\;l\;m\;n\;o\;p\;q\;r\;s\;t\;u\;v\;w\;x\;y\;z\;A\;B\;C\;D\;E\;F\;G\;H\;I\;J\;K\;L\;M\;N\;O\;P\;Q\;R\;S\;T\;U\;V\;W\;X\;Y\;Z\;0\;1\;2\;3\;4\;5\;6\;7\;8\;9\;_
 
 # - Function/Args definition
 F=\o$T \f\{($A)\r $B \}[X]\o
-A=void|$T \p,$A|$T \p|
+A=void \;*|$T \p,$A|$T \p|
 
 # - Block
 # a statement that does not parse: reported, skipped (\!: to its ;, over
@@ -157,9 +172,10 @@ C=$V\<|$K\<|$Q\<|\!\<|
 #   generic if (E) is smaller, the JIT fuses "< s ? G" into a branch
 K=$Y
 # if (E) break; / continue;: one jump out when E != 0 (??G: the peephole
-#   makes it ? zjp), not "skip over a jump"
-|if ($E) break;[??G\/]
-|if ($E) continue;[??G\~]
+#   makes it ? zjp), not "skip over a jump". Not with an else (\;e):
+#   the if below
+|if ($E) break; \;e[??G\/]
+|if ($E) continue; \;e[??G\~]
 |if ($E)[?G\x] $K else[_\x\w\y] $K[\y]
 |if ($E)[?G\x] $K[\y]
 
@@ -260,8 +276,8 @@ K=$Y
 #   is the current function (simplified self-tail detection for now).
 #   \v alone is also used for f() as a plain call-expression (no return),
 #   so the X here (this IS a return) belongs in this rule, not in \v.
-|return \i($Z);[\vX]
-|return $E;[X]
+|return$z \i($Z);[\vX]
+|return$z $E;[X]
 |return;[Q]
 
 # - benchmarking dispatch
@@ -418,8 +434,7 @@ L=$I\+=0; \2<$E; \2++) \i\?\C\[\2\]=\d;[m\6\8]
 # i += n, i -= n (n a number or a name)   captures: 1=i 2=E 3=E 4=i 5=n
 |$l\?c=$E[\(s\1]; [\m]$E[?G\x]; \1+=$S) $K[\-L\1+\5s\1B\z\y\)]
 |$l\?c=$E[\(s\1]; [\m]$E[?G\x]; \1-=$S) $K[\-L\1-\5s\1B\z\y\)]
-|$l=$E[\(S\1]; [\m]$E[?G\x]; \1+=$S) $K[\-U\1\5B\z\y\)]
-|$l=$E[\(S\1]; [\m]$E[?G\x]; \1-=$S) $K[\-L\1-\5S\1B\z\y\)]
+|$r
 
 # no init: for (; c; ), for (;;), for (; c; i++)   captures: 1=E 2=i
 |; [\(\m]$E[?G\x] ;) $K[\-B\z\y\)]
@@ -441,12 +456,30 @@ L=$I\+=0; \2<$E; \2++) \i\?\C\[\2\]=\d;[m\6\8]
 #   defined: for", nor the header's ; as statements. The error after the
 #   header: a warning in it (said further on, backtracked from) would
 #   hide one before it (\" once a place: the furthest)
-|\*)\"E:for (...): not a form this C has (one init x = E: no comma; a step i++ i-- i += n i -= n), or its body does not parse"$K
+|\*)\"E:for (...): not a form this C has (one init x = E: no comma; a step i++ i-- i op= n), or its body does not parse"$K
 |\*)\!
 
 # the loop var: declared here (for (int i = ..), K's \{ \} scopes it)
 #   or an existing one. The result (slot + type) is the caller's capture
 l=$I\+|\i
+
+# a step i op= n (a var or a constant): after the body (L has no room:
+#   MAX_ALTS)   captures: 1=i 2=E 3=E 5=n
+r=$l=$E[\(S\1]; [\m]$E[?G\x]; \1+=$S) $K[\-U\1\5B\z\y\)]
+|$l=$E[\(S\1]; [\m]$E[?G\x]; \1-=$S) $K[\-L\1-\5S\1B\z\y\)]
+|$l=$E[\(S\1]; [\m]$E[?G\x]; \1*=$S) $K[\-L\1*\5S\1B\z\y\)]
+|$l=$E[\(S\1]; [\m]$E[?G\x]; \1/=$S) $K[\-L\1/\5S\1B\z\y\)]
+|$l=$E[\(S\1]; [\m]$E[?G\x]; \1%=$S) $K[\-L\1%\5S\1B\z\y\)]
+|$l=$E[\(S\1]; [\m]$E[?G\x]; \1<<=$S) $K[\-L\1\{\5S\1B\z\y\)]
+|$l=$E[\(S\1]; [\m]$E[?G\x]; \1>>=$S) $K[\-L\1\}\5S\1B\z\y\)]
+# a step on another var (temp /= 10): the same   captures: 4=v 5=n
+|$l=$E[\(S\1]; [\m]$E[?G\x]; \i++) $K[\-I\4B\z\y\)]
+|$l=$E[\(S\1]; [\m]$E[?G\x]; \i--) $K[\-J\4B\z\y\)]
+|$l=$E[\(S\1]; [\m]$E[?G\x]; \i+=$S) $K[\-L\4+\5S\4B\z\y\)]
+|$l=$E[\(S\1]; [\m]$E[?G\x]; \i-=$S) $K[\-L\4-\5S\4B\z\y\)]
+|$l=$E[\(S\1]; [\m]$E[?G\x]; \i*=$S) $K[\-L\4*\5S\4B\z\y\)]
+|$l=$E[\(S\1]; [\m]$E[?G\x]; \i/=$S) $K[\-L\4/\5S\4B\z\y\)]
+|$l=$E[\(S\1]; [\m]$E[?G\x]; \i%=$S) $K[\-L\4%\5S\4B\z\y\)]
 
 # END FOR
 
@@ -551,19 +584,21 @@ H=\i=\i\?\W\[\i\]; \2\[\3\]=\2\[\i\]; \2\[\7\]=\1;[A\2\3\7S\1]
 #   captures: 1=p   (+=: 1=p 2=n)
 |\i\?\W++;[H\1]
 |++\i\?\W;[H\1]
-|\i\?\W--;[J\1J\1]
-|--\i\?\W;[J\1J\1]
+# p-- on a word*: -1 word (x 3 by 0 - 1: J J was 2 bytes, arm's word
+#   is 8)   captures: 1=p 2=1 3=0 4=temp
+|\i\?\W--;\#0001\#0000[L\3-\2S\tL\1x\#03\4S\1]
+|--\i\?\W;\#0001\#0000[L\3-\2S\tL\1x\#03\4S\1]
 |\i\?\W+=1;[H\1]
 |\i\?\W+=2;[H\1H\1]
-|\i\?\W+=$S;[L\2+\2+\1S\1]
+|\i\?\W+=$S;[L\1x\#03\2S\1]
 |\i\?\W=\1+1;[H\1]
-|\i\?\W=\1-1;[J\1J\1]
-# dest = p + E / p - E (p a word*): E<<1. Must come before \i=$S+$S
-# below (type-unaware, would otherwise claim this first and skip the
-# scaling).
-#   captures: 1=dest 2=p 3=E 4=const 1 / 5=temp (p-E only)
-|\i=\i\?\W+$S\#0001;[L\3\{\4+\2S\1]
-|\i=\i\?\W-$S\#0001;[L\3\{\4S\tL\2-\5S\1]
+|\i\?\W=\1-1;\#0001\#0000[L\4-\3S\tL\1x\#03\5S\1]
+# dest = p + E / p - E (p a word*): E words on (x 3). Must come before
+# \i=$S+$S below (type-unaware, would otherwise claim this first and
+# skip the scaling).
+#   captures: 1=dest 2=p 3=E 4=const 0 / 5=temp (p-E only)
+|\i=\i\?\W+$S;[L\2x\#03\3S\1]
+|\i=\i\?\W-$S\#0000;[L\4-\3S\tL\2x\#03\5S\1]
 |\i+=\i;[U\1\2]
 # x = x + y, x = y + x (x an int): the same U (matching \1 is a capture too: y is 3, 2)
 |\i\?w=\1+\i;[U\1\3]
@@ -573,8 +608,8 @@ H=\i=\i\?\W\[\i\]; \2\[\3\]=\2\[\i\]; \2\[\7\]=\1;[A\2\3\7S\1]
 |\i\?w=\1+2;[H\1]
 |\i\?w=2+\1;[H\1]
 # += -= with any expression   captures: 1=v 2=E 3=temp
-|\i\?\W+=$E;[S\t+\3+\1S\1]
-|\i\?\W-=$E;[S\t+\3S\3L\1-\3S\1]
+|\i\?\W+=$E;[S\tL\1x\#03\3S\1]
+|\i\?\W-=$E\#0000;[S\tL\3-\4S\4L\1x\#03\4S\1]
 |\i\?c-=$E;[S\tL\1-\3s\1]
 |\i+=$E;[+\1S\1]
 |\i-=$E;[S\tL\1-\3S\1]
@@ -639,6 +674,34 @@ a=\i\?c*=$E;[*\1s\1]
 |\i%=$E;[S\tL\1%\3S\1]
 |\i<<=$E;[S\tL\1\{\3S\1]
 |\i>>=$E;[S\tL\1\}\3S\1]
+# *(char*)MEMPTR(a) = E; (w, as poke)   captures: 2 a's temp
+|*(char*)MEMPTR($E[S\j])=$E;[w\2]
+# *--p = E; (a statement): p steps back, then the store   captures:
+#   1=p 2=E 3=its temp
+|*--\i\?\C=$E;[S\tJ\1L\3w\1]
+# *p++ = E; (a statement): the store, then p steps (char* 1, int* 2: H)
+|* \i\?\C++=$E;[w\1I\1]
+|* \i\?\W++=$E;[!\1H\1]
+# p[expr]++ p[expr] += E ... (statements): the index in a temp, read,
+#   add, write back   captures: 1=p 2=index 3=temp 4=1 / E 5=E's temp
+|\i\?\C\[$E[S\j]\]++;\#0001[[\1\3+\4\]\1\3]
+|\i\?\W\[$E[S\j]\]++;\#0001[(\1\3+\4)\1\3]
+|\i\?w\[$E[S\j]\]++;\#0001[[\1\3+\4\]\1\3]
+|\i\?\C\[$E[S\j]\]--;\#0001[[\1\3-\4\]\1\3]
+|\i\?\W\[$E[S\j]\]--;\#0001[(\1\3-\4)\1\3]
+|\i\?w\[$E[S\j]\]--;\#0001[[\1\3-\4\]\1\3]
+|++\i\?\C\[$E[S\j]\];\#0001[[\1\3+\4\]\1\3]
+|++\i\?\W\[$E[S\j]\];\#0001[(\1\3+\4)\1\3]
+|++\i\?w\[$E[S\j]\];\#0001[[\1\3+\4\]\1\3]
+|--\i\?\C\[$E[S\j]\];\#0001[[\1\3-\4\]\1\3]
+|--\i\?\W\[$E[S\j]\];\#0001[(\1\3-\4)\1\3]
+|--\i\?w\[$E[S\j]\];\#0001[[\1\3-\4\]\1\3]
+|\i\?\C\[$E[S\j]\]+=$E;[S\t[\1\3+\5\]\1\3]
+|\i\?\W\[$E[S\j]\]+=$E;[S\t(\1\3+\5)\1\3]
+|\i\?w\[$E[S\j]\]+=$E;[S\t[\1\3+\5\]\1\3]
+|\i\?\C\[$E[S\j]\]-=$E;[S\t[\1\3-\5\]\1\3]
+|\i\?\W\[$E[S\j]\]-=$E;[S\t(\1\3-\5)\1\3]
+|\i\?w\[$E[S\j]\]-=$E;[S\t[\1\3-\5\]\1\3]
 
 # - Struct stores (from H)
 # a[i].f (an array of structs, SoA): word i of f's array (\&)
@@ -737,6 +800,14 @@ q=? [?G\x] $E[_\x\w\y] : $E[\y]|
 
 # - Function call
 R=getchar()[K]
+# *--p: p steps back, then its byte   captures: 1=p
+|*--\i\?\C[J\1r\1]
+# *(char*)MEMPTR(a): the byte at a (r, as peek)   captures: 2 the temp
+|*(char*)MEMPTR($E[S\j])[r\2]
+# raxiss's compat.h (a macro: ours has no arguments): _modr16u(a, b, r)
+#   is a % b, _div16u(a, b) a / b   captures: 2 4 the temps
+|_modr16u($E[S\j],$E[S\t],$E)[L\2%\4]
+|_div16u($E[S\j],$E)[S\tL\2/\4]
 # - ++x --x: I J leave the new value. x++ x--: the old one, int: new -1
 #   (+1), char: l before i / j (255 + 1 wraps). (x++; a statement: rule
 #   H first, just I / J.) captures: 1=x 2=const 1 / temp
@@ -748,20 +819,20 @@ R=getchar()[K]
 |\i\?c--[l\1S\tj\1L\2]
 |\i++\#0001[I\1-\2]
 |\i--\#0001[J\1+\2]
-# - &p[E], p+E, p-E on a word* (int*) p: the element is 2 bytes, so the
-#   offset is E<<1 (\#0001: a const 1, the shift amount - {: ACC <<= mem[]).
-#   Works right on ACC, no temp needed for the add case. char* needs
-#   none of this - plain + / - (rule O) already does the right thing
-#   for 1-byte elements. Before &\i below: a static array's &\i\$\=1
-#   alt would otherwise match just "&cb", leaving "[2]" dangling.
-#   captures: 1=p 2=E raw (unused) 3=const 1 / 4=temp (p-E only)
+# - &p[E], p+E, p-E on a word* (int*) p: E words on (x 3, XY_PTR: each
+#   target its word, 2 bytes, arm 8; a literal << 1 was the 6502's only).
+#   char* needs none of this - plain + / - (rule O) already does the
+#   right thing for 1-byte elements. Before &\i below: a static array's
+#   &\i\$\=1 alt would otherwise match just "&cb", leaving "[2]" dangling
 |\i\?\P +\"E:%a"$E
 |\i\?\P -\;>\"E:%a"$E
 |\i\?\P\[\"E:struct pointer index (an array of structs a[i].f, or of pointers ps[i])"$E\]
 |&\i\?\C\[$E\][+\1]
-|&\i\?\W\[$E\]\#0001[\{\3+\1]
-|\i\?\W +$E\#0001[\{\3+\1]
-|\i\?\W -$E\#0001[\{\3S\tL\1-\4]
+# a word pointer and an index: x 3 (ACC += the index's words: 2 bytes,
+#   arm 8), not << 1   captures: 1=p 2=E 3=its temp (4: const 0)
+|&\i\?\W\[$E[S\t]\][L\1x\#03\3]
+|\i\?\W +$E[S\t][L\1x\#03\3]
+|\i\?\W -$E[S\t]\#0000[L\4-\3S\3L\1x\#03\3]
 
 # - &x: the address of a variable (` op; the VM / JIT know mem[]'s). A
 #   static array: its address is the slot's value (also rule S) - true
@@ -841,6 +912,8 @@ R=getchar()[K]
 # sizeof: by the type's guard: char 1, int / word / any pointer 2 (\#xxxx:
 # the result is the const xxxx); a static array: its size (\$)
 S=\d|&\i\$\=1|sizeof(struct \i\$)|sizeof($T\?c)\#0001|sizeof($T)\#0002|sizeof(\^\i\$)|sizeof(\i\?c)\#0001|sizeof(\i)\#0002|\s|\i
+# a cast to a word: nothing (binds to its operand: (int)a < (int)b)
+|(unsigned int)\i|(int)\i|(uint16_t)\i|(word)\i
 
 # - List of expressions (limited, TODO: get rid of?)
 # TODO: think it'll parse E twice?
@@ -864,10 +937,12 @@ O=
 |* $S[*\a1]\<
 |/ $S[/\a1]\<
 |% $S[%\a1]\<
-|\>+ [S\j] $R[+\a1]\<
-|- [S\j] $R[S\tL\a1-\a3]\<
-|+ $S[+\a1]\<
-|- $S[-\a1]\<
+|\>+ [S\j] $R$u[+\a1]\<
+|- [S\j] $R$u[S\tL\a1-\a4]\<
+|+ $S \;*\;/\;%[+\a1]\<
+|- $S \;*\;/\;%[-\a1]\<
+|+ [S\j] $m[+\a1]\<
+|- [S\j] $m[S\tL\a1-\a3]\<
 |\><<[S\j] $R[S\tL\a1\{\a3]\<
 |>>[S\j] $R[S\tL\a1\}\a3]\<
 |<<$S[\{\a1]\<
@@ -934,14 +1009,31 @@ w=
 |* $S[*\a1]\<
 |/ $S[/\a1]\<
 |% $S[%\a1]\<
-|\>+ [S\j] $R[+\a1]\<
-|- [S\j] $R[S\tL\a1-\a3]\<
-|+ $S[+\a1]\<
-|- $S[-\a1]\<
+|\>+ [S\j] $R$u[+\a1]\<
+|- [S\j] $R$u[S\tL\a1-\a4]\<
+|+ $S \;*\;/\;%[+\a1]\<
+|- $S \;*\;/\;%[-\a1]\<
+|+ [S\j] $m[+\a1]\<
+|- [S\j] $m[S\tL\a1-\a3]\<
 |\><<[S\j] $R[S\tL\a1\{\a3]\<
 |>>[S\j] $R[S\tL\a1\}\a3]\<
 |<<$S[\{\a1]\<
 |>>$S[\}\a1]\<
+|
+
+# - a term (the right side of + -): an operand, then its * / % (u): a +
+#   b * c is a + (b * c), the left side in a temp (C's precedence; not
+#   for << >> & | ^). a + b alone: O's + $S, no temp (\; looks ahead).
+#   An R: O's + $R$u (nothing may fail after R: its frames would leak;
+#   u is a capture too: - takes its temp as 4)
+m=$R$u|$S[\l1]$u|(char)$R\#00ff[&\2]$u|(char)$S\#00ff[\l1&\2]$u
+u=
+|\>* [S\j] $R[*\a1]\<
+|/ [S\j] $R[S\tL\a1/\a3]\<
+|% [S\j] $R[S\tL\a1%\a3]\<
+|* $S[*\a1]\<
+|/ $S[/\a1]\<
+|% $S[%\a1]\<
 |
 
 # - struct* (type P) arithmetic: an error. p++ would step 2 bytes, not

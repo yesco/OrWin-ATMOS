@@ -281,6 +281,7 @@
 //        "x 1 u": ACC = the clock, u 0 ms, 1 us (16 bits, wraps),
 //        ivm_clock
 //        "x 2 0": a collection, ACC its kind -> the live cells (XY_GC)
+//        "x 3 a": ACC += mem[a] words (a pointer and an index: XY_PTR)
 
 //  [ - read index byte array "[ bb ii"  => ACC
 //? '\' possible use instead of 'O'!!! \ is like literal... lol
@@ -745,6 +746,11 @@ static word ivm_lib(uchar *m, uchar id, word a0, word a1, word a2) {
 // major one), else major; a unused. ACC = the live cons cells after it
 // (0: no GC there: the asm VMs, the host sim, arm; GC_NO_STATS too)
 #define XY_GC 2
+
+// x 3 a: ACC += mem[a] words: a word pointer and an index (c.bnf: &a[i],
+// p + i, p - i on an int*). The word: 2 bytes here and on the 6502, 8 on
+// arm (its JIT's: lsl #3). mem[a] < 0: back
+#define XY_PTR 3
 #ifdef __CC65__
   #if defined(NOIVM) || defined(RUN)
     #define ivm_clock(u) ((word)0)
@@ -3388,6 +3394,10 @@ ZL(op_k,   'k')  {
 // x 1 a: ACC = the clock, in unit a: ms, us (ivm_clock)
 // x 2 a: a collection (XY_GC): ACC = the live cells
 ZL(op_x,   'x')
+                 if (zp.ipc[0] == XY_PTR) {
+                   zp.acc = (word)(zp.acc + 2 * zp.mem[zp.ipc[1]]);
+                   zp.ipc += 2; goto xnext;
+                 }
                  if (zp.ipc[0] == XY_CLOCK) {
                    zp.acc = ivm_clock(zp.ipc[1]);
                    zp.ipc += 2; goto xnext;

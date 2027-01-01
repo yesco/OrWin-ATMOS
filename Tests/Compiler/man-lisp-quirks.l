@@ -17,13 +17,16 @@
   ; no types at run time: a char is its code, a list its address
   (print (equal 'a' 97))                 ;=> 1 ; sbcl: NIL
 
-  ; :char in a let: not cut to a byte
+  ; :char in a let: its byte (s, as setq); a :char parameter is not
   (let ((:char c 300))
-    (print c))                           ;=> 300
+    (print c))                           ;=> 44
 
-  ; an apply in the arguments of an apply: they share the proxy frame
+  ; a number over 65535: its low 16 bits (a warning)
+  (print 70000)                          ;=> 4464 ; sbcl: 70000
+
+  ; an apply in the arguments of an apply (apply_unstage: right now)
   (let ((f #'add))
-    (print (f 10 (f 1 2))))              ;=> 4 ; sbcl: 13
+    (print (f 10 (f 1 2))))              ;=> 13
 
   ; nil and t are 0 and 1
   (print t)                              ;=> 1 ; sbcl: T

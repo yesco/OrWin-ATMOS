@@ -696,6 +696,44 @@ def rax_io():
         "void _putc(const char c) { putchar(c); }\n")
 
 
+# a sample's source changed for us (ptest's copy; their gcc reference
+# runs the original): its text -> ours, each said in the copy's head
+RAX_FIX = {
+    # a copy between absolute addresses ($2000 -> $4000): only a 6502
+    # without a loader runs it (the host VM stops it, the cc65 VM copies
+    # over its own code, arm segfaults). Ours and clang: two 8 KB arrays
+    "04-memcopy": [(
+        "static uint8_t* dst = MEMPTR(0x4000);\n"
+        "static uint8_t* src = MEMPTR(0x2000);\n",
+        "// ptest: no absolute addresses but on cc65 oscar (our #if: no\n"
+        "// defined() ||, so #ifndef and a flag)\n"
+        "#ifndef __CC65__\n#ifndef OSCAR64\n#define RAX_MEM 1\n#endif\n#endif\n"
+        "#ifdef RAX_MEM\n"
+        "static uint8_t dst[0x2000];   // dst[i] = src[i] as before\n"
+        "static uint8_t src[0x2000];\n"
+        "#else\n"
+        "static uint8_t* dst = MEMPTR(0x4000);\n"
+        "static uint8_t* src = MEMPTR(0x2000);\n"
+        "#endif\n")],
+    # a byte between absolute addresses, as 04: ours and clang a static
+    # one (MEMPTR of it: the same statement)
+    "03-bytecpy": [(
+        "  *(char*)MEMPTR(0x4000) = *(char*)MEMPTR(0x2000);\n",
+        "#ifndef __CC65__\n#ifndef OSCAR64\n#define RAX_MEM 1\n#endif\n#endif\n"
+        "#ifdef RAX_MEM   // ptest: no absolute addresses (ours, clang)\n"
+        "  *(char*)MEMPTR(rax_mem) = *(char*)MEMPTR(rax_mem + 1);\n"
+        "#else\n"
+        "  *(char*)MEMPTR(0x4000) = *(char*)MEMPTR(0x2000);\n"
+        "#endif\n"), (
+        "int main(void)",
+        "static char rax_mem[2];   // ptest: 03's bytes\nint main(void)")],
+    # array[-1] read before j >= 0 is tested (the host VM catches it)
+    "14-insertion-sort": [(
+        "while(key < array[j] && j >= 0)",
+        "while(j >= 0 && key < array[j])   // ptest: j tested first")],
+}
+
+
 def rax_test(d):
     """sample dir d as TMP/test-rax-NN-name.c, its .out from their gcc"""
     name = os.path.basename(d)
@@ -712,6 +750,13 @@ def rax_test(d):
         body += rax_inline(s, set())
     body = [re.sub(r'^(\s*#\s*include\s*)<(conio|types)\.h>', r'\1"\2.h"', l)
             for l in body]
+    text = "\n".join(body)
+    for old, new in RAX_FIX.get(name, []):
+        if old in text:
+            text = text.replace(old, new)
+            head[-1:] = ["// Changed for us (ptest's RAX_FIX): " +
+                         new.split("\n")[0].strip()[:60], ""]
+    body = text.split("\n")
     rax_io()
     LANG[t] = "c"
     open(t + ".c", "w").write("\n".join(head + body) + "\n")
@@ -1195,7 +1240,7 @@ def native(t, res, io, have_ivm):
         cc = ccs + opt + ["-o", x, t + ".c"]
         if needs_putn(t) or "putz" in open(t + ".c", encoding="latin-1").read():
             cc += ["putn.c", "-Dputz(s)=fputs(s,stdout)"]
-        cc += [f for f in io if not f.endswith("_puts.c")] + lib
+        cc += io + lib                  # their _puts.c: its own unit (no stdio)
         key = ref_key(cc, [f for f in cc if f.endswith(".c")])
         if ref_cached(t, name, x, key, res, "%s.%s.log" % (t, name)):
             continue

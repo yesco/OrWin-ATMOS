@@ -84,6 +84,50 @@ sizes / cycles vs the baseline run before step 1.
    8): first a Lisp test, two instances of one query apart
 6. from (select ..): a virtual table, its leaf another instance
 7. group by on sorted input: $80nn at a key change
+## TODO: raxiss's samples (./ptest rax), what's left (2027-01-01)
+
+DONE (2027-01-01): long (a word, a warning), void* as char*, a number
+> 65535 (its low 16 bits, a warning), an initialized array in a
+function (as static, a warning), a[i]++ -- += -= and *p++ = E
+(statements), for steps op= and on another var, a term right of + -
+(a + b * c: a temp), (int) casts on an operand, if .. break; else,
+_modr16u _div16u (their compat.h's macros), *(char*)MEMPTR(a) read /
+written; names starting with a type (interval: was int erval,
+silently: a block tries a statement first); arm: a word array's
+memset was a quarter (* 2 m: lsl #3). ptest: RAX_FIX 03 04 14, clang
+links their _puts.c. 19 of 23
+compile and run
+Left:
+- typedef struct [tag] { } name; (07): DONE plain typedef T name; (a
+  var of an alias type: k x K X, I reads it as the type)
+- prototypes (07 09): not yet (a call before the definition)
+- 08: a comma in the for's test (I = i, (R = r) < 100)
+- 00: prints sizeof(int) sizeof(long): theirs (gcc host) 4 8, ours 2
+- 10 (pi): 32 bit long: right on arm (64), not on the 16 bit ones
+- arm: the word size. DONE (2027-01-01): x 3 (XY_PTR), ACC += mem[a]
+  words, each target its word (2; arm 8: add x0, x0, m, lsl #3): c.bnf's
+  &p[i], p + i, p - i, p += E, p -= E, p-- on a word* (was << 1, E + E,
+  J J: 2 bytes). 13 16 20 right on arm, and test-addr -incdec
+  -fun-recurse-array (arm-Or diffs gone). p++ p += 1: H (arm 8 already).
+  Left: a word memset, n * 2 then m: arm patched (* 2 m: lsl #3), as a
+  user's memset(p, 0, n * 2) too (sizeof(int) 8 there: right). 6502:
+  1-4% slower where p-- / p - E (0 - E then x 3)
+- arm: signed compares for C (BLOB_SIGNED: < > / % signed): C's int;
+  the 6502 stays unsigned. A full ptest: arm's rows change
+- DONE: 6502 JIT w r @ ! with a const address (poke(k, v), MEMPTR(k)):
+  absolute (RKA RKAH), was "JIT code reads a const from mem[]"
+
+## LOW: a keyword as a name's start: intfoobar = 3 (2027-01-01)
+
+A literal matches a prefix: int in interval = 5; was the declaration
+int erval = 5 (silently: a new local, 0 printed); longest, words,
+character the same. A block tries a declaration first (C=$V..$K), a
+rule that returned isn't tried again. DONE: c.bnf's z, the end of a
+word (\; for each letter, digit, _: nothing next can go on a name),
+after each type name (I) and return. Left: the other keywords, where
+a name could start with one and the rest still parse (struct if while
+sizeof ...: mostly a ( or ; after them, so safe); a test of them
+
 ## TODO: ptest's interpreted rows, cached and cheaper (Jonas, 2026-12-30)
 
 A full ptest runs mclisp sbcl-i ecl-i now: 1,266 -> 1,905 s (+50%).

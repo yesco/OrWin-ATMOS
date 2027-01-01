@@ -7,11 +7,11 @@
 #define N 3
 const int two = 2;
 
-typedef int T;                       // ERR no typedef
+typedef int T;                       // fine: typedef (not struct yet)
 enum e { A, B };                     // ERR no enum
 int gv = 1;
 int g = gv + 1;                      // ERR global initializer: a constant only
-long l;                              // ERR no long
+long l;                              // fine: a word, a warning
 float fl;                            // ERR no float
 int m[3][3];                         // ERR no 2D arrays
 
@@ -27,8 +27,8 @@ int main(void) {
   two = 3;                           // ERR a const
   w = v;                             // ERR an array name is a const
   x = *(p + 1);                      // ERR write p[1]
-  w[1]++;                            // ERR only = on elements
-  w[1] += 2;                         // ERR the same
+  w[1]++;                            // fine: read, add, write back
+  w[1] += 2;                         // fine: the same
   printf("%d %d\n", a, x);           // ERR one number per printf
   p = w;
   x = p[1];
