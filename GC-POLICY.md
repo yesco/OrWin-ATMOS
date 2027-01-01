@@ -21,6 +21,7 @@ same, an opt-in, measured on zsim 2026-12-24 ("The asm GC").
   - [With a beat (frames)](#with-a-beat-frames)
   - [What it costs](#what-it-costs)
   - [Repeating it](#repeating-it)
+- [The platforms (2026-12-30)](#the-platforms-2026-12-30)
 - [The asm GC: the JIT's images (2026-12-24)](#the-asm-gc-the-jits-images-2026-12-24)
 - [The signals](#the-signals)
 - [Alternatives studied](#alternatives-studied)
@@ -292,6 +293,60 @@ then `(gc 0)`), frames 2 - 100, ms a frame:
 
 GC_TRACE's line, a collection: `{R kind why c pg b ms mk old free cons
 grow on of ol}` (ivm-gc.c's header).
+
+## The platforms (2026-12-30)
+
+One algorithm (ivm-gc.c), four memories: what bounds the cells' pages
+and the objects (closures' blocks, vectors) differs.
+
+```
+where        memory              pages bound    objects bound
+cc65 ./ivm   malloc's, shared    HEADROOM (H3)  malloc fails
+6502 JIT     the lib's, malloc   HEADROOM (opt) malloc fails
+host ./pc    soft heap, 32 KB    GC_K budget    meet the pages
+arm JIT      256 MB mmap region  GC_K budget    the bump limit
+```
+
+- cc65 ./ivm (ivm-gc.c): sticky marks, the credit, H3 (the
+  decision above). The objects are malloc's; the dead reused
+  (GC_OREUSE, same len); a failed malloc: a major (gc_ocollect)
+- the 6502 JIT's images (ivm-lib.asm): majors only, or sticky with
+  `GC_HEADROOM=3 GC_STICKY=1` (below). gcobj: malloc's, no room: a
+  collection, once
+- the host (SOFT_HEAP: ./pc ./lc's VM): simulates the 6502. GC_K:
+  the budget grows GC_GROW (2) times when the program made fewer
+  than GC_K (4) conses a word the mark looked at. The objects bump
+  up, the pages down, in one 32 KB heap: their meeting bounds both
+- arm (ivm-lib-arm.asm): GC_K as the host, majors only. The
+  region is 256 MB, so the objects had no bound: they bumped into
+  fresh memory while the cons budget grew (a page fault each 4 KB)
+
+arm's bump limit (2026-12-30, arm only: the others have their
+bound in their memory):
+
+- _gcobj counts the bytes it bumps (GS_OBUMP); past the limit
+  (GS_OLIM), a collection first, then the free list again
+- _gcsweep sets the limit: 2^GC_OROOM (2) x the live objects'
+  bytes, at least GC_OFLOOR (16 KB)
+- the free list gets used before fresh memory; the sweep walks
+  fewer objects
+
+Before / after (ms, wall, the best of 30, the two runs alternated):
+
+```
+test                 row     HEAD    new  change  faults
+big-man-or-boy       arm     64.4   54.9  -14.8%  3856 -> 790
+big-man-or-boy       arm-Or  68.8   59.7  -13.2%  3865 -> 797
+lisp-closure-churn   arm      6.3    6.1   -3.2%   290 -> 240
+lisp-man-or-boy      arm      5.6    5.3   -5.4%      same
+```
+
+- man-or-boy: 31 collections (10 before), small ones; its sys
+  time 12 -> 4 ms
+- the tests without objects (the sieves, gc-filter-beat, gc-window,
+  closure): the same collections, the time within the noise
+- the bound tried (the floor, the factor): 256 K 8x -3.7%, 64 K
+  2x -6.3%, 16 K 2x -8.9% (man-or-boy's live set is small)
 
 ## The asm GC: the JIT's images (2026-12-24)
 

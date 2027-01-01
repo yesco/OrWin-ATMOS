@@ -378,8 +378,11 @@ share  where
   then 100 K steps; a suggestion). Claude's numbers: a collection
   when the bytes bumped since the last one pass max(8 x the live
   objects' bytes, 256 K: ~a phone's L2, the free list stays warm).
-  man-or-boy: ~585 live, a few thousand objects a sweep, not 77k.
-  ivm-gc.c first, then arm
+  man-or-boy: ~585 live, a few thousand objects a sweep, not 77k
+- done (2026-12-30), arm only (Jonas: ivm-gc.c's memories bound it
+  already): the bump limit, max(2 x the live bytes, 16 K).
+  man-or-boy -13 - 15%, faults 3,856 -> 790. GC-POLICY.md "The
+  platforms"
 
 ### D. gc-filter-beat's GC on arm (48.9%)
 

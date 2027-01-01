@@ -1555,6 +1555,10 @@ _opcloout:
 	.equ	GC_START, 1			// the budget: pages to start with
 	.equ	GC_K, 4				//   conses a word of the mark's work
 	.equ	GC_GROW, 2			//   it grows so many times
+	.equ	GC_OFLOOR, 16384		// the objects bumped between two
+	.equ	GC_OROOM, 1			//   collections: 2^GC_OROOM x the
+						//   live ones' bytes, at least the
+						//   floor
 	.equ	GC_DEPTH, 1000			// the mark's recursion (16 B a
 						//   level), deeper: gc_rescan
 
@@ -1590,6 +1594,9 @@ _opcloout:
 	.equ	GS_BUMP, 216			// -Cb: the next cell (0: none yet)
 	.equ	GS_INL, 224			// the JIT's x27 x28 are the cons's
 	.equ	GS_NREFILL, 232			// _opconsw's calls (-G)
+	.equ	GS_OBUMP, 240			// the objects' bytes bumped since the
+						//   last collection
+	.equ	GS_OLIM, 248			//   their limit (_gcsweep sets it)
 
 	// Objects: ivm-gc.c's (gc_obj). A base 16 aligned, p = base + 13
 	// (ends in %01, as the reference's p = base + 5), the body at p:
@@ -1678,6 +1685,10 @@ _opgcinit:
 	sub	x9, x9, x10
 	str	x9, [x20, #GS_OEND]
 	str	x9, [x20, #GS_OBOT]
+
+	// the objects' bump limit: the floor (nothing live yet)
+	mov	x9, #GC_OFLOOR
+	str	x9, [x20, #GS_OLIM]
 	ret
 
 
@@ -2640,7 +2651,9 @@ _gcowords:
 // _gcsweep: after the mark, the objects only (the cells need none: their
 // bits are cons's map). A marked one stays (its mark cleared); an
 // unmarked one, not free already, goes on the free list as kind 0.
-// The counts for the line. x9-x12 lost.
+// The counts for the line; the objects' bump limit (GS_OLIM: 2^GC_OROOM
+// x the live ones' bytes, at least GC_OFLOOR), their count (GS_OBUMP)
+// from 0. x8-x12 lost.
 //   C: for (p = gc_ohead; p; p = gw(p - GC_O_LINK)) {
 //   C:   if (t & GC_OMARK) GB(p - GC_O_TYPE) = t & ~GC_OMARK;
 //   C:   else if (t & GC_OKIND) {
@@ -2648,7 +2661,7 @@ _gcowords:
 _gcsweep:
 	ldr	x9, [x20, #GS_OHEAD]
 	ldr	x10, [x20, #GS_OFREE]
-	mov	x11, #0				// live
+	mov	x11, #0				// live: count, words << 32
 	mov	x12, #0				// all
 1:	cbz	x9, 9f
 	add	x12, x12, #1
@@ -2657,6 +2670,11 @@ _gcsweep:
 	add	x11, x11, #1
 	and	w8, w8, #~GC_OMARK & 0xFF
 	sturb	w8, [x9, #-GC_O_TYPE]
+
+	// its words, its header's 2 too
+	ldurh	w8, [x9, #-GC_O_LEN]
+	add	x8, x8, #2
+	add	x11, x11, x8, lsl #32
 	b	3f
 2:	tst	w8, #GC_OKIND
 	b.eq	3f
@@ -2667,8 +2685,18 @@ _gcsweep:
 3:	ldur	x9, [x9, #-GC_O_LINK]
 	b	1b
 9:	str	x10, [x20, #GS_OFREE]
-	str	x11, [x20, #GS_OLIVE]
+	mov	w9, w11
+	str	x9, [x20, #GS_OLIVE]
 	str	x12, [x20, #GS_ONUM]
+
+	// the next limit: the live words' bytes x 2^GC_OROOM, the floor
+	lsr	x9, x11, #32
+	lsl	x9, x9, #3 + GC_OROOM
+	mov	x10, #GC_OFLOOR
+	cmp	x9, x10
+	csel	x9, x9, x10, hi
+	str	x9, [x20, #GS_OLIM]
+	str	xzr, [x20, #GS_OBUMP]
 	ret
 
 
@@ -2678,8 +2706,14 @@ _gcsweep:
 //
 // ivm-gc.c gc_obj: a free one of the same len first, else a new one
 // below the objects (the region's mmap'd memory: zero already); no
-// room (down to the pages): a collection, once, again. x0-x4 x8-x12
-// lost.
+// room (down to the pages), or bumped past the limit since the last
+// collection (GS_OLIM): a collection, once, again. x0-x4 x8-x12 lost.
+//
+// The limit: arm's not ivm-gc.c's. There the objects and the pages
+// share one small memory: their meeting is the bound. Here the region
+// is 256 MB and the cons budget grows: the objects grew with it into
+// fresh memory, a page fault each 4 KB (test-big-man-or-boy: 3,857
+// faults, 77,870 objects for 585 live). GC-POLICY.md "The platforms"
 _gcobj:
 	stp	x29, x30, [sp, #-32]!
 	stp	x0, x1, [sp, #16]
@@ -2724,6 +2758,15 @@ _gcobj:
 4:	lsl	x9, x0, #3
 	add	x9, x9, #GC_OHDR + GC_OALIGN - 1
 	and	x9, x9, #~(GC_OALIGN - 1)
+
+	// past the limit since the last collection: collect first (not
+	// again right after one: the count is 0 then)
+	ldr	x10, [x20, #GS_OBUMP]
+	add	x10, x10, x9
+	str	x10, [x20, #GS_OBUMP]
+	ldr	x11, [x20, #GS_OLIM]
+	cmp	x10, x11
+	b.hi	8f
 	ldr	x10, [x20, #GS_OBOT]
 	sub	x10, x10, x9			// its base
 	ldr	x11, [x20, #GS_TOP]
