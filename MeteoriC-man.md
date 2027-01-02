@@ -387,8 +387,10 @@ evaluated): use `#ifdef`.  *TODO: evaluate a name.*
 pt)`, `sizeof(p)` of a struct variable and `sizeof(a)` of an array of
 structs (plain or `__striped`) are their size in bytes: 2 per field.
 
-**NOTE (silent):** `int` is 16 bits and unsigned. Compares are unsigned,
-`%d` prints unsigned, and a negative literal is all its bits.
+**NOTE (silent):** for now `int` is an alias of the word: `unsigned
+int`, 16 bits (arm: 64). This may change: a signed `int` later (then
+perhaps a warning where it stays unsigned, the 6502). Compares are
+unsigned, `%d` prints unsigned, and a negative literal is all its bits.
 
 The one exception: a compare with a literal `0` on the right (`x < 0`
 `x <= 0` `x > 0` `x >= 0`) is signed, with a warning `using SIGNED
@@ -402,9 +404,12 @@ if (x < 0) ...           /* true: signed (a warning) */
 if (x < 1) ...           /* never true: unsigned, x is 65535 */
 printf("%d\n", x);       /* prints 65535 */
 x = 300 * 300;           /* 24464 (90000 & 0xffff) */
+if ((int)x < (int)1) ... /* true: signed, (int) on a compare */
 ```
 
-Test the top bit when you need a sign against anything else: `if (x &
+A compare with an `(int)` cast on either side is signed (the signed
+ops, no warning): `(int)a < (int)b`, `(int)a < b`, `a < (int)b`. It
+is how to ask for C's `int` compare. Or test the top bit: `if (x &
 0x8000)`.
 
 `short` is an `int`, `signed` and `unsigned` alone are `int` too (all
@@ -3410,9 +3415,9 @@ Numbers:
 
 | C                                     | MeteoriC-65                                       |
 | ------------------------------------- | ------------------------------------------------- |
-| `int` is at least 16 bit, signed      | 16 bit, **unsigned** (`short` `signed`: the same) |
+| `int` is at least 16 bit, signed      | for now the word, **unsigned**, 16 bit (`short` `signed`: the same; may change) |
 | `char` signed or not (the platform's) | unsigned: 0..255                                  |
-| signed compares                       | unsigned, except `x OP 0` (a warning)             |
+| signed compares                       | unsigned, except `x OP 0` (a warning), `(int)a < b` |
 | `printf("%d", -1)` prints `-1`        | `65535`: `%d` is `%u`                             |
 | `-1` a negative number                | all its bits: 65535                               |
 | `300 * 300` overflows `int` (UB)      | wraps: 24464                                      |
@@ -3454,7 +3459,7 @@ The language, the preprocessor:
 | prototypes                                                        | define callee first          |
 | `float` `typedef struct` `enum` `union` (`long`: a word, a warning) |                            |
 | unary `-` on variables, `~`                                       | `0 - x`, `x ^ 0xffff`        |
-| signed compares (but `x OP 0` is signed: a warning) / printing    | test `x & 0x8000`            |
+| signed compares (but `x OP 0` is signed: a warning) / printing    | `(int)a < (int)b`, `x & 0x8000` |
 | `a + b * c` (tighter after looser; `a < b + 1` is fine)           | `a + (b * c)` or `b * c + a` |
 | assignment inside expressions                                     | separate statements          |
 | `a[i]++` `a[i] += n` (`op=` on an element)                        | `a[i] = a[i] + n;`           |

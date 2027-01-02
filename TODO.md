@@ -112,8 +112,12 @@ Left:
   Left: a word memset, n * 2 then m: arm patched (* 2 m: lsl #3), as a
   user's memset(p, 0, n * 2) too (sizeof(int) 8 there: right). 6502:
   1-4% slower where p-- / p - E (0 - E then x 3)
-- arm: signed compares for C (BLOB_SIGNED: < > / % signed): C's int;
-  the 6502 stays unsigned. A full ptest: arm's rows change
+- DONE (2027-01-02): (int) on a compare's side: the signed ops (\< \>,
+  <= >= as > < ?), every target; a plain compare stays unsigned (our
+  default word; a signed type i later: its compares the same). Not
+  BLOB_SIGNED for all of C (Jonas: the 6502 and arm apart, explicit)
+- int: for now an alias of the word (unsigned). Later perhaps signed
+  (a type i), and a warning where int stays unsigned (the 6502)
 - DONE: 6502 JIT w r @ ! with a const address (poke(k, v), MEMPTR(k)):
   absolute (RKA RKAH), was "JIT code reads a const from mem[]"
 
@@ -141,8 +145,8 @@ mclisp 527 s of it (8 tests >= 30 s), sbcl-i 55, ecl-i 55.
 - DONE (2026-12-30): PRECOMPUTED mclisp, all right: big-byte-sieve
   176 s, -typed 195 s, GOL-sparse-R-pm 44 s, big-lisp-cxr 18.6 s,
   big-lisp-sieve-strict 12.4 s (a full run: their 30 s limits gone)
-- DONE (2026-12-30): cron (cronie, termux-services: sv-enable crond;
-  crond by hand till Termux restarts its runsvdir): crontab -l,
+- DONE (2026-12-30): cron (cronie, termux-services: sv-enable crond,
+  sv status crond: a service since 2027-01-02): crontab -l,
   0 5 * * * ptest-nightly (PATH set: $PREFIX/bin). Android may sleep
   the phone: termux-wake-lock keeps it running
 - DONE (2026-12-30): mclisp's CPU, the least of its output run's and

@@ -10,8 +10,8 @@
 # Type Uvardecl Var WprintitemJ Z H
 #
 # $A..$Z: all 26 taken (see above).
-# $a..$z taken (minor helpers): a b c d e f g h j k l m n o p q r u v w x y z
-# $a..$z free: i s t
+# $a..$z taken (minor helpers): a b c d e f g h j k l m n o p q r s t u v w x y z
+# $a..$z free: i
 # (keep this current when a letter is claimed or freed - grep:
 #  grep -oE "^[a-z]=" c.bnf | sort -u)
 
@@ -761,6 +761,12 @@ E=\i\?c=\;=$E[s\1l\1]
 |\i=\;=$E[S\1]
 |\i+=\i [U\1\2]
 
+# - Signed compares: an (int) cast on either side, (int)a < (int)b: the
+#   signed ops (\\< \\>, the word: 16 bits, arm 64), <= >= as > < not
+#   (?). Else compares are unsigned (C's unsigned, our default word)
+|(int)$S[\l1]$t$O$k$j$o$q
+|$S[\l1]$s$O$k$j$o$q
+
 # - Casting
 #|(I)E  - not work (type annotation require a symbol?
 #|(T*)E - not work
@@ -912,8 +918,9 @@ R=getchar()[K]
 # sizeof: by the type's guard: char 1, int / word / any pointer 2 (\#xxxx:
 # the result is the const xxxx); a static array: its size (\$)
 S=\d|&\i\$\=1|sizeof(struct \i\$)|sizeof($T\?c)\#0001|sizeof($T)\#0002|sizeof(\^\i\$)|sizeof(\i\?c)\#0001|sizeof(\i)\#0002|\s|\i
-# a cast to a word: nothing (binds to its operand: (int)a < (int)b)
-|(unsigned int)\i|(int)\i|(uint16_t)\i|(word)\i
+# a cast to an unsigned word: nothing (binds to its operand). (int): E's
+#   signed compares, not here (a plain compare is unsigned)
+|(unsigned int)\i|(uint16_t)\i|(word)\i
 
 # - List of expressions (limited, TODO: get rid of?)
 # TODO: think it'll parse E twice?
@@ -1035,6 +1042,12 @@ u=
 |/ $S[/\a1]\<
 |% $S[%\a1]\<
 |
+
+# the signed compare's right side (E's): t an optional (int), s one
+#   needed   captures: 1=the right operand
+t=<=(int)$S[\\>\1?]|>=(int)$S[\\<\1?]|<(int)$S[\\<\1]|>(int)$S[\\>\1]
+|<=$S[\\>\1?]|>=$S[\\<\1?]|<$S[\\<\1]|>$S[\\>\1]
+s=<=(int)$S[\\>\1?]|>=(int)$S[\\<\1?]|<(int)$S[\\<\1]|>(int)$S[\\>\1]
 
 # - struct* (type P) arithmetic: an error. p++ would step 2 bytes, not
 #   the struct (C: sizeof). Its fields p->f, an array of them ps[i] only

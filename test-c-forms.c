@@ -7,7 +7,7 @@
 //   const before a param's type
 // - a[i]++ -- += -=, *p++ = E, *--p (statements)
 // - for steps op= and on another var: p *= 10, t /= 10
-// - (int) casts on an operand: (int)a < (int)b
+// - (int) on a compare: signed (the \ ops): (int)a < (int)b
 // - if (..) break; else ..
 // - an initialized array in a function (set once, as static: a warning)
 // - a word pointer and an index: &w[i], p + i, p - i (x 3, not << 1)
@@ -91,5 +91,10 @@ int main(void) {
   // a word pointer and an index (x 3: each target its word): 7 299 1
   i = 2; wp = &warr[i]; putn(*wp);
   wp = wp + 1; putn(*wp); wp = wp - 2; putn(*wp); putz("\n");
+
+  // (int) on a compare: signed (\< \>; a plain one is unsigned): 1 1 1 0 1
+  a = 0 - 3;
+  putn((int)a < (int)b); putn((int)a < b); putn((int)b > (int)a);
+  putn((int)a >= 0); putn((int)a <= (int)a); putz("\n");
   return 0;
 }

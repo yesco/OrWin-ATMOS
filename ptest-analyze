@@ -91,9 +91,11 @@ def parse(line):
     Returns: dict cyc size be test da db line, or None
     """
     m = RES.match(line.rstrip("\n"))
-    if not m or "  PRECOMPUTED" in line:   # read, not run: no change to see
+    if not m:
         return None
     r = m.groupdict()
+    # read, not run: there (not LOST), no change to see (compare skips it)
+    r["pre"] = "  PRECOMPUTED" in line
     r["be"] = RENAMED.get(r["be"], r["be"])
     # test-42.c is the old test-42 (a .l keeps its .l)
     if r["test"].endswith(".c"):
@@ -202,6 +204,8 @@ def judge(o, n, known):
         return [("INFO", "new", "NEW")]
     if n is None:
         return [("BAD", "lost", "LOST")] if not o["failed"] else []
+    if n["pre"] or o["pre"]:              # a PRECOMPUTED row: there, as is
+        return []
     if n["failed"] and not o["failed"]:
         return [("BAD", "break", "BREAK")]
     if o["failed"] and not n["failed"]:
